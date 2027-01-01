@@ -49,7 +49,7 @@ if kind == _ATTR_RES_FIELD:
         return null()
     py_incref(fallback)
     return fallback
-if kind != _ATTR_RES_ABSENT and kind != _ATTR_RES_MODULE_ABSENT and (kind != _ATTR_RES_CLASS_ATTR) and (kind != _ATTR_RES_METHOD or ptr_is_null(out_self) != 0):
+if kind != _ATTR_RES_ABSENT and kind != _ATTR_RES_MODULE_ABSENT and (kind != _ATTR_RES_CLASS_ATTR) and (kind != _ATTR_RES_METHOD):
     return null()
 own = _instance_dict_of(inst, cls)
 if ptr_is_null(own) == 0:
@@ -71,7 +71,14 @@ if kind == _ATTR_RES_CLASS_ATTR:
     if is_tagged_int(value) != 0 or (load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) <= PY_TYPE_SET and pcc_gc_retain_alone(value) != 0):
         return value
     return null()
-if kind != _ATTR_RES_METHOD or pcc_gc_retain_alone(value) == 0:
+if kind != _ATTR_RES_METHOD:
+    return null()
+if ptr_is_null(out_self) != 0:
+    bound = pcc_bind_function(value, inst, name)
+    if ptr_is_null(bound) != 0:
+        py_clear_exception()
+    return bound
+if pcc_gc_retain_alone(value) == 0:
     return null()
 store_ptr(out_self, 0, inst)
 return value
@@ -168,7 +175,7 @@ if kind == _ATTR_RES_METHOD:
     if ptr_is_null(out_self) == 0:
         store_ptr(out_self, 0, inst)
         return class_value
-    bound_value = py_instance_bind_method(class_value, inst, name)
+    bound_value = pcc_bind_function(class_value, inst, name)
     py_decref(class_value)
     return bound_value
 '''
@@ -730,6 +737,11 @@ class Function(Answer):
 
 
 @dataclass(frozen=True)
+class Bound(Answer):
+    """A new method: the function of the class and the instance, put together by ``pcc_bind_function``."""
+
+
+@dataclass(frozen=True)
 class ValueOfClass(Answer):
     """What the class holds, as it is."""
 
@@ -773,7 +785,7 @@ def of_kind(kind: Kind, bound: Bool, counted: Bool, own: Own, called: Bool, miss
         case Field():
             return of_field(bound, counted, own, missing, default)
         case Method():
-            return of_own(own, Function() if counted else Undecided()) if called else Undecided()
+            return of_own(own, (Function() if called else Bound()) if counted else Undecided())
         case Absent():
             return of_own(own, Default() if missing and default else Undecided())
         case ModuleAbsent():
@@ -787,8 +799,9 @@ def of_kind(kind: Kind, bound: Bool, counted: Bool, own: Own, called: Bool, miss
 def from_record(
     ready: Bool, found: Bool, asked: Bool, kind: Kind, bound: Bool, counted: Bool, own: Own, called: Bool, missing: Bool, default: Bool,
 ) -> Answer:
-    """``_attr_load_at``. ``ready``: one thread and an instance. ``called``: ``out_self`` is there. ``missing``: a
-    getattr with a default gave it before. ``default``: this one has a default."""
+    """``_attr_load_at``. ``ready``: one thread and an instance. ``called``: ``out_self`` is there. ``counted``: the value
+    could be counted, or there was memory for a new method. ``missing``: a getattr with a default gave it before.
+    ``default``: this one has a default."""
     return of_kind(kind, bound, counted, own, called, missing, default) if ready and found and asked else Undecided()
 
 

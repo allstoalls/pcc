@@ -473,7 +473,6 @@
    "tests/python/test_boc_benchmarks.py": 261,
    "tests/python/test_boc_threading_proof.py": 113,
    "tests/python/test_borrowed_local_owned_rebind.py": 77,
-   "tests/python/test_bound_signature_relocation.py": 67,
    "tests/python/test_builtin_base_namespaces.py": 66,
    "tests/python/test_builtin_exception_tags_source.py": 328,
    "tests/python/test_builtin_open_native_execution.py": 882,

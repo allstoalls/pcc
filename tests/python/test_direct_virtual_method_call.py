@@ -2,14 +2,10 @@
 
 A method that any subclass overrides cannot be called directly, so it took the
 general attribute protocol: an MRO walk for `__getattribute__`, one for
-`__getattr__`, a field-index scan and one for the name itself; then a
-bound-method object holding a two-element captures tuple; then the caller's
-argument tuple; then a *second* tuple inside `_instance_bound_method_entry` to
-prepend the receiver.  Four allocations and four MRO-shaped scans per call, all
-refcounted down again afterwards.  Profiling pcc1 compiling a module put about
-40% of self time in that protocol and another 13% in the refcount and
-deallocation traffic it creates -- a large part of why pcc1 is slower than
-CPython running the same compiler source.
+`__getattr__`, a field-index scan and one for the name itself; then a method
+object; then the caller's argument tuple; then a *second* tuple in the call of
+the method to prepend the receiver.  Three allocations and four MRO-shaped
+scans per call, all refcounted down again afterwards.
 
 Only the receiver's runtime class is genuinely dynamic.
 `PCC_DIRECT_VIRTUAL_METHOD_CALLS=1` keeps that one MRO lookup, hands the

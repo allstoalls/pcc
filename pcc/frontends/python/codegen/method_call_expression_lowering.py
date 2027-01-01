@@ -417,13 +417,10 @@ class MethodCallExpressionLoweringMixin:
         A method some subclass overrides cannot be called directly, so it took
         the general attribute protocol: an MRO walk for ``__getattribute__``,
         one for ``__getattr__``, a field-index scan and one for the name; then
-        a bound-method object with a two-element captures tuple; then the
-        caller's argument tuple; then a second tuple inside
-        ``_instance_bound_method_entry`` to prepend the receiver -- four
-        allocations and four MRO-shaped scans per call, all refcounted down
-        again afterwards.  Profiling pcc1 compiling a module puts roughly 40%
-        of self time in that protocol and another 13% in the refcount and
-        deallocation traffic it creates.
+        a method object; then the caller's argument tuple; then a second tuple
+        in the call of the method to prepend the receiver -- three allocations
+        and four MRO-shaped scans per call, all refcounted down again
+        afterwards.
 
         Only one thing there is genuinely dynamic: which class the receiver
         turns out to be.  ``py_instance_method_call_direct`` keeps that lookup

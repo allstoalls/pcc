@@ -24,13 +24,11 @@ from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_CLASS_DICT_SUBCLASS,
     PY_FLAG_CLASS_SLOTS_ONLY,
     PY_FLAG_SET_FROZEN,
-    PY_FLAG_TUPLE_BOUND_SIGNATURE,
     PY_FLAG_FUNC_BUILTIN,
     PY_FLAG_FUNC_NATIVE_MEMBER,
     PY_TYPE_NONE,
     PYSTROBJECT_BYTE_LEN_OFFSET,
     PYTUPLEOBJECT_ITEMS_OFFSET,
-    PY_FLAG_FUNC_TRANSPARENT_CALL,
     C_POINTER_SIZE,
     PYCLASSMETHOD_FUNC_OFFSET,
     PYCLASSMETHOD_NAME_HASH_OFFSET,
@@ -99,10 +97,7 @@ from pcc.unsafe import (
     atomic_load_i64,
     atomic_rmw_i32,
     atomic_rmw_i64,
-    call_ptr1,
     call_ptr2,
-    call_ptr3,
-    call_ptr4,
     cstr,
     define_global_i32,
     define_global_i64,
@@ -112,7 +107,6 @@ from pcc.unsafe import (
     define_thread_local_i32,
     define_thread_local_ptr_null,
     free,
-    function_addr,
     global_addr,
     global_load_ptr,
     global_store_ptr,
@@ -158,7 +152,6 @@ py_annotations_store = extern("py_annotations_store", (c_ptr, c_ptr, c_ptr, c_in
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_exception_new_args = extern("py_exception_new_args", (c_ptr, c_ptr), c_ptr)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
-pcc_gc_resolve_root_slot_unlocked = extern("pcc_gc_resolve_root_slot_unlocked", (c_ptr, c_int64), c_ptr)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_obj_getattr_maybe = extern("py_obj_getattr_maybe", (c_ptr, c_ptr), c_ptr)
 py_class_assigned_init = extern("py_class_assigned_init", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
@@ -169,7 +162,9 @@ py_func_try_vector_call_method = extern(
 py_dict_namespace_member = extern("py_dict_namespace_member", (c_ptr,), c_ptr)
 py_dict_subclass_getattr = extern("py_dict_subclass_getattr", (c_ptr, c_ptr), c_ptr)
 py_weakref_first = extern("py_weakref_first", (c_ptr,), c_ptr)
-py_func_call_bound_forward = extern("py_func_call_bound_forward", (c_ptr, c_ptr), c_ptr)
+py_instance_bind_method = extern("py_instance_bind_method", (c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_bind_function = extern("pcc_bind_function", (c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_is_bound_method = extern("pcc_is_bound_method", (c_ptr,), c_int64)
 py_func_new_bound = extern(
     "py_func_new_bound", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
 )
@@ -213,8 +208,6 @@ pcc_capi_value_is_data_descriptor = extern("pcc_capi_value_is_data_descriptor", 
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_int_to_i64 = extern("py_int_to_i64", (c_ptr, c_ptr), c_int64)
 py_bool_from_bit = extern("py_bool_from_bit", (c_int32,), c_ptr)
-py_member_signature_new = extern("py_member_signature_new", (c_int64,), c_ptr)
-py_member_formal = extern("py_member_formal", (c_ptr, c_int64, c_ptr, c_int64, c_ptr), c_int64)
 pcc_mutex_new = extern("pcc_mutex_new", (), c_ptr)
 pcc_mutex_free = extern("pcc_mutex_free", (c_ptr,), c_void)
 pcc_mutex_lock = extern("pcc_mutex_lock", (c_ptr,), c_int64)
@@ -301,7 +294,6 @@ pcc_dict_lacks_name = extern("pcc_dict_lacks_name", (c_ptr, c_ptr, c_int64, c_in
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
 py_dict_clear = extern("py_dict_clear", (c_ptr,), c_void)
 py_exc_new_with_value = extern("py_exc_new_with_value", (c_int64, c_ptr), c_ptr)
-py_obj_len = extern("py_obj_len", (c_ptr,), c_int64)
 py_dataclass_doc = extern("py_dataclass_doc", (c_ptr,), c_ptr)
 pcc_dataclass_fields = extern("pcc_dataclass_fields", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 pcc_capi_new_checked = extern("pcc_capi_new_checked", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
@@ -340,7 +332,6 @@ py_str_concat_parts = extern("py_str_concat_parts", (c_ptr, c_ptr, c_ptr, c_ptr,
 py_set_items = extern("py_set_items", (c_ptr,), c_ptr)
 py_set_len = extern("py_set_len", (c_ptr,), c_int64)
 py_set_new = extern("py_set_new", (), c_ptr)
-py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
 py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
 
 # Helpers of the other py_class modules.
@@ -380,12 +371,8 @@ _special_open = extern("pcc_class_special_open", (c_ptr, c_ptr, c_ptr), c_int64)
 _special_error = extern("pcc_class_special_error", (c_ptr,), c_int64)
 _special_copy = extern("pcc_class_special_copy", (c_ptr, c_ptr, c_int64, c_ptr, c_int64), c_int64)
 _special_adopt = extern("pcc_class_special_adopt", (c_ptr, c_ptr, c_int64), c_int64)
-_special_drop = extern("pcc_class_special_drop", (c_ptr, c_ptr, c_int64), c_void)
 _special_close = extern("pcc_class_special_close", (c_ptr, c_ptr, c_ptr, c_int64, c_int64), c_void)
-_special_name_equal = extern("pcc_class_special_name_equal", (c_ptr, c_ptr, c_int64), c_int64)
-_special_tuple_item = extern("pcc_class_special_tuple_item", (c_ptr, c_ptr, c_int64, c_int64, c_int64), c_int64)
 _special_tuple_new = extern("pcc_class_special_tuple_new", (c_ptr, c_ptr, c_int64, c_int64), c_int64)
-_special_publish = extern("pcc_class_special_publish", (c_ptr, c_ptr, c_ptr), c_int64)
 py_obj_special_call_slots = extern("py_obj_special_call_slots", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 py_obj_call_slots = extern("py_obj_call_slots", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 _special_method_name = extern("pcc_class_special_method_name", (c_int64,), c_ptr)
@@ -1086,668 +1073,6 @@ def py_property_keep_doc(descriptor, source) -> None:
     py_decref(doc)
 
 
-# Each signature component keeps its own counted address lease while the
-# copied bound signature is allocated. A lease on the method does not cover
-# its captures, signature, vectors, or magic string recursively.
-_BOUND_SIGNATURE_METHOD = 1
-_BOUND_SIGNATURE_CAPTURES = 2
-_BOUND_SIGNATURE_FUNCTION_CAPTURES = 3
-_BOUND_SIGNATURE_SOURCE = 4
-_BOUND_SIGNATURE_VECTOR = 5
-_BOUND_SIGNATURE_OUTPUT_VECTOR = 6
-_BOUND_SIGNATURE_ITEM = 7
-_BOUND_SIGNATURE_OUTPUT = 8
-_BOUND_SIGNATURE_RESULT = 12
-
-# Status of _wrap_bound_captures: the method's first formal is *args, and its
-# bound form needs pcc_instance_bound_varargs_entry.
-_BOUND_SIGNATURE_VARARGS = 1
-
-
-def _bound_signature_original_captures(slots, tokens) -> int:
-    return _special_copy(slots, tokens, _BOUND_SIGNATURE_RESULT,
-        ptr_add(slots, _BOUND_SIGNATURE_CAPTURES * C_POINTER_SIZE), 0)
-
-
-def _bound_signature_finish(slots, tokens) -> int:
-    if _special_tuple_new(slots, tokens, _BOUND_SIGNATURE_RESULT, 2) != 0:
-        return -1
-    py_tuple_set_item(load_ptr(slots, _BOUND_SIGNATURE_RESULT * C_POINTER_SIZE),
-        0, load_ptr(slots, _BOUND_SIGNATURE_CAPTURES * C_POINTER_SIZE))
-    py_tuple_set_item(load_ptr(slots, _BOUND_SIGNATURE_RESULT * C_POINTER_SIZE),
-        1, load_ptr(slots, _BOUND_SIGNATURE_OUTPUT * C_POINTER_SIZE))
-    return 0
-
-
-def _bound_signature_prepared_projection(slots, tokens, count: int) -> int:
-    """Use only a projection identical to the validated source vector tails.
-
-    Return 1 with OUTPUT owned, 0 with OUTPUT empty on mismatch, or -1 on
-    owner/pending-error failure. Old five-field signatures use the copy path.
-    The pointer comparison never calls Python equality or a user descriptor.
-    """
-    if _special_tuple_item(slots, tokens, _BOUND_SIGNATURE_OUTPUT,
-            _BOUND_SIGNATURE_SOURCE, 5) != 0:
-        return -1
-    projected = load_ptr(slots, _BOUND_SIGNATURE_OUTPUT * C_POINTER_SIZE)
-    if not _ptr_can_have_header(projected) or (
-            load_i32(projected, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_TUPLE
-            or py_tuple_len(projected) != 5):
-        _special_drop(slots, tokens, _BOUND_SIGNATURE_OUTPUT)
-        return 0
-    if _special_tuple_item(slots, tokens, _BOUND_SIGNATURE_ITEM,
-            _BOUND_SIGNATURE_OUTPUT, 0) != 0:
-        return -1
-    valid: int = _special_name_equal(
-        load_ptr(slots, _BOUND_SIGNATURE_ITEM * C_POINTER_SIZE),
-        cstr("__pcc_func_signature_v1__"), 25)
-    _special_drop(slots, tokens, _BOUND_SIGNATURE_ITEM)
-    if valid == 0:
-        _special_drop(slots, tokens, _BOUND_SIGNATURE_OUTPUT)
-        return 0
-    part: int = 1
-    while part <= 4:
-        if _special_tuple_item(slots, tokens, _BOUND_SIGNATURE_VECTOR,
-                _BOUND_SIGNATURE_SOURCE, part) != 0:
-            return -1
-        if _special_tuple_item(slots, tokens, _BOUND_SIGNATURE_OUTPUT_VECTOR,
-                _BOUND_SIGNATURE_OUTPUT, part) != 0:
-            return -1
-        source = load_ptr(slots, _BOUND_SIGNATURE_VECTOR * C_POINTER_SIZE)
-        target = load_ptr(slots, _BOUND_SIGNATURE_OUTPUT_VECTOR * C_POINTER_SIZE)
-        valid = 0
-        if _ptr_can_have_header(target) and (
-                load_i32(target, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_TUPLE
-                and py_tuple_len(target) == count - 1):
-            valid = 1
-            index: int = 1
-            while index < count and valid != 0:
-                original = pcc_gc_load_ptr(source, ptr_add(source, PYTUPLEOBJECT_ITEMS_OFFSET + index * C_POINTER_SIZE))
-                item = pcc_gc_load_ptr(target, ptr_add(target, PYTUPLEOBJECT_ITEMS_OFFSET + (index - 1) * C_POINTER_SIZE))
-                if ptr_eq(original, item) == 0:
-                    valid = 0
-                index = index + 1
-        _special_drop(slots, tokens, _BOUND_SIGNATURE_OUTPUT_VECTOR)
-        _special_drop(slots, tokens, _BOUND_SIGNATURE_VECTOR)
-        if valid == 0:
-            _special_drop(slots, tokens, _BOUND_SIGNATURE_OUTPUT)
-            return 0
-        part = part + 1
-    atomic_rmw_i32("or", load_ptr(slots, _BOUND_SIGNATURE_SOURCE * C_POINTER_SIZE),
-        PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_TUPLE_BOUND_SIGNATURE, "relaxed")
-    return 1
-
-
-def _bound_signature_of_callable(slots, tokens) -> int:
-    """(*args, **kwargs), for a method that is no function: a class, or an
-    instance with __call__. Its own call checks the arguments."""
-    store_ptr(slots, _BOUND_SIGNATURE_OUTPUT * C_POINTER_SIZE, py_member_signature_new(2))
-    if _special_adopt(slots, tokens, _BOUND_SIGNATURE_OUTPUT) != 0:
-        return -1
-    if ptr_is_null(load_ptr(slots, _BOUND_SIGNATURE_OUTPUT * C_POINTER_SIZE)) != 0:
-        return _special_error(cstr("bound signature allocation failed"))
-    if py_member_formal(load_ptr(slots, _BOUND_SIGNATURE_OUTPUT * C_POINTER_SIZE),
-            0, cstr("args"), 3, null()) != 0:
-        return -1
-    if py_member_formal(load_ptr(slots, _BOUND_SIGNATURE_OUTPUT * C_POINTER_SIZE),
-            1, cstr("kwargs"), 4, null()) != 0:
-        return -1
-    if _bound_signature_finish(slots, tokens) != 0:
-        return -1
-    return _BOUND_SIGNATURE_VARARGS
-
-
-def _bound_signature_wrap_body(slots, tokens) -> int:
-    method = load_ptr(slots, _BOUND_SIGNATURE_METHOD * C_POINTER_SIZE)
-    if is_tagged_int(method) != 0:
-        return _bound_signature_of_callable(slots, tokens)
-    if not _ptr_can_have_header(method):
-        return _bound_signature_original_captures(slots, tokens)
-    if load_i32(method, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC:
-        return _bound_signature_of_callable(slots, tokens)
-    if _special_copy(slots, tokens, _BOUND_SIGNATURE_FUNCTION_CAPTURES,
-            ptr_add(method, 64), 0) != 0:
-        return -1
-    captures = load_ptr(slots, _BOUND_SIGNATURE_FUNCTION_CAPTURES * C_POINTER_SIZE)
-    if not _ptr_can_have_header(captures):
-        return _bound_signature_original_captures(slots, tokens)
-    if load_i32(captures, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_TUPLE or py_tuple_len(captures) != 2:
-        return _bound_signature_original_captures(slots, tokens)
-    if _special_tuple_item(slots, tokens, _BOUND_SIGNATURE_SOURCE,
-            _BOUND_SIGNATURE_FUNCTION_CAPTURES, 1) != 0:
-        return -1
-    signature = load_ptr(slots, _BOUND_SIGNATURE_SOURCE * C_POINTER_SIZE)
-    if not _ptr_can_have_header(signature):
-        return _bound_signature_original_captures(slots, tokens)
-    if load_i32(signature, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_TUPLE or py_tuple_len(signature) < 5:
-        return _bound_signature_original_captures(slots, tokens)
-    if _special_tuple_item(slots, tokens, _BOUND_SIGNATURE_ITEM,
-            _BOUND_SIGNATURE_SOURCE, 0) != 0:
-        return -1
-    valid: int = _special_name_equal(
-        load_ptr(slots, _BOUND_SIGNATURE_ITEM * C_POINTER_SIZE),
-        cstr("__pcc_func_signature_v1__"), 25)
-    _special_drop(slots, tokens, _BOUND_SIGNATURE_ITEM)
-    if valid == 0:
-        return _bound_signature_original_captures(slots, tokens)
-
-    # Validate all four vectors before copying them. Signatureless builtin
-    # adapters retain their original two-capture convention; allocation or
-    # ownership errors must never silently discard a compiled signature.
-    count: int = -1
-    part: int = 1
-    while part <= 4:
-        if _special_tuple_item(slots, tokens, _BOUND_SIGNATURE_VECTOR,
-                _BOUND_SIGNATURE_SOURCE, part) != 0:
-            return -1
-        vector = load_ptr(slots, _BOUND_SIGNATURE_VECTOR * C_POINTER_SIZE)
-        if not _ptr_can_have_header(vector):
-            return _bound_signature_original_captures(slots, tokens)
-        if load_i32(vector, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_TUPLE:
-            return _bound_signature_original_captures(slots, tokens)
-        length: int = py_tuple_len(vector)
-        if part == 1:
-            count = length
-        if length != count or count <= 0:
-            return _bound_signature_original_captures(slots, tokens)
-        _special_drop(slots, tokens, _BOUND_SIGNATURE_VECTOR)
-        part = part + 1
-
-    # A leading *args takes the receiver with the other positional arguments,
-    # so no formal is elided: the bound signature is the function's own.
-    if _special_tuple_item(slots, tokens, _BOUND_SIGNATURE_VECTOR,
-            _BOUND_SIGNATURE_SOURCE, 2) != 0:
-        return -1
-    if _special_tuple_item(slots, tokens, _BOUND_SIGNATURE_ITEM,
-            _BOUND_SIGNATURE_VECTOR, 0) != 0:
-        return -1
-    leading_kind: int = py_int_value_i64(load_ptr(slots, _BOUND_SIGNATURE_ITEM * C_POINTER_SIZE))
-    _special_drop(slots, tokens, _BOUND_SIGNATURE_ITEM)
-    _special_drop(slots, tokens, _BOUND_SIGNATURE_VECTOR)
-    if leading_kind == 3:
-        if _special_copy(slots, tokens, _BOUND_SIGNATURE_OUTPUT,
-                ptr_add(slots, _BOUND_SIGNATURE_SOURCE * C_POINTER_SIZE), 0) != 0:
-            return -1
-        if _bound_signature_finish(slots, tokens) != 0:
-            return -1
-        return _BOUND_SIGNATURE_VARARGS
-
-    # A compiler-owned static descriptor may already contain the exact
-    # receiver-elided signature. Validate it against the live signature;
-    # malformed or legacy signatures keep the original checked copy.
-    if py_tuple_len(load_ptr(slots, _BOUND_SIGNATURE_SOURCE * C_POINTER_SIZE)) == 6:
-        prepared: int = _bound_signature_prepared_projection(slots, tokens, count)
-        if prepared < 0:
-            return -1
-        if prepared != 0:
-            return _bound_signature_finish(slots, tokens)
-
-    if _special_tuple_new(slots, tokens, _BOUND_SIGNATURE_OUTPUT, 5) != 0:
-        return -1
-    if _special_tuple_item(slots, tokens, _BOUND_SIGNATURE_ITEM,
-            _BOUND_SIGNATURE_SOURCE, 0) != 0:
-        return -1
-    py_tuple_set_item(load_ptr(slots, _BOUND_SIGNATURE_OUTPUT * C_POINTER_SIZE),
-        0, load_ptr(slots, _BOUND_SIGNATURE_ITEM * C_POINTER_SIZE))
-    _special_drop(slots, tokens, _BOUND_SIGNATURE_ITEM)
-    part = 1
-    while part <= 4:
-        if _special_tuple_item(slots, tokens, _BOUND_SIGNATURE_VECTOR,
-                _BOUND_SIGNATURE_SOURCE, part) != 0:
-            return -1
-        if _special_tuple_new(slots, tokens, _BOUND_SIGNATURE_OUTPUT_VECTOR, count - 1) != 0:
-            return -1
-        index: int = 1
-        while index < count:
-            if _special_tuple_item(slots, tokens, _BOUND_SIGNATURE_ITEM,
-                    _BOUND_SIGNATURE_VECTOR, index) != 0:
-                return -1
-            py_tuple_set_item(load_ptr(slots, _BOUND_SIGNATURE_OUTPUT_VECTOR * C_POINTER_SIZE),
-                index - 1, load_ptr(slots, _BOUND_SIGNATURE_ITEM * C_POINTER_SIZE))
-            _special_drop(slots, tokens, _BOUND_SIGNATURE_ITEM)
-            if py_err_occurred() != 0:
-                return -1
-            index = index + 1
-        py_tuple_set_item(load_ptr(slots, _BOUND_SIGNATURE_OUTPUT * C_POINTER_SIZE),
-            part, load_ptr(slots, _BOUND_SIGNATURE_OUTPUT_VECTOR * C_POINTER_SIZE))
-        _special_drop(slots, tokens, _BOUND_SIGNATURE_OUTPUT_VECTOR)
-        _special_drop(slots, tokens, _BOUND_SIGNATURE_VECTOR)
-        if py_err_occurred() != 0:
-            return -1
-        part = part + 1
-    return _bound_signature_finish(slots, tokens)
-
-
-def _wrap_bound_captures(method_slot, captures_slot, result_slot) -> int:
-    """Returns 0, _BOUND_SIGNATURE_VARARGS or, with an exception, -1."""
-    slots = stack_alloc(14 * C_POINTER_SIZE)
-    tokens = stack_alloc(14 * C_POINTER_SIZE)
-    handles = stack_alloc(14 * C_POINTER_SIZE)
-    count: int = _special_open(slots, tokens, handles)
-    status: int = -1
-    varargs: int = 0
-    suspended: int = 0
-    if count == 14:
-        py_tls_exc_swap_slot(slots)
-        suspended = 1
-        status = _special_copy(slots, tokens, _BOUND_SIGNATURE_METHOD, method_slot, 0)
-        if status == 0:
-            status = _special_copy(slots, tokens, _BOUND_SIGNATURE_CAPTURES, captures_slot, 0)
-        if status == 0:
-            status = _bound_signature_wrap_body(slots, tokens)
-        if status == _BOUND_SIGNATURE_VARARGS:
-            varargs = _BOUND_SIGNATURE_VARARGS
-            status = 0
-        if status == 0:
-            status = _special_publish(slots, tokens, result_slot)
-    if status != 0:
-        _special_error(cstr("bound signature copy failed without an exception"))
-    _special_close(slots, tokens, handles, count, suspended)
-    return varargs if status == 0 else status
-
-
-def _call_pyfunc_bound_args(func, bound_args):
-    # The outer bound PyFunc already normalized varargs/keyword-only/defaults.
-    # Forward its context while consuming those slots without rebinding them.
-    return py_func_call_bound_forward(func, bound_args)
-
-
-def _bound_clear_root(slots, offset: int) -> None:
-    pcc_gc_store_root(ptr_add(slots, offset), null())
-
-
-def _bound_varargs_build(slots) -> None:
-    """Build the full arguments of a method whose first formal is *args.
-
-    The bound form is normalized with the method's own signature: the first
-    argument is the tuple of positional arguments, which the receiver heads.
-    """
-    n_args: int = py_tuple_len(load_ptr(slots, 16))
-    store_ptr(slots, 56, py_tuple_get(load_ptr(slots, 16), 0))
-    if ptr_is_null(load_ptr(slots, 56)):
-        return
-    count: int = py_tuple_len(load_ptr(slots, 56))
-    store_ptr(slots, 64, py_tuple_new(count + 1))
-    if ptr_is_null(load_ptr(slots, 64)):
-        return
-    py_tuple_set_item(load_ptr(slots, 64), 0, load_ptr(slots, 32))
-    i: int = 0
-    while i < count:
-        store_ptr(slots, 72, py_tuple_get(load_ptr(slots, 56), i))
-        if ptr_is_null(load_ptr(slots, 72)):
-            return
-        py_tuple_set_item(load_ptr(slots, 64), i + 1, load_ptr(slots, 72))
-        _bound_clear_root(slots, 72)
-        i = i + 1
-    _bound_clear_root(slots, 56)
-    func = load_ptr(slots, 24)
-    if is_tagged_int(func) != 0 or load_i32(func, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC:
-        # _bound_signature_of_callable: the other argument is the keywords.
-        store_ptr(slots, 56, py_tuple_get(load_ptr(slots, 16), 1))
-        if ptr_is_null(load_ptr(slots, 56)):
-            return
-        store_ptr(slots, 0, py_obj_call(load_ptr(slots, 24), load_ptr(slots, 64), load_ptr(slots, 56)))
-        return
-    store_ptr(slots, 48, py_tuple_new(n_args))
-    if ptr_is_null(load_ptr(slots, 48)):
-        return
-    py_tuple_set_item(load_ptr(slots, 48), 0, load_ptr(slots, 64))
-    _bound_clear_root(slots, 64)
-    i = 1
-    while i < n_args:
-        store_ptr(slots, 56, py_tuple_get(load_ptr(slots, 16), i))
-        if ptr_is_null(load_ptr(slots, 56)):
-            return
-        py_tuple_set_item(load_ptr(slots, 48), i, load_ptr(slots, 56))
-        _bound_clear_root(slots, 56)
-        i = i + 1
-    store_ptr(slots, 0, _call_pyfunc_bound_args(load_ptr(slots, 24), load_ptr(slots, 48)))
-
-
-def _bound_entry_build(slots, varargs: int) -> None:
-    # output0, captures8, args16, function24, self32, full48,
-    # current arg56, arg1 64, arg2 72, saved error80.
-    func = py_tuple_get(load_ptr(slots, 8), 0)
-    store_ptr(slots, 24, func)
-    if ptr_is_null(func):
-        return
-    # The slot is already registered. Query can park, so reload after it.
-    managed: int = _ptr_can_have_header(func)
-    func = load_ptr(slots, 24)
-    self_obj = py_tuple_get(load_ptr(slots, 8), 1)
-    store_ptr(slots, 32, self_obj)
-    if ptr_is_null(self_obj):
-        return
-    if varargs != 0:
-        _bound_varargs_build(slots)
-        return
-    n_args: int = py_tuple_len(load_ptr(slots, 16))
-    func = load_ptr(slots, 24)
-    if managed and load_i32(func, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC:
-        full = py_tuple_new(n_args + 1)
-        store_ptr(slots, 48, full)
-        if ptr_is_null(full):
-            return
-        py_tuple_set_item(load_ptr(slots, 48), 0, load_ptr(slots, 32))
-        i: int = 0
-        while i < n_args:
-            arg = py_tuple_get(load_ptr(slots, 16), i)
-            store_ptr(slots, 56, arg)
-            if ptr_is_null(arg):
-                return
-            py_tuple_set_item(load_ptr(slots, 48), i + 1, load_ptr(slots, 56))
-            _bound_clear_root(slots, 56)
-            i = i + 1
-        result = _call_pyfunc_bound_args(load_ptr(slots, 24), load_ptr(slots, 48))
-        store_ptr(slots, 0, result)
-    elif n_args >= 0 and n_args <= 3:
-        i: int = 0
-        while i < n_args:
-            arg = py_tuple_get(load_ptr(slots, 16), i)
-            store_ptr(slots, 56 + i * 8, arg)
-            if ptr_is_null(arg):
-                return
-            i = i + 1
-        if n_args == 0:
-            result = call_ptr1(load_ptr(slots, 24), load_ptr(slots, 32))
-        elif n_args == 1:
-            result = call_ptr2(load_ptr(slots, 24), load_ptr(slots, 32), load_ptr(slots, 56))
-        elif n_args == 2:
-            result = call_ptr3(load_ptr(slots, 24), load_ptr(slots, 32), load_ptr(slots, 56), load_ptr(slots, 64))
-        else:
-            result = call_ptr4(load_ptr(slots, 24), load_ptr(slots, 32), load_ptr(slots, 56), load_ptr(slots, 64), load_ptr(slots, 72))
-        store_ptr(slots, 0, result)
-
-
-@c_abi_export("pcc_instance_bound_method_entry")
-def _instance_bound_method_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
-    return _instance_bound_call(captures, args, 0)
-
-
-@c_abi_export("pcc_instance_bound_varargs_entry")
-def _instance_bound_varargs_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
-    return _instance_bound_call(captures, args, _BOUND_SIGNATURE_VARARGS)
-
-
-@c_abi_export("pcc_instance_bound_object_entry")
-def _instance_bound_object_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
-    """Call a bound callable other than a function, such as a C extension's
-    own function type: ``args`` holds the positional tuple and the keywords."""
-    method = py_tuple_get(captures, 0)
-    receiver = py_tuple_get(captures, 1)
-    given = py_tuple_get(args, 0)
-    keywords = py_tuple_get(args, 1)
-    count: int = py_tuple_len(given)
-    result = null()
-    full = py_tuple_new(count + 1)
-    if ptr_is_null(full) == 0:
-        py_tuple_set_item(full, 0, receiver)
-        index: int = 0
-        while index < count:
-            item = py_tuple_get(given, index)
-            py_tuple_set_item(full, index + 1, item)
-            py_decref(item)
-            index = index + 1
-        passed = keywords
-        if py_obj_len(keywords) == 0:
-            passed = global_load_ptr("py_None")
-        result = py_obj_call(method, full, passed)
-        py_decref(full)
-    py_decref(keywords)
-    py_decref(given)
-    py_decref(receiver)
-    py_decref(method)
-    return _class_require_result(result, cstr("bound method"),
-                                 cstr("class callback returned NULL without setting an exception"))
-
-
-@c_abi_export("pcc_is_instance_bound_method")
-def pcc_is_instance_bound_method(function: c_ptr) -> int:
-    """Whether a live function object is a compiled function bound to an
-    instance: its first capture is the pair of that function and the instance.
-    """
-    return ptr_eq(load_ptr(function, 56), function_addr("pcc_instance_bound_method_entry"))
-
-
-def _is_bound_method_entry(entry: c_ptr) -> int:
-    if ptr_eq(entry, function_addr("pcc_instance_bound_method_entry")) != 0:
-        return 1
-    if ptr_eq(entry, function_addr("pcc_instance_bound_object_entry")) != 0:
-        return 1
-    return ptr_eq(entry, function_addr("pcc_instance_bound_varargs_entry"))
-
-
-def _object_method_captures() -> c_ptr:
-    """The signature ``(*args, **kwargs)``."""
-    names = py_tuple_new(2)
-    kinds = py_tuple_new(2)
-    has_defaults = py_tuple_new(2)
-    defaults = py_tuple_new(2)
-    wrapper = null()
-    if ptr_is_null(names) == 0 and ptr_is_null(kinds) == 0 and ptr_is_null(has_defaults) == 0 and ptr_is_null(defaults) == 0:
-        if _object_new_signature_formal(names, kinds, has_defaults, defaults, 0, cstr("args"), 3):
-            if _object_new_signature_formal(names, kinds, has_defaults, defaults, 1, cstr("kwargs"), 4):
-                wrapper = _signature_captures(names, kinds, has_defaults, defaults)
-    py_decref(defaults)
-    py_decref(has_defaults)
-    py_decref(kinds)
-    py_decref(names)
-    return wrapper
-
-
-@c_abi_export("py_instance_bind_object")
-def py_instance_bind_object(method, self_obj, name):
-    """NEW bound method of a callable that is any object but a function."""
-    pair = py_tuple_new(2)
-    if ptr_is_null(pair) != 0:
-        return null()
-    py_tuple_set_item(pair, 0, method)
-    py_tuple_set_item(pair, 1, self_obj)
-    bound = null()
-    captures = _object_method_captures()
-    if ptr_is_null(captures) == 0:
-        py_tuple_set_item(captures, 0, pair)
-        bound = py_func_new_bound(function_addr("pcc_instance_bound_object_entry"), captures, name, self_obj)
-        py_decref(captures)
-    py_decref(pair)
-    if ptr_is_null(bound) != 0:
-        return _class_require_result(null(), cstr("bound method"), cstr("bound method allocation failed"))
-    atomic_rmw_i32("or", bound, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_FUNC_TRANSPARENT_CALL, "relaxed")
-    return bound
-
-
-def _instance_bound_call(captures: c_ptr, args: c_ptr, varargs: int) -> c_ptr:
-    slots = stack_alloc(88)
-    memset(slots, 0, 88)
-    pcc_gc_frame_enter(global_addr("pcc_bound_callback_frame_map"), slots)
-    pcc_gc_store_root(ptr_add(slots, 8), captures)
-    pcc_gc_store_root(ptr_add(slots, 16), args)
-    _bound_entry_build(slots, varargs)
-    if ptr_is_null(load_ptr(slots, 0)):
-        _class_require_result(null(), cstr("class callback"), cstr("class callback returned NULL without setting an exception"))
-        error = py_current_exception()
-        if ptr_is_null(error) == 0:
-            py_incref(error)
-            store_ptr(slots, 80, error)
-    index: int = 9
-    while index > 0:
-        _bound_clear_root(slots, index * 8)
-        index = index - 1
-    error = load_ptr(slots, 80)
-    if ptr_is_null(error) == 0:
-        py_raise(error)
-        _bound_clear_root(slots, 80)
-    pcc_gc_frame_leave(slots)
-    return pcc_gc_take_slot(slots)
-
-
-_BOUND_BIND_METHOD = 1
-_BOUND_BIND_RECEIVER = 2
-_BOUND_BIND_CAPTURES = 3
-_BOUND_BIND_WRAPPED = 4
-_BOUND_BIND_RESULT = 12
-define_global_i32("pcc_bound_bind_borrowed_map", -2)
-define_global_i32("pcc_bound_bind_result_map", 1)
-
-
-def _instance_bind_method_body(slots, tokens, name) -> int:
-    if _special_tuple_new(slots, tokens, _BOUND_BIND_CAPTURES, 2) != 0:
-        return -1
-    py_tuple_set_item(load_ptr(slots, _BOUND_BIND_CAPTURES * C_POINTER_SIZE), 0,
-        load_ptr(slots, _BOUND_BIND_METHOD * C_POINTER_SIZE))
-    py_tuple_set_item(load_ptr(slots, _BOUND_BIND_CAPTURES * C_POINTER_SIZE), 1,
-        load_ptr(slots, _BOUND_BIND_RECEIVER * C_POINTER_SIZE))
-    method = load_ptr(slots, _BOUND_BIND_METHOD * C_POINTER_SIZE)
-    bound_name = name
-    if _ptr_can_have_header(method) and load_i32(method, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC:
-        method_name = load_ptr(method, 72)
-        if ptr_is_null(method_name) == 0:
-            bound_name = method_name
-    status: int = _wrap_bound_captures(
-        ptr_add(slots, _BOUND_BIND_METHOD * C_POINTER_SIZE),
-        ptr_add(slots, _BOUND_BIND_CAPTURES * C_POINTER_SIZE),
-        ptr_add(slots, _BOUND_BIND_WRAPPED * C_POINTER_SIZE))
-    if status < 0:
-        return -1
-    entry = function_addr("pcc_instance_bound_method_entry")
-    if status == _BOUND_SIGNATURE_VARARGS:
-        entry = function_addr("pcc_instance_bound_varargs_entry")
-    if _special_adopt(slots, tokens, _BOUND_BIND_WRAPPED) != 0:
-        return -1
-    if py_err_occurred() != 0:
-        return -1
-    store_ptr(slots, _BOUND_BIND_RESULT * C_POINTER_SIZE,
-        py_func_new_bound(entry,
-            load_ptr(slots, _BOUND_BIND_WRAPPED * C_POINTER_SIZE), bound_name,
-            load_ptr(slots, _BOUND_BIND_RECEIVER * C_POINTER_SIZE)))
-    if _special_adopt(slots, tokens, _BOUND_BIND_RESULT) != 0:
-        return -1
-    bound = load_ptr(slots, _BOUND_BIND_RESULT * C_POINTER_SIZE)
-    if ptr_is_null(bound) != 0:
-        return _special_error(cstr("bound method allocation failed"))
-    atomic_rmw_i32("or", bound, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_FUNC_TRANSPARENT_CALL, "relaxed")
-    return 0
-
-
-def _bind_compared_signature(method, self_obj, name):
-    """The NEW bound method of a function whose bound signature an earlier
-    binding has compared; NULL, with nothing done, for another function, and
-    with an exception where memory is out."""
-    captures = load_ptr(method, 64)
-    if not _ptr_can_have_header(captures) or load_i32(captures, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_TUPLE:
-        return null()
-    if py_tuple_len(captures) != 2:
-        return null()
-    signature = load_ptr(captures, PYTUPLEOBJECT_ITEMS_OFFSET + C_POINTER_SIZE)
-    if not _ptr_can_have_header(signature) or load_i32(signature, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_TUPLE:
-        return null()
-    if (load_i32(signature, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_TUPLE_BOUND_SIGNATURE) == 0:
-        return null()
-    projected = load_ptr(signature, PYTUPLEOBJECT_ITEMS_OFFSET + 5 * C_POINTER_SIZE)
-    bound_name = load_ptr(method, 72)
-    if ptr_is_null(bound_name) != 0:
-        bound_name = name
-    pair = py_tuple_new(2)
-    if ptr_is_null(pair) != 0:
-        return null()
-    py_tuple_set_item(pair, 0, method)
-    py_tuple_set_item(pair, 1, self_obj)
-    wrapped = py_tuple_new(2)
-    if ptr_is_null(wrapped) != 0:
-        py_decref(pair)
-        return null()
-    py_tuple_set_item(wrapped, 0, pair)
-    py_tuple_set_item(wrapped, 1, projected)
-    py_decref(pair)
-    bound = py_func_new_bound(function_addr("pcc_instance_bound_method_entry"), wrapped, bound_name, self_obj)
-    py_decref(wrapped)
-    if ptr_is_null(bound) != 0:
-        _special_error(cstr("bound method allocation failed"))
-        return null()
-    # Nothing else has the new object yet.
-    store_i32(bound, PYOBJECTHEADER_FLAGS_OFFSET,
-        load_i32(bound, PYOBJECTHEADER_FLAGS_OFFSET) | PY_FLAG_FUNC_TRANSPARENT_CALL)
-    return bound
-
-
-@c_abi_export("py_instance_bind_method")
-def py_instance_bind_method(method, self_obj, name):
-    if ptr_is_null(method) != 0 or ptr_is_null(self_obj) != 0:
-        return null()
-    # ``method`` may also be a native code address.
-    if _ptr_can_have_header(method) and load_i32(method, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC:
-        return py_instance_bind_object(method, self_obj, name)
-    if _ptr_can_have_header(method) and py_err_occurred() == 0:
-        bound = _bind_compared_signature(method, self_obj, name)
-        if ptr_is_null(bound) == 0 or py_err_occurred() != 0:
-            return bound
-    borrowed = stack_alloc(2 * C_POINTER_SIZE)
-    store_ptr(borrowed, 0, method)
-    store_ptr(borrowed, C_POINTER_SIZE, self_obj)
-    pcc_gc_frame_enter(global_addr("pcc_bound_bind_borrowed_map"), borrowed)
-    output = stack_alloc(C_POINTER_SIZE)
-    store_ptr(output, 0, null())
-    pcc_gc_frame_enter(global_addr("pcc_bound_bind_result_map"), output)
-    slots = stack_alloc(14 * C_POINTER_SIZE)
-    tokens = stack_alloc(14 * C_POINTER_SIZE)
-    handles = stack_alloc(14 * C_POINTER_SIZE)
-    count: int = _special_open(slots, tokens, handles)
-    status: int = -1
-    suspended: int = 0
-    if count == 14:
-        py_tls_exc_swap_slot(slots)
-        suspended = 1
-        status = _special_copy(slots, tokens, _BOUND_BIND_METHOD, borrowed, 1)
-        if status == 0:
-            status = _special_copy(slots, tokens, _BOUND_BIND_RECEIVER, ptr_add(borrowed, C_POINTER_SIZE), 1)
-        if status == 0:
-            status = _instance_bind_method_body(slots, tokens, name)
-        if status == 0:
-            status = _special_publish(slots, tokens, output)
-    if status != 0:
-        _special_error(cstr("method binding failed without an exception"))
-    _special_close(slots, tokens, handles, count, suspended)
-    pcc_gc_frame_leave(output)
-    pcc_gc_frame_leave(borrowed)
-    return pcc_gc_take_slot(output)
-
-
-def _bound_method_function_slot_locked(bound):
-    # The caller holds the graph transaction and an address lease on bound.
-    # Only this exact wrapper owns the (method, self) capture convention.
-    if not _ptr_can_have_header(bound):
-        return null()
-    if load_i32(bound, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC:
-        return null()
-    if _is_bound_method_entry(load_ptr(bound, 56)) == 0:
-        return null()
-    captures = pcc_gc_resolve_root_slot_unlocked(ptr_add(bound, 64), 0)
-    if not _ptr_can_have_header(captures):
-        return null()
-    if load_i32(captures, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_TUPLE:
-        return null()
-    if py_tuple_len(captures) != 2:
-        return null()
-    source = ptr_add(captures, PYTUPLEOBJECT_ITEMS_OFFSET)
-    first = pcc_gc_resolve_root_slot_unlocked(source, 0)
-    if not _ptr_can_have_header(first):
-        # A native method's first capture may be an untraced code address.
-        return null()
-    if load_i32(first, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_TUPLE:
-        # _wrap_bound_captures stores (original captures, bound signature).
-        if py_tuple_len(first) != 2:
-            return null()
-        source = ptr_add(first, PYTUPLEOBJECT_ITEMS_OFFSET)
-        first = pcc_gc_resolve_root_slot_unlocked(source, 0)
-        if ptr_eq(load_ptr(bound, 56), function_addr("pcc_instance_bound_object_entry")) != 0:
-            return source
-        if not _ptr_can_have_header(first):
-            return null()
-    if load_i32(first, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC:
-        return null()
-    return source
-
-
 @c_abi_export("pcc_class_function_binds_instance")
 def _function_binds_instance(fn) -> int:
     """Whether a verified PY_TYPE_FUNC acts as a function descriptor.
@@ -1783,54 +1108,11 @@ def py_func_kind(fn) -> int:
     fn = fn
     if load_i32(fn, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC:
         return -1
-    if _is_bound_method_entry(load_ptr(fn, 56)) != 0:
+    if pcc_is_bound_method(fn) != 0:
         return 2
     if _function_binds_instance(fn) == 0:
         return 1
     return 0
-
-
-@c_abi_export("py_bound_method_function")
-def py_bound_method_function(bound):
-    """NEW live original function, or the other object a method was made
-    from; NULL for non-wrapper/native entries.
-
-    Diagnostic callers already hold the bound object stable. Inspect existing
-    owning capture slots under the graph lock; only after managed FUNC proof
-    acquire the result reference. No raw code pointer becomes a root.
-    """
-    result_slot = stack_alloc(C_POINTER_SIZE)
-    store_ptr(result_slot, 0, null())
-    pcc_py_gc_minor_graph_lock()
-    source = _bound_method_function_slot_locked(bound)
-    if ptr_is_null(source) == 0:
-        original = load_ptr(source, 0)
-        py_incref(original)
-        store_ptr(result_slot, 0, original)
-    pcc_py_gc_minor_graph_unlock()
-    return pcc_gc_take_slot(result_slot)
-
-
-@c_abi_export("py_bound_method_self")
-def py_bound_method_self(bound):
-    """NEW receiver of an instance-method wrapper, or NULL for anything else.
-
-    Argument errors of a native type member called through a bound method
-    name the receiver's type, as CPython's bound builtin methods do.
-    """
-    result_slot = stack_alloc(C_POINTER_SIZE)
-    store_ptr(result_slot, 0, null())
-    pcc_py_gc_minor_graph_lock()
-    source = _bound_method_function_slot_locked(bound)
-    if ptr_is_null(source) == 0:
-        # The receiver follows the method in its (method, self) pair, which
-        # is the captures or, wrapped with a bound signature, their first item.
-        receiver = pcc_gc_resolve_root_slot_unlocked(ptr_add(source, C_POINTER_SIZE), 0)
-        if ptr_is_null(receiver) == 0:
-            py_incref(receiver)
-            store_ptr(result_slot, 0, receiver)
-    pcc_py_gc_minor_graph_unlock()
-    return pcc_gc_take_slot(result_slot)
 
 
 # Instance attribute resolution cache, one table per thread.  Resolving
@@ -2180,8 +1462,8 @@ def _attr_load_at(inst, name, out_self, fallback, site):
     NULL; a site has no default.
 
     Only a field that is bound, a name that the instance's own dict has, a
-    plain value of the class, with `out_self` a plain method: it is the
-    function, and `inst` goes to `out_self`. With `fallback` also the default
+    plain value of the class, a method: bound to `inst`, or with `out_self` the
+    function, and `inst` goes there. With `fallback` also the default
     of a getattr that finds nothing, for an empty field too. pcc/proof/attr_load.py.
     """
     if pcc_gc_counts_alone() == 0 or ptr_is_null(inst) != 0 or ptr_is_null(name) != 0:
@@ -2210,7 +1492,7 @@ def _attr_load_at(inst, name, out_self, fallback, site):
         py_incref(fallback)
         return fallback
     if (kind != _ATTR_RES_ABSENT and kind != _ATTR_RES_MODULE_ABSENT and kind != _ATTR_RES_CLASS_ATTR
-            and (kind != _ATTR_RES_METHOD or ptr_is_null(out_self) != 0)):
+            and kind != _ATTR_RES_METHOD):
         return null()
     own = _instance_dict_of(inst, cls)
     if ptr_is_null(own) == 0:
@@ -2234,7 +1516,15 @@ def _attr_load_at(inst, name, out_self, fallback, site):
                 load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) <= PY_TYPE_SET and pcc_gc_retain_alone(value) != 0):
             return value
         return null()
-    if kind != _ATTR_RES_METHOD or pcc_gc_retain_alone(value) == 0:
+    if kind != _ATTR_RES_METHOD:
+        return null()
+    if ptr_is_null(out_self) != 0:
+        bound = pcc_bind_function(value, inst, name)
+        if ptr_is_null(bound) != 0:
+            # No memory: the ordinary lookup tries again and raises.
+            py_clear_exception()
+        return bound
+    if pcc_gc_retain_alone(value) == 0:
         return null()
     store_ptr(out_self, 0, inst)
     return value
@@ -2385,8 +1675,8 @@ def _property_store_at(o, name, value, site) -> int:
 def py_obj_getattr_at(o, name, site):
     """py_obj_getattr where a compiled program names the attribute. A field of
     the class that the site knows, and a name of the instance's own dict in the
-    entry that it noted, take no lookup, and neither does a property of the
-    class. pcc/proof/attr_site.py."""
+    entry that it noted, take no lookup, and neither does a method or a
+    property of the class. pcc/proof/attr_site.py."""
     if _site_knows(o, site) != 0:
         kind: int = load_i32(site, 12)
         if kind == _ATTR_RES_FIELD:
@@ -2399,6 +1689,17 @@ def py_obj_getattr_at(o, name, site):
             value = _own_value_at_place(o, site)
             if ptr_is_null(value) == 0:
                 return value
+        elif kind == _ATTR_RES_METHOD:
+            if _nothing_own(o, name, site) != 0:
+                return pcc_bind_function(load_ptr(site, 16), o, name)
+        elif kind == _ATTR_RES_CLASS_ATTR:
+            receiver = stack_alloc(C_POINTER_SIZE)
+            function = pcc_class_wrapped_method_alone(o, name, site, receiver)
+            if ptr_is_null(function) == 0:
+                if ptr_is_null(load_ptr(receiver, 0)) == 0:
+                    return _classmethod_bind(load_ptr(site, 16), load_ptr(receiver, 0))
+                py_incref(function)
+                return function
     return pcc_obj_getattr_by_record(o, name, site)
 
 
@@ -3115,7 +2416,7 @@ def py_instance_copy_builtin_payload(source, destination) -> None:
         roots = stack_alloc(2 * C_POINTER_SIZE)
         store_ptr(roots, 0, source)
         store_ptr(roots, C_POINTER_SIZE, destination)
-        pcc_gc_frame_enter(global_addr("pcc_bound_bind_borrowed_map"), roots)
+        pcc_gc_frame_enter(global_addr("pcc_class_construct_borrowed_frame_map"), roots)
         args = py_exc_state_attr(load_ptr(roots, 0), cstr("args"))
         if ptr_is_null(args) == 0:
             py_exc_state_setattr(load_ptr(roots, C_POINTER_SIZE), cstr("args"), args)
@@ -7254,7 +6555,7 @@ def _instance_getattr_default_body(inst, cls, name, slots, owned, out_self, gene
                     if ptr_is_null(out_self) == 0:
                         store_ptr(out_self, 0, inst)
                         return class_value
-                    bound_value = py_instance_bind_method(class_value, inst, name)
+                    bound_value = pcc_bind_function(class_value, inst, name)
                     py_decref(class_value)
                     return bound_value
                 bound_value = _descriptor_call_get(class_value, inst, cls)

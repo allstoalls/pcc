@@ -71,6 +71,17 @@ if _site_knows(o, site) != 0:
         value = _own_value_at_place(o, site)
         if ptr_is_null(value) == 0:
             return value
+    elif kind == _ATTR_RES_METHOD:
+        if _nothing_own(o, name, site) != 0:
+            return pcc_bind_function(load_ptr(site, 16), o, name)
+    elif kind == _ATTR_RES_CLASS_ATTR:
+        receiver = stack_alloc(C_POINTER_SIZE)
+        function = pcc_class_wrapped_method_alone(o, name, site, receiver)
+        if ptr_is_null(function) == 0:
+            if ptr_is_null(load_ptr(receiver, 0)) == 0:
+                return _classmethod_bind(load_ptr(site, 16), load_ptr(receiver, 0))
+            py_incref(function)
+            return function
 return pcc_obj_getattr_by_record(o, name, site)
 ''',
     "_nothing_own": '''
@@ -362,7 +373,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from pcc.proof.attr_load_source import Answer, ClassValue, Field, FieldValue, Function, Kind, Method, OtherKind, OwnValue, Undecided
+from pcc.proof.attr_load_source import Answer, Bound, ClassValue, Field, FieldValue, Function, Kind, Method, OtherKind, OwnValue, Undecided
 from pcc.proof.lone_field_source import Event
 from pcc.proof.lone_store_source import Event as Stored, Put
 from pcc.proof.prelude import And, Both
@@ -385,13 +396,11 @@ def field_at(known: Bool, kind: Kind, bound: Bool, counted: Bool) -> Answer:
     return Undecided()
 
 
-def asks_own(kind: Kind, called: Bool) -> Bool:
+def asks_own(kind: Kind) -> Bool:
     """``_attr_load_at``: whether a record of this kind lets the instance's own dict answer. A place notes an entry only there."""
     match kind:
         case Field():
             return False
-        case Method():
-            return called
         case OtherKind():
             return False
         case _:
@@ -459,7 +468,8 @@ class ByLookup(Callee):
 
 
 def wrapped_at(known: Bool, kind: Kind, bare: Bool, wrapper: Wrapper, function: Bool) -> Callee:
-    """``pcc_class_wrapped_method_alone``, for a method that is called. ``function``: the wrapper has a function of the program."""
+    """``pcc_class_wrapped_method_alone``, for a method that is called or only read. ``function``: the wrapper has a
+    function of the program."""
     if known and bare:
         match kind:
             case ClassValue(_):
@@ -507,6 +517,17 @@ def method_at(known: Bool, kind: Kind, bare: Bool, counted: Bool) -> Answer:
         match kind:
             case Method():
                 return Function() if bare and counted else Undecided()
+            case _:
+                return Undecided()
+    return Undecided()
+
+
+def bound_at(known: Bool, kind: Kind, bare: Bool, made: Bool) -> Answer:
+    """``py_obj_getattr_at`` for a method. ``made``: there was memory for it; without, the exception is that of the lookup."""
+    if known:
+        match kind:
+            case Method():
+                return Bound() if bare and made else Undecided()
             case _:
                 return Undecided()
     return Undecided()

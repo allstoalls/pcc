@@ -3013,12 +3013,9 @@ def py_instance_method_call_direct(inst, name, full_args):
     The general protocol for ``self.foo(a, b)`` on a method some subclass
     overrides costs one MRO walk for ``__getattribute__``, one for
     ``__getattr__``, one field-index scan and one for ``foo`` itself, then
-    allocates a bound-method object with a two-element captures tuple; the
-    caller allocates an argument tuple; ``_instance_bound_method_entry``
-    allocates a *second* tuple to prepend ``self``; and all four objects are
-    then refcounted down again.  On pcc1 compiling a module that protocol is
-    about 40% of self time, with another 13% in the refcounting and
-    deallocation it creates.
+    allocates a method object; the caller allocates an argument tuple; the
+    call of the method allocates a *second* tuple to prepend ``self``; and
+    all three objects are then refcounted down again.
 
     Only use the direct path when the *runtime* receiver still has ordinary
     method lookup. Instance/class mutation can invalidate a compile-time
@@ -3753,9 +3750,6 @@ def _instance_method_call_fallback(inst, name, full_args):
     py_decref(method)
     py_decref(tail)
     return out
-
-
-define_global_i32("pcc_bound_callback_frame_map", 11)
 
 
 @c_abi_export("pcc_class_special_made")

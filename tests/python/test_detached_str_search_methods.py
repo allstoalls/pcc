@@ -194,7 +194,7 @@ def test_shadowed_str_keeps_ordinary_receiver_lookup(expression):
 
 
 @pytest.mark.parametrize('module, entries, called', [
-    ('py_class', (r'py_instance_bind_method\(ptr[^,]*, ptr[^,]*, ptr[^)]*\)',), ()),
+    ('py_func', (r'py_instance_bind_method\(ptr[^,]*, ptr[^,]*, ptr[^)]*\)',), ()),
     ('py_class_special', (), ('pcc_gc_root_copy_lease', 'pcc_gc_take_slot')),
     # The method bounds use CPython's method message (py_method_bound_i64).
     ('py_class_builtin_types', (r'py_str_getattr\(ptr[^,]*, ptr[^)]*\)', r'py_str_type_new\(\)'),
@@ -214,7 +214,7 @@ def test_full_class_runtime_strict_ir(tmp_path, module, entries, called):
         assert re.search(r'^define[^\n]*@'+entry,text,re.M),entry
     for symbol in called:
         assert re.search(r'\bcall\b[^\n]*@'+symbol+r'\(',text),symbol
-    # One collector: py_class takes no pinned slot (d5667304c).
+    # One collector: nothing takes a pinned slot (d5667304c).
     assert not re.search(r'\bcall\b[^\n]*@pcc_gc_take_pinned_slot\(',text)
 
 

@@ -1131,7 +1131,6 @@ PyObject *py_obj_call_deferred(PyObject *, PyObject *, PyObject *);
 PyObject *py_obj_call_method_deferred(PyObject *method, PyObject *receiver, PyObject *args);
 PyObject *py_obj_call_forward(PyObject *, PyObject *, PyObject *);
 /* Already-bound positional slots, including self; do not rebind */
-PyObject *py_func_call_bound_forward(PyObject *, PyObject *);
 
 PyObject *py_obj_call_method1(PyObject *o, const char *name, PyObject *arg);
 PyObject *py_obj_add(PyObject *a, PyObject *b);

@@ -1,5 +1,5 @@
-"""A function's bound signature is compared with it once; later bindings of
-the same function give the same object to the program (pcc/proof/compared_once.py)."""
+"""Each binding of a function gives a method with the function's own name,
+signature and defaults (pcc/proof/kept_method.py)."""
 
 import subprocess
 import sys

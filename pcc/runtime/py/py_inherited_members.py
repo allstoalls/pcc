@@ -21,7 +21,7 @@ from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE, PY_FLAG_FUNC_AUTO_PARK, PY_FLAG_FUNC_CONTINUATION_FACTORY, PY_TYPE_CEXT_TAG_BASE,
     PY_TYPE_DICT, PY_TYPE_FUNC, PY_TYPE_INSTANCE, PY_TYPE_LIST, PY_TYPE_SET, PY_TYPE_STR, PY_TYPE_TUPLE,
     PY_TYPE_USER_CLASS_START, PYINSTANCEOBJECT_CLS_OFFSET, PYOBJECTHEADER_FLAGS_OFFSET,
-    PYOBJECTHEADER_TYPE_TAG_OFFSET, PYTUPLEOBJECT_ITEMS_OFFSET, PYTUPLEOBJECT_LEN_OFFSET,
+    PYOBJECTHEADER_TYPE_TAG_OFFSET, PYTUPLEOBJECT_ITEMS_OFFSET,
 )
 
 from pcc import i64
@@ -40,9 +40,7 @@ pcc_dict_copy_of_receiver = extern("pcc_dict_copy_of_receiver", (c_ptr, c_ptr), 
 pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
 pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
-pcc_gc_pointer_is_managed = extern("pcc_gc_pointer_is_managed", (c_ptr,), c_int64)
 pcc_gc_publish_owned_root = extern("pcc_gc_publish_owned_root", (c_ptr,), c_int64)
-pcc_is_instance_bound_method = extern("pcc_is_instance_bound_method", (c_ptr,), c_int64)
 pcc_str_member_direct = extern("pcc_str_member_direct", (c_int64, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_bool_from_bit = extern("py_bool_from_bit", (c_int32,), c_ptr)
 py_decref = extern("py_decref", (c_ptr,), c_void)
@@ -115,7 +113,8 @@ py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 
 # As in py_func: a function's words, and those of its vector descriptor.
 _FUNC_VECTOR_DESCRIPTOR_OFFSET = 48
-_FUNC_CAPTURES_OFFSET = 64
+_FUNC_ENTRY_OFFSET = 56
+_FUNC_CALLABLE_OFFSET = 64  # of a method
 _FUNC_SELF_OFFSET = 80
 _DESCRIPTOR_OPERATION = 0
 _DESCRIPTOR_FORMALS = 8
@@ -765,24 +764,6 @@ def pcc_inherited_init_call(method, receiver, args, keywords, result_slot) -> in
     return _init_call(number, receiver, items if count != 0 else null(), keywords, result_slot)
 
 
-def _pair_of_bound_method(method):
-    """The items of the pair of a function and its receiver that a method
-    bound to an instance holds (borrowed), or NULL."""
-    if pcc_is_instance_bound_method(method) == 0:
-        return null()
-    captures = pcc_gc_load_ptr(method, ptr_add(method, _FUNC_CAPTURES_OFFSET))
-    if _tag_of(captures) != PY_TYPE_TUPLE or load_i64(captures, PYTUPLEOBJECT_LEN_OFFSET) != 2:
-        return null()
-    pair = load_ptr(captures, PYTUPLEOBJECT_ITEMS_OFFSET)
-    if _tag_of(pair) != PY_TYPE_TUPLE or load_i64(pair, PYTUPLEOBJECT_LEN_OFFSET) != 2:
-        return null()
-    items = ptr_add(pair, PYTUPLEOBJECT_ITEMS_OFFSET)
-    # The pair may hold the address of a C function instead.
-    if is_tagged_int(load_ptr(items, 0)) != 0 or pcc_gc_pointer_is_managed(load_ptr(items, 0)) == 0:
-        return null()
-    return items
-
-
 @c_abi_export("pcc_inherited_member_call_roots")
 def pcc_inherited_member_call_roots(method, receiver_slot, sources, count: i64, result_slot) -> i64:
     """Call ``method``, a member of a builtin type, on the value that its
@@ -802,11 +783,10 @@ def pcc_inherited_member_call_roots(method, receiver_slot, sources, count: i64, 
     if ptr_is_null(descriptor) != 0:
         if ptr_is_null(receiver_slot) == 0:
             return 1
-        pair = _pair_of_bound_method(method)
-        if ptr_is_null(pair) != 0 or _tag_of(load_ptr(pair, 0)) != PY_TYPE_FUNC:
+        if ptr_eq(load_ptr(method, _FUNC_ENTRY_OFFSET), global_addr("pcc_bound_function_entry")) == 0:
             return 1
-        method = load_ptr(pair, 0)
-        receiver_slot = ptr_add(pair, C_POINTER_SIZE)
+        receiver_slot = ptr_add(method, _FUNC_SELF_OFFSET)
+        method = load_ptr(method, _FUNC_CALLABLE_OFFSET)
         descriptor = load_ptr(method, _FUNC_VECTOR_DESCRIPTOR_OFFSET)
         if ptr_is_null(descriptor) != 0:
             return 1

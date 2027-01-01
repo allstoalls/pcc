@@ -13,7 +13,7 @@ from pcc.proof.extract_counts_word import translate as counts
 ROOT=Path(extract.RUNTIME)
 PINS={
  "py_class.py":{
-  "py_instance_copy_builtin_payload":"4d5ed8de0ab4a928780c7a01ad09ae8ca645d85e33d5f6a85134fc533469e560",
+  "py_instance_copy_builtin_payload":"ee7846036c8349e93f96c05340b63a63d8cd66f19257947ea87c8a49c88a69c7",
   "_frozenset_new":"0d1312c5cc53ea519d7fa601347ebd6331c9e67a76992d5994259a1bf6ceec6e",
   "py_instance_new":"46b5b6ad8d46bdc081f1da2133c0c1aa06ed69e7da1b1117a2d33888bd3e9eca",
   "_instance_builtin_payload_slot":"23f75f0d399c037b9c580803c113445170b30c9f1317142d559508d55be84599",

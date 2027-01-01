@@ -102,30 +102,30 @@ class StringMemory(Memory):
             "atomic_rmw_i32":self.atomic_or,
             "py_tuple_get":self.tuple_get,
             "py_func_new_bound":self.function_new,
+            "py_instance_bind_method":self.bind_method,
             "py_staticmethod_new":self.staticmethod_new,
             "pcc_gc_root_copy_lease_prepare_locked":lambda d,s,b,p:self.copy_impl(d,s),
             "pcc_gc_root_copy_lease_finish":lambda plan:None,
         })
         self.global_addr("py_None").fields[0] = self.none
-        self.maps = {"pcc_str_method_borrowed_map":-1,"pcc_str_method_result_map":1,"pcc_bound_bind_borrowed_map":-2,"pcc_bound_bind_result_map":1}
+        self.maps = {"pcc_str_method_borrowed_map":-1,"pcc_str_method_result_map":1}
         self.builtin=self.klass("str",[])
         self.global_addr("pcc_type_cls_str").fields[0]=self.builtin
         self.child=self.klass("Child",[self.builtin])
         self.roots[("child",0)]=self.global_addr("child")
         self.global_addr("child").fields[0]=self.child
-        names={"_bind_compared_signature","_is_c_object","_ptr_is_class","_ptr_can_have_header","_ptr_is_instance",
+        names={"_is_c_object","_ptr_is_class","_ptr_can_have_header","_ptr_is_instance",
             "_ptr_is_class_of_validated_instance","py_class_is_str_subclass",
             "_instance_storage_slot_count","_instance_builtin_payload_slot",
             "_special_open","_special_error","_special_copy","_special_adopt",
             "_special_drop","_special_close","_special_publish","_special_tuple_item",
             "_special_tuple_new","_special_lookup_locked","_class_dict_base","_special_name_equal",
             "_special_bind_attribute","_function_binds_instance","_special_bool_classmethod","py_str_getattr","py_str_type_new","_builtin_text_getattr",
-            "py_instance_bind_method","_instance_bind_method_body","_wrap_bound_captures",
-            "_bound_signature","_func_signature","_func_signature_valid","_member_takes_slots"}
+            "_member_takes_slots"}
         body=[]
         for node in _runtime_tree("py_class.py").body:
-            if isinstance(node,ast.Assign) and any(isinstance(t,ast.Name) and t.id.startswith(("_STR_METHOD_","_STR_OPERAND_","_STR_TYPE_","_NUMBER_TYPE_","_STR_MEMBER_","_BOUND_BIND_","_BOUND_SIGNATURE_","_FORMAL_")) for t in node.targets):body.append(node)
-            elif isinstance(node,ast.FunctionDef) and (node.name in names or node.name.startswith(("_str_method_","_str_type_","_str_member_","_bound_signature_"))):
+            if isinstance(node,ast.Assign) and any(isinstance(t,ast.Name) and t.id.startswith(("_STR_METHOD_","_STR_OPERAND_","_STR_TYPE_","_NUMBER_TYPE_","_STR_MEMBER_","_FORMAL_")) for t in node.targets):body.append(node)
+            elif isinstance(node,ast.FunctionDef) and (node.name in names or node.name.startswith(("_str_method_","_str_type_","_str_member_"))):
                 node.decorator_list=[];body.append(node)
         exec(_compile_once(body,PORT),self.ns)
         dispatch=PORT.with_name("py_obj_ops_dispatch.py")
@@ -645,10 +645,8 @@ def test_detached_string_method_binds_receiver_and_canonical_function(phase):
     bound=mem.ns["py_str_getattr"](mem.read(caller,0),"startswith")
     assert mem.error is None and bound.alive
     receiver=mem.read(caller,0)
-    assert bound.fields[80] is receiver
-    captures=bound.fields[64]
-    canonical=captures.fields[24]
-    assert captures.fields[32] is receiver
+    assert bound.fields[208] is receiver
+    canonical=bound.fields[200]
     assert canonical.fields[72]=="startswith"
     assert canonical.fields[64].fields[24]==1
     assert not mem.frame_handles
@@ -665,13 +663,12 @@ def test_count_boxed_bound_allocation_failure_propagates():
     mem=StringMemory("allocation",fail_kind="integer")
     assert mem.invoke("count","abc","a")==("error",MemoryError)
 
-@pytest.mark.parametrize('kind',('tuple','function'))
-def test_detached_method_allocation_failure_keeps_original_error(kind):
+def test_detached_method_allocation_failure_keeps_original_error():
     mem=CanonicalStringMemory('callback')
     mem.ns['py_str_type_new']()
     caller=Block();mem.roots[('caller',0)]=caller
     caller.fields[0]=mem.wrap('abc')
-    mem.fail_kind=kind
+    mem.fail_kind='bound'
     assert mem.ns['py_str_getattr'](mem.read(caller,0),'startswith') is None
     assert mem.error[0]==19
     assert not mem.frame_handles
@@ -769,8 +766,8 @@ def test_exact_string_getattr_exposes_owned_len_descriptor(phase):
     caller.fields[0] = memory.wrap("hé🙂")
     bound = memory.ns["py_str_getattr"](memory.read(caller, 0), "__len__")
     assert memory.error is None and bound.alive
-    assert bound.fields[80] is memory.read(caller, 0)
-    canonical = bound.fields[64].fields[24]
+    assert bound.fields[208] is memory.read(caller, 0)
+    canonical = bound.fields[200]
     assert canonical.fields[72] == "__len__"
     assert canonical.fields[64].fields[24] == memory.ns["_STR_METHOD_LEN"]
     assert not memory.frame_handles and not memory.root_groups

@@ -149,10 +149,6 @@ int64_t pcc_platform_socket_peer_text(
  * and took its getter's __doc__, so a copy made by getter(), setter() or
  * deleter() takes the doc of its own getter again. */
 #define PY_FLAG_PROPERTY_GETTER_DOC 0x200000
-/* Bit 21 on a tuple that is a function's signature: its sixth item has been
- * compared with it and is the signature of the bound method. Both hold only
- * immutable values, so the answer stays (py_class.py). */
-#define PY_FLAG_TUPLE_BOUND_SIGNATURE 0x200000
 /* A class deriving from the builtin list or set: that type object is in its
  * MRO and answers from its native namespace (py_class.py). Bit 25 is a
  * generator role (PY_FLAG_GEN_SOURCE) and free on classes. */

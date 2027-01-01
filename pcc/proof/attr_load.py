@@ -23,7 +23,7 @@ from __future__ import annotations
 
 from pcc.proof.arithmetic import band_right, nat_eq_of_eq, nat_eq_true
 from pcc.proof.attr_load_source import (
-    Absent, Answer, ClassValue, Default, Field, FieldValue, Function, Has, Kind, Lacks, Method, ModuleAbsent, NoDict, OtherKind, Own, OwnValue,
+    Absent, Answer, Bound, ClassValue, Default, Field, FieldValue, Function, Has, Kind, Lacks, Method, ModuleAbsent, NoDict, OtherKind, Own, OwnValue,
     SomethingElse, Undecided, Unsure, ValueOfClass, asked_is_noted_last, class_reads_as_modelled, from_class_record, from_record,
     from_value_record, full_lookup_as_modelled, new_records_are_not_asked, of_field, of_kind, of_own, old_records_are_not_found, value_misses_as_modelled,
 )
@@ -57,7 +57,7 @@ def whole_record(kind: Kind, bound: Bool, own: Own, called: Bool, behind: Bool, 
         case Field():
             return FieldValue() if bound else of_own_whole(own, SomethingElse() if behind else of_miss(special, default))
         case Method():
-            return of_own_whole(own, Function() if called else SomethingElse())
+            return of_own_whole(own, Function() if called else Bound())
         case Absent():
             return of_own_whole(own, SomethingElse() if special else Default() if default else SomethingElse())
         case ModuleAbsent():
@@ -129,7 +129,9 @@ def default_same(missing: Bool, default: Bool, special: Bool, quiet: Pi[Eq[missi
             return not_both(False, yes, Refl())
 
 
-def function_same(counted: Bool, yes: Eq[decided(Function() if counted else Undecided()), True]) -> Eq[Function() if counted else Undecided(), Function()]:
+def method_same(called: Bool, counted: Bool, yes: Eq[decided((Function() if called else Bound()) if counted else Undecided()), True]) -> Eq[
+    (Function() if called else Bound()) if counted else Undecided(), Function() if called else Bound()
+]:
     if counted:
         return Refl()
     return not_both(False, yes, Refl())
@@ -197,9 +199,10 @@ def of_kind_same(
                 case (False, _):
                     return empty_same(own, counted, missing, default, behind, special, clear, quiet, yes)
         case Method():
-            if called:
-                return of_own_same(own, Function() if counted else Undecided(), Function(), lambda e: function_same(counted, e), yes)
-            return not_both(False, yes, Refl())
+            return of_own_same(
+                own, (Function() if called else Bound()) if counted else Undecided(), Function() if called else Bound(),
+                lambda e: method_same(called, counted, e), yes,
+            )
         case Absent():
             return of_own_same(
                 own, Default() if missing and default else Undecided(), SomethingElse() if special else Default() if default else SomethingElse(),

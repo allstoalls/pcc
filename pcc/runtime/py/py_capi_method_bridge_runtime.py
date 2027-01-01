@@ -25,7 +25,7 @@ Private exception and method-flag values remain owned by this bridge:
 
 __pcc_runtime_port__ = True
 
-from pcc.runtime.py.py_abi_constants import PY_TYPE_DICT, PY_TYPE_FUNC, PY_TYPE_LIST, PY_TYPE_STR, PY_TYPE_TUPLE
+from pcc.runtime.py.py_abi_constants import PY_TYPE_DICT, PY_TYPE_LIST, PY_TYPE_STR, PY_TYPE_TUPLE
 
 from pcc.extern import c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
@@ -324,9 +324,8 @@ def _list_sort_def() -> c_ptr:
 
 # --- PyMethod_New ----------------------------------------------------
 
-py_instance_bind_method = extern("py_instance_bind_method", (c_ptr, c_ptr, c_ptr), c_ptr)
 pcc_capi_type_to_value = extern("pcc_capi_type_to_value", (c_ptr,), c_ptr)
-py_instance_bind_object = extern("py_instance_bind_object", (c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_bind_object = extern("pcc_bind_object", (c_ptr, c_ptr, c_ptr), c_ptr)
 
 
 @c_abi_typed_export("PyMethod_New", "ptr", ("ptr", "ptr"))
@@ -334,8 +333,4 @@ def PyMethod_New(func, self) -> c_ptr:
     if ptr_is_null(func) or ptr_is_null(self):
         _type_error(cstr("PyMethod_New requires func and self"))
         return null()
-    receiver = pcc_capi_type_to_value(self)
-    method = pcc_capi_type_to_value(func)
-    if not is_tagged_int(method) and load_i32(method, 8) == PY_TYPE_FUNC:
-        return py_instance_bind_method(method, receiver, null())
-    return py_instance_bind_object(method, receiver, null())
+    return pcc_bind_object(pcc_capi_type_to_value(func), pcc_capi_type_to_value(self), null())

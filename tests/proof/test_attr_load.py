@@ -39,7 +39,7 @@ def test_the_translation_is_that_of_the_source():
 CLAIMS = '''
 from pcc.proof.attr_load import begins, class_whole, decided, finds_the_name, no_zero, same_answer, same_class_answer, same_value_answer, value_whole, whole
 from pcc.proof.attr_load_source import (
-    Absent, ClassValue, Default, Field, FieldValue, Function, Has, Kind, Lacks, Method, ModuleAbsent, NoDict, Own, OwnValue, SomethingElse, ValueOfClass,
+    Absent, Bound, ClassValue, Default, Field, FieldValue, Function, Has, Kind, Lacks, Method, ModuleAbsent, NoDict, Own, OwnValue, SomethingElse, ValueOfClass,
     from_class_record, from_record, from_value_record,
 )
 from pcc.proof.lists import append, same
@@ -100,7 +100,10 @@ def python_order(kind: Kind, own: Own, absent: Bool) -> And[
     And[
         And[
             Eq[whole(False, False, False, Method(), True, Has(), True, False, False, False), OwnValue()],
-            Eq[whole(False, False, False, Method(), True, Lacks(), True, False, False, False), Function()],
+            And[
+                Eq[whole(False, False, False, Method(), True, Lacks(), True, False, False, False), Function()],
+                Eq[whole(False, False, False, Method(), True, Lacks(), False, False, False, False), Bound()],
+            ],
         ],
         And[
             Eq[whole(False, False, False, Absent(), True, Lacks(), False, False, False, True), Default()],
@@ -108,7 +111,7 @@ def python_order(kind: Kind, own: Own, absent: Bool) -> And[
         ],
     ],
 ]:
-    return Both(Both(Refl(), Refl()), Both(Both(Refl(), Refl()), Both(Refl(), Refl())))
+    return Both(Both(Refl(), Refl()), Both(Both(Refl(), Both(Refl(), Refl())), Both(Refl(), Refl())))
 
 
 def empty_field() -> And[
@@ -130,7 +133,10 @@ def empty_field() -> And[
 def it_answers() -> And[
     And[
         Eq[from_record(True, True, True, Field(), True, True, Lacks(), False, False, False), FieldValue()],
-        Eq[from_record(True, True, True, Method(), False, True, Lacks(), True, False, False), Function()],
+        And[
+            Eq[from_record(True, True, True, Method(), False, True, Lacks(), True, False, False), Function()],
+            Eq[from_record(True, True, True, Method(), False, True, Lacks(), False, False, False), Bound()],
+        ],
     ],
     And[
         And[
@@ -146,7 +152,7 @@ def it_answers() -> And[
         ],
     ],
 ]:
-    return Both(Both(Refl(), Refl()), Both(Both(Refl(), Refl()), Both(Refl(), Both(Refl(), Refl()))))
+    return Both(Both(Refl(), Both(Refl(), Refl())), Both(Both(Refl(), Refl()), Both(Refl(), Both(Refl(), Refl()))))
 '''
 
 
@@ -163,6 +169,10 @@ def test_the_theorems_say_that_both_lookups_agree():
     ("_attr_load_at", "        if found != 0:\n            return null()\n", ""),
     # A value of the program's own class can have a __get__.
     ("_attr_load_at", "load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) <= PY_TYPE_SET and ", ""),
+    # The function itself where the program reads a method, and one of another object.
+    ("_attr_load_at", "bound = pcc_bind_function(value, inst, name)", "bound = value"),
+    ("_attr_load_at", "pcc_bind_function(value, inst, name)", "pcc_bind_function(value, cls, name)"),
+    ("_attr_load_at", "            py_clear_exception()\n", "            return null()\n"),
     ("_value_miss_alone", "name, null(), 4)", "name, null(), 0)"),
     # A set and a frozenset, whose names differ, have one tag.
     ("_value_key", "tag <= PY_TYPE_STR", "tag <= PY_TYPE_SET"),

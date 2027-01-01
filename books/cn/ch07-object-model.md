@@ -185,7 +185,7 @@ py_instance_getattr(inst, name)                    py_class.c
 
 这个顺序是 CPython 描述符协议的同构移植:数据描述符压过实例存储,实例存储压过非数据描述符与普通类属性。pcc 的"实例存储"只是分裂成了两层——静态字段槽(3)与动态字典(4)。写路径 `py_instance_setattr()` 是同一逻辑的三层缩影:带 `__set__` 的描述符 → 字段槽(经 `pcc_gc_store_ptr()`,旧值递减新值递增的平衡契约属于第 9 章)→ 动态字典(懒建;若类被标记 slots-only 则此层不存在,返回 -1)。
 
-**绑定方法是合成的跳板。** 第 6 步拿到的方法多半是裸函数指针,不能直接作为值返回。`py_class_attrs.c` 的 `py_instance_bind_method()` 把 `{method, self}` 装进 captures 元组,套上统一入口 `pcc_instance_bound_method_entry()`,造出一个真正的 `PyFuncObject`。入口按实参个数把 `self` 前插后分发:0、1、2 个实参各有直调分支,3 实参分支的注释记录了它的来历——`__exit__(self, exc_type, exc, tb)` 曾因缺这个分支而让上下文管理器"exit returned NULL";这是"对象模型的洞以真实程序的崩溃形态浮出"的又一例。`classmethod` 走平行的 `pcc_classmethod_bind()`,把类对象而非实例前插。
+**绑定方法是一个对象,里面有函数和接收者。** `f = o.add` 需要一个同时保存两者的值。[py_func.py](../../pcc/runtime/py/py_func.py) 的 `pcc_bind_function()` 只分配一次就造出它:一个函数对象,入口只标明它是方法,别的函数放 captures 的字里放被绑定的函数,旁边放接收者。函数的签名和默认值都不复制,所以之后改了它们,从方法上也看得到,与 CPython 一致。调用时先给函数接收者,再给实参,由函数按自己的形参绑定。如果类里放的是 C 函数的地址,方法就把地址放在收集器不读的字里。`classmethod` 用同样的方式绑定,接收者是类。每种调用方式传了什么、收集器能找到两个引用,证明在 [kept_method.py](../../pcc/proof/kept_method.py)。
 
 ### 终结与复活(对象模型侧)
 

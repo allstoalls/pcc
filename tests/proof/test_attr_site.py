@@ -53,14 +53,14 @@ def test_the_translation_is_that_of_the_source():
 #: The theorems as they are to be read, so a weaker one fails here.
 CLAIMS = '''
 from pcc.proof.attr_load import decided
-from pcc.proof.attr_load_source import Absent, ClassValue, Field, FieldValue, Function, Has, Kind, Lacks, Method, Own, OwnValue, from_record
+from pcc.proof.attr_load_source import Absent, Bound, ClassValue, Field, FieldValue, Function, Has, Kind, Lacks, Method, Own, OwnValue, from_record
 from pcc.proof.attr_site import (
-    At, Call, Change, Found, Kept, Move, Nothing, Record, Zeroes, answer, as_modelled, calls, epoch_of, field_answers, method_answers, of_found, of_table,
+    At, Call, Change, Found, Kept, Move, Nothing, Record, Zeroes, answer, as_modelled, bound_answers, calls, epoch_of, field_answers, method_answers, of_found, of_table,
     own_answers, property_answers, receiver_follows_callable, run, site_answers, wrapped_answers, wrapped_has_no_receiver,
 )
 from pcc.proof.attr_site_source import (
     OfClass, OfGetter, OfNobody, Unbound, WithClass, WithInstance, Wrapper,
-    a_call_has_its_own_bytes, asks_own, descriptor_calls, field_at, method_at, nobody_else_writes, own_at,
+    a_call_has_its_own_bytes, asks_own, bound_at, descriptor_calls, field_at, method_at, nobody_else_writes, own_at,
     property_at, receiver_after_hit, the_head_has_what_a_lookup_reads, wrapped_at,
 )
 from pcc.proof.prelude import And, Both, Eq, Refl
@@ -86,9 +86,15 @@ def a_method(known: Bool, kind: Kind, bound: Bool, bare: Bool, counted: Bool, ye
     return method_answers(known, kind, bound, bare, counted, yes)
 
 
+def a_method_that_is_read(
+    known: Bool, kind: Kind, bound: Bool, bare: Bool, made: Bool, yes: Eq[decided(bound_at(known, kind, bare, made)), True],
+) -> Eq[bound_at(known, kind, bare, made), from_record(True, True, True, kind, bound, made, Lacks(), False, False, False)]:
+    return bound_answers(known, kind, bound, bare, made, yes)
+
+
 def a_name_of_the_dict(
     known: Bool, kind: Kind, noted: Bool, there: Bool, bound: Bool, counted: Bool, called: Bool, missing: Bool,
-    asks: Eq[asks_own(kind, called) if noted else True, True], yes: Eq[decided(own_at(known, noted, there)), True],
+    asks: Eq[asks_own(kind) if noted else True, True], yes: Eq[decided(own_at(known, noted, there)), True],
 ) -> Eq[own_at(known, noted, there), from_record(True, True, True, kind, bound, counted, Has(), called, missing, False)]:
     return own_answers(known, kind, noted, there, bound, counted, called, missing, asks, yes)
 
@@ -125,8 +131,11 @@ def the_runtime() -> And[Eq[a_call_has_its_own_bytes(), True], And[Eq[the_head_h
 
 def they_answer() -> And[
     And[
-        And[Eq[field_at(True, Field(), True, True), FieldValue()], Eq[method_at(True, Method(), True, True), Function()]],
-        And[Eq[own_at(True, True, True), OwnValue()], Eq[asks_own(Absent(), False), True]],
+        And[
+            Eq[field_at(True, Field(), True, True), FieldValue()],
+            And[Eq[method_at(True, Method(), True, True), Function()], Eq[bound_at(True, Method(), True, True), Bound()]],
+        ],
+        And[Eq[own_at(True, True, True), OwnValue()], Eq[asks_own(Absent()), True]],
     ],
     And[
         # The place keeps the record of the last class that the table had one for, until a class changes.
@@ -137,7 +146,7 @@ def they_answer() -> And[
         ],
     ],
 ]:
-    return Both(Both(Both(Refl(), Refl()), Both(Refl(), Refl())), Both(Refl(), Both(Refl(), Refl())))
+    return Both(Both(Both(Refl(), Both(Refl(), Refl())), Both(Refl(), Refl())), Both(Refl(), Both(Refl(), Refl())))
 '''
 
 
@@ -172,6 +181,10 @@ def test_checker_rejects_incorrect_receiver_on_a_cache_hit(tmp_path, store, wron
     # The record of a method where a field is read, and a value without a reference of its own.
     ("py_obj_getattr_at", "kind == _ATTR_RES_FIELD", "kind != _ATTR_RES_METHOD"),
     ("py_obj_getattr_at", "pcc_gc_retain_alone(field) != 0", "tag != 0"),
+    # A read method of an instance that has the name itself, of the class, and of a wrapped function without its class.
+    ("py_obj_getattr_at", "            if _nothing_own(o, name, site) != 0:\n                return pcc_bind", "            if ptr_is_null(o) == 0:\n                return pcc_bind"),
+    ("py_obj_getattr_at", "pcc_bind_function(load_ptr(site, 16), o, name)", "pcc_bind_function(load_ptr(site, 16), load_ptr(site, 0), name)"),
+    ("py_obj_getattr_at", "                if ptr_is_null(load_ptr(receiver, 0)) == 0:\n                    return _classmethod_bind(load_ptr(site, 16), load_ptr(receiver, 0))\n", ""),
     # The instance's own function of the name comes first.
     ("py_obj_load_method_at", "_nothing_own(o, name, site) != 0", "ptr_is_null(o) == 0"),
     ("py_obj_method_has_native_entry_at", "\n                and _nothing_own(o, name, site) != 0", ""),
@@ -181,7 +194,7 @@ def test_checker_rejects_incorrect_receiver_on_a_cache_hit(tmp_path, store, wron
     ("py_obj_method_has_native_entry_at", " and ptr_is_null(load_ptr(method, 80)) != 0", ""),
     # An entry that no place noted, one with a key that another str can have the address of,
     # one of another dict, and an object with a dict that is no dict.
-    ("py_obj_getattr_at", "elif load_i32(site, 36) >= 64:", "else:"),
+    ("py_obj_getattr_at", "elif load_i32(site, 36) >= 64:", "elif load_i32(site, 36) >= 8:"),
     ("_own_value_at_place", "load_ptr(site, _SITE_OWN_KEY)", "load_ptr(site, 24)"),
     ("_own_value_at_place", "_instance_dict_of(o, load_ptr(site, 0))", "load_ptr(o, 24)"),
     ("_own_value_at_place", " or load_i32(own, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_DICT", ""),
@@ -194,7 +207,7 @@ def test_checker_rejects_incorrect_receiver_on_a_cache_hit(tmp_path, store, wron
     # The value that a class has under the name is not always a property, and a getter need not be a function.
     ("_property_function_at", "    if load_i32(descriptor, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_PROPERTY:\n        return null()\n", ""),
     ("_property_function_at", "\n            or load_i32(function, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC", ""),
-    ("py_obj_getattr_at", "kind == _ATTR_RES_DATA_DESCRIPTOR", "kind == _ATTR_RES_CLASS_ATTR"),
+    ("py_obj_getattr_at", "kind == _ATTR_RES_DATA_DESCRIPTOR", "kind == _ATTR_RES_ABSENT"),
     # A classmethod of a class whose instance has the name, one that is none, and one that gets the instance.
     ("pcc_class_wrapped_method_alone", " or _nothing_own(o, name, site) == 0", ""),
     ("pcc_class_wrapped_method_alone", "load_ptr(o, PYINSTANCEOBJECT_CLS_OFFSET)", "o"),

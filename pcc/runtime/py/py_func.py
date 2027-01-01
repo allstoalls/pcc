@@ -47,6 +47,8 @@ from pcc.unsafe import (
     atomic_rmw_i32,
     call_ptr1,
     call_ptr2,
+    call_ptr3,
+    call_ptr4,
     define_global_i32,
     define_global_i64,
     define_global_ptr_null,
@@ -161,10 +163,7 @@ pcc_mutex_lock = extern("pcc_mutex_lock", (c_ptr,), c_int64)
 pcc_mutex_unlock = extern("pcc_mutex_unlock", (c_ptr,), c_int64)
 py_gen_run_may_park_sync = extern("py_gen_run_may_park_sync", (c_ptr,), c_ptr)
 py_current_exception = extern("py_current_exception", (), c_ptr)
-py_bound_method_function = extern("py_bound_method_function", (c_ptr,), c_ptr)
-py_bound_method_self = extern("py_bound_method_self", (c_ptr,), c_ptr)
 pcc_gc_pointer_is_managed = extern("pcc_gc_pointer_is_managed", (c_ptr,), c_int64)
-pcc_is_instance_bound_method = extern("pcc_is_instance_bound_method", (c_ptr,), c_int64)
 py_native_member_owner = extern("py_native_member_owner", (c_ptr,), c_ptr)
 py_native_member_is_slot = extern("py_native_member_is_slot", (c_ptr,), c_int64)
 py_native_member_is_static = extern("py_native_member_is_static", (c_ptr,), c_int64)
@@ -557,6 +556,10 @@ define_global_i32("pcc_native_callable_result_frame_map", 11)
 # the inner captures tuple, then the positional arguments; codegen names the
 # same layout NATIVE_VECTOR_* in codegen/user_function_lowering.py.
 _FUNC_VECTOR_DESCRIPTOR_OFFSET = 48
+_FUNC_ADDRESS_OFFSET = 16  # a C function, no object
+_FUNC_ENTRY_OFFSET = 56
+_FUNC_CALLABLE_OFFSET = 64  # of a method; others have their captures here
+_FUNC_RECEIVER_OFFSET = 80
 _VECTOR_DESCRIPTOR_ENTRY_OFFSET = 0
 _VECTOR_DESCRIPTOR_ARITY_OFFSET = 8
 _VECTOR_FRAME_CAPTURES_SLOT = 0
@@ -2210,9 +2213,8 @@ def _member_signature_error(fn, sig, nargs: int, kwargs, bound) -> int:
 
 
 def _signature_error(fn, sig, nargs: int, kwargs):
-    # Bound wrappers bind a signature with self removed, but CPython diagnoses
-    # the original function with self counted. Read its live identity and
-    # signature only on failure; never snapshot mutable diagnostic metadata.
+    # ``fn`` can be a method: the message is about its function, and ``nargs``
+    # counts the receiver.
     slots = stack_alloc(24)
     tokens = stack_alloc(24)
     handles = stack_alloc(24)
@@ -2227,8 +2229,8 @@ def _signature_error(fn, sig, nargs: int, kwargs):
         if _signature_diagnostic_adopt(slots, tokens) != 0 or _signature_diagnostic_copy_signature(slots, tokens) != 0:
             _func_runtime_error_if_unset(cstr("function binding diagnostic"), cstr("diagnostic source lease failed"))
         elif _signature_valid(load_ptr(slots, 8)) != 0:
-            if _member_signature_error(load_ptr(slots, 0), load_ptr(slots, 8), nargs + 1, kwargs, fn) == 0:
-                _signature_error_unbound(load_ptr(slots, 0), load_ptr(slots, 8), nargs + 1, kwargs)
+            if _member_signature_error(load_ptr(slots, 0), load_ptr(slots, 8), nargs, kwargs, fn) == 0:
+                _signature_error_unbound(load_ptr(slots, 0), load_ptr(slots, 8), nargs, kwargs)
         else:
             _signature_error_unbound(fn, sig, nargs, kwargs)
     else:
@@ -2986,6 +2988,184 @@ def _func_new(entry, captures_tuple, name, self_obj):
     return fn
 
 
+# A method is one function object that keeps what it calls where others keep
+# their captures, and the object that it is bound to as its receiver. Its entry
+# only says so: the call is the function's, with the receiver first.
+@c_abi_export("pcc_bound_function_entry")
+def _bound_function_entry(captures, args):
+    """Marks the method of a function object that is no method itself."""
+    return _func_runtime_error_if_unset(cstr("method"), cstr("a method was entered without its receiver"))
+
+
+@c_abi_export("pcc_bound_object_entry")
+def _bound_object_entry(captures, args):
+    """Marks the method of any other callable."""
+    return _func_runtime_error_if_unset(cstr("method"), cstr("a method was entered without its receiver"))
+
+
+@c_abi_export("pcc_bound_address_entry")
+def _bound_address_entry(captures, args):
+    """Marks the method of a C function, of which a class has the address."""
+    return _func_runtime_error_if_unset(cstr("method"), cstr("a method was entered without its receiver"))
+
+
+def _is_method_of_function(function) -> int:
+    return ptr_eq(load_ptr(function, _FUNC_ENTRY_OFFSET), function_addr("pcc_bound_function_entry"))
+
+
+def _is_other_method(function) -> int:
+    entry = load_ptr(function, _FUNC_ENTRY_OFFSET)
+    if ptr_eq(entry, function_addr("pcc_bound_object_entry")) != 0:
+        return 1
+    return ptr_eq(entry, function_addr("pcc_bound_address_entry"))
+
+
+@c_abi_export("pcc_is_bound_method")
+def _is_bound_method(function) -> int:
+    """Whether a function object is a method, CPython's type of that name."""
+    return 1 if _is_method_of_function(function) != 0 or _is_other_method(function) != 0 else 0
+
+
+def _new_method(entry, callable_obj, receiver, name):
+    """NEW method. ``entry`` is one of the marks above, and ``callable_obj``
+    is NULL for the last of them."""
+    # A collection before the allocation can change the class that has it.
+    py_incref(callable_obj)
+    fn = pcc_gc_alloc(96, PY_TYPE_FUNC, 0)
+    if ptr_is_null(fn) != 0:
+        py_decref(callable_obj)
+        return _func_runtime_error_if_unset(cstr("method"), cstr("method allocation failed"))
+    store_ptr(fn, 16, null())
+    store_ptr(fn, 24, null())
+    store_ptr(fn, 32, null())
+    store_ptr(fn, 40, null())
+    store_ptr(fn, 48, null())
+    store_ptr(fn, _FUNC_ENTRY_OFFSET, entry)
+    store_ptr(fn, 72, name)
+    store_ptr(fn, 88, null())
+    store_ptr(fn, _FUNC_CALLABLE_OFFSET, callable_obj)
+    py_incref(receiver)
+    store_ptr(fn, _FUNC_RECEIVER_OFFSET, receiver)
+    # Nothing else has the new object yet.
+    store_i32(fn, PYOBJECTHEADER_FLAGS_OFFSET,
+              load_i32(fn, PYOBJECTHEADER_FLAGS_OFFSET) | PY_FLAG_FUNC_TRANSPARENT_CALL)
+    py_gc_track(fn)
+    return fn
+
+
+@c_abi_export("pcc_bind_function")
+def pcc_bind_function(function, receiver, name):
+    """NEW method of a function object that is no method. It has the name of
+    the function, or the static ``name`` where that has none."""
+    own_name = load_ptr(function, 72)
+    return _new_method(function_addr("pcc_bound_function_entry"), function, receiver,
+                       name if ptr_is_null(own_name) != 0 else own_name)
+
+
+@c_abi_export("pcc_bind_object")
+def pcc_bind_object(callable_obj, receiver, name):
+    """NEW method of any object, called as the object itself is."""
+    if ptr_is_null(_checked_func(callable_obj)) == 0 and _is_bound_method(callable_obj) == 0:
+        return pcc_bind_function(callable_obj, receiver, name)
+    return _new_method(function_addr("pcc_bound_object_entry"), callable_obj, receiver, name)
+
+
+@c_abi_export("py_instance_bind_method")
+def py_instance_bind_method(method, receiver, name):
+    """NEW method: ``method``, which a class has, bound to ``receiver``. It is
+    an object or the address of a C function, and ``name`` is static."""
+    if ptr_is_null(method) != 0 or ptr_is_null(receiver) != 0:
+        return null()
+    if pcc_gc_pointer_is_managed(method) != 0:
+        return pcc_bind_object(method, receiver, name)
+    bound = _new_method(function_addr("pcc_bound_address_entry"), null(), receiver, name)
+    if ptr_is_null(bound) == 0:
+        store_ptr(bound, _FUNC_ADDRESS_OFFSET, method)
+    return bound
+
+
+def _as_method(obj):
+    """BORROWED ``obj`` where it is a method, else NULL."""
+    if ptr_is_null(_checked_func(obj)) != 0 or _is_bound_method(obj) == 0:
+        return null()
+    return obj
+
+
+@c_abi_export("py_bound_method_function")
+def py_bound_method_function(bound):
+    """NEW object that the method ``bound`` calls. NULL for anything else, and
+    for the method of a C function, which has none."""
+    if ptr_is_null(_as_method(bound)) != 0:
+        return null()
+    callable_obj = load_ptr(bound, _FUNC_CALLABLE_OFFSET)
+    py_incref(callable_obj)
+    return callable_obj
+
+
+@c_abi_export("py_bound_method_self")
+def py_bound_method_self(bound):
+    """NEW receiver of the method ``bound``, or NULL for anything else."""
+    if ptr_is_null(_as_method(bound)) != 0:
+        return null()
+    receiver = load_ptr(bound, _FUNC_RECEIVER_OFFSET)
+    py_incref(receiver)
+    return receiver
+
+
+def _receiver_and(receiver, args):
+    """NEW tuple of ``receiver`` and the items of ``args``, a tuple or None."""
+    count: int = 0
+    if _is_none_or_null(args) == 0:
+        count = py_tuple_len(args)
+    full = py_tuple_new(count + 1)
+    if ptr_is_null(full) != 0:
+        return _func_runtime_error_if_unset(
+            cstr("method"), cstr("a method could not make its argument tuple"))
+    py_tuple_set_item(full, 0, receiver)
+    index: int = 0
+    while index < count:
+        py_tuple_set_item(full, index + 1, _tuple_borrow_known(args, index))
+        index = index + 1
+    return full
+
+
+def _call_c_method(function, args, kwargs):
+    """Call the C function at the address ``function`` with the words of ``args``."""
+    if _kwargs_empty(kwargs) == 0:
+        return _func_type_error(cstr("native function does not accept keywords"))
+    count: int = py_tuple_len(args)
+    if count > 4:
+        return _func_type_error(cstr("a C method takes at most three arguments"))
+    words = ptr_add(args, PYTUPLEOBJECT_ITEMS_OFFSET)
+    if count == 1:
+        return call_ptr1(function, load_ptr(words, 0))
+    if count == 2:
+        return call_ptr2(function, load_ptr(words, 0), load_ptr(words, C_POINTER_SIZE))
+    if count == 3:
+        return call_ptr3(function, load_ptr(words, 0), load_ptr(words, C_POINTER_SIZE),
+                         load_ptr(words, 2 * C_POINTER_SIZE))
+    return call_ptr4(function, load_ptr(words, 0), load_ptr(words, C_POINTER_SIZE),
+                     load_ptr(words, 2 * C_POINTER_SIZE), load_ptr(words, 3 * C_POINTER_SIZE))
+
+
+def _call_other_method(bound, args, kwargs):
+    """Call what ``bound``, a method of no plain function, is made from."""
+    full = _receiver_and(load_ptr(bound, _FUNC_RECEIVER_OFFSET), args)
+    if ptr_is_null(full) != 0:
+        return null()
+    # The call can drop the method, which may be all that has the callable.
+    py_incref(bound)
+    if ptr_eq(load_ptr(bound, _FUNC_ENTRY_OFFSET), function_addr("pcc_bound_object_entry")) != 0:
+        result = py_obj_call(load_ptr(bound, _FUNC_CALLABLE_OFFSET), full, kwargs)
+    else:
+        result = _call_c_method(load_ptr(bound, _FUNC_ADDRESS_OFFSET), full, kwargs)
+    if ptr_is_null(result) != 0:
+        _func_runtime_error_if_unset(cstr("method"), cstr("class callback returned NULL without setting an exception"))
+    py_decref(bound)
+    py_decref(full)
+    return result
+
+
 @c_abi_export("py_func_new_named")
 def py_func_new_named(entry, captures_tuple, name):
     return _func_new(entry, captures_tuple, name, null())
@@ -3401,6 +3581,25 @@ def _call_plain(method, entry, frame):
     return result
 
 
+def _call_plain_method(method, function, entry, first, sources, n: int):
+    """Run ``entry``, _plain_entry's answer for the ``function`` of ``method``,
+    with the receiver, ``first`` unless that is NULL, and the ``n`` values that
+    ``sources`` points at. The caller holds the method, which holds both."""
+    frame = stack_alloc(5 * C_POINTER_SIZE)
+    store_ptr(frame, _VECTOR_FRAME_CAPTURES_SLOT * C_POINTER_SIZE, _tuple_borrow_known(load_ptr(function, 64), 0))
+    store_ptr(frame, 1 * C_POINTER_SIZE, load_ptr(method, _FUNC_RECEIVER_OFFSET))
+    store_ptr(frame, 2 * C_POINTER_SIZE, first)
+    if n > 0:
+        store_ptr(frame, 3 * C_POINTER_SIZE, load_ptr(load_ptr(sources, 0), 0))
+    if n > 1:
+        store_ptr(frame, 4 * C_POINTER_SIZE, load_ptr(load_ptr(sources, C_POINTER_SIZE), 0))
+    result = _enter_vector(entry, frame)
+    if ptr_is_null(result) != 0:
+        _func_runtime_error_if_unset(
+            load_ptr(function, 72), cstr("compiled native function returned NULL without exception"))
+    return result
+
+
 @c_abi_export("pcc_func_call_one")
 def pcc_func_call_one(function, first, handled):
     """py_func_try_vector_call_method_roots for one word, which the caller
@@ -3552,8 +3751,8 @@ def _vector_call_bound(method, self_obj, args, sources, n: int, kwargs, handled_
     """The vector call of a call that is not exactly positional.
 
     It covers formals left to their defaults, keywords, functions with
-    ``*args`` or ``**kwargs``, and a bound method, whose pair holds the
-    function and the receiver. A bound method only forwards the context of
+    ``*args`` or ``**kwargs``, and a bound method, which holds the function
+    and the receiver. A bound method only forwards the context of
     its call, so its function runs as if called itself. The positional values
     are ``self_obj``, unless that is NULL, and ``n`` more: the items of the
     tuple ``args``, or what stands in the slots that ``sources`` points at. After
@@ -3573,23 +3772,10 @@ def _vector_call_bound(method, self_obj, args, sources, n: int, kwargs, handled_
     if (roles & (PY_FLAG_FUNC_AUTO_PARK | PY_FLAG_FUNC_CONTINUATION_FACTORY)) != 0:
         return null()
     if (roles & PY_FLAG_FUNC_TRANSPARENT_CALL) != 0:
-        if pcc_is_instance_bound_method(function) == 0:
+        if _is_method_of_function(function) == 0:
             return null()
-        bound = pcc_gc_load_ptr(function, ptr_add(function, 64))
-        if _is_tuple(bound) == 0 or load_i64(bound, PYTUPLEOBJECT_LEN_OFFSET) != 2:
-            return null()
-        bound = _tuple_borrow_known(bound, 0)
-        if _is_tuple(bound) == 0 or load_i64(bound, PYTUPLEOBJECT_LEN_OFFSET) != 2:
-            return null()
-        function = _tuple_borrow_known(bound, 0)
-        receiver = _tuple_borrow_known(bound, 1)
-        if ptr_is_null(receiver) != 0 or ptr_is_null(function) != 0 or is_tagged_int(function) != 0:
-            return null()
-        # The pair may hold the address of a C function instead.
-        if pcc_gc_pointer_is_managed(function) == 0:
-            return null()
-        if load_i32(function, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC:
-            return null()
+        receiver = load_ptr(function, _FUNC_RECEIVER_OFFSET)
+        function = load_ptr(function, _FUNC_CALLABLE_OFFSET)
         roles = load_i32(function, PYOBJECTHEADER_FLAGS_OFFSET)
         if (roles & (PY_FLAG_FUNC_TRANSPARENT_CALL | PY_FLAG_FUNC_AUTO_PARK
                      | PY_FLAG_FUNC_CONTINUATION_FACTORY)) != 0:
@@ -3615,10 +3801,6 @@ def _vector_call_bound(method, self_obj, args, sources, n: int, kwargs, handled_
         if (stars & 1) == 0:
             return null()
         given = positional
-    context: int = load_i32(global_addr("pcc_native_callable_sync_context"), 0)
-    # Already-bound forwarding is a separate ABI, not a positional call.
-    if (context & 2) != 0:
-        return null()
     captures = pcc_gc_load_ptr(function, ptr_add(function, 64))
     if _is_tuple(captures) == 0 or load_i64(captures, PYTUPLEOBJECT_LEN_OFFSET) != 2:
         return null()
@@ -3768,10 +3950,6 @@ def py_func_try_vector_call_method(method, self_obj, args, handled_out):
         return null()
     if n < 0 or n > _VECTOR_FRAME_MAX_ARGS - receiver_count:
         return null()
-    context: int = load_i32(global_addr("pcc_native_callable_sync_context"), 0)
-    # Already-bound forwarding is a separate ABI, not a positional call.
-    if receiver_count == 0 and (context & 2) != 0:
-        return null()
     captures = pcc_gc_load_ptr(method, ptr_add(method, 64))
     if _is_tuple(captures) == 0 or load_i64(captures, PYTUPLEOBJECT_LEN_OFFSET) != 2:
         return null()
@@ -3857,6 +4035,12 @@ def py_func_try_vector_call_method_roots(method, self_obj, sources, count: i64, 
     if ptr_is_null(descriptor) != 0 or (roles & (
             PY_FLAG_FUNC_TRANSPARENT_CALL | PY_FLAG_FUNC_AUTO_PARK
             | PY_FLAG_FUNC_CONTINUATION_FACTORY)) != 0:
+        if n < 3 and _is_method_of_function(method) != 0:
+            function = load_ptr(method, _FUNC_CALLABLE_OFFSET)
+            entry = _plain_entry(function, given + 1)
+            if ptr_is_null(entry) == 0:
+                store_i64(handled_out, 0, 1)
+                return _call_plain_method(method, function, entry, self_obj, sources, n)
         return _vector_call_bound(method, self_obj, null(), sources, n, null(), handled_out)
     if load_i64(descriptor, _VECTOR_DESCRIPTOR_ARITY_OFFSET) != given:
         return _vector_call_bound(method, self_obj, null(), sources, n, null(), handled_out)
@@ -4148,6 +4332,13 @@ def _func_call_restore_error(slots, tokens) -> None:
     py_tls_exc_swap_slot(ptr_add(slots, 16))
 
 
+def _called_function(fn):
+    """BORROWED function that a call of the function object ``fn`` runs."""
+    if _is_method_of_function(fn) != 0:
+        return load_ptr(fn, _FUNC_CALLABLE_OFFSET)
+    return fn
+
+
 @c_abi_export("py_func_call_kwargs")
 def py_func_call_kwargs(callable_obj, args_tuple, kwargs):
     # The existing C ABI borrows inputs for this call. Keep each input stable
@@ -4155,7 +4346,9 @@ def py_func_call_kwargs(callable_obj, args_tuple, kwargs):
     roles: int = 0
     if ptr_is_null(callable_obj) == 0 and is_tagged_int(callable_obj) == 0:
         if load_i32(callable_obj, 8) == PY_TYPE_FUNC:
-            roles = load_i32(callable_obj, 12)
+            if _is_other_method(callable_obj) != 0:
+                return _call_other_method(callable_obj, args_tuple, kwargs)
+            roles = load_i32(_called_function(callable_obj), 12)
     context: int = load_i32(global_addr("pcc_native_callable_sync_context"), 0)
     previous_forward: int = load_i32(global_addr("pcc_native_callable_forward_context"), 0)
     store_i32(global_addr("pcc_native_callable_sync_context"), 0, 1)
@@ -4175,7 +4368,7 @@ def py_func_call_kwargs(callable_obj, args_tuple, kwargs):
     # pending exception protected across all owner cleanup. Slots3..7 own
     # captures, signature, inner captures, synthesized args and bound args.
     output_offset: int = 0 if drive else 8
-    _func_call_kwargs_body(slots, output_offset, context & 2)
+    _func_call_kwargs_body(slots, output_offset)
     if drive and ptr_is_null(load_ptr(slots, 0)) == 0:
         store_ptr(slots, 8, py_gen_run_may_park_sync(load_ptr(slots, 0)))
         _func_call_adopt_owned(slots, tokens, 8)
@@ -4278,18 +4471,7 @@ def py_obj_call_forward(callable_obj, args, kwargs):
     return result
 
 
-@c_abi_export("py_func_call_bound_forward")
-def py_func_call_bound_forward(callable_obj, args):
-    previous: int = load_i32(global_addr("pcc_native_callable_sync_context"), 0)
-    forwarded: int = load_i32(global_addr("pcc_native_callable_forward_context"), 0) & 1
-    # bit1 is a one-callee binder token, never forwarded to ordinary body calls.
-    store_i32(global_addr("pcc_native_callable_sync_context"), 0, forwarded | 2)
-    result = py_func_call_kwargs(callable_obj, args, null())
-    store_i32(global_addr("pcc_native_callable_sync_context"), 0, previous)
-    return result
-
-
-def _func_call_kwargs_body(slots, output_offset: int, already_bound: int) -> None:
+def _func_call_kwargs_body(slots, output_offset: int) -> None:
     callable_obj = load_ptr(slots, 64)
     args_tuple = load_ptr(slots, 72)
     kwargs = load_ptr(slots, 80)
@@ -4306,7 +4488,10 @@ def _func_call_kwargs_body(slots, output_offset: int, already_bound: int) -> Non
             cstr("native function call requires a function object")
         )
         return
-    entry = load_ptr(fn, 56)
+    # ``fn`` stays for what a diagnostic says of the callable. It holds the
+    # function of a method and the receiver.
+    called = _called_function(fn)
+    entry = load_ptr(called, _FUNC_ENTRY_OFFSET)
     if ptr_is_null(entry):
         _func_runtime_error_if_unset(
             cstr("py_func_call_kwargs"),
@@ -4315,7 +4500,13 @@ def _func_call_kwargs_body(slots, output_offset: int, already_bound: int) -> Non
         return
     args = args_tuple
     made_args: int = 0
-    if _is_none_or_null(args) != 0:
+    if ptr_eq(called, fn) == 0:
+        args = _receiver_and(load_ptr(fn, _FUNC_RECEIVER_OFFSET), args_tuple)
+        store_ptr(slots, 48, args)
+        made_args = 1
+        if ptr_is_null(args):
+            return
+    elif _is_none_or_null(args) != 0:
         args = py_tuple_new(0)
         store_ptr(slots, 48, args)
         made_args = 1
@@ -4325,7 +4516,7 @@ def _func_call_kwargs_body(slots, output_offset: int, already_bound: int) -> Non
                 cstr("native function could not create its argument tuple")
             )
             return
-    captures = pcc_gc_load_ptr(fn, ptr_add(fn, 64))
+    captures = pcc_gc_load_ptr(called, ptr_add(called, 64))
     # This field load borrows from the function; the owned slot protects
     # it independently of function mutation.
     py_incref(captures)
@@ -4381,7 +4572,7 @@ def _func_call_kwargs_body(slots, output_offset: int, already_bound: int) -> Non
 
     call_args = args
     owns_call_args: int = 0
-    if ptr_is_null(sig) == 0 and already_bound == 0:
+    if ptr_is_null(sig) == 0:
         if kwargs_are_empty != 0:
             call_args = _bind_signature_no_kwargs(sig, args, fn)
         else:

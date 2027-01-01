@@ -95,6 +95,11 @@ class Function(Answer):
 
 
 @dataclass(frozen=True)
+class Bound(Answer):
+    """A new method: the function of the class and the instance, put together by ``pcc_bind_function``."""
+
+
+@dataclass(frozen=True)
 class ValueOfClass(Answer):
     """What the class holds, as it is."""
 
@@ -138,7 +143,7 @@ def of_kind(kind: Kind, bound: Bool, counted: Bool, own: Own, called: Bool, miss
         case Field():
             return of_field(bound, counted, own, missing, default)
         case Method():
-            return of_own(own, Function() if counted else Undecided()) if called else Undecided()
+            return of_own(own, (Function() if called else Bound()) if counted else Undecided())
         case Absent():
             return of_own(own, Default() if missing and default else Undecided())
         case ModuleAbsent():
@@ -152,8 +157,9 @@ def of_kind(kind: Kind, bound: Bool, counted: Bool, own: Own, called: Bool, miss
 def from_record(
     ready: Bool, found: Bool, asked: Bool, kind: Kind, bound: Bool, counted: Bool, own: Own, called: Bool, missing: Bool, default: Bool,
 ) -> Answer:
-    """``_attr_load_at``. ``ready``: one thread and an instance. ``called``: ``out_self`` is there. ``missing``: a
-    getattr with a default gave it before. ``default``: this one has a default."""
+    """``_attr_load_at``. ``ready``: one thread and an instance. ``called``: ``out_self`` is there. ``counted``: the value
+    could be counted, or there was memory for a new method. ``missing``: a getattr with a default gave it before.
+    ``default``: this one has a default."""
     return of_kind(kind, bound, counted, own, called, missing, default) if ready and found and asked else Undecided()
 
 

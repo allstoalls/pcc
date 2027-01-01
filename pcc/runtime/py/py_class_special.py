@@ -198,7 +198,7 @@ py_func_try_vector_call_keywords = extern(
     "py_func_try_vector_call_keywords", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
 )
 py_obj_call_method_kwargs = extern("py_obj_call_method_kwargs", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
-pcc_is_instance_bound_method = extern("pcc_is_instance_bound_method", (c_ptr,), c_int64)
+pcc_is_bound_method = extern("pcc_is_bound_method", (c_ptr,), c_int64)
 py_func_try_vector_call_named_roots = extern(
     "py_func_try_vector_call_named_roots", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_ptr
 )
@@ -1710,7 +1710,7 @@ def _direct_call_shape(callable_obj, args, kwargs) -> int:
     if tag == PY_TYPE_FUNC:
         if ptr_is_null(load_ptr(callable_obj, _FUNC_VECTOR_DESCRIPTOR_OFFSET)) == 0:
             return 1
-        if pcc_is_instance_bound_method(callable_obj) != 0:
+        if pcc_is_bound_method(callable_obj) != 0:
             return 1
         return 0
     if tag == PY_TYPE_CLASS and _ptr_is_class(callable_obj) and py_obj_call_context_is_deferred() == 0:

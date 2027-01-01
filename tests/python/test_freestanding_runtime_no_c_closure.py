@@ -1390,8 +1390,9 @@ def test_class_attribute_runtime_is_owned_by_pcc_python(
     assert modules <= set(members)
 
     owners = _defined_symbol_owners(pcc_runtime_archive)
+    # A method is a function object, so the module of those makes it.
+    assert owners["py_instance_bind_method"] == {"py_func.o"}
     for symbol in (
-        "py_instance_bind_method",
         "py_classmethod_new",
         "py_property_new",
         "py_class_attrs_dict",

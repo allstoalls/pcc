@@ -804,15 +804,17 @@ def _complex_numeric_equal(z, other, tag: int) -> int:
 
 
 def _bound_methods_equal(a, b) -> int:
-    """method_richcompare: the same function bound to the same object."""
+    """method_richcompare: equal callables bound to the same object."""
     a_function = py_bound_method_function(a)
     b_function = py_bound_method_function(b)
     equal: int = 0
-    if ptr_is_null(a_function) == 0 and ptr_is_null(b_function) == 0 and ptr_eq(a_function, b_function) != 0:
+    if ptr_is_null(a_function) == 0 and ptr_is_null(b_function) == 0:
         a_self = py_bound_method_self(a)
         b_self = py_bound_method_self(b)
         if ptr_eq(a_self, b_self) != 0:
             equal = 1
+            if ptr_eq(a_function, b_function) == 0:
+                equal = py_obj_eq_value(a_function, b_function)
         if ptr_is_null(a_self) == 0:
             py_decref(a_self)
         if ptr_is_null(b_self) == 0:
@@ -1225,8 +1227,10 @@ def py_obj_hash(o) -> int:
         # method_hash: a bound method is made anew by every lookup.
         function = py_bound_method_function(o)
         if ptr_is_null(function) == 0:
-            bound_hash: int = py_obj_identity_hash(function)
+            bound_hash: int = py_obj_hash(function)
             py_decref(function)
+            if bound_hash == -1 and py_err_occurred() != 0:
+                return -1
             receiver = py_bound_method_self(o)
             if ptr_is_null(receiver) == 0:
                 if is_tagged_int(receiver) == 0:

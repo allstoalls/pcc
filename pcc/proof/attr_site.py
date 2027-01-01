@@ -8,9 +8,9 @@ for the class of the object, that record is one that a lookup of its name in
 that class gave, and no class has changed since. What ``attr_load.py`` says of
 a record that was found holds for it.
 
-``field_answers``, ``method_answers``, ``entry_answers`` and ``store_answers``: the
-entries of the runtime that a program calls there read or store a field, take a
-method or compare its code themselves. ``own_answers``: they also take a name of
+``field_answers``, ``method_answers``, ``bound_answers``, ``entry_answers`` and ``store_answers``:
+the entries of the runtime that a program calls there read or store a field, take
+or bind a method or compare its code themselves. ``own_answers``: they also take a name of
 the instance's own dict from the entry that had it the last time, if it still
 does. ``dict_place.py``: a lookup in the dict then finds the same value. They then do what the lookup from the
 record does. ``wrapped_answers`` and ``property_answers``: they call the function
@@ -27,7 +27,7 @@ from pcc.proof.attr_load import decided
 from pcc.proof.attr_load_source import Absent, ClassValue, Field, Has, Kind, Lacks, Method, ModuleAbsent, OtherKind, Own, from_record
 from pcc.proof.attr_site_source import (
     AnotherValue, ByLookup, Callee, OfClass, OfGetter, OfNobody, Unbound, WithClass, WithInstance, Wrapper,
-    a_call_has_its_own_bytes, asks_own, descriptor_calls, entry_at, field_at, kept, method_at, nobody_else_writes,
+    a_call_has_its_own_bytes, asks_own, bound_at, descriptor_calls, entry_at, field_at, kept, method_at, nobody_else_writes,
     own_at, property_at, receiver_after_hit, store_at, the_head_has_what_a_lookup_reads, wrapped_at,
 )
 from pcc.proof.lone_field_source import Event, entry_alone
@@ -305,6 +305,25 @@ def method_answers(known: Bool, kind: Kind, bound: Bool, bare: Bool, counted: Bo
             return not_both(False, yes, Refl())
 
 
+def bound_answers(known: Bool, kind: Kind, bound: Bool, bare: Bool, made: Bool, yes: Eq[decided(bound_at(known, kind, bare, made)), True]) -> Eq[
+    bound_at(known, kind, bare, made), from_record(True, True, True, kind, bound, made, Lacks(), False, False, False)
+]:
+    """The same for a method that is read and not called: a new one of the same function and the same instance."""
+    match known, kind:
+        case (True, Method()):
+            match bare, made:
+                case (True, True):
+                    return Refl()
+                case (False, _):
+                    return not_both(False, yes, Refl())
+                case (True, False):
+                    return not_both(False, yes, Refl())
+        case (True, _):
+            return not_both(False, yes, Refl())
+        case (False, _):
+            return not_both(False, yes, Refl())
+
+
 def receiver_follows_callable(previous: Bool, class_method: Bool) -> Eq[receiver_after_hit(previous, class_method, False), class_method]:
     """A cached instance callable clears the slot even after a bound call."""
     match class_method:
@@ -381,17 +400,13 @@ def property_answers(
 
 
 def own_of_kind(
-    kind: Kind, bound: Bool, counted: Bool, called: Bool, missing: Bool, asks: Eq[asks_own(kind, called), True],
+    kind: Kind, bound: Bool, counted: Bool, called: Bool, missing: Bool, asks: Eq[asks_own(kind), True],
 ) -> Eq[own_at(True, True, True), from_record(True, True, True, kind, bound, counted, Has(), called, missing, False)]:
     match kind:
         case Field():
             return not_both(False, asks, Refl())
         case Method():
-            match called:
-                case True:
-                    return Refl()
-                case False:
-                    return not_both(False, asks, Refl())
+            return Refl()
         case Absent():
             return Refl()
         case ModuleAbsent():
@@ -404,7 +419,7 @@ def own_of_kind(
 
 def own_answers(
     known: Bool, kind: Kind, noted: Bool, there: Bool, bound: Bool, counted: Bool, called: Bool, missing: Bool,
-    asks: Eq[asks_own(kind, called) if noted else True, True], yes: Eq[decided(own_at(known, noted, there)), True],
+    asks: Eq[asks_own(kind) if noted else True, True], yes: Eq[decided(own_at(known, noted, there)), True],
 ) -> Eq[own_at(known, noted, there), from_record(True, True, True, kind, bound, counted, Has(), called, missing, False)]:
     """A name of the instance's own dict, for an attribute that is read and for one that is called."""
     match known, noted, there:

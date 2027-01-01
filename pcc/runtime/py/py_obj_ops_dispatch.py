@@ -503,6 +503,7 @@ py_exc_member_family = extern("py_exc_member_family", (c_ptr,), c_int64)
 py_syntax_error_argument = extern("py_syntax_error_argument", (c_ptr, c_ptr), c_ptr)
 py_exc_set_context = extern("py_exc_set_context", (c_ptr, c_ptr), c_void)
 py_exc_is_traceback = extern("py_exc_is_traceback", (c_ptr,), c_int64)
+pcc_is_bound_method = extern("pcc_is_bound_method", (c_ptr,), c_int)
 py_func_kind = extern("py_func_kind", (c_ptr,), c_int64)
 py_builtin_callable = extern("py_builtin_callable", (c_ptr,), c_ptr)
 py_instance_bind_method = extern("py_instance_bind_method", (c_ptr, c_ptr, c_ptr), c_ptr)
@@ -3483,6 +3484,20 @@ def _no_dict_setattr_error(o, type_name, name) -> int:
     py_raise_owned(py_exc_new(6, message))
     _attribute_error_context(o, name)
     return -1
+
+
+def _method_store_error(o, name) -> int:
+    """CPython's AttributeError for storing or deleting ``name`` on a method,
+    which keeps nothing of its own. Its function has most of what it shows."""
+    if _func_type_tag(o) != -5:
+        return _builtin_attribute_store_error(o, name)
+    if _cstr_is_dunder_doc(name) != 0:
+        py_raise_owned(py_exc_new(6, cstr("attribute '__doc__' of 'method' objects is not writable")))
+        return -1
+    if strcmp(name, cstr("__self__")) == 0 or strcmp(name, cstr("__func__")) == 0:
+        py_raise_owned(py_exc_new(6, cstr("readonly attribute")))
+        return -1
+    return _no_dict_setattr_error(o, cstr("method"), name)
 
 
 def _builtin_attribute_store_error(o, name) -> int:
@@ -7092,7 +7107,7 @@ def _py_obj_getattr_impl(o, name, fallback):
                 return namespace
         if strcmp(name, cstr("__closure__")) == 0:
             return _func_closure(o, name, fallback)
-        if ptr_is_null(load_ptr(o, 16)) == 0:  # made from a PyMethodDef
+        if ptr_is_null(load_ptr(o, 16)) == 0 and pcc_is_bound_method(o) == 0:  # made from a PyMethodDef
             if _cstr_is_dunder_doc(name) != 0:
                 return pcc_capi_function_text(o, 0)
             if strcmp(name, cstr("__text_signature__")) == 0:
@@ -8179,6 +8194,8 @@ def pcc_obj_setattr_by_record(o, name, v, site) -> int:
         if py_err_occurred() != 0:
             return rc
     if tag == PY_TYPE_FUNC:  # PY_TYPE_FUNC
+        if pcc_is_bound_method(o) != 0:
+            return _method_store_error(o, name)
         if _cstr_is_dunder_dict(name) != 0:
             if _type_of(v) != PY_TYPE_DICT:
                 py_raise_owned(py_exc_new(3, cstr("function __dict__ must be set to a dictionary")))
@@ -8304,6 +8321,8 @@ def _func_delattr(o, name) -> int:
     py_obj_setattr keeps it: CPython's AttributeError when it is not
     there, and its TypeError for a name and ``__dict__`` itself. A function
     without ``__module__``, ``__doc__`` or defaults has None for them."""
+    if pcc_is_bound_method(o) != 0:
+        return _method_store_error(o, name)
     if _cstr_is_dunder_dict(name) != 0:
         py_raise_owned(py_exc_new(3, cstr("cannot delete __dict__")))
         return -1

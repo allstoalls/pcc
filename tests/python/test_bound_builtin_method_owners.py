@@ -38,7 +38,12 @@ class BoundMethodMemory(BoundListMemory):
                 return None
             return self.new(ABI['PY_TYPE_LIST'], sorted(self.object(receiver)['data']),
                             'keys', pending=True)
+        def release(value):
+            if value.identity == self.pending_new:
+                self.pending_new = None
+            self.decref(value)
         env.update(py_int_value_i64=lambda value: self.object(value)['data'],
+                   py_decref=release,
                    unsigned_div_i64=lambda left, right: left // right,
                    _cstr_append=lambda buffer, at, text: at,
                    py_list_reverse=reverse, py_dict_view_new=lambda receiver, kind: keys(receiver))
