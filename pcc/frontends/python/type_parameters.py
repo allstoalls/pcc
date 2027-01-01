@@ -25,6 +25,7 @@ from __future__ import annotations
 from copy import copy
 
 from pcc.frontends.python import py_parse as pp
+from pcc.frontends.python.private_names import mangle_private_name
 from pcc.frontends.python.type_parameter_names import (
     ALIAS, CLASS_CELL, CLASS_EVALUATOR, EVALUATOR, GENERIC, LIST_PARAMETER, PARAMETER, PREFIX,
 )
@@ -451,15 +452,37 @@ def copied(node, names: dict, replacements=None):
     return made
 
 
-def rename_reads(nodes, names, prefix: str) -> list:
+def in_class(node, owner: str):
+    """``node``, or a copy of it with its private names as the class
+    ``owner`` has them (private_names.py)."""
+    if isinstance(node, list):
+        return [in_class(item, owner) for item in node]
+    if isinstance(node, tuple):
+        return tuple([in_class(item, owner) for item in node])
+    if node is None or isinstance(node, (str, int, float, bytes)):
+        return node
+    made = copy(node)
+    if isinstance(node, pp._Name):
+        made.ident = mangle_private_name(owner, node.ident)
+        return made
+    if isinstance(node, pp._Attr):
+        made.name = mangle_private_name(owner, node.name)
+    for field in _CHILDREN:
+        if hasattr(made, field):
+            setattr(made, field, in_class(getattr(made, field), owner))
+    return made
+
+
+def rename_reads(nodes, names, prefix: str, nested: bool = False) -> list:
     """Put ``prefix`` before the reads of ``names`` in the expressions
-    ``nodes``, in place, and return the names that they read."""
+    ``nodes``, in place, and return the names that they read. ``nested`` says
+    that the functions and comprehensions in them see the names too."""
     rewrite = _Rewrite(True, None)
     seen = {}
     for name in names:
         seen[name] = _Variable(prefix + name, None)
     for node in nodes:
-        rewrite.expr(node, seen, {})
+        rewrite.expr(node, seen, seen if nested else {})
     out = []
     for name in names:
         if seen[name].evaluated:

@@ -47,7 +47,7 @@ from pcc.frontends.python.py_ast import (
     Name,
     StrLit,
 )
-from pcc.frontends.python.type_parameters import rename_reads
+from pcc.frontends.python.type_parameters import in_class, rename_reads
 
 ACCESSOR_PREFIX = "__pcc_annotate_"
 # A decorator inside a class body: a name with two underscores is private there.
@@ -87,14 +87,19 @@ if "__init__" in getattr(OWNER, "__dict__", ()):
 '''
 
 
-def annotation_entries(node) -> list:
-    """The ``(key, annotation)`` pairs of a parsed ``def``, in order."""
+def annotation_entries(node, owner="", texts=False) -> list:
+    """The ``(key, annotation)`` pairs of a parsed ``def``, in order.
+    ``owner`` names the class whose body holds it. Annotations that stay
+    ``texts`` (``from __future__ import annotations``) are as written."""
     out = []
     for param in node.params:
         if len(param) == 4 and param[2] is not None:
             out.append((param[1], param[2]))
     if node.returns is not None:
         out.append(("return", node.returns))
+    if owner:
+        for index, (key, annotation) in enumerate(out):
+            out[index] = (mangle_private_name(owner, key), annotation if texts else in_class(annotation, owner))
     return out
 
 
@@ -111,7 +116,7 @@ def statements_before(node, lifter, nested) -> list:
         for item in node.body:
             if (isinstance(item, pp._FuncDef) and item.decorators
                     and _kept_in(item.decorators) is None):
-                out.extend(_annotating_decorator(item, node.name + "_" + item.name, lifter))
+                out.extend(_annotating_decorator(item, node.name + "_" + item.name, lifter, node.name))
     return out
 
 
@@ -145,7 +150,7 @@ def _annotate_methods(node, owner, path, decorated, lifter, out) -> None:
             others.append(item)
     bound = lifter.names_bound_by(others)
     for (name, kept), item in functions.items():
-        entries = annotation_entries(item)
+        entries = annotation_entries(item, node.name, lifter.dataclass_imports.future)
         if not entries or name in bound:
             continue
         line = item.line
@@ -165,7 +170,7 @@ def _annotate_methods(node, owner, path, decorated, lifter, out) -> None:
             function = pp._Subscript(obj=_member(owner, "__dict__", line), idx=own, line=line)
         if kept and name not in ("__new__", "__init_subclass__", "__class_getitem__"):
             function = _member(function, kept, line)
-        names = lifter.names_bound_by(node.body)
+        names = [mangle_private_name(node.name, bound_name) for bound_name in lifter.names_bound_by(node.body)]
         out.append(_definition(key, entries, [owner] + names, lifter, line))
         out.append(pp._If(
             cond=pp._Compare(op="in", lhs=own, rhs=namespace, line=line),
@@ -232,10 +237,11 @@ def _decorator_name(decorator) -> str:
     return ""
 
 
-def _annotating_decorator(node, name, lifter) -> list:
+def _annotating_decorator(node, name, lifter, owner="") -> list:
     """The definitions of a decorator that stores ``__annotate__``, which
-    becomes the first one that the parsed ``def`` ``node`` applies."""
-    entries = annotation_entries(node)
+    becomes the first one that the parsed ``def`` ``node`` applies. ``owner``
+    names the class whose body holds it."""
+    entries = annotation_entries(node, owner, lifter.dataclass_imports.future)
     line = node.line
     key = decorated_accessor_key(name, line)
     last = node.decorators[len(node.decorators) - 1]
@@ -298,7 +304,7 @@ def _definition(key, entries, scope, lifter, line):
         )
 
     if not lifter.dataclass_imports.future:
-        body.extend(with_fake_globals(values, value_of, build, line))
+        body.extend(with_fake_globals(values, value_of, build, line, lifter.shared_name_reader))
         for name in rename_reads(values, scope[1:], _CLASS_VALUE):
             body.append(_store(_name(_CLASS_VALUE + name, line), value_of(name), line))
     body.extend(build(values))

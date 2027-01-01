@@ -75,6 +75,8 @@ from pcc.frontends.python.class_annotations import (
     declares_only,
     first_statement,
     module_annotate_function,
+    name_reader,
+    name_reader_of,
     note_conditional_annotations,
     store_module_annotations,
 )
@@ -98,6 +100,7 @@ from pcc.frontends.python.program_annotations import (
     annotations_are_hints, is_application_module, keeps_program_annotations, program_lazy_modules,
 )
 from pcc.frontends.python.string_escapes import decode_escapes as _decode_escapes
+from pcc.frontends.python.type_parameter_names import written_name
 from pcc.frontends.python.type_parameter_names import ALIAS, INTERPOLATION, TEMPLATE, is_type_parameter
 from pcc.frontends.python import py_parse as pp
 from pcc.frontends.python.pipeline_profile import profile_begin, profile_end, _stream_timing_enabled
@@ -213,6 +216,7 @@ def lift_module(mod: pp._Module, filename: str, module_name: str) -> pa.Module:
     # top-level stmt context to any LiftError raised from below.
     # See docs/investigations/pcc1-stage2-lift-expr-raw-value-leak.md.
     body_list: list = []
+    entries_per_statement = 4 if L.reads_annotations else 3
     idx = 0
     for s in mod.body:
         before: list = []
@@ -262,6 +266,12 @@ def lift_module(mod: pp._Module, filename: str, module_name: str) -> pa.Module:
             body_list.append(L.annotate_definitions(statements_after(s, L)))
         idx += 1
     L.generator_functions = None
+    if L.annotation_names:
+        # Before every statement that can ask for annotations.
+        at = first_statement(mod.body)
+        line = mod.body[at].line
+        readers = [name_reader(name, line) for name in L.annotation_names]
+        body_list.insert(at * entries_per_statement, L.annotate_definitions(readers))
     body = tuple(body_list)
     # Flatten any lists (chained-assignment fanout etc.).
     flat: list[pa.Stmt] = []
@@ -367,6 +377,9 @@ class _Lifter:
         # Whether classes keep a function for their annotations
         # (class_annotations.py).
         self.reads_annotations = False
+        # The variables of the module that annotation functions read through a
+        # function of the module's own (class_annotations.name_reader).
+        self.annotation_names: dict = {}
         self.typed_dicts: set = set()  # the TypedDict classes lifted so far
         # Local names of typing.overload and of the typing module, from the
         # imports lifted so far (method_decorators.drop_superseded_overloads).
@@ -528,6 +541,15 @@ class _Lifter:
         bindings: dict = {}
         scope_bindings(statements, bindings, [])
         return list(bindings)
+
+    def shared_name_reader(self, name):
+        """The module's function that reads ``name`` for annotationlib, or
+        None where the name may belong to a scope inside the module: to a
+        function, a type parameter list, or a class by its private name."""
+        if self.function_depth > 0 or name.startswith("__") or written_name(name) != name:
+            return None
+        self.annotation_names[name] = True
+        return name_reader_of(name)
 
     def annotate_definitions(self, statements) -> list:
         """The lifted ``statements`` of function_annotations."""
@@ -843,7 +865,7 @@ class _Lifter:
         if has_future_annotations(body):
             store_module_annotations(body, statements[0][0].line, unparse_annotation)
             return
-        body.insert(at, module_annotate_function(statements))
+        body.insert(at, module_annotate_function(statements, self.shared_name_reader))
         note_conditional_annotations(body, statements[0][0].line)
 
     def _annotation_texts(self, statements):
@@ -888,7 +910,8 @@ class _Lifter:
         bindings: dict = {}
         scope_bindings(s.body, bindings, [])
         out = []
-        for function in self._lift_stmt_list([annotate_function(s, statements, list(bindings), texts)]):
+        made = annotate_function(s, statements, list(bindings), texts, self.shared_name_reader)
+        for function in self._lift_stmt_list([made]):
             # CPython's name of the function, whatever the class calls it.
             out.append(_py_ast_node_replace(function, {"source_name": "__annotate__"}))
         return tuple(out)
