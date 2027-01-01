@@ -22,7 +22,7 @@ def test_current_registry_history_sources():
 
 def test_independent_registry_history(tmp_path):
     certificate = tmp_path / "registry-source-history.cert"
-    for command in (["-m", "pcc.proof", "export", str(certificate), str(PROOF / "gc_registry_source_history.py"),str(PROOF / "gc_raw_terminal_history.py"),str(PROOF / "gc_raw_birth_history.py"),str(PROOF / "gc_ordinary_registry_frame.py"),str(PROOF / "gc_raw_live_identity.py"),str(PROOF / "gc_raw_ordinary_lifecycle.py"),str(PROOF / "gc_lifecycle_live_identity.py"),str(PROOF / "gc_cell_registry_history.py")],
+    for command in (["-m", "pcc.proof", "export", str(certificate), str(PROOF / "gc_registry_source_history.py"),str(PROOF / "gc_raw_terminal_history.py"),str(PROOF / "gc_raw_birth_history.py"),str(PROOF / "gc_ordinary_registry_frame.py"),str(PROOF / "gc_raw_live_identity.py"),str(PROOF / "gc_raw_ordinary_lifecycle.py"),str(PROOF / "gc_lifecycle_live_identity.py"),str(PROOF / "gc_cell_registry_history.py"),str(PROOF / "gc_legacy_cell_frame.py")],
                     ["-m", "pcc.proof.recheck", str(certificate)]):
         result = subprocess.run([sys.executable, *command], capture_output=True, text=True, timeout=1800)
         assert result.returncode == 0, (result.stdout, result.stderr)
