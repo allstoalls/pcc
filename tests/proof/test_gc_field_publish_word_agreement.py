@@ -36,7 +36,7 @@ def test_field_publication_rejects_changed_lock(tmp_path, old, new):
 def test_independent_field_publication(tmp_path):
     cert = tmp_path / "field-publication.cert"
     for command in (
-        ["-m", "pcc.proof", "export", str(cert), str(PROOF / "gc_field_publish_word_agreement.py"), str(PROOF / "gc_field_reads_publication.py")],
+        ["-m", "pcc.proof", "export", str(cert), str(PROOF / "gc_field_publish_word_agreement.py"), str(PROOF / "gc_field_reads_publication.py"), str(PROOF / "gc_field_edge_agreement.py")],
         ["-m", "pcc.proof.recheck", str(cert)],
     ):
         result = subprocess.run([sys.executable, *command], capture_output=True, text=True, timeout=900)
