@@ -233,7 +233,7 @@ class MkTwo[u: Level, v: Level, A: Type[u], B: Type[v + 1]](Two[A, B]):
         ("def f(F: Fn[Type1, Nat]) -> Fn[Type, Nat]:\n    return F\n", "required"),
         ("def f(l: List[Type]) -> List[Type1]:\n    return l\n", "required"),
         ("def f[A: Type, u: Level](x: A) -> A:\n    return x\n", "must come first"),
-        ("def f[u: Level](x: Nat) -> Nat:\n    return u\n", "u is a universe level"),
+        ("def f[u: Level](A: Type[u]) -> Nat:\n    return u\n", "u is a universe level"),
         ("def f(A: Type[n]) -> Nat:\n    return 0\n", "a universe level is"),
         ("def f[u: Level](A: Type[u * 2]) -> Nat:\n    return 0\n", "a universe level is"),
         ("def f(u: Level) -> Nat:\n    return 0\n", "only declares a level parameter"),
@@ -254,6 +254,48 @@ class MkTwo[u: Level, v: Level, A: Type[u], B: Type[v + 1]](Two[A, B]):
 )
 def test_universe_mistakes_are_rejected(tmp_path, source, message):
     rejects(tmp_path, IMPORT + source, message)
+
+
+CARRIER = """
+class Carrier[s: Level](Data):
+    pass
+
+@dataclass(frozen=True)
+class Holds[s: Level](Carrier):
+    Sen: Type[s]
+    point: Sen
+
+"""
+
+
+@pytest.mark.parametrize(
+    ("source", "level", "name"),
+    [
+        ("def f[u: Level](x: Nat) -> Nat:\n    return x\n", "u", "f"),
+        ("def f[u: Level, v: Level, A: Type[u]](x: A) -> A:\n    return x\n", "v", "f"),
+        ("type Numbers[u: Level] = List[Nat]\n", "u", "Numbers"),
+        # The carrier is a field, so no argument says which universe it is in.
+        (CARRIER + "def point_of[s: Level](T: Carrier) -> T.Sen:\n    return T.point\n", "s", "point_of"),
+        (
+            "def g[u: Level, A: Type](x: A) -> A:\n    return x\n\n"
+            "def f[u: Level, A: Type[u]](x: A) -> A:\n    return x\n",
+            "u",
+            "g",
+        ),
+    ],
+)
+def test_a_level_that_nothing_fixes_is_refused(tmp_path, source, level, name):
+    """Such a level would be 0, and the statement one about the lowest universe only."""
+    error = rejects(tmp_path, IMPORT + source, f"the level {level} is declared, but nothing in the statement of {name}")
+    assert "is taken to be 0" in str(error)
+
+
+def test_a_record_with_its_carrier_as_a_field_is_in_the_lowest_universe(tmp_path):
+    """What the refusal is for: without the level the function is accepted, and says what it can say."""
+    source = IMPORT + CARRIER + "def point_of(T: Carrier) -> T.Sen:\n    return T.point\n\n"
+    session = check(tmp_path, source + "numbers: Carrier = Holds(Nat, 3)\n")
+    assert session.kernel.sig.type_of("sample.point_of").domain == Const("sample.Carrier", (0,))
+    rejects(tmp_path, source + "types: Carrier = Holds(Type, Nat)\n", "has type Type1 but Type is required", name="higher")
 
 
 def test_the_russell_family_has_no_universe(tmp_path):

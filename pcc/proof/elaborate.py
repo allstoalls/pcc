@@ -3246,6 +3246,23 @@ class Elaborator(LoopBodies):
         prelude = self.session.prelude_module
         return isinstance(head, Const) and head.name in (f"{prelude}.Eq", f"{prelude}.Empty")
 
+    def _levels_fixed(self, declaration, statement):
+        """Refuse a level parameter that ``statement`` does not mention.
+
+        A level that nothing fixes is taken to be 0.  A declaration could then
+        name a level, be read as a statement about every universe, and be one
+        about the lowest only.
+        """
+        used = []
+        map_levels(statement, lambda level: used.extend([position for position, _ in level_parts(level)[1]]) or level)
+        for name, position in self.level_names.items():
+            if position not in used:
+                self.fail(
+                    declaration.line,
+                    f"the level {name} is declared, but nothing in the statement of {declaration.name} "
+                    f"is at it; a level that no parameter or result fixes is taken to be 0",
+                )
+
     def declare_functions(self, group, lifting):
         self.lifted, self.made, self.fates = [], {}, {}
         self.simplified, self.frame, self.paths = False, None, 0
@@ -3273,6 +3290,7 @@ class Elaborator(LoopBodies):
                     self.leaf(local, parameter.default, local.scope[parameter.name][1])
             binders = implicit_binders + binders
             result, _ = self.type_leaf(local, declaration.returns)
+            self._levels_fixed(declaration, self._pis(binders, result))
             headers.append((local, binders, result))
         names = [self.qualified(declaration.name) for declaration in group]
         self.kernel.begin_functions(
@@ -3352,13 +3370,9 @@ class Elaborator(LoopBodies):
         self.finish_expression(declaration.line)
         body = self.zonk(local, body)
         name = self.qualified(declaration.name)
-        self.kernel.add_function(
-            name,
-            self._pis(binders, Sort(self.metas.level(level))),
-            len(binders),
-            Leaf(body),
-            len(self.level_names),
-        )
+        statement = self._pis(binders, Sort(self.metas.level(level)))
+        self._levels_fixed(declaration, statement)
+        self.kernel.add_function(name, statement, len(binders), Leaf(body), len(self.level_names))
         entry = Global("alias", name, implicit=(False,) * len(binders))
         self.define(declaration.name, entry, declaration.line)
         self.declared(declaration.name, entry)

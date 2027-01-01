@@ -231,15 +231,17 @@ accepted as written.
 
 | Observed | Effect | What the port does |
 | --- | --- | --- |
-| A universe level that no argument fixes becomes zero, and nothing is reported | The record had its sentences as a field, `Sen: Type[s]`, as in Agda. Every theorem declared `s` and `t` and was accepted, and was then a theorem about the lowest universe only. The first sign was the example whose sentences are the types: `Type1` where `Type` is required | The sentences and the theorems are parameters of the record, so its levels are those of its arguments |
+| A universe level that no argument fixes became zero, and nothing was reported | The record had its sentences as a field, `Sen: Type[s]`, as in Agda. Every theorem declared `s` and `t` and was accepted, and was then a theorem about the lowest universe only. The first sign was the example whose sentences are the types: `Type1` where `Type` is required | The sentences and the theorems are parameters of the record, so its levels are those of its arguments |
 | A family has no place for its levels | `ProvabilitySystem[s, t]` is refused: the family takes no arguments | The same |
 | A module with a parameter has no counterpart | The fourteen declarations of `For`, which Agda opens once for a system, each take the system and its four type parameters | Written out |
 
 The first is the one that matters for what a statement means: a declaration
-may name a level that nothing in it determines, and the statement that is
-checked is then narrower than the one that is read. Wanted: refuse a declared
-level that is left undetermined, or report the statement with the levels it
-was given.
+could name a level that nothing in it determined, and the statement that was
+checked was then narrower than the one that was read. Since 2027-01-01 a
+function or an alias whose declared level does not occur in its statement is
+refused, with the level named and the remark that it would be 0. The library
+and the edition needed no change. Still so: where a signature names a family
+whose level no parameter fixes, that level is 0, and it cannot be written.
 
 Not tried: fields with implicit arguments (`mp` is used with its two sentences
 written out), and any module of the edition outside the lambda calculus and
