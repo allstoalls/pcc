@@ -5,6 +5,7 @@ an ordinary return. `release_frames` then turns each of them into the epilogue a
 """
 from . import BackendUnavailable
 from .self_backend_aarch64_darwin_tail_calls import aarch64_tail_call_id_for_block, plan_aarch64_tail_calls
+from .self_backend_kernel import IndexedFunctionKernel
 from .self_backend_precise_stackmaps import build_function_stack_map_plan
 
 _CALL = "  call "
@@ -30,7 +31,7 @@ def plan_tail_calls(func, plan, globals_, globals_index, *, identity_name, windo
 class TailCallSelection:
     """The selectors of one function, with its tail calls followed by a label and the epilogue."""
 
-    def __init__(self, func, kernel, instruction, terminator, epilogue, label_prefix):
+    def __init__(self, func, kernel: IndexedFunctionKernel, instruction, terminator, epilogue, label_prefix):
         self.func = func
         self.kernel = kernel
         self.select_instruction = instruction
@@ -39,7 +40,7 @@ class TailCallSelection:
         self.label_prefix = label_prefix
         self.labels = {}
 
-    def instruction(self, func, block, kernel, block_id, instruction_index, instruction_id, kind_id, data, is_volatile):
+    def instruction(self, func, block, kernel: IndexedFunctionKernel, block_id, instruction_index, instruction_id, kind_id, data, is_volatile):
         lines = self.select_instruction(
             func, block, kernel, block_id, instruction_index, instruction_id, kind_id, data, is_volatile)
         if (instruction_index + 1 != kernel.instruction_count(block_id)

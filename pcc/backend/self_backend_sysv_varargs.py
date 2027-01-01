@@ -24,7 +24,7 @@ def start(func, ap):
     return lines
 
 
-def argument(func, dest, ap, ty):
+def argument(func, dest, ap, ty: TypeDesc):
     from .self_backend_x86_64_linux import (
         _materialize_pointer_storage_address, _load_from_address, _store_reg_to_slot,
         _reg_name, _value_label, _is_fp80, _slot_addr, _copy_address_to_address,
@@ -60,7 +60,7 @@ def argument(func, dest, ap, ty):
     return lines
 
 
-def aggregate_argument(func, dest, ap, ty):
+def aggregate_argument(func, dest, ap, ty: TypeDesc):
     from .self_backend_sysv_aggregates import classes
     from .self_backend_ir import _align_to
     from .self_backend_x86_64_linux import (

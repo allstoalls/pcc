@@ -9,7 +9,7 @@ belong to the MIR graph; the late frame-slot allocator is not run here.
 from . import self_backend_x86_64_linux as x64
 from .self_backend_ir import TypeDesc, PARSED_INSTRUCTION_KINDS, _interned_operands, one_bit_operation, one_bit_predicate
 from .self_backend_parse import const_int_from_value
-from .self_backend_kernel import get_indexed_function_kernel
+from .self_backend_kernel import IndexedFunctionKernel, get_indexed_function_kernel
 from .self_backend_sysv_aggregates import classes, returned
 from .self_backend_value_arena import CompilerInt2
 from . import self_backend_x86_mir_vector as vector
@@ -190,7 +190,7 @@ class Lowerer:
         self.plan = plan
         self.mir = mir
         self.allocation = allocation
-        self.kernel = get_indexed_function_kernel(func)
+        self.kernel: IndexedFunctionKernel = get_indexed_function_kernel(func)
         self.pinned = set(mir.pinned)
         # The values that ``retire`` writes something for when they die.
         self.retirable = 0
@@ -655,7 +655,7 @@ class Lowerer:
         lines.append(f"  {mnemonic} {_text(result)}, {_text(right)}")
         return lines + self.copy(dest, result)
 
-    def divide(self, op, name, ty, left, right, dest):
+    def divide(self, op, name, ty: TypeDesc, left, right, dest):
         if dest.width not in (4, 8):
             raise MIRUnsupported("narrow divide")
         if dest.width == 8 and right.kind == "imm" and int(right.payload):
@@ -1169,7 +1169,7 @@ class Lowerer:
         lines.append(label+"_entered:")
         return lines
 
-    def unlink_frame(self,ty,record):
+    def unlink_frame(self,ty: TypeDesc,record):
         """``FRAME_LEAVE``. The function has entered its frame, so the count is not 0."""
         lines=[]
         if record!="null":
@@ -1257,7 +1257,7 @@ class Lowerer:
                     lines.append(f"  mov QWORD PTR [rbp - {value.home}], 0");seen.add(("slot",value.home))
         return lines
 
-    def instruction(self,func,block,kernel,block_id,position,ins,kind_id,data,is_volatile):
+    def instruction(self,func,block,kernel: IndexedFunctionKernel,block_id,position,ins,kind_id,data,is_volatile):
         operation=self.mir.blocks[block_id].instructions[position]
         if operation.instruction_id!=ins or operation.kind!=kind_id:
             raise MIRUnsupported("MIR/IR instruction mismatch")
@@ -1447,7 +1447,7 @@ class Lowerer:
             lines.extend(_without_flags(self.retire(_bits(entering&self.retirable&~after),after)))
         return lines
 
-    def leave_by_edge(self,func,kernel,edge_id,cold_lines):
+    def leave_by_edge(self,func,kernel: IndexedFunctionKernel,edge_id,cold_lines):
         block_id=kernel.inline_error_edge_source_block(edge_id)
         span: CompilerInt2=kernel.inline_error_edge_span(block_id)
         return self.leave(block_id,edge_id-span.first,cold_lines)
@@ -1550,7 +1550,7 @@ class Lowerer:
         offset=self.func.hidden_sret_slot.offset
         return Location("slot",offset if self.frame_layout is None else self.frame_layout.remap(offset),8)
 
-    def give_back(self,ty,value)->list[str]:
+    def give_back(self,ty: TypeDesc,value)->list[str]:
         """Put a returned record or number where the caller reads it."""
         if ty.is_fp:return vector.take(self,self.location(value,ty),"xmm0")
         home=self.record(value,ty)

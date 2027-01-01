@@ -107,7 +107,7 @@ def negation(lowerer, data) -> list[str]:
     return lines + lowerer.copy(dest, target)
 
 
-def intrinsic(lowerer, name, ty, callee: str, args) -> list[str]:
+def intrinsic(lowerer, name, ty: TypeDesc, callee: str, args) -> list[str]:
     """One of ``VECTOR_CALLS``."""
     from .self_backend_x86_mir_emit import _register, _text
     dest = lowerer.destination(name, ty) if name is not None else None

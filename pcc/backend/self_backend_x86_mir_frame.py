@@ -11,7 +11,7 @@ from dataclasses import replace
 
 from . import BackendUnavailable
 from .self_backend_ir import _align_to
-from .self_backend_kernel import get_indexed_function_kernel
+from .self_backend_kernel import IndexedFunctionKernel, get_indexed_function_kernel
 from .self_backend_x86_mir import X86MIRValue,X86MIRFunction,X86MIRAllocation
 from .self_backend_x86_mir_layout import unlikely_blocks
 from .self_backend_precise_stackmaps import (
@@ -120,7 +120,7 @@ def plan_x86_mir_frame(func,plan,mir:X86MIRFunction,allocation:X86MIRAllocation,
 _NEAR = 128
 
 
-def _nearest_first(kernel,mir:X86MIRFunction,allocation:X86MIRAllocation,groups:list)->list:
+def _nearest_first(kernel: IndexedFunctionKernel,mir:X86MIRFunction,allocation:X86MIRAllocation,groups:list)->list:
     """The places of a frame, those that a normal run uses most first.
 
     What lies near the frame pointer takes three bytes less at each use, so
@@ -145,7 +145,7 @@ def _nearest_first(kernel,mir:X86MIRFunction,allocation:X86MIRAllocation,groups:
     return order
 
 
-def _uses_by_place(kernel,mir:X86MIRFunction,allocation:X86MIRAllocation,places:list)->list[int]:
+def _uses_by_place(kernel: IndexedFunctionKernel,mir:X86MIRFunction,allocation:X86MIRAllocation,places:list)->list[int]:
     """How often the blocks of a normal run name each place."""
     unlikely=unlikely_blocks(kernel,mir.blocks)
     counts=[0]*len(mir.values)

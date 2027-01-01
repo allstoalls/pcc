@@ -5189,7 +5189,7 @@ _ORIGINAL_X86_PROTOCOL_FACT_HELPERS = (
 )
 
 
-def _x86_protocol_facts(func, kernel, globals_):
+def _x86_protocol_facts(func, kernel: IndexedFunctionKernel, globals_):
     if (type(func) is not ParsedFunction or func.blocks
             or type(kernel) is not IndexedFunctionKernel
             or kernel.instruction_metadata._address != 0

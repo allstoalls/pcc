@@ -347,7 +347,7 @@ _ORIGINAL_DEFINITION_BY_ID = _definition_by_id
 _ORIGINAL_TYPE_IDS_MATCH = _type_ids_match
 
 
-def _host_definition_planes(kernel, definitions):
+def _host_definition_planes(kernel: IndexedFunctionKernel, definitions):
     """Live exact host lists after definitions have been published.
 
     No new table or per-value snapshot is retained. Malformed/incomplete
@@ -371,7 +371,7 @@ def _host_definition_planes(kernel, definitions):
     return headers, positions
 
 
-def _host_definition_type_matches(kernel, definitions, value_id: int,
+def _host_definition_type_matches(kernel: IndexedFunctionKernel, definitions, value_id: int,
                                   expected_type_id: int) -> bool:
     # Only exact proven success is elided. Same IDs and valid opaque/typed
     # pointer aliases use the canonical type matcher; undefined operands,
@@ -1754,7 +1754,7 @@ def _verify_parsed_function_body(func: ParsedFunction, kernel: IndexedFunctionKe
     _verify_terminator_types(func, definitions, kernel)
 
 
-def _verify_inline_error_edge_shape(func: ParsedFunction, kernel) -> None:
+def _verify_inline_error_edge_shape(func: ParsedFunction, kernel: IndexedFunctionKernel) -> None:
     count = len(kernel.error_edge_scalars)
     if count % INLINE_ERROR_EDGE_WIDTH != 0:
         _fail("terminator", func, "inline error-edge plane is truncated")
@@ -1896,7 +1896,7 @@ _OWNED_VERIFY_TERMINATORS = _verify_terminator_types
 _OWNED_VERIFY_COLD = _verify_instruction_types_parts
 
 
-def _owned_executable_type_memo(func, kernel):
+def _owned_executable_type_memo(func, kernel: IndexedFunctionKernel):
     if (type(func) is not ParsedFunction or type(kernel) is not IndexedFunctionKernel
             or type(kernel.types) is not list
             or type(kernel.type_scalars) is not CompilerIntArena

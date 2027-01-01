@@ -21,8 +21,9 @@ from pcc.backend.self_backend_ir import (
     PARSED_INSTRUCTION_KIND_STORE_ATOMIC,
     PARSED_INSTRUCTION_KINDS,
 )
-from pcc.backend.self_backend_kernel import INLINE_ERROR_EDGE_WIDTH
-from pcc.backend.self_backend_value_arena import CompilerInt2, CompilerInt4
+from pcc.backend.self_backend_kernel import INLINE_ERROR_EDGE_WIDTH, IndexedFunctionSeed
+from pcc.backend.self_backend_value_arena import CompilerInt2, CompilerInt4, CompilerIntArena
+from pcc.ir.direct_indexed_kernel import DirectIndexedFunctionBuilder
 from pcc.ir.optimization.mem2reg import (
     _decision,
     _dominance_frontiers,
@@ -40,7 +41,7 @@ def _scalar(ty):
     return ty.is_int or ty.is_fp or ty.is_ptr
 
 
-def _fields(seed, aggregates, aliases, taken):
+def _fields(seed: IndexedFunctionSeed, aggregates, aliases, taken):
     """Group repeated constant GEPs for a field under one scalar SSA name."""
     from pcc.backend.self_backend_literals import const_int_from_value
 
@@ -83,9 +84,9 @@ def _reject(function, decisions, rejected, root, reason, block, kind, callee):
         decisions.append(row)
 
 
-def _collect(function, builder, live, ends, once, unsafe, aliases, aggregates):
+def _collect(function, builder: DirectIndexedFunctionBuilder, live, ends, once, unsafe, aliases, aggregates):
     """Check every use, including stores of the address and non-instruction edges."""
-    seed = builder.seed
+    seed: IndexedFunctionSeed = builder.seed
     decisions = function.module._direct_indexed_decisions
     rejected = set()
     pinned = set()
@@ -168,9 +169,9 @@ def _collect(function, builder, live, ends, once, unsafe, aliases, aggregates):
     return uses, owners, definitions, rejected
 
 
-def _patch_operands(builder, rid, meta, terminator, replacements):
+def _patch_operands(builder: DirectIndexedFunctionBuilder, rid, meta, terminator, replacements):
     """Update the shared use span and the opcode's actual operand fields together."""
-    seed = builder.seed
+    seed: IndexedFunctionSeed = builder.seed
     span: CompilerInt2 = builder.record_use_spans.get2_unchecked(rid)
     count = 0
     changed = False
@@ -224,7 +225,7 @@ def _patch_operands(builder, rid, meta, terminator, replacements):
             _patch_word(seed.instruction_record_scalars, payload * 4 + lane, replacements)
 
 
-def _patch_word(arena, offset, replacements):
+def _patch_word(arena: CompilerIntArena, offset, replacements):
     value = arena.get_unchecked(offset)
     if value in replacements:
         arena.set_unchecked(offset, replacements[value])
@@ -251,11 +252,11 @@ def _resolve_ids(mapping):
     return result
 
 
-def _commit(function, builder, name_to_old, ends, plan, replacements, predecessors,
+def _commit(function, builder: DirectIndexedFunctionBuilder, name_to_old, ends, plan, replacements, predecessors,
             uses, aliases, owners, definitions):
     from pcc.ir.ir import InstructionRecord
 
-    seed = builder.seed
+    seed: IndexedFunctionSeed = builder.seed
     roots = set()
     for slot in plan["allocas"]:
         roots.add(owners[slot])
@@ -310,9 +311,9 @@ def _commit(function, builder, name_to_old, ends, plan, replacements, predecesso
     return blocks, replacements
 
 
-def promote_indexed_slots(function, builder, live, ends, name_to_old, edges):
+def promote_indexed_slots(function, builder: DirectIndexedFunctionBuilder, live, ends, name_to_old, edges):
     """Plan scalar promotion and bounded SROA on the live, pre-layout records."""
-    seed = builder.seed
+    seed: IndexedFunctionSeed = builder.seed
     passes = function.module._direct_indexed_passes
     decisions = function.module._direct_indexed_decisions
     aliases = {}

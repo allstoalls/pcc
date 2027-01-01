@@ -94,7 +94,7 @@ def emit(func, dest, ret_type, callee, args, windows=False):
     return lines
 
 
-def classify(func, dest, ty, args):
+def classify(func, dest, ty: TypeDesc, args):
     from .self_backend_x86_64_linux import _store_reg_to_slot, _value_label
     if len(args) != 2:
         raise BackendUnavailable("is.fpclass requires value and constant mask")

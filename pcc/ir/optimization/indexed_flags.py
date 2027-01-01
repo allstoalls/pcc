@@ -28,9 +28,10 @@ from pcc.backend.self_backend_ir import (
     PARSED_INSTRUCTION_KIND_LOAD,
     PARSED_INSTRUCTION_KIND_STORE,
 )
-from pcc.backend.self_backend_kernel import INLINE_ERROR_EDGE_WIDTH
+from pcc.backend.self_backend_kernel import INLINE_ERROR_EDGE_WIDTH, IndexedFunctionSeed
 from pcc.backend.self_backend_literals import const_int_from_value
 from pcc.backend.self_backend_value_arena import CompilerInt2, CompilerInt4
+from pcc.ir.direct_indexed_kernel import DirectIndexedFunctionBuilder
 
 # What a block does with the flags, in order: (kind, position, flag's bit, detail).
 # The detail of a read is the value that it makes, that of a write the value
@@ -43,8 +44,8 @@ _LEAVE = 2
 class _Facts:
     """What the blocks of a function do with its flags, and what the flags can be."""
 
-    def __init__(self, seed, bits: dict[int, int]) -> None:
-        self.seed = seed
+    def __init__(self, seed: IndexedFunctionSeed, bits: dict[int, int]) -> None:
+        self.seed: IndexedFunctionSeed = seed
         self.bits: dict[int, int] = bits
         self.escaped: int = 0
         # Flags that may as well be 1 where they can be 0 (_implied).
@@ -68,7 +69,7 @@ class _Facts:
         return -1 if value is None else value & 1
 
 
-def _flags_of(seed) -> dict[int, int]:
+def _flags_of(seed: IndexedFunctionSeed) -> dict[int, int]:
     """A bit for each slot of one bit in the frame, by the slot's value id."""
     bits: dict[int, int] = {}
     for value, type_id in enumerate(seed.alloca_type_ids):
@@ -79,7 +80,7 @@ def _flags_of(seed) -> dict[int, int]:
     return bits
 
 
-def _ways_out(builder, name_to_old) -> dict[int, list[int]]:
+def _ways_out(builder: DirectIndexedFunctionBuilder, name_to_old) -> dict[int, list[int]]:
     """Where a block goes in its middle once a condition is known, by the condition."""
     ways: dict[int, list[int]] = {}
     for offset in range(2, len(builder.error_edge_scalars), INLINE_ERROR_EDGE_WIDTH):
@@ -92,9 +93,9 @@ def _ways_out(builder, name_to_old) -> dict[int, list[int]]:
     return ways
 
 
-def _collect(function, builder, live, ends, ways, facts: _Facts) -> None:
+def _collect(function, builder: DirectIndexedFunctionBuilder, live, ends, ways, facts: _Facts) -> None:
     """Read what each live block does with the flags. One that is used otherwise has escaped."""
-    seed = builder.seed
+    seed: IndexedFunctionSeed = builder.seed
     bits = facts.bits
     uses = facts.uses
     for index in range(1, len(builder.error_landing_scalars), 2):
@@ -150,7 +151,7 @@ _UNPACKS = ("py_unpack_into_roots", "py_unpack_names")
 _TAKES_OWNED_WORD = (*_UNPACKS, "py_obj_private_for_unpack")
 
 
-def _slot_names(seed):
+def _slot_names(seed: IndexedFunctionSeed):
     """The canonical slot and the containing array of each constant frame address."""
     first: dict[tuple[int, int], int] = {}
     names: dict[int, int] = {}
@@ -182,7 +183,7 @@ def _slot_names(seed):
     return names, groups
 
 
-def _call_values(seed, payload: int) -> list[int]:
+def _call_values(seed: IndexedFunctionSeed, payload: int) -> list[int]:
     """The operands of a call: a value, or -1 for a constant."""
     header: CompilerInt4 = seed.header(payload)
     span: CompilerInt4 = seed.span(payload)
@@ -196,7 +197,7 @@ def _call_values(seed, payload: int) -> list[int]:
     return values
 
 
-def _cleared(seed, payload: int, names) -> int:
+def _cleared(seed: IndexedFunctionSeed, payload: int, names) -> int:
     """The slot that a call empties, or -1."""
     header: CompilerInt4 = seed.header(payload)
     callee = seed.texts[header.second]
@@ -294,7 +295,7 @@ def _root_argument(callee: str, flags: int, index: int, size: int) -> bool:
     )
 
 
-def _use_in_call(seed, payload: int, uses: _Uses, slots, events: list) -> None:
+def _use_in_call(seed: IndexedFunctionSeed, payload: int, uses: _Uses, slots, events: list) -> None:
     header: CompilerInt4 = seed.header(payload)
     callee = "" if header.third & CALL_FLAG_INDIRECT else seed.texts[header.second]
     values = _call_values(seed, payload)
@@ -331,9 +332,9 @@ def _use_in_call(seed, payload: int, uses: _Uses, slots, events: list) -> None:
     events.append((_OTHER, -1, 0))
 
 
-def _use_in_record(builder, meta: CompilerInt4, facts: _Facts, uses: _Uses, slots, events: list) -> None:
+def _use_in_record(builder: DirectIndexedFunctionBuilder, meta: CompilerInt4, facts: _Facts, uses: _Uses, slots, events: list) -> None:
     """One instruction that is no call."""
-    seed = builder.seed
+    seed: IndexedFunctionSeed = builder.seed
     kind = meta.first
     if kind == PARSED_INSTRUCTION_KIND_GEP and meta.third in uses.groups:
         uses.left[uses.groups[meta.third]] -= 1
@@ -387,8 +388,8 @@ def _use_in_record(builder, meta: CompilerInt4, facts: _Facts, uses: _Uses, slot
                 return
 
 
-def _uses_of(function, builder, live, ends, ways, facts: _Facts) -> _Uses:
-    seed = builder.seed
+def _uses_of(function, builder: DirectIndexedFunctionBuilder, live, ends, ways, facts: _Facts) -> _Uses:
+    seed: IndexedFunctionSeed = builder.seed
     names, groups = _slot_names(seed)
     uses = _Uses(names, groups, facts)
     for index in range(1, len(builder.error_landing_scalars), 2):
@@ -430,7 +431,7 @@ def _uses_of(function, builder, live, ends, ways, facts: _Facts) -> _Uses:
     return uses
 
 
-def _only_empties(uses: _Uses, function, builder, ends, block_id: int, bit: int, after: int) -> bool:
+def _only_empties(uses: _Uses, function, builder: DirectIndexedFunctionBuilder, ends, block_id: int, bit: int, after: int) -> bool:
     """Match the whole release arm, not just its projection onto local slots."""
     from pcc.ir.direct_indexed_kernel import _DIRECT_RECORD_KIND_PHI
 
@@ -449,7 +450,7 @@ def _only_empties(uses: _Uses, function, builder, ends, block_id: int, bit: int,
     return uses.events[block_id] == [(_WRITTEN, bit, 0), (_EMPTIED, uses.slots[bit], 0)]
 
 
-def _implied(function, builder, live, ends, edges, ways, facts: _Facts, answers) -> int:
+def _implied(function, builder: DirectIndexedFunctionBuilder, live, ends, edges, ways, facts: _Facts, answers) -> int:
     """The flags that say no more than their slots do.
 
     Such a flag is 0 only where its slot is empty. It decides only whether the
@@ -517,7 +518,7 @@ def _implied(function, builder, live, ends, edges, ways, facts: _Facts, answers)
     return paired & ~uses.refused & ~facts.escaped
 
 
-def _follow(function, builder, ends, edges, facts: _Facts) -> dict[int, int]:
+def _follow(function, builder: DirectIndexedFunctionBuilder, ends, edges, facts: _Facts) -> dict[int, int]:
     """The reads that have one answer in every run, with it.
 
     A block is reached only by a way that its last branch can take. The facts
@@ -572,7 +573,7 @@ def _reach(facts: _Facts, block_id: int, zero: int, one: int, waiting: list, que
         waiting.append(block_id)
 
 
-def _choice(function, builder, ends, answers, block_id: int) -> int:
+def _choice(function, builder: DirectIndexedFunctionBuilder, ends, answers, block_id: int) -> int:
     """0 or 1 if the last branch of a block always goes the same way, or -1."""
     record_id = function.blocks[block_id]._instrs[ends[block_id]]._direct_record_id
     meta: CompilerInt4 = builder.record_metadata.get4_unchecked(record_id)
@@ -581,7 +582,7 @@ def _choice(function, builder, ends, answers, block_id: int) -> int:
     return answers.get(builder.terminator_scalars.get_unchecked(meta.second * 8 + 2), -1)
 
 
-def _close_ways(function, builder, ends, edges, facts: _Facts, answers) -> bool:
+def _close_ways(function, builder: DirectIndexedFunctionBuilder, ends, edges, facts: _Facts, answers) -> bool:
     """Let each branch whose condition has an answer go there and nowhere else."""
     closed = False
     for block_id in facts.zero:
@@ -605,11 +606,11 @@ def _close_ways(function, builder, ends, edges, facts: _Facts, answers) -> bool:
     return closed
 
 
-def _answer_reads(function, builder, ends, facts: _Facts, answers) -> set[int]:
+def _answer_reads(function, builder: DirectIndexedFunctionBuilder, ends, facts: _Facts, answers) -> set[int]:
     """Put the answers where the reads were used; the reads that are left out then."""
     from .indexed_slots import _patch_operands, _patch_word
 
-    seed = builder.seed
+    seed: IndexedFunctionSeed = builder.seed
     left: dict[int, int] = {}
     replacements: dict[int, int] = {}
     for value, answer in answers.items():
@@ -675,7 +676,7 @@ def _wanted(facts: _Facts, edges, answered, ahead, block_id: int, gone) -> int:
     return wanted
 
 
-def _leave_out(function, builder, ends, facts: _Facts, gone) -> None:
+def _leave_out(function, builder: DirectIndexedFunctionBuilder, ends, facts: _Facts, gone) -> None:
     used = facts.escaped
     for block_id in facts.zero:
         out = gone.get(block_id, ())
@@ -696,7 +697,7 @@ def _leave_out(function, builder, ends, facts: _Facts, gone) -> None:
         ends[block_id] = len(records) - 1
 
 
-def settle_flags(function, builder, live, ends, name_to_old, edges) -> bool:
+def settle_flags(function, builder: DirectIndexedFunctionBuilder, live, ends, name_to_old, edges) -> bool:
     """Settle the flags of ``function`` in its records; whether a way was closed."""
     bits = _flags_of(builder.seed)
     if not bits:
