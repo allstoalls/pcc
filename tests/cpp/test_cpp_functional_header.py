@@ -1,7 +1,6 @@
 """<functional>: std::function, std::invoke, reference_wrapper, not_fn, the function objects and hash.
 
-N4659 [function.objects] and [meta.rel]. bind, mem_fn, the searchers and calls
-through pointers to members are not provided.
+N4659 [function.objects], [func.bind.bind] and [meta.rel].
 """
 import pytest
 
@@ -51,8 +50,23 @@ int cpp_test_entry() {
     ('member-functions', 477930, r'''
 #include <functional>
 #include <memory>
+struct Matrix { int operator()(int i, int j, int k) const { return i * 100 + j*10 + k; } };
+int sum(int a, int b) { return a * 2 + b; }
+int inc(int &a, int b) { return a += b; }
+int check_bound() {
+  Matrix matrix;
+  int first=3;
+  using namespace std::placeholders;
+  const auto f=std::bind(matrix, first, _2, _1);
+  first=7;
+  auto add=std::bind(inc,std::ref(first),_1);
+  auto g=std::bind(sum,std::bind(sum,_1,2),_2);
+  if (f(2,4)!=342 || add(3)!=10 || first!=10 || g(3,5)!=21) return 1;
+  return 42;
+}
 struct C { int n = 0; void add(int a) { n += a; } int plus(int a) { return n += a; } int get() const { return n; } int fast() noexcept { return 1; } };
 struct D : C {}; int cpp_test_entry() {
+  if (check_bound() != 42) return 0;
   C c; D d; const C k{4}; auto p = std::make_unique<C>();
   std::invoke(&C::add, c, 5); std::invoke(&C::add, &c, 2); std::invoke(&C::add, d, 3); std::invoke(&C::add, p, 1);
   long long r = std::invoke(&C::get, c) * 1000 + std::invoke(&C::get, d) * 100 + std::invoke(&C::get, k) * 10 + std::invoke(&C::get, p);
@@ -105,9 +119,7 @@ INVALID = (
     '#include <functional>\nint f(int); int g() { return std::invoke(f); }',
     '#include <functional>\nstruct S {}; int f(S s) { return std::plus<>()(s, 1); }',
 )
-GAPS = (
-    ('#include <functional>\nint f(int, int); auto g = std::bind(f, std::placeholders::_1, 2);', 'cpp.not-a-namespace'),
-)
+BIND_DECLARATION = '#include <functional>\nint f(int, int); auto g = std::bind(f, std::placeholders::_1, 2);'
 
 
 def units(source, target='arm64-apple-darwin', standard='c++20'):
@@ -151,8 +163,5 @@ def test_reference_compiler_rejects_the_same_programs(source, tmp_path):
     assert rejected, message
 
 
-@pytest.mark.parametrize('source,code', GAPS)
-def test_unimplemented_parts_stay_diagnosed(source, code):
-    with pytest.raises(CppDiagnostic) as caught:
-        CppParser('arm64-apple-darwin').parse(units(source)[0][1])
-    assert caught.value.code == code
+def test_bound_function_declaration():
+    CppParser('arm64-apple-darwin').parse(units(BIND_DECLARATION)[0][1])

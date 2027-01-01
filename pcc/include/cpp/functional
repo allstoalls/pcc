@@ -1,12 +1,12 @@
 // [functional.syn]: function objects, std::invoke, std::function, reference
-// wrappers, std::hash and the searchers. bind, mem_fn and calls through
-// pointers to members are not provided.
+// wrappers, std::bind, std::hash and the searchers.
 #ifndef _PCC_CXX_FUNCTIONAL
 #define _PCC_CXX_FUNCTIONAL
 
 #pragma GCC system_header
 
 #include <__pcc_function.h>
+#include <__pcc_bind.h>
 #include <__pcc_function_objects.h>
 #include <__pcc_hash.h>
 #include <__pcc_invoke.h>
