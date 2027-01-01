@@ -113,6 +113,8 @@ by the target cost ranks opportunities. Only execution measures time.
 ```sh
 uv run --frozen python -m scripts.pcc_optimization_rules observe
 uv run --frozen python -m scripts.pcc_optimization_rules check
+uv run --frozen python -m scripts.pcc_expression_counts --output "$COUNTS"
+uv run --frozen python -m scripts.pcc_expression_counts --replay "$COUNTS/counts.json"
 uv run --frozen python -m scripts.pcc_optimization_rules measure --output "$OUT"
 uv run --frozen python -m scripts.pcc_optimization_rules replay --report "$OUT/report.json"
 ```
@@ -144,7 +146,10 @@ with `--no-performance-lock` since Tune locks each pair. A stopped trial
 has no winner. Replay rebuilds from the live source and proposals and
 recomputes the decision from the recorded pairs. Repeat any custom
 `--rounds` and `--pairs` values. A microbenchmark result does not change
-compiler defaults or qualify a whole program.
+compiler defaults or qualify a whole program. The separate instruction
+check uses the same images and launch order, discards the warmup and reads
+retired instructions from Darwin time. It needs no idle preflight. A lower
+count justifies a timing trial and cannot establish an elapsed speedup.
 
 ## Independent ways to improve the compiler
 
