@@ -111,14 +111,16 @@ class LiteralLoweringMixin:
         body_bb = fn.append_basic_block("body")
         done_bb = fn.append_basic_block("done")
         builder = ir.IRBuilder(entry)
-        seen = builder.load(guard, name="static.literals.seen")
+        seen = builder.load_atomic(guard, "acquire", 4, name="static.literals.seen")
         builder.cbranch(
             builder.icmp_signed("!=", seen, ir.Constant(_I32, 0), name="static.literals.done"),
             done_bb,
             body_bb,
         )
         builder.position_at_end(body_bb)
-        builder.store(ir.Constant(_I32, 1), guard)
+        # Concurrent first entrants may register the same immutable images;
+        # exact registration is idempotent under the graph lock. Publish
+        # completion only after all results have been checked.
         # Library objects can be linked into unloadable images. Only a plain
         # program entry establishes the process-lifetime promise here; other
         # units retain ordinary provenance and counted leases.
@@ -126,24 +128,42 @@ class LiteralLoweringMixin:
         if self._python_library or self._module_has_c_abi_export:
             register_name = "pcc_gc_pointer_register"
         register = self.runtime[register_name]
+        failed = ir.Constant(ir.IntType(1), 0)
         for gv in self._str_obj_pool.values():
-            builder.call(register, [builder.bitcast(gv, _CSTR)])
+            result = builder.call(register, [builder.bitcast(gv, _CSTR)])
+            failed = builder.or_(failed, builder.icmp_signed("<", result, ir.Constant(_I64, 0)))
         # Static bytes literals (_emit_bytes_literal) are the same kind of
         # object and take the same registration.
         for gv in self._bytes_obj_pool.values():
-            builder.call(register, [builder.bitcast(gv, _CSTR)])
+            result = builder.call(register, [builder.bitcast(gv, _CSTR)])
+            failed = builder.or_(failed, builder.icmp_signed("<", result, ir.Constant(_I64, 0)))
         # Static float literals are the same kind of object as static string
         # literals -- immortal, in the data segment, pointed at rather than
         # allocated -- so they take the same one-shot registration. The pool
         # lives on the module because `marshal.marshal_to_object` fills it and
         # is a free function without access to this host.
         for gv in marshal.float_literal_pool(self.module).values():
-            builder.call(register, [builder.bitcast(gv, _CSTR)])
+            result = builder.call(register, [builder.bitcast(gv, _CSTR)])
+            failed = builder.or_(failed, builder.icmp_signed("<", result, ir.Constant(_I64, 0)))
         # Static ints outside the tagged lane (``_static_int_literal_object``)
         # likewise; unregistered, every refcount operation on them fails the
         # provenance audit.
         for gv in self._int_obj_pool.values():
-            builder.call(register, [builder.bitcast(gv, _CSTR)])
+            result = builder.call(register, [builder.bitcast(gv, _CSTR)])
+            failed = builder.or_(failed, builder.icmp_signed("<", result, ir.Constant(_I64, 0)))
+        registered_bb = fn.append_basic_block("registered")
+        failed_bb = fn.append_basic_block("registration_failed")
+        builder.cbranch(failed, failed_bb, registered_bb)
+        builder.position_at_end(failed_bb)
+        # This initializer has no error return. Do not run module code with
+        # unregistered image objects after an allocation failure.
+        trap = self.module.globals.get("llvm.trap")
+        if not isinstance(trap, ir.Function):
+            trap = ir.Function(self.module, ir.FunctionType(ir.VoidType(), []), name="llvm.trap")
+        builder.call(trap, [])
+        builder.unreachable()
+        builder.position_at_end(registered_bb)
+        builder.store_atomic(ir.Constant(_I32, 1), guard, "release", 4)
         builder.branch(done_bb)
         builder.position_at_end(done_bb)
         builder.ret_void()
