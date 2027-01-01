@@ -1697,49 +1697,50 @@
         "compound.class-definitions",
         "library.typing-generics"
       ],
-      "scope": "A class header using a bare or subscripted typing alias of a collections.abc class loads the alias through the owned typing provider. The program does not need its own collections.abc import. Its alias supplies __mro_entries__ and the original bases. Annotation-only mentions do not require an extra provider. The runtime cases cover MutableSet, Sequence, AbstractSet, MutableSequence and MutableMapping and distinguish typing.Set from typing.AbstractSet.",
+      "scope": "A class header using a bare or subscripted typing alias of a collections.abc class loads the alias through the owned typing provider. The program does not need its own collections.abc import. Its alias supplies __mro_entries__ and the original bases. Annotation-only mentions do not require an extra provider. The runtime cases cover MutableSet, Sequence, AbstractSet, MutableSequence and MutableMapping and distinguish typing.Set from typing.AbstractSet. ContextManager and AsyncContextManager are bases in the same way; their classes come from contextlib.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:c7ff964a947b109cab466a78c30c2aa80f26d15de2aae7569719b6ea86298d12",
+        "source_revision": "sha256:b0965d0df00927a28111399bdf40bf3017b8aa75787e64d344b0a97c303a60a2",
         "sources": [
           {
             "path": "pcc/frontends/python/codegen/class_gen.py",
-            "sha256": "fdebd957c5ace0c0b5d38272584ec5f8b5bc245bf30e847c3468202f4a1847c3"
+            "sha256": "71a1b3fe2cac3871f744284ee3362924f4a3d5cd36e015631b20e5d963abbd40"
           },
           {
             "path": "pcc/frontends/python/pipeline_closed_world.py",
-            "sha256": "7ace42ceb25098d5719d67b96d695c5f2f8e07770a76a9840aaad39b071a95f8"
+            "sha256": "99a2bca99605f47d32a3a0d6850f3064687c71590ce3643a646c6292a737ffa6"
           },
           {
             "path": "pcc/frontends/python/pipeline_context.py",
-            "sha256": "0aae9ce2438aad9be8674713cb29cbac32ca37e43e4565e354c39488ff87b22d"
+            "sha256": "ac3e3ffe6d1635396a326c1599d93f9fc6a6234ad30cbe7566bd406a2fea0219"
           },
           {
             "path": "pcc/frontends/python/pipeline_exports.py",
-            "sha256": "44c80a313e29372c73a21939bcf2838da16d77be34290e8eff84da7829c40dd0"
+            "sha256": "01421dd080ba9c44903294306929202bcd2246fa68c79605e86b08181325e599"
           },
           {
             "path": "pcc/frontends/python/pipeline_import_scan.py",
-            "sha256": "bc0390a4c9d20f96e1dfb9eda232c282ad221e34f269296f0798a0512e5d1d72"
+            "sha256": "b9e62201400c1937f6d63f06ef9758326b58c8b965fbe52d8b8a15d4569e5a68"
           },
           {
             "path": "pcc/frontends/python/typing_values.py",
-            "sha256": "e7179ef4572d4937560882da7f9cabbf09dedbab809f4c36aa38b5dacfa5a8b1"
+            "sha256": "22bee5d9fe8c571a3b52c409d2378dce60fda764b8f6ec0287c684148604a585"
           },
           {
             "path": "pcc/stdlib/_typing.py",
-            "sha256": "fad691df64872f8170b0a3f30d327d455e65404e11be2e20f54ac1bf2a739d0c"
+            "sha256": "cf0b19785a1fa14ecef4bf9b5a12e080748e73fc99f141c15f24eeadb55b0019"
           },
           {
             "path": "pcc/stdlib/_typing_aliases.py",
-            "sha256": "ad4f011d56a79c6383edee67b4dd9c8d5219a9f7057bd9642cef00c885048392"
+            "sha256": "0588b36cbebca18f7765ed3926c1eb91d81c87917e248f1039990d202b5813d4"
           }
         ]
       },
       "acceptance": [],
       "tests": [
         "tests/python/test_typing_alias_class_bases.py",
-        "tests/python/test_owned_module_class_bases.py::test_typing_collections_abc_alias_bases_run_natively"
+        "tests/python/test_owned_module_class_bases.py::test_typing_collections_abc_alias_bases_run_natively",
+        "tests/python/test_class_statement_bases.py::test_class_statements_are_those_of_cpython"
       ],
       "diagnostics": [],
       "evidence": []
@@ -6152,6 +6153,54 @@
           {
             "path": "pcc/frontends/python/codegen/exact_int_lowering.py",
             "sha256": "bf7716c1bddad621299d77faa381fb7455054d2b2e98eef8c439b38e85a79283"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.classes.nested-names",
+      "title": "Classes of one name in several scopes",
+      "chapter_ids": [
+        "compound.class-definitions"
+      ],
+      "scope": "A class body or method may define a class of a name that an enclosing class, a method of it or another class body also defines, to any depth. Each keeps its own members, __name__ and __qualname__, also where a metaclass or a class body that runs as code is involved.",
+      "tests": [
+        "tests/python/test_class_statement_bases.py::test_class_statements_are_those_of_cpython"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:59d5bca7c0b94f7fbf93022d5646273f61dd35da0ae58d6edd2bffda07273e8a",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/hoist_lowering.py",
+            "sha256": "6deb2fccebca93429eb9158ad3b28b4fa1336ae34b3f7c534b652c85e16f86a5"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.super.inherited-initializers",
+      "title": "super().__init__ where only the run-time MRO knows the initializer",
+      "chapter_ids": [
+        "calls.super-unpack"
+      ],
+      "scope": "super().__init__() in a class whose bases are classes of other modules, abstract generic classes, protocols, float, int or frozenset finds the initializer in the MRO of the class at run time, the one of object in the end. A class that derives from bytearray without an initializer on the way is refused at compile time.",
+      "tests": [
+        "tests/python/test_class_statement_bases.py::test_class_statements_are_those_of_cpython"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:98f5dd51106d7afa90247066d2604f339bb711f5c7998a5a774a53fa1b83a723",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/method_call_expression_lowering.py",
+            "sha256": "cab0c96ee5cc10e49caae3c599584cb098a10ae4f46068884a65e8d20963b628"
           }
         ]
       },

@@ -136,6 +136,7 @@ _OVERLOAD_READERS = ("clear_overloads", "get_overloads")
 # Resolve aliases through __mro_entries__ and inherit the actual IO and
 # protocol classes with their abstract methods. Import discovery uses this too.
 RUNTIME_BASES = _ABC_ALIASES + _PROTOCOL_MODULE_CLASSES + _SPECIAL_FORMS + (
+    "AsyncContextManager", "ContextManager",
     "ChainMap", "Counter", "DefaultDict", "Deque", "Dict", "FrozenSet", "List", "OrderedDict", "Set", "Tuple", "Type",
 ) + tuple(name for owner in _PRIVATE_CLASSES for name in _PRIVATE_CLASSES[owner])
 

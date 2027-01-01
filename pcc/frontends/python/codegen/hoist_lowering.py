@@ -823,6 +823,8 @@ class _HoistLoweringPass:
         module_definition_statements(ast_module.body, module_definitions)
         same_name_functions = same_name_function_groups(module_definitions)
 
+        hoisted_class_names = []
+
         def existing_top_or_hoisted_names(include_classes=False):
             out = []
             for h in hoisted:
@@ -832,8 +834,10 @@ class _HoistLoweringPass:
                     append_name_once(out, definition.name)
             if include_classes:
                 # Nor does a class made in a function take the name of
-                # anything else the module binds.
+                # anything else the module binds, or of a class statement
+                # around it, which is listed here before it is hoisted.
                 extend_names_once(out, module_bound_names)
+                extend_names_once(out, hoisted_class_names)
             return out
 
         def analyze_names(
@@ -1633,6 +1637,7 @@ class _HoistLoweringPass:
                     while name_in(existing, hoist_name):
                         suffix += 1
                         hoist_name = f"{st.name}_nest{suffix}"
+                    hoisted_class_names.append(hoist_name)
                     new_class_body = []
                     class_body_map = copy_name_map(rename_map)
                     for class_name in collect_scope_bindings(st.body):

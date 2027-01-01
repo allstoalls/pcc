@@ -313,7 +313,7 @@ def test_dict_super_owned_ir(name):
 
 def test_unknown_foreign_super_initializer_fails_explicitly():
     with pytest.raises(L1CodegenError, match="no implemented initializer"):
-        _emit("""class Bag(float):
+        _emit("""class Bag(bytearray):
     def __init__(self, values):
         super().__init__(*values)
 """)

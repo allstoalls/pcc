@@ -3273,15 +3273,14 @@ class MethodCallExpressionLoweringMixin:
         return self._emit_method_call_fallback(expr, attr)
 
     def _super_mro_is_runtime_complete(self, info):
-        """Whether every base of ``info`` is an entry of its run-time MRO.
+        """Whether a super() lookup at run time finds every initializer
+        that a base of ``info`` has.
 
-        User classes, ``object``, ``str``, ``tuple``, ``list``, ``dict``,
-        ``set``, the three descriptor classes and the builtin exceptions are
-        MRO entries (list, dict, set and the descriptors answer from their
-        native namespaces);
-        another builtin base is not, so a super() lookup would skip its
-        namespace. A base that only the class statement's
-        execution knows is an entry too: the statement built the MRO from it.
+        The class statement builds the MRO from user classes, imported ones
+        and markers such as abc.ABC and Generic. list, dict, set, the three
+        descriptor classes and the builtin exceptions answer from their
+        native namespaces. The other builtin classes inherit object's
+        initializer, all but bytearray: a lookup would pass over its own.
         """
         if info is None:
             return False
@@ -3292,22 +3291,12 @@ class MethodCallExpressionLoweringMixin:
             if current.name in seen:
                 continue
             seen.add(current.name)
-            names = self.class_lowering._class_declared_base_names(current)
-            if current.dynamic_layout:
-                names = []
-                for index, base in enumerate(current.bases_ast):
-                    if not current.runtime_bases[index]:
-                        names.append(getattr(base, "ident", ""))
-            elif not names and getattr(current, "bases_ast", ()):
-                return False
-            for name in names:
+            for name in self.class_lowering._class_declared_base_names(current):
                 name = self._resolve_class_alias(name)
                 parent = self.class_lowering.classes.get(name)
                 if parent is not None:
                     pending.append(parent)
-                elif (name not in ("object", "str", "tuple", "list", "dict", "set",
-                                   "property", "staticmethod", "classmethod")
-                        and builtin_exc_tag_or_missing(name) < 0):
+                elif name == "bytearray":
                     return False
         return True
 
