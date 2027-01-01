@@ -1,8 +1,9 @@
 """Ending the subset transfers pending held bits to ordinary private owners.
 
 The stopped clear/free model retains a ghost collector-held bit. The
-production _finish_subset removes that role before the world resumes,
-while survivor array entries retain their actual counted references.
+production clear loop removes that bit, and _finish_subset ends the
+subset before the world resumes; survivor entries retain their actual
+counted references.
 This is a net accounting transfer: no count, graph or live storage
 changes. It is not the earlier normal unhold, which actually decrements.
 """
