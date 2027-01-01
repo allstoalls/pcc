@@ -1231,6 +1231,8 @@ _BUILTIN_VALUE_RECEIVER_TYPES = (
 
 
 _VTHREAD_EFFECT_SUMMARY_SCHEMA = "pcc.vthread.effect-summary.v1"
+# How a boundary's reason begins that it has from a method or function it calls.
+UNRESOLVED_CALL_PREFIX = "calls unresolved "
 _VTHREAD_EFFECT_PARKS = 1
 _VTHREAD_EFFECT_PUBLISH = 2
 
@@ -1723,7 +1725,13 @@ def _compute_local_vthread_effects(
             summary_only,
             borrow_methods,
         )
+    # Constructing an object, reading a property or an operator cannot hand a
+    # continuation to its caller. Where the module has no virtual threads,
+    # such a method is an ordinary one: it waits on the thread that runs it.
+    waits_in_place = not module_aliases and not value_aliases
     for class_name, fd in method_defs:
+        if waits_in_place and _method_effect_requires_implicit_dispatch(fd):
+            continue
         _add_local_callable_effect(
             "method:" + class_name + "." + fd.name,
             fd,
@@ -2848,7 +2856,7 @@ def classify_vthread_park_boundaries(
                 if callee_key in rejected_method_keys:
                     rejected_method_keys.add(key)
                     rejected[key] = (
-                        "calls unresolved may_park method wrapper: "
+                        UNRESOLVED_CALL_PREFIX + "may_park method wrapper: "
                         + callee_key
                         + ": " + rejected[callee_key]
                     )
@@ -2867,7 +2875,7 @@ def classify_vthread_park_boundaries(
             for callee in callees:
                 if callee in rejected:
                     rejected[caller] = (
-                        "calls unresolved may_park wrapper: " + callee
+                        UNRESOLVED_CALL_PREFIX + "may_park wrapper: " + callee
                         + ": " + rejected[callee]
                     )
                     changed = True
@@ -2892,7 +2900,7 @@ def classify_vthread_park_boundaries(
             ):
                 if callee_key in rejected_method_keys:
                     rejected[caller] = (
-                        "calls unresolved may_park method wrapper: "
+                        UNRESOLVED_CALL_PREFIX + "may_park method wrapper: "
                         + callee_key
                         + ": " + rejected[callee_key]
                     )

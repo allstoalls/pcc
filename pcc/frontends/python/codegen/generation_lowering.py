@@ -25,7 +25,11 @@ from pcc.frontends.python.codegen.debug_info_lowering import debug_source_path
 from pcc.frontends.python.codegen.platform_machine_abis import C_LIBRARY_MARKER
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime, fit_runtime_calls
 from pcc.frontends.python.codegen.typed_int_bounded_proof import compute_bounded_int_abi_function_names
-from pcc.frontends.python.codegen.vthread_effect_analysis import classify_vthread_park_boundaries, compute_vthread_may_park_callables
+from pcc.frontends.python.codegen.vthread_effect_analysis import (
+    UNRESOLVED_CALL_PREFIX,
+    classify_vthread_park_boundaries,
+    compute_vthread_may_park_callables,
+)
 from pcc.frontends.python.codegen.vthread_effect_analysis import _lexical_scope_nodes
 from pcc.frontends.python.codegen.module_global_lowering import _predeclare_owned_builtin_import_globals
 from pcc.frontends.python.codegen.module_unbound_reads import possibly_unbound_globals
@@ -627,7 +631,9 @@ class GenerationLoweringMixin:
         )
         for method_key in may_park_method_keys:
             reason = rejected_park_boundaries.get(method_key)
-            if reason:
+            # A call of an ordinary method is an ordinary call: should that
+            # method have to wait, it waits without giving up its thread.
+            if reason and not reason.startswith(UNRESOLVED_CALL_PREFIX):
                 raise L1CodegenError(
                     "may_park method boundary is not statically resumable: "
                     + method_key

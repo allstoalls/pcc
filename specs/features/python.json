@@ -6205,6 +6205,35 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "python.methods-that-wait",
+      "title": "Methods that wait for another thread",
+      "chapter_ids": [
+        "compound.class-definitions"
+      ],
+      "scope": "A generator method may wait for an Event or a queue and run another method that waits. A constructor, a property, a context manager method, an operator method or a generator __iter__ may wait as well: in a module that does not import pcc.virtual_thread it waits on the thread that runs it. In a module that does, a constructor or property that waits is still refused, because it cannot hand its continuation to the caller.",
+      "tests": [
+        "tests/python/test_methods_that_wait.py::test_a_method_waits_as_in_cpython",
+        "tests/python/test_callback_sync_context.py::test_direct_parking_constructor_keeps_explicit_rejection"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:7493057e5ed198bbe59cc2b76a84573924ddbe90c668d552539599c0e5f515ff",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/generation_lowering.py",
+            "sha256": "c7df7cfc77a79ff851d3a3f7d4fbd9a8cd490f56b6ad10d3ba3ba58c70eb6e4c"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/vthread_effect_analysis.py",
+            "sha256": "8bc4292995c1c098e71fd645a9c229944ee90c5be2f9069e48904d7f2585f0e5"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {
