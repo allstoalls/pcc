@@ -56,6 +56,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_MEMORYVIEW,
     PY_TYPE_NONE,
     PY_TYPE_NOTIMPLEMENTED,
+    PY_TYPE_PROPERTY,
     PY_TYPE_SET,
     PY_TYPE_STR,
     PY_TYPE_TUPLE,
@@ -958,6 +959,8 @@ def _class_type(cls) -> c_ptr:
     epoch: int = atomic_load_i32(global_addr("py_class_attr_cache_epoch"), 0, "acquire") + 1
     if atomic_load_i64(made, 904, "acquire") != epoch:
         pcc_capi_class_fill_slots(made, cls)
+        if py_builtin_type_class_tag(cls) == PY_TYPE_PROPERTY:
+            _property_slots(made)
         atomic_store_i64(made, 904, epoch, "release")
     return made
 
@@ -1917,6 +1920,95 @@ def _spec_slot_place(type_obj, slot: int) -> c_ptr:
         table = ptr_add(type_obj, place)
         store_ptr(type_obj, field, table)
     return ptr_add(table, load_i64(global_addr("pcc_capi_slot_offsets"), (slot - 1) * 8))
+
+
+py_property_new = extern("py_property_new", (c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_descriptor_property_init = extern("pcc_descriptor_property_init", (c_ptr, c_ptr, c_ptr), c_int64)
+pcc_descriptor_owned = extern("pcc_descriptor_owned", (c_ptr, c_int64), c_ptr)
+py_descriptor_get = extern("py_descriptor_get", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_descriptor_set = extern("py_descriptor_set", (c_ptr, c_ptr, c_ptr), c_int64)
+pcc_gc_store_field_ptr = extern("pcc_gc_store_field_ptr", (c_ptr, c_ptr, c_ptr), c_void)
+
+
+def _property_slots(token) -> None:
+    """A C subtype has a PyObject header and one owned descriptor. Keep
+    the base slots callable even when the C subtype replaces them."""
+    if load_i64(token, 40) < 32:
+        store_i64(token, 40, 32)
+    store_ptr(token, 56, function_addr("pcc_capi_property_dealloc"))
+    store_ptr(token, 192, function_addr("pcc_capi_property_traverse"))
+    store_ptr(token, 200, function_addr("pcc_capi_property_clear"))
+    store_ptr(token, 280, function_addr("pcc_capi_property_get"))
+    store_ptr(token, 288, function_addr("pcc_capi_property_set"))
+    store_ptr(token, 304, function_addr("pcc_capi_property_init"))
+    store_ptr(token, 320, function_addr("pcc_capi_property_new"))
+
+
+@c_abi_typed_export("pcc_capi_property_payload_slot", "ptr", ("ptr",))
+def pcc_capi_property_payload_slot(value) -> c_ptr:
+    base = pcc_capi_cext_type_for_object(value)
+    while not ptr_is_null(base):
+        cls = pcc_capi_class_type_owner(base)
+        if not ptr_is_null(cls) and py_builtin_type_class_tag(cls) == PY_TYPE_PROPERTY:
+            return ptr_add(value, 24)
+        base = load_ptr(base, 264)
+    return null()
+
+
+@c_abi_typed_export("pcc_capi_property_new", "ptr", ("ptr", "ptr", "ptr"))
+def pcc_capi_property_new(type_obj, args, kwargs) -> c_ptr:
+    if not ptr_is_null(pcc_capi_class_type_owner(type_obj)):
+        return py_property_new(null(), null(), null())
+    return PyType_GenericNew(type_obj, args, kwargs)
+
+
+@c_abi_typed_export("pcc_capi_property_init", "i32", ("ptr", "ptr", "ptr"))
+def pcc_capi_property_init(obj, args, kwargs) -> int:
+    return pcc_descriptor_property_init(obj, args, kwargs)
+
+
+@c_abi_typed_export("pcc_capi_property_get", "ptr", ("ptr", "ptr", "ptr"))
+def pcc_capi_property_get(obj, instance, owner) -> c_ptr:
+    if ptr_is_null(instance) or ptr_eq(instance, global_load_ptr("py_None")):
+        py_incref(obj)
+        return obj
+    held = pcc_descriptor_owned(obj, PY_TYPE_PROPERTY)
+    if ptr_is_null(held):
+        return null()
+    result = py_descriptor_get(held, pcc_capi_type_to_value(instance), pcc_capi_type_to_value(owner))
+    py_decref(held)
+    return pcc_capi_class_to_type_new(result)
+
+
+@c_abi_typed_export("pcc_capi_property_set", "i32", ("ptr", "ptr", "ptr"))
+def pcc_capi_property_set(obj, instance, value) -> int:
+    held = pcc_descriptor_owned(obj, PY_TYPE_PROPERTY)
+    if ptr_is_null(held):
+        return -1
+    status: int = py_descriptor_set(held, pcc_capi_type_to_value(instance), pcc_capi_type_to_value(value))
+    py_decref(held)
+    return status
+
+
+@c_abi_typed_export("pcc_capi_property_traverse", "i32", ("ptr", "ptr", "ptr"))
+def pcc_capi_property_traverse(obj, visit, arg) -> int:
+    slot = pcc_capi_property_payload_slot(obj)
+    if not ptr_is_null(slot) and not ptr_is_null(load_ptr(slot, 0)):
+        return _signed_i32(call_i64_ptr2(visit, load_ptr(slot, 0), arg))
+    return 0
+
+
+@c_abi_typed_export("pcc_capi_property_clear", "i32", ("ptr",))
+def pcc_capi_property_clear(obj) -> int:
+    slot = pcc_capi_property_payload_slot(obj)
+    if not ptr_is_null(slot):
+        pcc_gc_store_field_ptr(obj, slot, null())
+    return 0
+
+
+@c_abi_typed_export("pcc_capi_property_dealloc", "void", ("ptr",))
+def pcc_capi_property_dealloc(obj) -> None:
+    pcc_capi_property_clear(obj)
 
 
 @c_abi_typed_export("pcc_capi_type_default_free", "void", ("ptr",))

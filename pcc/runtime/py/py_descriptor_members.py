@@ -26,6 +26,7 @@ from pcc.unsafe import (
 )
 
 pcc_class_has_container_base = extern("pcc_class_has_container_base", (c_ptr, c_int64), c_int64)
+pcc_capi_property_payload_slot = extern("pcc_capi_property_payload_slot", (c_ptr,), c_ptr)
 pcc_class_instance_builtin_payload_slot = extern(
     "pcc_class_instance_builtin_payload_slot", (c_ptr, c_ptr), c_ptr)
 pcc_class_member_decimal = extern("pcc_class_member_decimal", (c_ptr, c_int64), c_ptr)
@@ -119,6 +120,8 @@ def _payload_slot(value, tag: int):
     if ptr_is_null(value) != 0 or is_tagged_int(value) != 0:
         return null()
     own: int = load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if own >= PY_TYPE_CEXT_TAG_BASE and tag == PY_TYPE_PROPERTY:
+        return pcc_capi_property_payload_slot(value)
     if own != PY_TYPE_INSTANCE and (own < PY_TYPE_USER_CLASS_START or own >= PY_TYPE_CEXT_TAG_BASE):
         return null()
     out = stack_alloc(C_POINTER_SIZE)
@@ -274,6 +277,13 @@ def _init(receiver, tag: int, arguments, keywords) -> int:
         status = _init_property_doc(receiver, made) if tag == PY_TYPE_PROPERTY else _name_after(receiver, made)
     py_decref(made)
     return status
+
+
+@c_abi_export("pcc_descriptor_property_init")
+def pcc_descriptor_property_init(receiver, arguments, keywords) -> int:
+    if ptr_is_null(keywords):
+        keywords = global_load_ptr("py_None")
+    return _init(receiver, PY_TYPE_PROPERTY, arguments, keywords)
 
 
 def _new(cls, tag: int, arguments, keywords):

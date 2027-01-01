@@ -68,6 +68,18 @@ static PyType_Spec spec = {
     "managed.Node", sizeof(Node), 0,
     Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_MANAGED_DICT, slots
 };
+static PyObject *class_get(PyObject *self, PyObject *obj, PyObject *cls) {
+    return PyProperty_Type.tp_descr_get(self, cls, cls);
+}
+static int class_set(PyObject *self, PyObject *obj, PyObject *value) {
+    return PyProperty_Type.tp_descr_set(self, (PyObject *)Py_TYPE(obj), value);
+}
+static PyType_Slot class_slots[] = {
+    {Py_tp_descr_get, class_get}, {Py_tp_descr_set, class_set}, {0, NULL}
+};
+static PyType_Spec class_spec = {
+    "managed.ClassProperty", 0, 0, Py_TPFLAGS_DEFAULT, class_slots
+};
 static PyMethodDef functions[] = {
     {"count", count, METH_NOARGS, NULL}, {"is_property", is_property, METH_O, NULL},
     {"dictionary", dictionary, METH_O, NULL},
@@ -95,6 +107,12 @@ PyMODINIT_FUNC PyInit_managed(void) {
         Py_XDECREF(m);
         return NULL;
     }
+    PyObject *sub = PyType_FromSpecWithBases(&class_spec, (PyObject *)&PyProperty_Type);
+    if (!sub || PyModule_AddObject(m, "ClassProperty", sub) < 0) {
+        Py_XDECREF(sub);
+        Py_DECREF(m);
+        return NULL;
+    }
     PyObject *type = PyType_FromModuleAndSpec(m, &spec, NULL);
     if (!type || PyModule_AddObject(m, "Node", type) < 0) {
         Py_XDECREF(type);
@@ -111,6 +129,21 @@ assert type(managed.Direct) is type
 assert managed.Direct.__name__ == "Direct"
 assert type(managed.Direct()) is managed.Direct
 assert managed.is_property(property(len)) and not managed.is_property(len)
+def write(cls, value):
+    cls.number = value
+class Record:
+    number = 12
+    current = managed.ClassProperty(lambda cls: cls.number, write, None, "")
+record = Record()
+assert Record.current == record.current == 12
+record.current = 42
+assert Record.number == Record.current == 42
+try:
+    del record.current
+except AttributeError:
+    pass
+else:
+    raise AssertionError("missing property deleter accepted")
 assert managed.dictionary(42) is None
 class Plain:
     pass
