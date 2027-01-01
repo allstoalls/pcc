@@ -4257,7 +4257,7 @@ class ClassLowering:
                             name=fname,
                         ),
                     ),
-                    value=Name(span=span, ty=(ann or DynType(name="dyn")), ident=fname),
+                    value=Name(span=span, ty=(_dataclass_parameter_type(ann) or DynType(name="dyn")), ident=fname),
                     annotation=None,
                 )
             )
@@ -4327,7 +4327,7 @@ class ClassLowering:
         synthetic_init = FuncDef(
             span=init_span,
             name="__init__",
-            args=tuple(init_args),
+            args=tuple([_dataclass_parameter(argument) for argument in init_args]),
             return_ty=NoneType(name="None"),
             body=tuple(init_stmts),
             decorators=(),
@@ -10146,6 +10146,21 @@ def _node_kind_name(node) -> str:
     if node is None:
         return ""
     return type(node).__name__
+
+
+def _dataclass_parameter_type(annotation):
+    """The type in which a generated ``__init__`` takes a field's value: a
+    ``float`` or ``bool`` field holds any object, as other fields do."""
+    if _is_ast_node(annotation, (FloatType, BoolType)):
+        return DynType(name="dyn")
+    return annotation
+
+
+def _dataclass_parameter(argument):
+    return Arg(
+        name=argument.name, annotation=_dataclass_parameter_type(argument.annotation), default=argument.default,
+        kind=argument.kind, has_default=argument.has_default,
+    )
 
 
 def _classgen_annotation_or_none(node):

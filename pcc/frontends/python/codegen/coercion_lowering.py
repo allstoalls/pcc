@@ -126,6 +126,15 @@ class CoercionLoweringMixin:
                 return self.builder.fptosi(v, _I64, name=self._fresh("f2i"))
         raise NotImplementedError(f"Layer 1 cannot coerce {type(ty).__name__} to int")
 
+    def _object_to_double(self, value):
+        """The machine number of an object that need not be a number: that
+        raises TypeError here, and an int beyond the float range OverflowError."""
+        converted = marshal.marshal_from_object(
+            self.builder, self.module, self.runtime, value, FloatType(name="float"), expected=True,
+        )
+        self._emit_post_call_err_check(None)
+        return converted
+
     def _to_double(self, v: ir.Value, ty: Type) -> ir.Value:
         if isinstance(ty, FloatType):
             if isinstance(v.type, ir.PointerType):
@@ -139,13 +148,7 @@ class CoercionLoweringMixin:
                         [v],
                         name=self._fresh("cpy.to_f64"),
                     )
-                return marshal.marshal_from_object(
-                    self.builder,
-                    self.module,
-                    self.runtime,
-                    v,
-                    FloatType(name="float"),
-                )
+                return self._object_to_double(v)
             return v
         if isinstance(ty, IntType):
             if isinstance(v.type, ir.PointerType):
@@ -155,15 +158,7 @@ class CoercionLoweringMixin:
                 # AND bignums (py_bigint_to_double), so go object -> double
                 # directly, matching the DynType-pointer branch below. One
                 # beyond the float range raises OverflowError.
-                converted = marshal.marshal_from_object(
-                    self.builder,
-                    self.module,
-                    self.runtime,
-                    v,
-                    FloatType(name="float"),
-                )
-                self._emit_post_call_err_check(None)
-                return converted
+                return self._object_to_double(v)
             if ty.name == "pcc.u64":
                 return self.builder.uitofp(
                     v,
@@ -175,13 +170,7 @@ class CoercionLoweringMixin:
             if self._ir_type_matches(v.type, _I1):
                 return self.builder.uitofp(v, _DOUBLE, name=self._fresh("b2f"))
             if isinstance(v.type, ir.PointerType):
-                return marshal.marshal_from_object(
-                    self.builder,
-                    self.module,
-                    self.runtime,
-                    v,
-                    FloatType(name="float"),
-                )
+                return self._object_to_double(v)
             return self.builder.uitofp(v, _DOUBLE, name=self._fresh("b2f"))
         if isinstance(ty, DynType):
             if isinstance(v.type, ir.PointerType):
@@ -191,13 +180,7 @@ class CoercionLoweringMixin:
                         [v],
                         name=self._fresh("cpy.to_f64"),
                     )
-                return marshal.marshal_from_object(
-                    self.builder,
-                    self.module,
-                    self.runtime,
-                    v,
-                    FloatType(name="float"),
-                )
+                return self._object_to_double(v)
             # Raw native scalar (i64 / i1) held in a DynType slot.
             if self._ir_type_matches(v.type, _I64):
                 return self.builder.sitofp(v, _DOUBLE, name=self._fresh("i2f"))
@@ -475,6 +458,8 @@ class CoercionLoweringMixin:
             # only go through the runtime if we actually hold a
             # ``PyObject*``.
             if isinstance(v.type, ir.PointerType):
+                if isinstance(to_ty, FloatType) and v not in self._cpy_values:
+                    return self._object_to_double(v)
                 return marshal.marshal_from_object(
                     self.builder, self.module, self.runtime, v, to_ty
                 )
@@ -544,6 +529,8 @@ class CoercionLoweringMixin:
         if (isinstance(target_ty, IntType) and self._int_exprs_are_boxed()
                 and target_ty.name not in ("pcc.i64", "pcc.u64")):
             return pyobj
+        if isinstance(target_ty, FloatType) and pyobj not in self._cpy_values:
+            return self._object_to_double(pyobj)
         if self._is_native_scalar_type(target_ty):
             return marshal.marshal_from_object(
                 self.builder, self.module, self.runtime, pyobj, target_ty

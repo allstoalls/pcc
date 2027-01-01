@@ -5,9 +5,10 @@ The body keeps its exact-type fast paths, and an instance of a subclass
 of that builtin is accepted. Any other value raises TypeError when the
 function is entered, before code that reads the builtin's layout runs.
 ``Optional[str]`` and ``str | None`` admit None, and a parameter whose
-default is None admits None too. ``float`` and ``bool`` parameters take
-native values the caller converts, and parameters the compiler
-synthesizes (dataclass fields, captures) are not checked.
+default is None admits None too. A ``float`` parameter takes a native value:
+the caller converts a number and raises TypeError for another object. ``bool``
+is a hint, and so is a number type whose default is None. Parameters the
+compiler synthesizes (dataclass fields, captures) are not checked.
 """
 from __future__ import annotations
 

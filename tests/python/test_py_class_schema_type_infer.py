@@ -680,8 +680,8 @@ def test_bare_typing_containers_have_builtin_layouts(imports, hint, expr, kind):
 
 def test_a_local_dict_class_is_not_the_typing_alias():
     source = "from typing import Dict\nclass Dict: pass\ndef make():\n    values: Dict = {}\n"
-    with pytest.raises(type_infer.PyFrontendError, match="cannot assign value of type 'dict'"):
-        _infer(source, external_exports={"typing": {}})
+    stored = _func(_infer(source, external_exports={"typing": {}}), "make").body[0]
+    assert isinstance(stored.targets[0].ty, DynType)
 
 
 @pytest.mark.parametrize("imports, annotation", [
@@ -780,8 +780,8 @@ def build():
     items: Sequence = (1, 2)
     return items
 """
-    with pytest.raises(type_infer.PyFrontendError, match="cannot assign"):
-        _infer(source, external_exports={"typing": {}})
+    stored = _func(_infer(source, external_exports={"typing": {}}), "build").body[0]
+    assert isinstance(stored.targets[0].ty, DynType)
 
 
 def test_rebinding_an_imported_sequence_does_not_rewrite_the_local_hint():

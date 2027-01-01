@@ -19,7 +19,7 @@ import pytest
 from pcc.frontends.python import type_infer
 from pcc.frontends.python.pipeline import compile_python
 from pcc.frontends.python.py_lift import parse_and_lift
-from pcc.frontends.python.types import PyFrontendError
+from pcc.frontends.python.types import DynType, PyFrontendError
 
 SHAPES = """\
 class Base:
@@ -76,7 +76,7 @@ def chosen() -> shapes.Base:
         type_infer.infer_module(parse_and_lift(source, "library.py", "library"))
 
 
-def test_unrelated_classes_of_the_compiled_module_stay_rejected():
+def test_a_value_of_an_unrelated_class_keeps_its_own_type():
     source = textwrap.dedent("""\
         class Marker:
             pass
@@ -90,8 +90,9 @@ def test_unrelated_classes_of_the_compiled_module_stay_rejected():
             x: Marker = Other()
             return x
     """)
-    with pytest.raises(PyFrontendError, match="cannot assign value of type 'Other'"):
-        type_infer.infer_module(parse_and_lift(source, "marker.py", "marker"))
+    module = type_infer.infer_module(parse_and_lift(source, "marker.py", "marker"))
+    pick = next(statement for statement in module.body if getattr(statement, "name", None) == "pick")
+    assert pick.body[0].value.ty.name == "Other" and isinstance(pick.body[0].targets[0].ty, DynType)
 
 
 def test_standalone_from_import_can_be_a_numeric_alias(tmp_path):

@@ -2572,13 +2572,12 @@ class UserFunctionLoweringMixin:
                 if payload is not None:
                     forwarded.append(payload)
                 else:
-                    value = marshal.marshal_from_object(
-                        self.builder,
-                        self.module,
-                        self.runtime,
-                        arg_obj,
-                        target_ty,
-                    )
+                    if isinstance(target_ty, FloatType):
+                        value = self._object_to_double(arg_obj)
+                    else:
+                        value = marshal.marshal_from_object(
+                            self.builder, self.module, self.runtime, arg_obj, target_ty,
+                        )
                     if (isinstance(param_ir_ty, ir.IntType) and isinstance(value.type, ir.IntType)
                             and 1 < param_ir_ty.width < value.type.width):
                         # The C width that c_abi_typed_export gave the parameter.

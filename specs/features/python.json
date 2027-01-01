@@ -566,6 +566,16 @@
       "id": "import.relative",
       "title": "Package Relative Imports",
       "url": "https://docs.python.org/3.15/reference/import.html#package-relative-imports"
+    },
+    {
+      "id": "simple.annotated-assignment",
+      "title": "Simple statements: annotated assignment statements",
+      "url": "https://docs.python.org/3.15/reference/simple_stmts.html#annotated-assignment-statements"
+    },
+    {
+      "id": "compound.function-definitions",
+      "title": "Compound statements: function definitions",
+      "url": "https://docs.python.org/3.15/reference/compound_stmts.html#function-definitions"
     }
   ],
   "features": [
@@ -5257,6 +5267,52 @@
           {
             "path": "pcc/stdlib/dataclasses.py",
             "sha256": "340cbc625916df10f178719a79af3bea9a6f2b6499692b8647d9c678a930d286"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.annotations.hints",
+      "title": "Values that an annotation does not describe",
+      "chapter_ids": [
+        "simple.annotated-assignment",
+        "compound.function-definitions"
+      ],
+      "scope": "An annotated variable, class attribute or field keeps a value of another type, and its own operations answer. A bool parameter, a bool result that is no test, and an int, float or bool parameter whose default is None are plain objects. A float parameter converts a number and raises TypeError for another object. Other builtin types stay contracts at function entry.",
+      "tests": [
+        "tests/python/test_annotations_are_hints.py::test_the_value_decides",
+        "tests/python/test_annotations_are_hints.py::test_a_float_parameter_takes_numbers"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:0c0155bae8ec0f11b41d84b6e7dbf6324dcc79d1c271d5ece7ca6fb4b02bb945",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/class_gen.py",
+            "sha256": "cf637635d29794fde3be376166102bd0749147f4adf6c1604b2a7e34172d8f8a"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/coercion_lowering.py",
+            "sha256": "4478b49cc39af8cb477008783630934ae48f9189cc81ea2aecf56bb16a513162"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/user_function_lowering.py",
+            "sha256": "8fcba396e8de7714bfca1afaa31db77bc33d5113a78e2153a066c5fd3c5ffa92"
+          },
+          {
+            "path": "pcc/frontends/python/py_lift.py",
+            "sha256": "70e55e11a9a7475ec52c5c635489b911a766b706a2488d7227033745d7c393b4"
+          },
+          {
+            "path": "pcc/frontends/python/type_infer.py",
+            "sha256": "7ec665fd7e60a63650f29bd9fffe5733993c73c5baf09808595590baf5f3cd9b"
+          },
+          {
+            "path": "tests/python/program_comparison.py",
+            "sha256": "a3f0b35b2d1f64d608b61f3f447cfc5a1685f602ed702939cdf2da28b17ed7a5"
           }
         ]
       },

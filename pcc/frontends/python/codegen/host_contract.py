@@ -636,6 +636,7 @@ L1_CODEGEN_HOST_METHODS = (
     "_threading_list_elem_kind_for_expr",
     "_threading_list_elem_kind_for_type",
     "_to_double",
+    "_object_to_double",
     "_to_int64",
     "_truthy",
     "_try_emit_native_file_stream_print",

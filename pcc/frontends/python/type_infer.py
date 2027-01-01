@@ -1761,6 +1761,24 @@ def _infer_walrus_assignment_target(
     return _infer_expr(ctx, scope, target)
 
 
+# What an int, a bool or a float answers. Every name with two underscores
+# counts as one of them.
+_NUMBER_ATTRIBUTES = frozenset((
+    "as_integer_ratio", "bit_count", "bit_length", "conjugate", "denominator", "from_bytes", "from_number", "fromhex",
+    "hex", "imag", "is_integer", "numerator", "real", "to_bytes",
+))
+
+
+def _not_a_number(ctx: _InferCtx, expr: Expr) -> Expr:
+    """``expr``, whose use no number has: a field that is only annotated as
+    one then holds another object, and is read as that."""
+    ty = expr.ty
+    if (isinstance(expr, Attr) and not ctx.freestanding and not ctx.runtime_port and not ctx.pointer_lane
+            and (isinstance(ty, (FloatType, BoolType)) or isinstance(ty, IntType) and ty.name == "int")):
+        return replace(expr, ty=TYPE_DYN)
+    return expr
+
+
 def _infer_expr(ctx: _InferCtx, scope: _Scope, expr: Expr) -> Expr:
     # Literals -----------------------------------------------------------
     if isinstance(expr, IntLit):
@@ -2611,6 +2629,8 @@ def _infer_expr(ctx: _InferCtx, scope: _Scope, expr: Expr) -> Expr:
     # Attribute / subscript / slice (Phase 1: opaque → dyn) --------------
     if isinstance(expr, Attr):
         obj = _infer_class_name_or_expr(ctx, scope, expr.obj)
+        if expr.name not in _NUMBER_ATTRIBUTES and not expr.name.startswith("__"):
+            obj = _not_a_number(ctx, obj)
         obj_ty = ctx.resolve_type_refs(obj.ty)
         if _is_valueclass_type(obj_ty):
             if expr.name == "__dict__":
@@ -2672,7 +2692,7 @@ def _infer_expr(ctx: _InferCtx, scope: _Scope, expr: Expr) -> Expr:
         return replace(expr, obj=obj, ty=TYPE_DYN)
 
     if isinstance(expr, Subscript):
-        obj = _infer_expr(ctx, scope, expr.obj)
+        obj = _not_a_number(ctx, _infer_expr(ctx, scope, expr.obj))
         idx = _infer_expr(ctx, scope, expr.idx)
         obj_ty = ctx.resolve_type_refs(obj.ty)
         # ``xs[lo:hi]`` — slicing returns a new container of the same
@@ -7231,6 +7251,11 @@ def _infer_assign(ctx: _InferCtx, scope: _Scope, stmt: Assign, class_default: bo
         # give this instance a different layout or fix a method target.
         bind_ty = value.ty
         preserve_value_storage = True
+    elif _is_only_a_hint(ctx, ann_ty, value.ty):
+        # Python does not compare a value with a variable's annotation. This
+        # one is something else, so the name holds any object.
+        bind_ty = TYPE_DYN
+        preserve_value_storage = True
     else:
         if not (_class_schema_unavailable(ctx, ann_ty) or _class_schema_unavailable(ctx, value.ty)):
             _check_assign_compatible(ann_ty, value.ty, stmt.span, ctx)
@@ -7427,18 +7452,30 @@ def _class_relation_unknown(ctx, declared: Type, got: Type) -> bool:
     )
 
 
-def _check_assign_compatible(ann: Type, rhs: Type, span: SourceSpan, ctx=None) -> None:
-    """Raise ``PyFrontendError`` if ``rhs`` is incompatible with ``ann``."""
+def _is_only_a_hint(ctx: _InferCtx, declared: Type, got: Type) -> bool:
+    """Whether a variable annotated ``declared`` gets a value of another type
+    in code that may do so: not where the annotation is a machine layout."""
+    if ctx.freestanding or ctx.runtime_port or ctx.pointer_lane:
+        return False
+    for ty in (declared, got):
+        if _is_raw_int_type(ty) or isinstance(ty, ValueClassType) or (isinstance(ty, ClassType) and ty.valueclass):
+            return False
+    if _class_schema_unavailable(ctx, declared) or _class_schema_unavailable(ctx, got):
+        return False
+    return not _assign_compatible(declared, got, ctx)
+
+
+def _assign_compatible(ann: Type, rhs: Type, ctx=None) -> bool:
     if isinstance(ann, DynType) or isinstance(rhs, DynType):
-        return
+        return True
     if type_eq(ann, rhs):
-        return
+        return True
     # Allow implicit int→float promotion at assignment.
     if isinstance(ann, FloatType) and isinstance(rhs, (IntType, BoolType)):
-        return
+        return True
     # Allow bool→int.
     if isinstance(ann, IntType) and isinstance(rhs, BoolType):
-        return
+        return True
     # Allow None on any non-numeric annotation. ``Optional[T]``
     # unwraps to ``T`` at parse time only for non-primitive ``T``
     # (see ``pcc/frontends/python/py_lift.py``). Numeric ``Optional[int]`` /
@@ -7447,9 +7484,14 @@ def _check_assign_compatible(ann: Type, rhs: Type, span: SourceSpan, ctx=None) -
     # exclusion below preserves a real correctness check rather than
     # a documentation gap.
     if _is_none_type(rhs) and not isinstance(ann, (IntType, FloatType, BoolType)):
-        return
+        return True
     # Container element subsumption with DynType.
-    if _is_assignable(ann, rhs, ctx):
+    return _is_assignable(ann, rhs, ctx)
+
+
+def _check_assign_compatible(ann: Type, rhs: Type, span: SourceSpan, ctx=None) -> None:
+    """Raise ``PyFrontendError`` if ``rhs`` is incompatible with ``ann``."""
+    if _assign_compatible(ann, rhs, ctx):
         return
     _raise_frontend_error(
         span,

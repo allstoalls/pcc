@@ -795,15 +795,14 @@ class _Lifter:
             "kwonly-sep": "kw_only",
         }
         default_expr = self.lift_expr(default) if default is not None else None
-        return pa.Arg(
-            name,
-            self._lift_annotation(ann) if ann is not None else None,
-            default_expr,
-            kmap.get(kind, "pos"),
-            default is not None,
-            ann is not None and _annotation_is_builtin_contract(ann)
-            and not _is_own_form_name(_annotation_head_name(ann), self),
-        )
+        annotation = self._lift_annotation(ann) if ann is not None else None
+        contract = (ann is not None and _annotation_is_builtin_contract(ann)
+                    and not _is_own_form_name(_annotation_head_name(ann), self))
+        if (kind not in ("*args", "**kwargs") and not self.raw_module
+                and _parameter_holds_an_object(annotation, default_expr)):
+            annotation = _DYN
+            contract = False
+        return pa.Arg(name, annotation, default_expr, kmap.get(kind, "pos"), default is not None, contract)
 
     def annotate_module(self, body) -> None:
         """Publish strings for future annotations, otherwise a lazy accessor."""
@@ -1916,8 +1915,9 @@ _TYPE_NAME_MAP = {
 
 
 # Annotations that name exactly one builtin type whose values are objects.
-# ``float`` and ``bool`` parameters take native values; ``Optional[T]`` and
-# ``T | None`` lift to the same type as ``T`` and are not contracts.
+# ``float`` parameters take native values, ``bool`` ones any object;
+# ``Optional[T]`` and ``T | None`` lift to the same type as ``T`` and are not
+# contracts.
 _CONTRACT_BUILTIN_NAMES = frozenset((
     "int", "str", "bytes", "bytearray", "list", "dict", "tuple", "set",
     "frozenset", "List", "Dict", "Tuple", "Set", "FrozenSet",
@@ -1926,6 +1926,19 @@ _CONTRACT_BUILTIN_GENERICS = frozenset((
     "list", "dict", "tuple", "set", "frozenset",
     "List", "Dict", "Tuple", "Set", "FrozenSet",
 ))
+
+
+def _parameter_holds_an_object(annotation, default) -> bool:
+    """Whether the number type of a parameter's annotation is only a hint.
+
+    Callers pass None or 1 for ``flag: bool``, and the body may ask which.
+    ``timeout: int = None`` means Optional[int], which has no machine number
+    for None either.
+    """
+    if isinstance(annotation, pa.BoolType):
+        return True
+    return (isinstance(default, pa.NoneLit) and (
+        isinstance(annotation, pa.FloatType) or isinstance(annotation, pa.IntType) and annotation.name == "int"))
 
 
 def _annotation_is_builtin_contract(node) -> bool:
@@ -2064,6 +2077,34 @@ def _ordinary_scalar_result(ty) -> bool:
             or isinstance(ty, pa.IntType) and ty.name == "int" and ty.width == 64)
 
 
+_TEST_BUILTINS = frozenset(("all", "any", "bool", "callable", "hasattr", "isinstance", "issubclass"))
+_TEST_METHODS = frozenset(("endswith", "startswith"))
+
+
+def _is_a_test(expr, bindings) -> bool:
+    """Whether an expression gives True or False by its form. ``a and b`` gives
+    one of its operands."""
+    if isinstance(expr, pp._Bool):
+        return True
+    if isinstance(expr, pp._Compare):
+        return True
+    if isinstance(expr, pp._UnaryOp):
+        return _node_op(expr.op) == "not"
+    if isinstance(expr, pp._BoolOp):
+        for value in expr.values:
+            if not _is_a_test(value, bindings):
+                return False
+        return True
+    if isinstance(expr, pp._Ternary):
+        return _is_a_test(expr.then_expr, bindings) and _is_a_test(expr.else_expr, bindings)
+    if isinstance(expr, pp._Call):
+        callee = expr.func
+        if isinstance(callee, pp._Name):
+            return _node_ident(callee) in _TEST_BUILTINS and _node_ident(callee) not in bindings
+        return isinstance(callee, pp._Attr) and callee.name in _TEST_METHODS
+    return False
+
+
 def _needs_boxed_result(ret_ty, results, bindings) -> bool:
     """An explicit Python object cannot use a void or numeric result ABI.
 
@@ -2087,6 +2128,9 @@ def _needs_boxed_result(ret_ty, results, bindings) -> bool:
         if not result.ignores_result:
             all_ignored = False
         if isinstance(ret_ty, pa.NoneType) or _container_display(expr):
+            return True
+        if isinstance(ret_ty, pa.BoolType) and not _is_a_test(expr, bindings):
+            # Callers may ask which object it was, as ``is None`` does.
             return True
         if isinstance(expr, pp._Name) and bindings.get(_node_ident(expr)) == _CONTAINER_BINDING:
             return True

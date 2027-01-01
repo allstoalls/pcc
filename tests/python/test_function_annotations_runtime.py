@@ -485,7 +485,7 @@ def test_postponed_expressions_preserve_syntax_before_lowering():
 
 def test_unresolved_postponed_module_annotation_keeps_initializer_storage():
     from pcc.frontends.python.type_infer import infer_module
-    from pcc.frontends.python.types import PyFrontendError
+    from pcc.frontends.python.types import DynType
 
     header = '"""module docstring"""\nfrom __future__ import annotations\n'
     module = parse_and_lift(header + "x: Unknown = 3\nprint(__annotations__)\n", "m.py", "m")
@@ -494,8 +494,9 @@ def test_unresolved_postponed_module_annotation_keeps_initializer_storage():
                  and isinstance(s.targets[0], pa.Name) and s.targets[0].ident == "x")
     assert value.targets[0].ty.name == value.value.ty.name == "int"
     for declaration in ("class Known: pass\nx: Known = 3", "x: missing.Known = 3"):
-        with pytest.raises(PyFrontendError, match="cannot assign value"):
-            infer_module(parse_and_lift(header + declaration + "\n", "m.py", "m"))
+        # The value is no Known. The name holds any object.
+        typed = infer_module(parse_and_lift(header + declaration + "\n", "m.py", "m"))
+        assert typed.body[-1].value.ty.name == "int" and isinstance(typed.body[-1].targets[0].ty, DynType)
 
 
 def test_postponed_annotations_execute_like_cpython(tmp_path, python_program_compiler, pcc_runtime_archive):

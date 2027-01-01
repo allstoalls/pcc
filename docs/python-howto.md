@@ -60,7 +60,18 @@ annotated name or field: `rules: dict = defaultdict(list)` keeps the
 
 A float argument of an `int` parameter raises the same TypeError at the call
 instead of being truncated. An `int` argument of a `float` parameter becomes a
-float, so `type(x)` in the body is `float` where CPython reports `int`.
+float, so `type(x)` in the body is `float` where CPython reports `int`, and an
+argument that is no number raises TypeError.
+
+A `bool` annotation is a hint, and so are `int` and `float` on a parameter whose
+default is None: the parameter holds the object that the caller passed. A
+function annotated `-> bool` gives the object that it returns, except where
+every `return` is a test, such as a comparison or `not x`. The generated
+`__init__` of a dataclass stores any object in any field.
+
+The annotation of a variable is a hint: `x: str = 3` leaves 3 in `x`, as in
+CPython, and the name then holds any object. For a machine integer or a value
+class it is the layout, and a value of another type is an error.
 
 An annotation naming a class is a hint and is not checked. Any object passes,
 and its own attributes, properties and methods answer, as in CPython. A field
@@ -92,8 +103,8 @@ A `TypeAlias` is its value, and calling a `TypedDict` class makes a dict.
 Source that `exec` runs can import `typing` if the program imports it too.
 The module can be used as a value too (`getattr(typing, name)`), which links all
 of its names.
-`float`, `bool` and `frozenset` parameters and the fields a dataclass
-`__init__` takes are not checked yet.
+`frozenset` parameters and the fields a dataclass `__init__` takes are not
+checked.
 
 ---
 
