@@ -2,13 +2,12 @@
 from __future__ import annotations
 
 from pcc.proof import rules_schedule as schedule
+from pcc.proof.inspection import solve
 from pcc.proof.prelude import Just, Nil, Nothing, Refl
 from pcc.proof.rules_check import infer
-from pcc.proof.rules_fits import small_same
 from pcc.proof.rules_typing import Empty_
 from pcc.proof.session import Session
 from tests.proof.test_rules import A, L, N, V, Z
-from tests.proof.test_rules_decide_total import tower_at
 
 CLAIMS = '''
 from pcc.proof.prelude import Eq, Just
@@ -30,18 +29,6 @@ def larger_budgets[A: Type](p: Plan[A], b: Budget[A, p], n: Nat, m: Nat, d: Smal
 def unique[A: Type](p: Plan[A], x: Budget[A, p], y: Budget[A, p]) -> Eq[x.value, y.value]:
     return agreement(p, x, y)
 '''
-
-
-def solve(p):
-    towers = {}
-    while isinstance(p, schedule.Ask):
-        inputs = p.ctx, p.term, p.type_, p.valid, p.typed
-        n = schedule.request_height(*inputs)
-        if n not in towers:
-            towers[n] = tower_at(n)
-        p = p.more(schedule.answer(n, None, towers[n], *inputs, small_same(n)))
-    assert isinstance(p, schedule.Done)
-    return p.value
 
 
 def query(t, more):

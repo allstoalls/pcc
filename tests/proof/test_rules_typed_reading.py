@@ -5,6 +5,7 @@ import pytest
 
 from pcc.proof import rules_schedule as schedule
 from pcc.proof import rules_typed_reading as read
+from pcc.proof.inspection import solve
 from pcc.proof.prelude import Just, Nothing
 from pcc.proof.rules_extraction import replay
 from pcc.proof.rules_group_input import family
@@ -16,7 +17,6 @@ from pcc.proof.session import Session
 from tests.proof.test_rules import A, L, N, P, V
 from tests.proof.test_rules_extraction import BOX, CONTRA, DEPENDENT, nested
 from tests.proof.test_rules_record_check import row
-from tests.proof.test_rules_schedule import solve
 
 CLAIMS = '''
 from pcc.proof.rules_kind_prefix import Correct
