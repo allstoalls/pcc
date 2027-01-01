@@ -2694,7 +2694,9 @@ class Parser:
                 block_index += 1
                 while self._peek().kind == TK_OP and self._peek().text == ";":
                     self._advance()
-                    if self._peek().kind == TK_NEWLINE:
+                    # A ``;`` may end the line: the suite owns that NEWLINE,
+                    # so that an ``elif`` or ``else`` below continues it.
+                    if self._accept(TK_NEWLINE) is not None or self._peek().kind == TK_EOF:
                         break
                     start_token = self._peek()
                     if debug_parse:

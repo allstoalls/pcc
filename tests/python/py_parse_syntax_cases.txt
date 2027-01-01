@@ -286,6 +286,9 @@ f'\\x4'
 if a: b
 if a: b; c
 if a: b; c;
+if a: b;\nelif c: d;\nelse: e;
+try: a;\nexcept b: c;\nelse: d;\nfinally: e;
+while a: b;\nelse: c;
 if a:
 if a: if b: c
 if a: b else: c
