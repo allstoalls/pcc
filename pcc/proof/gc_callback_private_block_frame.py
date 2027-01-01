@@ -18,8 +18,9 @@ from pcc.proof.root_transfer import put_away
 from pcc.proof.refcount_word_history_source import retained_word,dropped_word
 from pcc.proof.checked_count_words_source import checked_retain,checked_drop
 from pcc.proof.field_rebind_words_source import published_word
+from pcc.proof.root_publication_word_source import published_root
 from pcc.proof.gc_field_publish_word_agreement import publish_state
-from pcc.proof.gc_ordinary_physical_history import PhysicalHistory,PhysicalEnd,CountRetained,CountDropped,FieldPublished
+from pcc.proof.gc_ordinary_physical_history import PhysicalHistory,PhysicalEnd,CountRetained,CountDropped,FieldPublished,RootPublished
 from pcc.proof.gc_registry_source_history import Registry,Image,initialized_created,released
 from pcc.proof.gc_raw_ordinary_lifecycle import Lifecycle,LifecycleEnd,OrdinarySegment,RawBirthStep,RawTerminalStep,CheckedRetained,CheckedDropped,JointObservation
 from pcc.proof.managed_registry_heap import born_memory,retired_memory
@@ -64,6 +65,8 @@ def OrdinaryApart(h:Heap,m:Memory,edges:List[Edge],end:Heap,final:Memory,last:Li
             return And[Eq[b==v,False],OrdinaryApart(perform(h,Acquire(v)),retained_word(m,v,h.counts(v)),edges,end,final,last,rest,b)]
         case CountDropped(v,_,_,rest):
             return And[Eq[b==v,False],OrdinaryApart(perform(h,Release(v)),dropped_word(m,v,h.counts(v)),edges,end,final,last,rest,b)]
+        case RootPublished(k,d,o,old,new,slots,xs,ys,edit,other,ledger,different,apart,rest):
+            return And[Eq[b==d,False],OrdinaryApart(h,published_root(m,d,o,new),edges,end,final,last,rest,b)]
         case FieldPublished(source,xs,more,shape,k,d,o,old,new,slots,ys,edit,live,credit,apart,rest):
             return And[Eq[b==d,False],OrdinaryApart(publish_state(h,source,old,new),published_word(m,d,o,new),
                 join(from_object(source,ys),more),end,final,last,rest,b)]
@@ -82,6 +85,9 @@ def ordinary_frame(h:Heap,m:Memory,edges:List[Edge],end:Heap,final:Memory,last:L
             nxt=dropped_word(m,v,h.counts(v))
             return trans(ordinary_frame(perform(h,Release(v)),nxt,edges,end,final,last,rest,b,o,apart.right),
                 write_frame(m,v,0,Count(nonneg(monus(h.counts(v),1))),b,o,apart.left))
+        case RootPublished(k,d,index,old,new,slots,xs,ys,edit,other,ledger,different,header,rest):
+            return trans(ordinary_frame(h,published_root(m,d,index,new),edges,end,final,last,rest,b,o,apart.right),
+                write_frame(m,d,index,Link(At(new,0)),b,o,apart.left))
         case FieldPublished(source,xs,more,shape,k,d,index,old,new,slots,ys,edit,live,credit,header,rest):
             nxt=published_word(m,d,index,new)
             return trans(ordinary_frame(publish_state(h,source,old,new),nxt,join(from_object(source,ys),more),end,final,last,rest,b,o,apart.right),

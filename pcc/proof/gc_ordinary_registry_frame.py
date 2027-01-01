@@ -21,8 +21,10 @@ from pcc.proof.gc_refcount_word_agreement import actual_retaining_step,actual_no
 from pcc.proof.gc_field_publish_word_agreement import publish_state,publish_run,unchanged_header
 from pcc.proof.gc_field_edge_agreement import prior_old_edge,actual_graph_publication
 from pcc.proof.gc_field_reads_publication import Rebound,RebindHere,RebindWeak,RebindPlain,RebindStrong
-from pcc.proof.gc_ordinary_physical_history import Observation,Observed,PhysicalHistory,PhysicalEnd,CountRetained,CountDropped,FieldPublished
+from pcc.proof.gc_ordinary_physical_history import Observation,Observed,PhysicalHistory,PhysicalEnd,CountRetained,CountDropped,FieldPublished,RootPublished
 from pcc.proof.managed_registry_heap import physical_live
+from pcc.proof.gc_root_publication_ledger import root_counts_unchanged
+from pcc.proof.root_publication_word_source import published_root
 
 
 def same_storage_word(m:Memory,b:Nat,o:Nat,old:Cell,new:Cell,
@@ -71,6 +73,13 @@ def history_storage_frame(h:Heap,m:Memory,edges:List[Edge],end:Heap,final:Memory
                 proved.left,Refl(),Refl(),keys,key)
             after=history_storage_frame(perform(h,Release(v)),dropped_word(m,v,h.counts(v)),edges,end,final,final_edges,
                 Observed(proved.right.left,proved.right.right,before.graph),rest,keys,key)
+            return trans(after,cut)
+        case RootPublished(k,d,o,old,new,slots,xs,ys,edit,other,ledger,different,apart,rest):
+            cut=same_storage_word(m,d,o,Link(At(old,0)),Link(At(new,0)),
+                actual_old_field(k,m,d,o,old,new,slots,xs,ys,edit),Refl(),Refl(),keys,key)
+            words=root_counts_unchanged(h,m,d,o,new,before.words,apart)
+            after=history_storage_frame(h,published_root(m,d,o,new),edges,end,final,final_edges,
+                Observed(before.good,words,before.graph),rest,keys,key)
             return trans(after,cut)
         case FieldPublished(source,xs,more,shape,k,d,o,old,new,slots,ys,edit,live,credit,apart,rest):
             match shape:

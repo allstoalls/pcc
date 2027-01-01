@@ -36,7 +36,7 @@ def test_root_publication_rejects_changed_source(tmp_path,old,new):
 def test_independent_root_publication_ledger(tmp_path):
     cert=tmp_path/"root-publication-ledger.cert"
     for command in (
-        ["-m","pcc.proof","export",str(cert),str(PROOF/"gc_root_publication_ledger.py"),str(PROOF/"gc_root_ledger_liveness.py"),str(PROOF/"gc_root_inventory_ledger.py")],
+        ["-m","pcc.proof","export",str(cert),str(PROOF/"gc_root_publication_ledger.py"),str(PROOF/"gc_root_ledger_liveness.py"),str(PROOF/"gc_root_inventory_ledger.py"),str(PROOF/"gc_ordinary_registry_frame.py"),str(PROOF/"gc_callback_hold_preservation.py")],
         ["-m","pcc.proof.recheck",str(cert)],
     ):
         result=subprocess.run([sys.executable,*command],capture_output=True,text=True,timeout=1800)

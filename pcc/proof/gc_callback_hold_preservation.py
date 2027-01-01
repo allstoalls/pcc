@@ -13,7 +13,7 @@ from pcc.proof.arithmetic import nat_eq_true
 from pcc.proof.collector_refinement import look
 from pcc.proof.heap_safety import Heap,Sound,Root,Dispose,perform,move_good
 from pcc.proof.gc_source_mutator_history import (
-    Event,Birth,Retain,Drop,StoreRoot,TransferRoot,StoreField,PublishField,FieldInsert,FieldRemove,
+    Event,Birth,Retain,Drop,StoreRoot,TransferRoot,PublishRoot,StoreField,PublishField,FieldInsert,FieldRemove,
     TakeHold,DropHold,Terminal,ReclassifyRecord,BoundMethodBirth,AddressMethodBirth,ImmediateReceiverMethodBirth,
     ImmediateTargetsMethodBirth,MethodAllocationFailure,Admitted,effect,source_step_run,
     SourceHistory,NoSteps,NextStep,CachedBorrowRegistration,CachedBorrowWithdrawal,
@@ -64,6 +64,7 @@ def ordinary_step_held(h:Heap,event:Event,good:Sound[h],admitted:Admitted(h,even
         case Drop(_):return Refl()
         case StoreRoot(_,_):return Refl()
         case TransferRoot(_,_):return Refl()
+        case PublishRoot(_,_):return Refl()
         case StoreField(_,_,_,deferred):
             match deferred:
                 case True:return Refl()

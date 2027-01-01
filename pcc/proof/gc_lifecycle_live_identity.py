@@ -15,8 +15,9 @@ from pcc.proof.collector_verdict import from_object,join
 from pcc.proof.heap_safety import Heap,Acquire,Release,Allocate,Dispose,perform,with_one
 from pcc.proof.refcount_word_history_source import retained_word,dropped_word
 from pcc.proof.field_rebind_words_source import published_word
+from pcc.proof.root_publication_word_source import published_root
 from pcc.proof.gc_field_publish_word_agreement import publish_state
-from pcc.proof.gc_ordinary_physical_history import PhysicalHistory,PhysicalEnd,CountRetained,CountDropped,FieldPublished
+from pcc.proof.gc_ordinary_physical_history import PhysicalHistory,PhysicalEnd,CountRetained,CountDropped,FieldPublished,RootPublished
 from pcc.proof.gc_ordinary_registry_frame import history_storage_frame,same_storage_word
 from pcc.proof.gc_registry_source_history import Registry,Image,initialized_created,released
 from pcc.proof.checked_count_words_source import checked_retain,checked_drop
@@ -34,6 +35,8 @@ def ordinary_live_same(h:Heap,m:Memory,edges:List[Edge],end:Heap,final:Memory,fi
             return ordinary_live_same(perform(h,Acquire(v)),retained_word(m,v,h.counts(v)),edges,end,final,final_edges,rest,q)
         case CountDropped(v,_,_,rest):
             return ordinary_live_same(perform(h,Release(v)),dropped_word(m,v,h.counts(v)),edges,end,final,final_edges,rest,q)
+        case RootPublished(k,d,o,old,new,slots,xs,ys,edit,other,ledger,different,apart,rest):
+            return ordinary_live_same(h,published_root(m,d,o,new),edges,end,final,final_edges,rest,q)
         case FieldPublished(source,xs,more,shape,k,d,o,old,new,slots,ys,edit,live,credit,apart,rest):
             match shape:
                 case Refl():

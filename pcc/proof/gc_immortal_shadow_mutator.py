@@ -18,8 +18,9 @@ from pcc.proof.collector_refinement import look,branch,otherwise
 from pcc.proof.runtime import nonneg,suc
 from pcc.proof.refcount_word_history_source import retained_word,dropped_word
 from pcc.proof.field_rebind_words_source import published_word
+from pcc.proof.root_publication_word_source import published_root
 from pcc.proof.gc_field_publish_word_agreement import publish_state
-from pcc.proof.gc_ordinary_physical_history import PhysicalHistory,PhysicalEnd,CountRetained,CountDropped,FieldPublished,Observation,observed_history
+from pcc.proof.gc_ordinary_physical_history import PhysicalHistory,PhysicalEnd,CountRetained,CountDropped,FieldPublished,RootPublished,Observation,observed_history
 from pcc.proof.gc_immortal_header_shadow import Mirror,shadow_update,same_update
 from pcc.proof.gc_immortal_shadow_source import immortal_retain,immortal_release
 from pcc.proof.gc_source_mutator_history import SourceHistory
@@ -59,6 +60,8 @@ def replay(immortal:Fn[Nat,Bool],real:Memory,h:Heap,ghost:Memory,edges:List[Edge
             return replay(immortal,real_retain(immortal,real,q,h.counts(q)),perform(h,Acquire(q)),retained_word(ghost,q,h.counts(q)),edges,end,final,last,rest)
         case CountDropped(q,_,_,rest):
             return replay(immortal,real_drop(immortal,real,q,h.counts(q)),perform(h,Release(q)),dropped_word(ghost,q,h.counts(q)),edges,end,final,last,rest)
+        case RootPublished(k,b,o,old,new,slots,xs,ys,edit,other,ledger,different,apart,rest):
+            return replay(immortal,published_root(real,b,o,new),h,published_root(ghost,b,o,new),edges,end,final,last,rest)
         case FieldPublished(s,xs,more,shape,k,b,o,old,new,slots,ys,edit,live,credit,apart,rest):
             match shape:
                 case Refl():return replay(immortal,published_word(real,b,o,new),publish_state(h,s,old,new),
@@ -76,6 +79,9 @@ def replay_mirror(immortal:Fn[Nat,Bool],real:Memory,h:Heap,ghost:Memory,edges:Li
         case CountDropped(q,_,_,rest):
             return replay_mirror(immortal,real_drop(immortal,real,q,h.counts(q)),perform(h,Release(q)),dropped_word(ghost,q,h.counts(q)),
                 edges,end,final,last,rest,mirror_drop(immortal,real,ghost,q,h.counts(q),prior))
+        case RootPublished(k,b,o,old,new,slots,xs,ys,edit,other,ledger,different,apart,rest):
+            return replay_mirror(immortal,published_root(real,b,o,new),h,published_root(ghost,b,o,new),edges,end,final,last,rest,
+                same_update(immortal,real,ghost,b,o,Link(At(new,0)),prior))
         case FieldPublished(s,xs,more,shape,k,b,o,old,new,slots,ys,edit,live,credit,apart,rest):
             match shape:
                 case Refl():return replay_mirror(immortal,published_word(real,b,o,new),publish_state(h,s,old,new),

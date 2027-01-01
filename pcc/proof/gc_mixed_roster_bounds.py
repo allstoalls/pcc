@@ -14,9 +14,10 @@ from pcc.proof.memory import Memory
 from pcc.proof.collection import Edge,or_cases
 from pcc.proof.collector_verdict import join,from_object
 from pcc.proof.heap_safety import Heap,Allocate,Dispose,Acquire,Release,perform,with_one
-from pcc.proof.gc_ordinary_physical_history import PhysicalHistory,PhysicalEnd,CountRetained,CountDropped,FieldPublished
+from pcc.proof.gc_ordinary_physical_history import PhysicalHistory,PhysicalEnd,CountRetained,CountDropped,FieldPublished,RootPublished
 from pcc.proof.refcount_word_history_source import retained_word,dropped_word
 from pcc.proof.field_rebind_words_source import published_word
+from pcc.proof.root_publication_word_source import published_root
 from pcc.proof.gc_field_publish_word_agreement import publish_state
 from pcc.proof.gc_raw_ordinary_lifecycle import Lifecycle,LifecycleEnd,OrdinarySegment,RawBirthStep,RawTerminalStep,CheckedRetained,CheckedDropped
 from pcc.proof.gc_registry_source_history import Registry,Image,initialized_created,released
@@ -42,6 +43,8 @@ def ordinary_top(h:Heap,m:Memory,edges:List[Edge],end:Heap,final:Memory,last:Lis
             return ordinary_top(perform(h,Acquire(v)),retained_word(m,v,h.counts(v)),edges,end,final,last,rest)
         case CountDropped(v,_,_,rest):
             return ordinary_top(perform(h,Release(v)),dropped_word(m,v,h.counts(v)),edges,end,final,last,rest)
+        case RootPublished(k,b,o,old,new,slots,xs,ys,edit,other,ledger,different,apart,rest):
+            return ordinary_top(h,published_root(m,b,o,new),edges,end,final,last,rest)
         case FieldPublished(s,xs,more,shape,k,b,o,old,new,slots,ys,edit,live,credit,apart,rest):
             match shape:
                 case Refl():return ordinary_top(publish_state(h,s,old,new),published_word(m,b,o,new),
