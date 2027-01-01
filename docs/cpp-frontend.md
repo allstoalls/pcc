@@ -1019,7 +1019,8 @@ functions at another address has its own table, whose entries adjust the object
 address (`virtual_tables.py`). A virtual function of a class template is instantiated when its table is needed
 ([tests](../tests/cpp/test_cpp_virtual_function_instantiation.py)). While a base is constructed or destroyed, the object
 has the tables of that base. Only the constructor of the complete object constructs
-the virtual bases. Two subobjects of one empty class that would share an address
+the virtual bases. A unit has the tables of a class with virtual bases only if it constructs or destroys a complete
+object of that class ([tests](../tests/cpp/test_cpp_virtual_base_tables.py)). Two subobjects of one empty class that would share an address
 and covariant results that refer to a base at another address are diagnosed
 ([tests](../tests/cpp/test_cpp_multiple_inheritance.py)).
 

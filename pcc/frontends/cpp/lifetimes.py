@@ -160,7 +160,7 @@ def destruction(parser, symbol, destructor, coord, this=None):
     if this is not None and hasattr(symbol, "subobject_address"):  # A base subobject.
         call = c_ast.FuncCall(c_ast.ID(destructor.c_name, coord), c_ast.ExprList(
             [symbol.subobject_address(this, coord), *symbol.arguments(coord)], coord), coord)
-        return if_complete([call], coord) if symbol.virtual else call
+        return if_complete(symbol.definition.dtype, [call], coord) if symbol.virtual else call
     else:
         from pcc.frontends.cpp.anonymous_unions import field
         node = (c_ast.ID(symbol.c_name, coord) if this is None

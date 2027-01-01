@@ -199,6 +199,7 @@ def parse_constructor(parser, definition=None, *, explicit=False, constexpr=Fals
                                      exception_specification=exception_specification)
         record(parser, symbol, exception_specification)
         symbol.constructor_user_provided = not defaulted and not deleted
+        symbol.in_class_body = inline_definition
         symbol.constructor_defaulted = defaulted
         symbol.constructor_defaulted_on_first_declaration = defaulted
         symbol.c_name = _complete_name(owner, signature)
@@ -263,16 +264,17 @@ def lower_member_initializers(parser, definition, this, initializers):
     if definition.dtype in initializers:
         return delegated(parser, definition.dtype, this, initializers[definition.dtype])
     from pcc.frontends.cpp.inheritance import base_slots
-    from pcc.frontends.cpp.virtual_tables import if_complete, stores as table_stores
+    from pcc.frontends.cpp.virtual_tables import if_complete, joined, stores as table_stores
     stores, slots = [], base_slots(definition)
     if any([slot.virtual for slot in slots]):
         # [class.cdtor]/2: the initializer of a base can use a virtual base of the object.
-        stores.extend(table_stores(parser, definition, this, this.coord))
+        stores.extend(table_stores(parser, definition, this, this.coord, own=True))
     for slot in slots:
         # [class.base.init]/13: the bases are initialized before the members, first the virtual ones.
         initialized = lower_base_initializer(parser, definition, this, slot, initializers.get(slot.key))
-        stores.extend([if_complete(initialized, slot.coord)] if slot.virtual and initialized else initialized)
+        stores.extend([if_complete(definition.dtype, initialized, slot.coord)] if slot.virtual and initialized else initialized)
         stores.extend(subobject_region(parser, slot, this))
+    stores = joined(stores)
     if definition.dynamic:
         # [class.cdtor]/4: after the base subobjects, before any member, the
         # tables of this class (the base constructors stored theirs).

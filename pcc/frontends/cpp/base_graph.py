@@ -60,7 +60,8 @@ class Inherited:
         self.polymorphic = any([definition.polymorphic for definition in definitions])
         self.dynamic = bool(self.virtual_bases) or any([definition.dynamic for definition in definitions])
         self.empty = all([is_empty_class(dtype) for dtype in defined])
-        self.offset_slots = None  # virtual_tables.base_offset_slots
+        # Of a complete class, for its virtual tables (virtual_tables.py).
+        self.offset_slots = self.slot_positions = self.table_starts = self.array_plan = None
 
 
 def _add(found, classes):

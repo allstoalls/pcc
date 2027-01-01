@@ -311,6 +311,9 @@ class CppParser:
         self.lowered = LoweredUnit(self)
         self.completing_classes = 0  # The class template specializations that are being laid out now.
         self.class_template_declarations = []
+        # The classes with virtual bases by the names of their arrays of virtual tables, the
+        # tables that the unit has, and the functions that adjust the object (virtual_tables.py).
+        self.virtual_table_arrays, self.virtual_table_groups, self.virtual_thunks = {}, {}, {}
         # Whether a specialization can contain a class that is defined elsewhere.
         self.retained_class_records = False
         # Forward records of classes first named by an elaborated type.

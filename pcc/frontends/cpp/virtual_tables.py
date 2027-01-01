@@ -15,11 +15,16 @@ the thunks for its tables. So a table of a class with virtual bases does not
 have the layout of other compilers.
 
 The constructors and destructors of a class with virtual bases have one more
-parameter after the object, the address of an array of table addresses, or null
-for a complete object. The caller that constructs a base subobject passes the
-array for it, whose tables have the offsets of the enclosing object and the
-overriders of the base class ([class.cdtor]/4). A null address also tells the
-function to construct or destroy the virtual bases.
+parameter after the object, the address of an array of table addresses. The
+caller that constructs a base subobject passes the array for it, whose tables
+have the offsets of the enclosing object and the overriders of the base class
+([class.cdtor]/4). The array of a complete object has a null word in front,
+which tells the function to construct or destroy the virtual bases.
+
+The unit that constructs or destroys a complete object defines its array, so a
+class that is only a base of others needs none. A function that no class body
+defines gets a null address instead and has the array in its own unit, since
+another unit may not be able to name what the tables refer to.
 """
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -39,6 +44,8 @@ from pcc.frontends.cpp.types import PointerType, unqualified, with_qualifiers
 FIRST_BASE_OFFSET = 3
 TABLES_PARAMETER = "__pcc_cpp_tables"
 ARRAY_SUFFIX = "_array"
+REPEATED_STORES = 4  # So many table pointers in a row are stored in a loop.
+WORD = ["long", "long"]  # Every word of a table has the size of an address, also where `long` is shorter.
 
 
 @dataclass
@@ -60,9 +67,14 @@ class Table:
     entries: list = field(default_factory=list)
 
 
+def _extended(specifier, route):
+    """A route to the same subobject from the class with this base. Only the steps from a virtual one on matter."""
+    return route if any([step.virtual for step in route]) else (specifier, *route)
+
+
 def _copied(table, specifier):
-    return Table((specifier, *table.route), [
-        Entry(entry.introducer, entry.deleting, entry.overrider, (specifier, *entry.route), entry.ambiguous)
+    return Table(_extended(specifier, table.route), [
+        Entry(entry.introducer, entry.deleting, entry.overrider, _extended(specifier, entry.route), entry.ambiguous)
         for entry in table.entries])
 
 
@@ -96,18 +108,18 @@ def build(definition):
     """The tables of a class whose bases are complete, the one of the class first."""
     from pcc.frontends.cpp.virtual_functions import primary_base
     primary, own = primary_base(definition), Table(())
-    found = [own]
+    found, known = [own], {}
     for specifier in definition.bases:
         for table in specifier.dtype.definition.virtual_tables:
             copied = _copied(table, specifier)
             if not specifier.virtual and specifier.dtype is primary and not table.route:
                 own.entries = copied.entries
                 continue
-            same = [known for known in found[1:] if subobject(known.route) == subobject(copied.route)]
-            if same:
-                _merge(same[0], copied)
-            else:
+            first = known.setdefault(subobject(copied.route), copied)
+            if first is copied:
                 found.append(copied)
+            else:
+                _merge(first, copied)
     for symbol in definition.virtual_functions:
         inherited = False
         for table in found:
@@ -143,6 +155,14 @@ def base_offset_slots(dtype):
     return known.offset_slots
 
 
+def base_offset_position(dtype, base):
+    """The number of this virtual base among the offsets in the table of the class."""
+    known, slots = inherited(dtype), base_offset_slots(dtype)
+    if known.slot_positions is None:
+        known.slot_positions = {id(item): index for index, item in enumerate(slots)}
+    return known.slot_positions[id(unqualified(base))]
+
+
 class Placement:
     """Where the subobjects of a class are in an object of the class `complete`.
 
@@ -152,13 +172,17 @@ class Placement:
     def __init__(self, complete, start=0):
         self.complete, self.start = complete, start
 
+    def virtual(self, base):
+        """The offset of a virtual base in the complete object."""
+        return offset(self.complete.definition, base, virtual=True)
+
     def offset(self, dtype, path):
         """The offset in the complete object of the subobject at the end of a route from `dtype`."""
         position, current = self.start, unqualified(dtype)
         for step in path:
             base = unqualified(step.dtype)
             if step.virtual:
-                position = offset(self.complete.definition, base, virtual=True)
+                position = self.virtual(base)
             else:
                 position += offset(current.definition, base)
             current = base
@@ -175,53 +199,60 @@ def _node(value, coord):
         "-", c_ast.Constant("int", str(-value), coord), coord)
 
 
-def _word(name, coord):
-    return c_ast.Decl(name, [], [], [], c_ast.TypeDecl(name, [], c_ast.IdentifierType(["long"], coord), coord),
-                      None, None, coord)
+def _as_word(address, coord):
+    word = c_ast.TypeDecl(None, [], c_ast.IdentifierType(list(WORD), coord), coord)
+    return c_ast.Cast(c_ast.Typename(None, [], word, coord), address, coord)
 
 
-def _address_type(name, coord):
+def _constants(name, element, length, coord, values):
+    """`static const` array of this length, whose definition follows if it has no values."""
+    dtype = c_ast.ArrayDecl(element, c_ast.Constant("int", str(length), coord), [], coord)
+    return c_ast.Decl(name, ["const"], ["static"], [], dtype,
+                      None if values is None else c_ast.InitList(values, coord), None, coord)
+
+
+def _words(name, values, coord):
+    """The record of tables, in which each address is a number too. A table can have many offsets."""
+    word = c_ast.TypeDecl(name, ["const"], c_ast.IdentifierType(list(WORD), coord), coord)
+    return _constants(name, word, len(values), coord, values)
+
+
+def _addresses(name, length, coord, values=None):
     void = c_ast.TypeDecl(name, ["const"], c_ast.IdentifierType(["void"], coord), coord)
-    return c_ast.PtrDecl([], void, coord)
+    return _constants(name, c_ast.PtrDecl(["const"], void, coord), length, coord, values)
 
 
-def table_member(index):
-    return "table_" + str(index)
+def table_starts(definition):
+    """The words in front of the first function of each table in the record of the tables."""
+    known = inherited(definition)
+    if known.table_starts is None:
+        known.table_starts, position = [], 0
+        for table in definition.virtual_tables:
+            position += FIRST_BASE_OFFSET - 1 + len(base_offset_slots(owner_of(definition, table)))
+            known.table_starts.append(position)
+            position += max(len(table.entries), 1)
+    return known.table_starts
 
 
 class Group:
-    """The declarations of the tables of `definition` for one placement."""
+    """The words of the tables of `definition` for one placement, in the record `name` behind the words `before`."""
 
-    def __init__(self, parser, definition, placement, name):
+    def __init__(self, parser, definition, placement, name, before=0):
         self.parser, self.definition, self.placement, self.name = parser, definition, placement, name
         self.coord = definition.dtype.coord
-        self.functions, self.fields, self.values = [], [], []
-        for index, table in enumerate(definition.virtual_tables):
-            self._table(index, table)
+        self.functions, self.values, self.before = [], [], before
+        for table in definition.virtual_tables:
+            self._table(table)
 
-    def _table(self, index, table):
-        from pcc.frontends.cpp.virtual_functions import table_tag
+    def _table(self, table):
         coord, owner = self.coord, owner_of(self.definition, table)
         here = self.placement.offset(self.definition.dtype, table.route)
-        slots = base_offset_slots(owner)
-        for position in reversed(range(len(slots))):
-            there = offset(self.placement.complete.definition, slots[position], virtual=True)
-            self.fields.append(_word("base_%d_%d" % (index, position), coord))
-            self.values.append(_node(there - here, coord))
-        self.fields.append(_word("top_" + str(index), coord))
-        self.values.append(_node(self.placement.start - here, coord))
-        name = "type_" + str(index)
-        self.fields.append(c_ast.Decl(name, [], [], [], _address_type(name, coord), None, None, coord))
-        if available(self.parser.types.target_triple):
-            self.values.append(record(self.parser, self.definition.dtype, coord))
-        else:
-            self.values.append(c_ast.Constant("int", "0", coord))
-        name = table_member(index)
-        self.fields.append(c_ast.Decl(name, [], [], [], c_ast.TypeDecl(
-            name, [], c_ast.Struct(table_tag(owner), None, coord), coord), None, None, coord))
-        values = [self._function(table, owner, position, entry, here)
-                  for position, entry in enumerate(table.entries)]
-        self.values.append(c_ast.InitList(values or [c_ast.Constant("int", "0", coord)], coord))
+        distances = [self.placement.virtual(base) - here for base in reversed(base_offset_slots(owner))]
+        self.values += [_node(distance, coord) for distance in [*distances, self.placement.start - here]]
+        self.values.append(_as_word(record(self.parser, self.definition.dtype, coord), coord)
+                           if available(self.parser.types.target_triple) else c_ast.Constant("int", "0", coord))
+        self.values += [self._function(table, owner, position, entry, here)
+                        for position, entry in enumerate(table.entries)] or [c_ast.Constant("int", "0", coord)]
 
     def _function(self, table, owner, position, entry, here):
         from pcc.frontends.cpp.virtual_functions import entry_function
@@ -230,20 +261,24 @@ class Group:
         there = self.placement.offset(self.definition.dtype, entry.route)
         name = entry_function(self.parser, entry, self.coord)
         if there == here:
-            return c_ast.ID(name, self.coord)
+            return _as_word(c_ast.ID(name, self.coord), self.coord)
         if entry.overrider.variadic:
             raise CppDiagnostic("cpp.unsupported.virtual-functions",
                                 "a variadic virtual function of a base at another address is not implemented",
                                 entry.overrider.coord)
-        return c_ast.ID(self._thunk(owner, position, entry, name, there - here), self.coord)
+        slot = owner.definition.virtual_entries[position].overrider
+        key = name, there - here, slot.c_name
+        thunk = self.parser.virtual_thunks.get(key)
+        if thunk is None:
+            thunk = self.parser.virtual_thunks[key] = self._thunk(slot, entry, name, there - here)
+        return _as_word(c_ast.ID(thunk, self.coord), self.coord)
 
-    def _thunk(self, owner, position, entry, function, adjustment):
+    def _thunk(self, slot, entry, function, adjustment):
         """A function for the entry that passes the object at this distance on."""
         from pcc.frontends.cpp.class_result_abi import in_memory
         from pcc.frontends.cpp.virtual_functions import _prototype, _rename
         parser, coord = self.parser, self.coord
-        name = "%s_thunk_%d" % (self.name, len(self.functions))
-        slot = owner.definition.virtual_entries[position].overrider
+        name = "%s_thunk_%d" % (self.name, self.before + len(self.functions))
         from pcc.frontends.cpp.pending_signatures import _incomplete
         if _incomplete(slot) is not None:
             raise CppDiagnostic("cpp.unsupported.virtual-functions",
@@ -270,14 +305,6 @@ class Group:
         self.functions.append(c_ast.FuncDef(declaration, None, c_ast.Compound([body], coord), coord))
         return name
 
-    def declarations(self):
-        coord, tag = self.coord, self.name + "_type"
-        record = c_ast.Decl(None, [], [], [], c_ast.Struct(tag, self.fields, coord), None, None, coord)
-        storage = c_ast.Decl(self.name, ["const"], ["static"], [],
-                             c_ast.TypeDecl(self.name, ["const"], c_ast.Struct(tag, None, coord), coord),
-                             c_ast.InitList(self.values, coord), None, coord)
-        return [record, *(deepcopy(function.decl) for function in self.functions), storage], self.functions
-
 
 def moved(address, distance, typename, coord):
     """`(T *)((char *)address + distance)`."""
@@ -286,40 +313,34 @@ def moved(address, distance, typename, coord):
     return c_ast.Cast(typename, c_ast.BinaryOp("+", byte, distance, coord), coord)
 
 
-def _table_address(name, index, coord):
-    return c_ast.UnaryOp("&", c_ast.StructRef(c_ast.ID(name, coord), ".", c_ast.ID(table_member(index), coord), coord),
-                         coord)
+def _word_address(name, position, coord):
+    return c_ast.UnaryOp("&", c_ast.ArrayRef(c_ast.ID(name, coord), c_ast.Constant("int", str(position), coord), coord), coord)
 
 
-def _nested(dtype):
-    """The direct bases that take an array of their own from the one of this class."""
-    return [specifier for specifier in specifiers(dtype) if not specifier.virtual and virtual_bases(specifier.dtype)]
+class ArrayPlan:
+    """Where the array of a class has those of its bases, counted from the address that its functions get."""
+
+    def __init__(self, dtype):
+        self.nested, self.virtual = {}, {}
+        position = len(unqualified(dtype).definition.virtual_tables)
+        for specifier in specifiers(dtype):
+            # The direct bases that take an array of their own from the one of this class.
+            if not specifier.virtual and virtual_bases(specifier.dtype):
+                self.nested[id(unqualified(specifier.dtype))] = position
+                position += array_plan(specifier.dtype).length
+        self.length = position  # For a base subobject.
+        for base in virtual_bases(dtype):  # Only a complete object needs theirs.
+            if virtual_bases(base):
+                self.virtual[id(base)] = position
+                position += array_plan(base).length
+        self.complete_length = position
 
 
-def _array_length(dtype):
-    return len(unqualified(dtype).definition.virtual_tables) + sum(
-        [_array_length(specifier.dtype) for specifier in _nested(dtype)])
-
-
-def nested_position(dtype, base):
-    """Where the array for the direct base `base` starts in that of the class."""
-    position = len(unqualified(dtype).definition.virtual_tables)
-    for specifier in _nested(dtype):
-        if specifier.dtype is base:
-            return position
-        position += _array_length(specifier.dtype)
-    raise ValueError("this base has no virtual base")
-
-
-def _virtual_position(dtype, base):
-    """Where the array for a virtual base starts, which only a complete object needs."""
-    position = _array_length(dtype)
-    for item in virtual_bases(dtype):
-        if item is base:
-            return position
-        if virtual_bases(item):
-            position += _array_length(item)
-    raise ValueError("no virtual base of the class")
+def array_plan(dtype):
+    known = inherited(dtype)
+    if known.array_plan is None:
+        known.array_plan = ArrayPlan(dtype)
+    return known.array_plan
 
 
 def array_name(dtype):
@@ -327,48 +348,73 @@ def array_name(dtype):
     return table_object(dtype) + ARRAY_SUFFIX
 
 
-def groups(parser, definition):
-    """(declarations, functions) of the tables of a class and of the array for its constructors."""
+def _complete_array(owner, coord):
+    """The array of a complete object, behind its null word."""
+    return c_ast.BinaryOp("+", c_ast.ID(array_name(owner), coord), c_ast.Constant("int", "1", coord), coord)
+
+
+def tables_from_caller(definition):
+    """Whether the class body defines each constructor and the destructor, so that their callers pass the array.
+
+    Every unit sees the same class body, and a unit that uses such a function defines it too.
+    """
+    destructor = definition.destructor
+    return all([getattr(constructor, "in_class_body", False) or getattr(constructor, "constructor_deleted", False)
+                or not constructor.constructor_user_provided for constructor in definition.constructors.overloads]) and (
+        destructor is None or getattr(destructor, "in_class_body", False) or not destructor.destructor_user_provided)
+
+
+def declared(parser, definition):
+    """(declarations, functions) of the tables of a complete class.
+
+    The tables of a class with virtual bases follow at the end of a unit that needs its array (array_definitions).
+    """
     from pcc.frontends.cpp.virtual_functions import table_object
     owner, coord = definition.dtype, definition.dtype.coord
+    if virtual_bases(owner):
+        name = array_name(owner)
+        parser.virtual_table_arrays[name] = definition
+        return [_addresses(name, 1 + array_plan(owner).complete_length, coord)], []
     name = table_object(owner)
-    complete = Placement(owner)
-    declarations, functions = Group(parser, definition, complete, name).declarations()
-    if not virtual_bases(owner):
-        return declarations, functions
-    addresses, count = [], 0
+    group = Group(parser, definition, Placement(owner), name)
+    return [*(deepcopy(function.decl) for function in group.functions),
+            _words(name, group.values, coord)], group.functions
 
-    def add(dtype, placement, group):
+
+def array_definitions(parser, definition):
+    """The definition of the array of a class, behind those that it refers to and the unit does not have yet."""
+    from pcc.frontends.cpp.virtual_functions import table_object
+    owner, coord = definition.dtype, definition.dtype.coord
+    name, values, functions, addresses = table_object(owner), [], [], [c_ast.Constant("int", "0", coord)]
+
+    def add(dtype, start):
         """[class.cdtor]/4: the tables that the object has while this subobject is constructed."""
-        nonlocal count
-        inner = unqualified(dtype).definition
-        if group is None:
-            count += 1
-            group = name + "_during_" + str(count)
-            found = Group(parser, inner, placement, group)
-            more, thunks = found.declarations()
-            declarations.extend(more)
-            functions.extend(thunks)
-        addresses.extend([_table_address(group, index, coord) for index in range(len(inner.virtual_tables))])
-        for specifier in _nested(dtype):
-            start = placement.offset(dtype, (specifier,))
-            add(specifier.dtype, Placement(placement.complete, start), None)
-    add(owner, complete, name)
+        inner, placement = unqualified(dtype).definition, Placement(owner, start)
+        # An equal placement of the virtual bases gives equal tables, whatever the complete object is.
+        key = id(inner), tuple([placement.virtual(base) - start for base in virtual_bases(dtype)])
+        found = parser.virtual_table_groups.get(key)
+        if found is None:
+            group = Group(parser, inner, placement, name, len(functions))
+            found = parser.virtual_table_groups[key] = name, len(values)
+            values.extend(group.values)
+            functions.extend(group.functions)
+        addresses.extend([_word_address(found[0], found[1] + position, coord) for position in table_starts(inner)])
+        for specifier in specifiers(dtype):
+            if id(unqualified(specifier.dtype)) in array_plan(dtype).nested:
+                add(specifier.dtype, placement.offset(dtype, (specifier,)))
+    add(owner, 0)
     for base in virtual_bases(owner):
         if virtual_bases(base):
-            add(base, Placement(owner, offset(definition, base, virtual=True)), None)
-    array = array_name(owner)
-    dtype = c_ast.ArrayDecl(c_ast.PtrDecl(["const"], c_ast.TypeDecl(
-        array, ["const"], c_ast.IdentifierType(["void"], coord), coord), coord),
-        c_ast.Constant("int", str(len(addresses)), coord), [], coord)
-    declarations.append(c_ast.Decl(array, ["const"], ["static"], [], dtype, c_ast.InitList(addresses, coord), None, coord))
-    return declarations, functions
+            add(base, offset(definition, base, virtual=True))
+    return [*(deepcopy(function.decl) for function in functions),
+            *([_words(name, values, coord)] if values else []),
+            _addresses(array_name(owner), len(addresses), coord, addresses), *functions]
 
 
-def _pointer_to_tables(coord, name=None):
-    """`const void *const *`."""
+def _pointer_to_tables(coord, name=None, *, constant=True):
+    """`const void *const *`, or `const void **`."""
     void = c_ast.TypeDecl(name, ["const"], c_ast.IdentifierType(["void"], coord), coord)
-    return c_ast.PtrDecl([], c_ast.PtrDecl(["const"], void, coord), coord)
+    return c_ast.PtrDecl([], c_ast.PtrDecl(["const"] if constant else [], void, coord), coord)
 
 
 def hidden_parameters(owner, coord):
@@ -380,7 +426,10 @@ def hidden_parameters(owner, coord):
 
 def complete_arguments(owner, coord):
     """The argument for it from code that constructs or destroys a complete object."""
-    return [c_ast.Constant("int", "0", coord)] if virtual_bases(owner) else []
+    owner = unqualified(owner)
+    if not virtual_bases(owner):
+        return []
+    return [_complete_array(owner, coord) if owner.definition.tables_from_caller else c_ast.Constant("int", "0", coord)]
 
 
 def same_arguments(owner, coord):
@@ -391,22 +440,45 @@ def same_arguments(owner, coord):
 def _tables(owner, coord):
     """The array in a constructor or destructor: the parameter, or that of a complete object."""
     given = c_ast.ID(TABLES_PARAMETER, coord)
-    return c_ast.TernaryOp(given, given, c_ast.Cast(
-        c_ast.Typename(None, [], _pointer_to_tables(coord), coord), c_ast.ID(array_name(owner), coord), coord), coord)
+    return given if unqualified(owner).definition.tables_from_caller else c_ast.TernaryOp(
+        given, c_ast.ID(TABLES_PARAMETER, coord), _complete_array(unqualified(owner), coord), coord)
 
 
 def base_arguments(owner, base, virtual, coord):
     """The argument for the constructor or destructor of a base subobject of `*this`."""
     if not virtual_bases(base):
         return []
-    position = _virtual_position(owner, base) if virtual else nested_position(owner, base)
+    plan = array_plan(owner)
+    position = (plan.virtual if virtual else plan.nested)[id(unqualified(base))]
     return [c_ast.BinaryOp("+", _tables(owner, coord), c_ast.Constant("int", str(position), coord), coord)]
 
 
-def if_complete(statements, coord):
+def if_complete(owner, statements, coord):
     """The statements that only the constructor or destructor of a complete object runs."""
-    return c_ast.If(c_ast.UnaryOp("!", c_ast.ID(TABLES_PARAMETER, coord), coord),
-                    c_ast.Compound(statements, coord), None, coord)
+    given = c_ast.ID(TABLES_PARAMETER, coord)
+    if unqualified(owner).definition.tables_from_caller:
+        given = c_ast.ArrayRef(given, c_ast.UnaryOp("-", c_ast.Constant("int", "1", coord), coord), coord)
+    return c_ast.If(c_ast.UnaryOp("!", given, coord), c_ast.Compound(statements, coord), None, coord)
+
+
+def _asks_for_complete(statement):
+    """Whether if_complete made this statement. No other one asks for the parameter."""
+    if not isinstance(statement, c_ast.If) or not isinstance(statement.cond, c_ast.UnaryOp):
+        return False
+    given = statement.cond.expr
+    given = given.name if isinstance(given, c_ast.ArrayRef) else given
+    return isinstance(given, c_ast.ID) and given.name == TABLES_PARAMETER
+
+
+def joined(statements):
+    """The statements with one condition for neighbours that only a complete object needs."""
+    found = []
+    for statement in statements:
+        if found and _asks_for_complete(statement) and _asks_for_complete(found[-1]):
+            found[-1].iftrue.block_items.extend(statement.iftrue.block_items)
+        else:
+            found.append(statement)
+    return found
 
 
 def _store(root, address, table, coord):
@@ -440,8 +512,8 @@ def use(parser, definition):
             use(parser, unqualified(specifier.dtype).definition)
 
 
-def stores(parser, definition, this, coord):
-    """[class.cdtor]/4: `*this` and its base subobjects get the tables of this class."""
+def stores(parser, definition, this, coord, *, own=False):
+    """[class.cdtor]/4: `*this` and its base subobjects get the tables of this class, or only `*this` its own."""
     from pcc.frontends.cpp.virtual_functions import table_object, vptr_owner
     use(parser, definition)
     owner, found = definition.dtype, []
@@ -449,24 +521,62 @@ def stores(parser, definition, this, coord):
     array = parser._fresh_projection_name("__pcc_cpp_array_") if shared else None
     if shared:
         found.append(c_ast.Decl(array, [], [], [], _pointer_to_tables(coord, array), _tables(owner, coord), None, coord))
-    for index, table in enumerate(definition.virtual_tables):
+    repeated = {} if own or not shared else _repeated(definition)
+    for index, table in enumerate(definition.virtual_tables[:1] if own else definition.virtual_tables):
+        if index in repeated:
+            if repeated[index]:
+                found.append(_repeated_stores(parser, definition, index, repeated[index], this, array, coord))
+            continue
         address = c_ast.ID(this.c_name, coord)
         if table.route:
             address = subobject_address(owner, table.route, address, coord)
         value = (c_ast.ArrayRef(c_ast.ID(array, coord), c_ast.Constant("int", str(index), coord), coord) if shared
-                 else _table_address(table_object(owner), index, coord))
+                 else _word_address(table_object(owner), table_starts(definition)[index], coord))
         found.append(_store(vptr_owner(owner_of(definition, table)), address, value, coord))
     return [c_ast.Compound(found, coord)] if shared else found
 
 
-def base_offset(address, owner, base, coord):
-    """The distance from the object at `address` to its virtual base, from its table."""
-    position = [item is base for item in base_offset_slots(owner)].index(True)
-    word = c_ast.TypeDecl(None, ["const"], c_ast.IdentifierType(["long"], coord), coord)
+def _repeated(definition):
+    """The number of tables from an index on that belong to virtual bases with neighbouring offsets, and 0 for the others."""
+    found, first, previous = {}, None, None
+    for index, table in enumerate(definition.virtual_tables + [None]):
+        position = (base_offset_position(definition.dtype, table.route[-1].dtype)
+                    if table is not None and len(table.route) == 1 and table.route[0].virtual else None)
+        if first is not None and position != previous + 1:
+            if index - first >= REPEATED_STORES:
+                found.update({item: 0 for item in range(first, index)})
+                found[first] = index - first
+            first = None
+        if first is None and position is not None:
+            first = index
+        previous = position
+    return found
+
+
+def _repeated_stores(parser, definition, index, count, this, array, coord):
+    """The same stores as those of the single tables, with the offsets from the table of `*this`."""
+    left = parser._fresh_projection_name("__pcc_cpp_left_")
+    base = definition.virtual_tables[index].route[-1].dtype
+    address = moved(c_ast.ID(this.c_name, coord),
+                    base_offset(c_ast.ID(this.c_name, coord), definition.dtype, base, coord, c_ast.ID(left, coord)),
+                    c_ast.Typename(None, [], _pointer_to_tables(coord, constant=False), coord), coord)
+    value = c_ast.ArrayRef(c_ast.ID(array, coord), c_ast.BinaryOp(
+        "+", c_ast.Constant("int", str(index), coord), c_ast.ID(left, coord), coord), coord)
+    word = c_ast.TypeDecl(left, [], c_ast.IdentifierType(list(WORD), coord), coord)
+    return c_ast.Compound([
+        c_ast.Decl(left, [], [], [], word, c_ast.Constant("int", str(count), coord), None, coord),
+        c_ast.While(c_ast.UnaryOp("p--", c_ast.ID(left, coord), coord), c_ast.Compound(
+            [c_ast.Assignment("=", c_ast.UnaryOp("*", address, coord), value, coord)], coord), coord)], coord)
+
+
+def base_offset(address, owner, base, coord, following=None):
+    """The distance from the object at `address` to its virtual base, from its table, or to the one `following` behind it."""
+    position = base_offset_position(owner, base)
+    word = c_ast.TypeDecl(None, ["const"], c_ast.IdentifierType(list(WORD), coord), coord)
     pointer = c_ast.PtrDecl([], c_ast.PtrDecl(["const"], word, coord), coord)
     table = c_ast.UnaryOp("*", c_ast.Cast(c_ast.Typename(None, [], pointer, coord), address, coord), coord)
-    return c_ast.ArrayRef(table, c_ast.UnaryOp(
-        "-", c_ast.Constant("int", str(FIRST_BASE_OFFSET + position), coord), coord), coord)
+    place = c_ast.UnaryOp("-", c_ast.Constant("int", str(FIRST_BASE_OFFSET + position), coord), coord)
+    return c_ast.ArrayRef(table, place if following is None else c_ast.BinaryOp("-", place, following, coord), coord)
 
 
 def subobject_address(derived, path, address, coord, qualified=None):

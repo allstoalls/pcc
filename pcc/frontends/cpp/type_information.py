@@ -66,7 +66,7 @@ class TypeRecords:
     def _bases(self, parser, dtype, name, used):
         """The definition of the list of the direct bases, and the reference to it."""
         from pcc.frontends.cpp.base_layout import offset
-        from pcc.frontends.cpp.virtual_tables import base_offset_slots
+        from pcc.frontends.cpp.virtual_tables import base_offset_position
         definition = dtype.definition
         if definition is None or not definition.bases or not dtype.complete:
             return "", "0"
@@ -74,7 +74,7 @@ class TypeRecords:
         for specifier in definition.bases:
             base = unqualified(specifier.dtype)
             used.append(self.name(parser, base))
-            place = ([item is base for item in base_offset_slots(dtype)].index(True) if specifier.virtual
+            place = (base_offset_position(dtype, base) if specifier.virtual
                      else offset(definition, base))
             rows.append("{&%s, %d, %d, %d}" % (used[-1], place, specifier.virtual, specifier.access == "public"))
         return ("static const struct __pcc_cxx_base %s_bases[] = {%s, {0, 0, 0, 0}};\n" % (name, ", ".join(rows)),

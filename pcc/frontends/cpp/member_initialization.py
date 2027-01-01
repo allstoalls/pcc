@@ -33,9 +33,15 @@ def requires_destruction(dtype):
     if not is_class_type(dtype):
         return False
     definition = unqualified(dtype).definition
-    return (definition.destructor is not None
-            and not getattr(definition.destructor, 'destructor_trivial', False)) or any(
-        requires_destruction(part.dtype) for part in (*definition.bases, *definition.members))
+    found = definition.requires_destruction
+    if found is None:
+        destructor = definition.destructor
+        trivial = getattr(destructor, 'destructor_trivial', False)
+        found = (destructor is not None and not trivial) or any(
+            [requires_destruction(part.dtype) for part in (*definition.bases, *definition.members)])
+        if unqualified(dtype).complete and (destructor is None or trivial is not None):  # None: not known yet.
+            definition.requires_destruction = found
+    return found
 
 
 def _constructed_trivially(dtype):
