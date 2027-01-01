@@ -182,6 +182,8 @@ int64_t pcc_platform_socket_peer_text(
  * (a later dict write must invalidate the attribute cache). */
 #define PY_FLAG_FUNC_BUILTIN 0x20000000
 #define PY_FLAG_CLASS_ATTRS_EXPOSED 0x20000000
+/* Instance only: an external C client may write its raw __dict__ slot. */
+#define PY_FLAG_INSTANCE_DICT_EXPOSED 0x20000000
 /* OSError metadata occupies a traced tuple in the ordinary message slot. */
 #define PY_FLAG_EXC_OS_PAYLOAD 0x40000000
 

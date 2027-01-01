@@ -20,6 +20,7 @@ from pcc import i64
 from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_int64, c_void
 from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_CLASS_ATTRS_EXPOSED,
+    PY_FLAG_INSTANCE_DICT_EXPOSED,
     PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS,
     PY_FLAG_CLASS_DICT_SUBCLASS,
     PY_FLAG_CLASS_SLOTS_ONLY,
@@ -2659,6 +2660,12 @@ def _materialized_dict_slot(inst):
     """
     if ptr_is_null(_dynamic_attr_slot(inst)) or ptr_is_null(_instance_materialize_dict(inst)):
         return null()
+    # A raw C alias can outlive this call and bypass the ordinary field
+    # transaction. Publish the sticky exposure while holding the scanner's
+    # owner stripe, before making the writable address visible to the caller.
+    pcc_container_lock(inst)
+    atomic_rmw_i32("or", inst, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_INSTANCE_DICT_EXPOSED, "release")
+    pcc_container_unlock(inst)
     return _dynamic_attr_slot(inst)
 
 

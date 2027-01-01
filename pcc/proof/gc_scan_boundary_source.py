@@ -5,7 +5,9 @@ Route 0: no visit; 1: request the stopped turn; 2: graph-locked visit;
 or 2 (immortal). Callers have acquired the real graph/world lease and
 excluded a materialized exact collection; the stipulated held value is
 the result of the actual shard-locked admission. Unknown/malformed
-objects are not proved valid by the route; this is a control projection.
+objects are not proved valid by the route; this is a control projection. The route below is the pre-alias
+admission; a raw writable instance dict has an additional post-stripe
+admission in gc_instance_dict_alias_source.
 """
 from __future__ import annotations
 from pcc.proof.runtime import Bool, Nat

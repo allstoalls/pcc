@@ -46,7 +46,7 @@ PINS = {'py_capi_buffer_runtime.py': {'_managed_buffer': 'e87e655659e1212e91303d
                                         '_revalidate_callback_holds': 'ef2072c8fc2b3421a1e999df54c4e4ee2418e1d92116fe51a82f28066ef7d948',
                                         '_settle_late_finalizers': 'cdac96c5c9c1fd45c5670782e2461dc7e6a6834473570033c1484b079b37cd71'},
  'freestanding_gc_cycle_incremental.py': {'_hold': '8b10767435d65b07d06988209fd92af542a7edb7d5162e1fa55f86b27809df8f',
-                                          '_scan': '5cb39f74410fa69270a055aa8611f26d710dcbb0c930318dc62ae3851ac4fcc9'},
+                                          '_scan': 'f38e0d9422473dab7977aadec49e255e2a1537d730cb70501d1e26386b9393a4'},
  'freestanding_gc_tracking.py': {'py_gc_track': 'b1910cf03239fef210f28dafa25e00e7f394cb6e7a748d41aabdc596253ad159'},
  'py_obj_dealloc.py': {'_dealloc_dispatch': '544894b196367202f0e72a52eee6038ffd2698209c0ac7c6dc3a7e30d4fd1867'},
  'py_obj.py': {'pcc_gc_alloc': 'a8672d602bdee45b85f5506d9c82f6db95cdce69480b06a5bafa23abd231eb82',

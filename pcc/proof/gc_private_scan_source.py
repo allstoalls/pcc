@@ -16,7 +16,8 @@ Object/flag
 identity, a successful stop and the existing exact disposition proof are
 premises. The Done value below is only the absence of a request in this
 projection, not a completed physical visit. No statement about other
-object families is made here.
+object families is made here. A raw writable instance dictionary alias has a
+separate post-stripe admission in gc_instance_dict_alias_source.
 """
 from __future__ import annotations
 from pcc.proof.runtime import Bool, Nat
