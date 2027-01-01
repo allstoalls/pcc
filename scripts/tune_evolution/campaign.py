@@ -17,7 +17,7 @@ from scripts.pcc_optimization_opportunities import require
 from . import corpus, engine, learn
 
 
-SCHEMA = "pcc.optimizer.evolution.v1"
+SCHEMA = "pcc.optimizer.evolution.v2"
 
 
 def implementation():
@@ -59,7 +59,7 @@ def _lineage(search):
 def train(folder, *, count, rounds, source=None, target=plan.TARGET, parent=None,
           parent_seal=None, recorded_seed=None):
     require((parent is None) == (parent_seal is None), "parent and parent seal must be paired")
-    initial = engine.FIXED
+    initial = engine.SECOND
     if parent is not None:
         # Keep only code. In particular no score or holdout data from the
         # previous experiment enters the new optimization.
@@ -183,11 +183,11 @@ def _run(args):
     elif action == "apply":
         record, scorer = frozen(folder, args.seal, portable=True)
         case = corpus.parse(args.program.name, args.program.read_text(), record["target"])
-        optimized, trace = engine.plan(case.state, scorer)
+        optimized, trace = engine.choose(case.state, scorer)
         if args.emit_ir:
             with args.emit_ir.open("x") as f:
                 f.write(str(lower_cpu(optimized, record["target"])))
-        result = dict(stock=engine.cost(case.state.incumbent, record["target"]), **trace)
+        result = dict(stock=engine.work(case.state.incumbent, record["target"]), **trace)
     elif action == "replay":
         outputs = replay(folder, args.seal)
         result = {label: len(row[0]) for label, row in outputs.items()}

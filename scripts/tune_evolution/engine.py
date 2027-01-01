@@ -7,6 +7,7 @@ result is available at a decision point.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 
 from pcc.ir.eqsat.certificate import admitted, certificate, check
 from pcc.ir.eqsat.cost import arithmetic_cost, cost
@@ -18,8 +19,19 @@ from scripts.pcc_optimization_opportunities import require
 
 FEATURES = ("uses", "degree", "repeated", "partners", "overlap", "linear", "negative", "pairs")
 FIXED = "uses"
+SECOND = "degree"
 PARTITIONS = 12
 MAX_POLICY_OPS = 8
+
+
+@lru_cache(maxsize=8192)
+def work(fn, target):
+    """Use the emitted loop for workloads and IR cost for decision code."""
+    if (target == "arm64-apple-darwin"
+            and [op.dtype for op in fn.operations if op.opcode == "arg"] == ["i64"] * 4):
+        from .native import loop_work
+        return loop_work(fn)
+    return cost(fn, target)
 
 
 @dataclass(frozen=True)
@@ -45,6 +57,8 @@ class Snapshot:
         if (cost(candidate, self.target) >= cost(self.incumbent, self.target)
                 or sum(map(arithmetic_cost, candidate.operations)) >=
                 sum(map(arithmetic_cost, self.incumbent.operations))):
+            return self.incumbent, "keep"
+        if work(candidate, self.target) >= work(self.incumbent, self.target):
             return self.incumbent, "keep"
         return candidate, "replace"
 
@@ -98,11 +112,16 @@ def _features(group, rest, index):
             sum(c < 0 for c, _ in group), sum(n * (n - 1) // 2 for n in counts.values()))
 
 
+def _signed(group, choice):
+    """Nonnegative i extracts x[i]. Its complement extracts -x[i]."""
+    return group if choice >= 0 else tuple((-c, key) for c, key in group)
+
+
 def plan(state, scorer, *, force_first=None):
     """Materialize one bounded Horner decomposition from this snapshot.
 
-    Each optional first choice is an independent counterfactual. It is only
-    used on training inputs. A deployment performs a single traversal.
+    The optional forced choice is a training-only counterfactual. With
+    a remainder, either sign is legal as R + xG equals R - x(-G).
     """
     dtype = state.proof.dtype
     modulus = 1 << WIDTHS[dtype]
@@ -147,18 +166,22 @@ def plan(state, scorer, *, force_first=None):
             for index in sorted({v for _, key in poly for v in key}):
                 group, rest = _split(poly, index)
                 if len(group) >= 2:
-                    features = _features(group, rest, index)
-                    choices.append((index, features, score(scorer, features)))
+                    for action in ((index, ~index) if rest else (index,)):
+                        features = _features(_signed(group, action), rest, index)
+                        choices.append((action, features, score(scorer, features)))
         if choices:
             chosen = max(choices, key=lambda item: item[2])[0]
             if not trace and force_first is not None:
                 require(any(v == force_first for v, _, _ in choices), "invalid counterfactual")
                 chosen = force_first
             trace.append(dict(choice=chosen, options=choices))
-            group, rest = _split(poly, chosen)
-            value = binary("mul", args[chosen], emit(group))
+            var = chosen if chosen >= 0 else ~chosen
+            group, rest = _split(poly, var)
+            value = binary("mul", args[var], emit(_signed(group, chosen)))
             if not rest:
                 return value
+            if chosen < 0:
+                return binary("sub", emit(rest), value)
             return binary("add", value, emit(rest))
         parts = []
         for coefficient, key in poly:
@@ -175,7 +198,29 @@ def plan(state, scorer, *, force_first=None):
 
     proposal = b.finish(emit(terms))
     final, verdict = state.verify_choice(proposal)
-    return final, dict(trace=trace, verdict=verdict, cost=cost(final, state.target))
+    return final, dict(trace=trace, verdict=verdict, cost=work(final, state.target))
+
+
+@lru_cache(maxsize=512)
+def _reference(state):
+    return plan(state, compile_score(FIXED))
+
+
+def choose(state, scorer, *, force_first=None):
+    """Both policies get two passes, with use count as the common first pass.
+
+    The second pass always restarts at the same snapshot. Objective and
+    tie breaking use only the generated code, never runtime observations.
+    """
+    first, baseline = _reference(state)
+    second, current = plan(state, scorer, force_first=force_first)
+    keep = current["cost"] >= baseline["cost"]
+    saved = first if keep else second
+    return saved, dict(cost=min(current["cost"], baseline["cost"]),
+                       verdict=baseline["verdict"] if keep else current["verdict"],
+                       selected=0 if keep else 1, first_cost=baseline["cost"],
+                       second_cost=current["cost"], first_trace=baseline["trace"],
+                       trace=current["trace"])
 
 
 def improve_scorer(tree, parent, target):

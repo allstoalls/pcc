@@ -8,6 +8,7 @@ import platform
 import sys
 
 from benchmarks import bench_pcc_user as user
+from pcc.backend.target_objects import emit_indexed_assembly
 from pcc.ir import ir
 from pcc.ir.structured.cpu import emit_expression
 from scripts import pcc_optimization_plan as plan
@@ -51,6 +52,11 @@ SCALES = (1, 4, 16)
 def program(cases, expressions, count):
     """Each function runs independently and compares its own sum to CPython."""
     require(count > 0 and count % len(VECTORS) == 0, "need whole periods")
+    totals = (sum(case.answers[:len(VECTORS)]) * (count // len(VECTORS)) for case in cases)
+    return _module(totals, expressions, count)
+
+
+def _module(totals, expressions, count):
     mod = ir.Module("cohort")
     mod.triple = plan.TARGET
     i64, i32 = ir.IntType(64), ir.IntType(32)
@@ -60,7 +66,7 @@ def program(cases, expressions, count):
         return ir.Constant(i64, value if value < 1 << 63 else value - (1 << 64))
 
     kernels = []
-    for n, (case, expr) in enumerate(zip(cases, expressions, strict=True)):
+    for n, (expected, expr) in enumerate(zip(totals, expressions, strict=True)):
         fn = ir.Function(mod, ir.FunctionType(i32, []), name=f"work_{n}")
         kernels.append(fn)
         entry, loop, done = [fn.append_basic_block(s) for s in ("entry", "loop", "done")]
@@ -80,7 +86,6 @@ def program(cases, expressions, count):
         total.add_incoming(answer, loop)
         b.cbranch(b.icmp_unsigned("==", step, c(count)), done, loop)
         b.position_at_end(done)
-        expected = sum(case.answers[:len(VECTORS)]) * (count // len(VECTORS))
         b.ret(b.zext(b.icmp_unsigned("!=", answer, c(expected)), i32))
     main = ir.Function(mod, ir.FunctionType(i32, []), name="main")
     b = ir.IRBuilder(main.append_basic_block("entry"))
@@ -89,6 +94,29 @@ def program(cases, expressions, count):
         errors = b.or_(errors, b.call(fn, ()))
     b.ret(errors)
     return str(mod)
+
+
+def _hot_length(assembly):
+    """Count the straight-line path up to and including one taken backedge."""
+    lines = [line.strip() for line in assembly.splitlines() if line.strip()]
+    start, end = "L_work_0_loop:", "L_work_0_done:"
+    require(lines.count(start) == lines.count(end) == 1, "missing or ambiguous loop")
+    body = lines[lines.index(start) + 1:lines.index(end)]
+    require(len(body) > 2 and body[-2:] == ["b.eq L_work_0_done", "b L_work_0_loop"],
+            "unexpected loop exit")
+    for line in body[:-2]:
+        op = line.split()[0]
+        require(":" not in line and not op.startswith((".", "b.", "cb", "tb"))
+                and op not in {"b", "br", "blr", "bl", "ret", "brk", "svc", "hlt"},
+                "unexpected loop control flow")
+    return len(body)
+
+
+def loop_work(fn):
+    """Score the emitted code without executing it or consulting expected answers."""
+    module = plan.parse_self_backend_module(_module([0], [fn], 32768))
+    plan.verify_parsed_module(module)
+    return _hot_length(emit_indexed_assembly(module, optimize=True))
 
 
 def build(cohorts, iterations):
@@ -184,7 +212,7 @@ def run(args, cohorts):
         plan._execute(executable)
     samples = prior["samples"] if prior is not None else collect(folder / "native", binaries, args.pairs)
     result = verdict(samples, args.pairs)
-    evidence = dict(schema="pcc.optimizer.counts.v1", seal=args.seal, pairs=args.pairs,
+    evidence = dict(schema="pcc.optimizer.counts.v2", seal=args.seal, pairs=args.pairs,
                     holdout=trials.sha(folder / "holdout.json"), images=records,
                     iterations=args.iterations, samples=samples, scorer=policy, driver=trials.sha(user.__file__),
                     host=platform.platform())

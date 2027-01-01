@@ -3,9 +3,9 @@
   "issue": 408,
   "hypothesis": "A scoring program learned from missed common-factor choices can reduce instructions on new straight-line i64 Python kernels under a fixed partition budget.",
   "mechanism": {
-    "metric": "aggregate target arithmetic cost before emission",
+    "metric": "aggregate arithmetic estimate in v1, emitted hot-loop instructions in v2",
     "direction": "decrease",
-    "probe": "Freeze a policy on 96 serial arithmetic programs, then compare it to stock and use-count order on 96 independently generated balanced programs without another selection."
+    "probe": "Freeze a policy on 96 serial arithmetic programs and compare to stock and a fixed policy on 96 independently generated balanced programs. In v2, both policies keep a common use-count traversal and independently spend one further traversal."
   },
   "paths": [
     "scripts/pcc_tune.py",

@@ -25,8 +25,9 @@ unseen application domains.
    and each selected replacement with the independent polynomial certificate.
 2. Compare three optimizers. Stock is the existing e-graph. Fixed and
    learned each start from that result, have the same recursive Horner
-   factorization, common-subexpression reuse, 12-partition budget and
-   strict cost checks. Fixed chooses the variable dividing the most terms.
+   factorization, common-subexpression reuse, 12 partitions per traversal
+   and strict cost checks. In v1 fixed chooses the variable dividing the
+   most terms in a single traversal.
    Learned synthesizes arithmetic programs over eight local features. Both
    keep stock on a tie or loss. Compiler search cost is separate from the
    generated program's cost. Record visited partitions, scored alternatives
@@ -54,6 +55,32 @@ unseen application domains.
    at least four of five pairs, and no resolved losses at any scale. Report
    other gains separately if this fails. The result is an instruction
    count, without a claim about elapsed time.
+
+### Second experiment, after the first transfer failure
+
+Use two fresh cohorts of 96 with exactly the same distribution shift,
+proof obligations, search rounds, execution sizes and acceptance criteria.
+Do not initialize the learner with a previous winner or reuse a previous
+program. Report the comparison across all four sets of identities.
+
+* For each four-input kernel, compile the loop with PCC's Darwin arm64
+  emitter. Count instructions along a single hot iteration including the
+  taken backedge. Reject unexpected control flow. The comparison after the
+  loop is outside this count. The selector receives no oracle answers.
+  The IR size and weighted cost must still improve over stock. Score the
+  eight-input decision code itself with the existing IR cost model.
+* Give both planners the same two traversals from one immutable snapshot.
+  The common traversal ranks factors by use count. On the second traversal
+  fixed ranks by total remaining degree in the divisible terms. Learned
+  starts from that same rule. Keep the first traversal on ties. These
+  baselines prefer the positive sign on ties. Both planners can use
+  either sign where a remainder exists, since `R + xG = R - x(-G)`.
+  Record factor i as i for positive and ~i for negative.
+* Include both signs in the training forks. Rank by the resulting loop
+  lengths and retest each proposal across the complete training cohort.
+  This is static feedback. Only the sealed native counts establish a gain.
+  The two traversals and trial compilations cost extra optimization work.
+  No compilation time improvement is assumed.
 
 ## Reproduction
 

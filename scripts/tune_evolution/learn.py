@@ -5,14 +5,13 @@ from __future__ import annotations
 from dataclasses import asdict
 
 from pcc.ir.eqsat.certificate import check
-from pcc.ir.eqsat.cost import cost
 from pcc.ir.structured.interpreter import execute
 from scripts import pcc_optimization_feedback as feedback
 from scripts.pcc_optimization_opportunities import require
 from scripts.pcc_optimization_trials import digest
 from .corpus import VECTORS, EDGES
-from .engine import (FEATURES, FIXED, MAX_POLICY_OPS, PARTITIONS, compile_score,
-                     improve_scorer, plan, score)
+from .engine import (FEATURES, MAX_POLICY_OPS, PARTITIONS, SECOND, choose, compile_score,
+                     improve_scorer, score, work)
 
 
 def policy_cost(scorer):
@@ -22,7 +21,7 @@ def policy_cost(scorer):
 def _batch(programs, scorer):
     rows = []
     for case in programs:
-        result, info = plan(case.state, scorer)
+        result, info = choose(case.state, scorer)
         rows.append(dict(name=case.name, output=digest(asdict(result)), **info))
     return rows
 
@@ -38,7 +37,7 @@ def _lessons(programs, scorer, rows):
         for index, features, _ in step["options"]:
             price = row["cost"]
             if index != step["choice"]:
-                _, trial = plan(case.state, scorer, force_first=index)
+                _, trial = choose(case.state, scorer, force_first=index)
                 price = trial["cost"]
             alternatives.append((index, features, price))
         if len({price for _, _, price in alternatives}) > 1:
@@ -78,7 +77,7 @@ def _shortlist(parent, examples):
     return [entry[1] for entry in sorted(by_behavior.values())[:feedback.MAX_TRIALS_PER_ROUND]]
 
 
-def learn(programs, target, rounds, *, initial=FIXED, replay=None):
+def learn(programs, target, rounds, *, initial=SECOND, replay=None):
     """Each winner optimizes the code for its descendants. No holdout argument."""
     require(1 <= rounds <= 8, "one to eight generations supported")
     require(programs and all(case.state.target == target for case in programs), "target mismatch")
@@ -131,15 +130,15 @@ def policy_text(scorer):
 
 def compare(programs, scorer):
     """Use the same snapshot and partition cap for both search policies."""
-    fixed = compile_score(FIXED)
+    fixed = compile_score(SECOND)
     rows = []
     outputs = {key: [] for key in ("stock", "fixed", "learned")}
     for case in programs:
         state = case.state
-        row = dict(input=case.identity(), stock=dict(cost=cost(state.incumbent, state.target)))
+        row = dict(input=case.identity(), stock=dict(cost=work(state.incumbent, state.target)))
         outputs["stock"].append(state.incumbent)
         for name, policy in (("fixed", fixed), ("learned", scorer)):
-            fn, info = plan(state, policy)
+            fn, info = choose(state, policy)
             require(check(state.original, fn, state.proof), "final certificate rejected")
             require(all(execute(fn, args) == expected for args, expected in
                         zip(VECTORS + EDGES, case.answers, strict=True)), "incorrect " + name)
@@ -151,9 +150,11 @@ def compare(programs, scorer):
         prices = [r[key]["cost"] for r in rows]
         summaries[key] = dict(cost=sum(prices), wins=sum(
             r[key]["cost"] < r["stock"]["cost"] for r in rows),
-            partitions=sum(len(r[key].get("trace", [])) for r in rows),
-            scored=sum(len(step["options"]) for r in rows for step in r[key].get("trace", [])))
-    summaries["learned"]["rank_arithmetic"] = policy_cost(scorer) * summaries["learned"]["scored"]
+            partitions=sum(len(r[key].get(k, [])) for r in rows for k in ("trace", "first_trace")),
+            scored=sum(len(step["options"]) for r in rows for k in ("trace", "first_trace")
+                       for step in r[key].get(k, [])))
+    summaries["learned"]["rank_arithmetic"] = policy_cost(scorer) * sum(
+        len(step["options"]) for r in rows for step in r["learned"]["trace"])
     diff = [r["learned"]["cost"] - r["fixed"]["cost"] for r in rows]
     return dict(programs=rows, summaries=summaries, versus_fixed=dict(
         wins=sum(d < 0 for d in diff), losses=sum(d > 0 for d in diff),

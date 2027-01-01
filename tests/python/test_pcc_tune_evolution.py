@@ -73,6 +73,35 @@ def test_the_policy_can_optimize_its_own_successor():
         engine.compile_score(nested)
 
 
+def test_both_policies_can_choose_either_sign_under_the_same_budget(cases):
+    state = program("d-a*b-a*c").state
+    for policy in (engine.SECOND, ["sub", "uses", "negative"]):
+        scorer = engine.compile_score(policy)
+        for action in (0, ~0):
+            result, info = engine.choose(state, scorer, force_first=action)
+            assert check(state.original, result, state.proof)
+            assert info["trace"][0]["choice"] == action
+            assert {item[0] for item in info["trace"][0]["options"]} == {0, ~0}
+        for case in cases:
+            selected, info = engine.choose(case.state, scorer)
+            assert info["cost"] == min(info["first_cost"], info["second_cost"])
+            assert info["cost"] == native.loop_work(selected)
+            assert info["cost"] <= native.loop_work(case.state.incumbent)
+            assert max(len(info["first_trace"]), len(info["trace"])) <= engine.PARTITIONS
+            assert info["selected"] == int(info["second_cost"] < info["first_cost"])
+
+
+def test_loop_cost_is_bound_to_a_single_straight_line_iteration():
+    assembly = ("_work_0:\n  mov x1, #0\nL_work_0_loop:\n  add x1, x1, #1\n  cmp x1, #3\n"
+                "  b.eq L_work_0_done\n  b L_work_0_loop\nL_work_0_done:\n  ret\n")
+    assert native._hot_length(assembly) == 4
+    for bad in (assembly * 2, assembly.replace("b.eq", "b.ne"),
+                assembly.replace("cmp", "bl helper\n  cmp"),
+                assembly.replace("cmp", "L_extra:\n  cmp")):
+        with pytest.raises(ValueError, match="loop"):
+            native._hot_length(bad)
+
+
 def test_learning_is_driven_by_observations_and_replay_includes_losers(cases):
     history, scorer = learn.learn(cases, plan.TARGET, 4)
     first = history["learning"][0]
@@ -92,7 +121,7 @@ def test_learning_is_driven_by_observations_and_replay_includes_losers(cases):
 def test_no_observed_opportunity_keeps_the_incumbent():
     result, winner = learn.learn([program("a+b")], plan.TARGET, 6)
     assert result["search"]["stop"] == "exhausted"
-    assert winner == engine.compile_score(engine.FIXED)
+    assert winner == engine.compile_score(engine.SECOND)
 
 
 @pytest.mark.parametrize("expr", ["a/b", "a&b", "a+b; print(0)", "a.__class__", "f(a)", "1.0", "z"])
