@@ -298,11 +298,11 @@ def test_super_through_object_matches_cpython(tmp_path, monkeypatch, pcc_runtime
 
 
 def test_super_stops_at_an_unported_builtin_base(tmp_path, monkeypatch, pcc_runtime_archive):
-    # CPython answers the last one from dict's own namespace, where pcc has no
-    # native __class_getitem__ yet. The walk must stop at the builtin base with
-    # an explicit error rather than continue to object's namespace or report a
+    # CPython answers the last one from set's own namespace, where pcc has no
+    # native __reduce__ yet. The walk must stop at the builtin base with an
+    # explicit error rather than continue to object's namespace or report a
     # plain AttributeError. The members BaseException's native namespace has,
-    # with_traceback and __reduce__, resolve there.
+    # with_traceback and __reduce__, and dict's __class_getitem__ resolve there.
     monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(pcc_runtime_archive))
 
     source = textwrap.dedent(
@@ -320,6 +320,11 @@ def test_super_stops_at_an_unported_builtin_base(tmp_path, monkeypatch, pcc_runt
                 return super().__class_getitem__(int)
 
 
+        class Members(set):
+            def reduce(self):
+                return super().__reduce__()
+
+
         def show(label, thunk):
             try:
                 print(label, repr(thunk()))
@@ -331,6 +336,7 @@ def test_super_stops_at_an_unported_builtin_base(tmp_path, monkeypatch, pcc_runt
             show("trace", lambda: Traced("boom").retrace())
             show("exc", lambda: Traced("boom").reduce())
             show("dict", lambda: Keys().build())
+            show("set", lambda: Members().reduce())
 
 
         main()
@@ -339,8 +345,9 @@ def test_super_stops_at_an_unported_builtin_base(tmp_path, monkeypatch, pcc_runt
     expected = (
         "trace Traced('boom')\n"
         "exc (<class '__main__.Traced'>, ('boom',))\n"
-        "dict NotImplementedError super(): attribute '__class_getitem__' of builtin"
-        " base 'dict' is not implemented natively\n"
+        "dict __main__.Keys[int]\n"
+        "set NotImplementedError super(): attribute '__reduce__' of builtin"
+        " base 'set' is not implemented natively\n"
     )
     _run_native(tmp_path, "super_builtin_gap", source, expected)
 

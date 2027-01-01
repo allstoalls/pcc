@@ -274,6 +274,7 @@ py_class_attrs_dict = extern("py_class_attrs_dict", (c_ptr, c_int64), c_ptr)
 py_class_new_override = extern("py_class_new_override", (c_ptr,), c_ptr)
 pcc_class_is_builtin_exception = extern("pcc_class_is_builtin_exception", (c_ptr,), c_int64)
 py_classmethod_new = extern("py_classmethod_new", (c_ptr,), c_ptr)
+py_generic_alias_new = extern("py_generic_alias_new", (c_ptr, c_ptr), c_ptr)
 py_instance_bind_method = extern("py_instance_bind_method", (c_ptr, c_ptr, c_ptr), c_ptr)
 _function_binds_instance = extern("pcc_class_function_binds_instance", (c_ptr,), c_int64)
 _class_reserve_payload = extern("pcc_class_reserve_payload", (c_ptr,), c_int64)
@@ -2115,17 +2116,18 @@ def _names_contain(table, name) -> int:
 
 
 def _builtin_type_names(tag: int):
-    """CPython 3.15 vars(T) for the builtin types pcc keeps in MROs."""
+    """CPython 3.15 vars(T) for the builtin types pcc keeps in MROs, without
+    __sizeof__: object's own member measures each of them (py_obj_sizeof)."""
     if tag == PY_TYPE_STR:
-        return cstr(' __add__ __contains__ __doc__ __eq__ __format__ __ge__ __getitem__ __getnewargs__ __gt__ __hash__ __iter__ __le__ __len__ __lt__ __mod__ __mul__ __ne__ __new__ __repr__ __rmod__ __rmul__ __sizeof__ __str__ capitalize casefold center count encode endswith expandtabs find format format_map index isalnum isalpha isascii isdecimal isdigit isidentifier islower isnumeric isprintable isspace istitle isupper join ljust lower lstrip maketrans partition removeprefix removesuffix replace rfind rindex rjust rpartition rsplit rstrip split splitlines startswith strip swapcase title translate upper zfill ')
+        return cstr(' __add__ __contains__ __doc__ __eq__ __format__ __ge__ __getitem__ __getnewargs__ __gt__ __hash__ __iter__ __le__ __len__ __lt__ __mod__ __mul__ __ne__ __new__ __repr__ __rmod__ __rmul__ __str__ capitalize casefold center count encode endswith expandtabs find format format_map index isalnum isalpha isascii isdecimal isdigit isidentifier islower isnumeric isprintable isspace istitle isupper join ljust lower lstrip maketrans partition removeprefix removesuffix replace rfind rindex rjust rpartition rsplit rstrip split splitlines startswith strip swapcase title translate upper zfill ')
     if tag == PY_TYPE_TUPLE:
         return cstr(' __add__ __class_getitem__ __contains__ __doc__ __eq__ __ge__ __getitem__ __getnewargs__ __gt__ __hash__ __iter__ __le__ __len__ __lt__ __mul__ __ne__ __new__ __repr__ __rmul__ count index ')
     if tag == PY_TYPE_DICT:
-        return cstr(' __class_getitem__ __contains__ __delitem__ __doc__ __eq__ __ge__ __getitem__ __gt__ __hash__ __init__ __ior__ __iter__ __le__ __len__ __lt__ __ne__ __new__ __or__ __repr__ __reversed__ __ror__ __setitem__ __sizeof__ clear copy fromkeys get items keys pop popitem setdefault update values ')
+        return cstr(' __class_getitem__ __contains__ __delitem__ __doc__ __eq__ __ge__ __getitem__ __gt__ __hash__ __init__ __ior__ __iter__ __le__ __len__ __lt__ __ne__ __new__ __or__ __repr__ __reversed__ __ror__ __setitem__ clear copy fromkeys get items keys pop popitem setdefault update values ')
     if tag == PY_TYPE_LIST:
-        return cstr(' __add__ __class_getitem__ __contains__ __delitem__ __doc__ __eq__ __ge__ __getitem__ __gt__ __hash__ __iadd__ __imul__ __init__ __iter__ __le__ __len__ __lt__ __mul__ __ne__ __new__ __repr__ __reversed__ __rmul__ __setitem__ __sizeof__ append clear copy count extend index insert pop remove reverse sort ')
+        return cstr(' __add__ __class_getitem__ __contains__ __delitem__ __doc__ __eq__ __ge__ __getitem__ __gt__ __hash__ __iadd__ __imul__ __init__ __iter__ __le__ __len__ __lt__ __mul__ __ne__ __new__ __repr__ __reversed__ __rmul__ __setitem__ append clear copy count extend index insert pop remove reverse sort ')
     if tag == PY_TYPE_SET:
-        return cstr(' __and__ __class_getitem__ __contains__ __doc__ __eq__ __ge__ __gt__ __hash__ __iand__ __init__ __ior__ __isub__ __iter__ __ixor__ __le__ __len__ __lt__ __ne__ __new__ __or__ __rand__ __reduce__ __repr__ __ror__ __rsub__ __rxor__ __sizeof__ __sub__ __xor__ add clear copy difference difference_update discard intersection intersection_update isdisjoint issubset issuperset pop remove symmetric_difference symmetric_difference_update union update ')
+        return cstr(' __and__ __class_getitem__ __contains__ __doc__ __eq__ __ge__ __gt__ __hash__ __iand__ __init__ __ior__ __isub__ __iter__ __ixor__ __le__ __len__ __lt__ __ne__ __new__ __or__ __rand__ __reduce__ __repr__ __ror__ __rsub__ __rxor__ __sub__ __xor__ add clear copy difference difference_update discard intersection intersection_update isdisjoint issubset issuperset pop remove symmetric_difference symmetric_difference_update union update ')
     if tag == PY_TYPE_PROPERTY:
         return cstr(' __delete__ __doc__ __get__ __init__ __isabstractmethod__ __name__ __new__ __set__ __set_name__ deleter fdel fget fset getter setter ')
     if tag == PY_TYPE_STATICMETHOD:
@@ -2174,7 +2176,7 @@ def _builtin_base_names(m):
     tag: int = py_builtin_type_class_tag(m)
     if tag == -6:
         # frozenset: set's namespace without the mutators and in-place ops.
-        return cstr(' __and__ __class_getitem__ __contains__ __doc__ __eq__ __ge__ __gt__ __hash__ __iter__ __le__ __len__ __lt__ __ne__ __new__ __or__ __rand__ __reduce__ __repr__ __ror__ __rsub__ __rxor__ __sizeof__ __sub__ __xor__ copy difference intersection isdisjoint issubset issuperset symmetric_difference union ')
+        return cstr(' __and__ __class_getitem__ __contains__ __doc__ __eq__ __ge__ __gt__ __hash__ __iter__ __le__ __len__ __lt__ __ne__ __new__ __or__ __rand__ __reduce__ __repr__ __ror__ __rsub__ __rxor__ __sub__ __xor__ copy difference intersection isdisjoint issubset issuperset symmetric_difference union ')
     if tag >= PY_TYPE_NONE:
         return _builtin_type_names(tag)
     exc_index: int = 0
@@ -2224,7 +2226,7 @@ def _builtin_namespace_names(index: int):
     if index == 1:
         return cstr(' __str__ ')
     if index == 3:
-        return cstr(' __init__ __repr__ __hash__ __lt__ __le__ __eq__ __ne__ __gt__ __ge__ __iter__ __len__ __getitem__ __setitem__ __delitem__ __add__ __mul__ __rmul__ __contains__ __iadd__ __imul__ __reversed__ append clear copy count extend index insert pop remove reverse sort ')
+        return cstr(' __init__ __repr__ __hash__ __lt__ __le__ __eq__ __ne__ __gt__ __ge__ __iter__ __len__ __getitem__ __setitem__ __delitem__ __add__ __mul__ __rmul__ __contains__ __iadd__ __imul__ __reversed__ __class_getitem__ append clear copy count extend index insert pop remove reverse sort ')
     if index == 5:
         return cstr(' __init__ __str__ __reduce__ ')
     if index == 6:
@@ -2240,10 +2242,10 @@ def _builtin_namespace_names(index: int):
     if index == 11:
         return cstr(' __init__ ')
     if index == 4:
-        return cstr(' __init__ __repr__ __hash__ __lt__ __le__ __eq__ __ne__ __gt__ __ge__ __iter__ __len__ __contains__ __sub__ __rsub__ __and__ __rand__ __xor__ __rxor__ __or__ __ror__ __isub__ __iand__ __ixor__ __ior__ add clear copy discard difference difference_update intersection intersection_update isdisjoint issubset issuperset pop remove symmetric_difference symmetric_difference_update union update ')
+        return cstr(' __init__ __repr__ __hash__ __lt__ __le__ __eq__ __ne__ __gt__ __ge__ __iter__ __len__ __contains__ __sub__ __rsub__ __and__ __rand__ __xor__ __rxor__ __or__ __ror__ __isub__ __iand__ __ixor__ __ior__ __class_getitem__ add clear copy discard difference difference_update intersection intersection_update isdisjoint issubset issuperset pop remove symmetric_difference symmetric_difference_update union update ')
     if index == 12:
-        return cstr(' __hash__ __repr__ __lt__ __le__ __eq__ __ne__ __gt__ __ge__ __iter__ __len__ __contains__ __sub__ __rsub__ __and__ __rand__ __xor__ __rxor__ __or__ __ror__ copy difference intersection isdisjoint issubset issuperset symmetric_difference union ')
-    return cstr(' __init__ __getitem__ __setitem__ __delitem__ __contains__ __len__ __iter__ __reversed__ __repr__ __hash__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __or__ __ror__ __ior__ get keys values items pop popitem setdefault update clear copy fromkeys ')
+        return cstr(' __hash__ __repr__ __lt__ __le__ __eq__ __ne__ __gt__ __ge__ __iter__ __len__ __contains__ __sub__ __rsub__ __and__ __rand__ __xor__ __rxor__ __or__ __ror__ __class_getitem__ copy difference intersection isdisjoint issubset issuperset symmetric_difference union ')
+    return cstr(' __init__ __getitem__ __setitem__ __delitem__ __contains__ __len__ __iter__ __reversed__ __repr__ __hash__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __or__ __ror__ __ior__ __class_getitem__ get keys values items pop popitem setdefault update clear copy fromkeys ')
 
 
 def _descriptor_namespace_tag(index: int) -> int:
@@ -3556,6 +3558,49 @@ def _dict_fromkeys_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     return result
 
 
+def _class_getitem_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    """``cls.__class_getitem__(key)`` of a builtin generic type and of the
+    classes derived from it: types.GenericAlias(cls, key)."""
+    slots = stack_alloc(3 * C_POINTER_SIZE)
+    _object_call_args(args, slots)
+    result = null()
+    cls = load_ptr(slots, 0)
+    if _member_call_check(slots, _super_class_name(cls), cstr("__class_getitem__"), 2, 1) == 0:
+        key = _object_call_arg(slots, 0)
+        result = py_generic_alias_new(cls, key)
+        py_decref(key)
+    _object_call_release(slots)
+    return result
+
+
+@c_abi_export("pcc_class_generic_member")
+def _generic_member(cls):
+    """``cls.__class_getitem__``, NEW, when ``cls`` is or derives from a
+    builtin generic type without a native namespace of its own; else NULL,
+    without an exception."""
+    n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    index: int = 0
+    found: int = 0
+    while found == 0 and index < n_mro:
+        m = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
+        if ptr_is_null(m) == 0 and (load_i32(m, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:
+            found = _names_contain(cstr(' tuple memoryview slice enumerate staticmethod classmethod generator coroutine async_generator ReferenceType BaseExceptionGroup '), _super_class_name(m))
+        index = index + 1
+    if found == 0:
+        return null()
+    captures = _object_member_captures(cstr("cls"))
+    if ptr_is_null(captures) != 0:
+        return null()
+    function = py_func_new_bound(_class_getitem_entry, captures, cstr("__class_getitem__"), null())
+    py_decref(captures)
+    if ptr_is_null(function) != 0:
+        return null()
+    bound = py_instance_bind_method(function, cls, cstr("__class_getitem__"))
+    py_decref(function)
+    return bound
+
+
 def _exception_namespace_fill(namespace, index: int, captures) -> int:
     """Add the members of the exceptions with members of their own."""
     if index == 5:
@@ -3653,6 +3698,8 @@ def _builtin_namespace_build(index: int):
             status = status | _object_namespace_add(namespace, cstr("clear"), py_func_new_bound(_dict_clear_entry, captures, cstr("clear"), null()), 0)
             status = status | _object_namespace_add(namespace, cstr("copy"), py_func_new_bound(_dict_copy_entry, captures, cstr("copy"), null()), 0)
             status = status | _object_namespace_add(namespace, cstr("fromkeys"), py_func_new_bound(_dict_fromkeys_entry, cls_captures, cstr("fromkeys"), null()), 1)
+        if index == 2 or index == 3 or index == 4 or index == 12:
+            status = status | _object_namespace_add(namespace, cstr("__class_getitem__"), py_func_new_bound(_class_getitem_entry, cls_captures, cstr("__class_getitem__"), null()), 1)
     if ptr_is_null(captures) == 0:
         py_decref(captures)
     if ptr_is_null(cls_captures) == 0:

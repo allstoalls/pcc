@@ -15,7 +15,7 @@ PINS={
                  '_call_user_unary_method_void':'0a356b1b105a2de2274e446460d9a98e7a2a9832f7000411038c127c26c5e271'},
  'py_gc_backend.py':{'pcc_gc_pointer_is_managed':'84edd2d1fe3dddf42dac0e443d3394c1694279e4c343d426b9264685c90f27f7'},
  'py_class.py':{'py_class_lookup':'58ac3ed72f41005e0c4349bb82b2fc4bfcab082807c010358cdedbea8f9df6f7',
-                '_class_lookup_in_mro':'fbf3cf899147d610dd7ecfe966db9b94aee99870eba64f4921477781da830068',
+                '_class_lookup_in_mro':'6d02ddc24750aec30c4068435284e348fbce2c9aac44e4c4c588ba7f748ae615',
                 '_class_attr_exchange':'05cf6eb832671159103af7ecc2a1f3383114772c2ec95357ca144b6e364ac1d2',
                 '_class_method_alias_follow_locked':'14f415c43c9c784db3baa98cd39ef8468d8cc712231d99fdda78e854a3947509',
                 '_class_method_alias_sync':'2eb49ecc221f0b1e3d55e966e184e0b5b48b31304563ec91db0ab22484d1e24f',

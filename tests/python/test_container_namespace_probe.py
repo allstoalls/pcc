@@ -29,7 +29,9 @@ def test_published_namespace_contains_exactly_the_advertised_names(index):
                             "_frozenset_namespace_fill"}, env, local_helpers=False)
     actual = set()
     assert env["_container_namespace_fill"](actual, index, None) == 0
-    assert actual == set(env["_builtin_namespace_names"](index).split())
+    # _builtin_namespace_build adds the one classmethod of all of them.
+    assert "__class_getitem__" not in actual
+    assert actual | {"__class_getitem__"} == set(env["_builtin_namespace_names"](index).split())
 
 
 @pytest.mark.parametrize("status", (1, 0, -1, None))

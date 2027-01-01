@@ -730,16 +730,16 @@ class MethodCallFallbackLoweringMixin:
             return result
         if isinstance(obj_ty, (ListType, DictType, TupleType)):
             # A subclass can supply the callable, including a descriptor for
-            # __class__. Load the attribute before evaluating the arguments.
+            # __class__, and the runtime answers the type's special methods.
+            # Load the attribute before evaluating the arguments.
             if (
-                (attr.name == "__class__" or not attr.name.startswith("__"))
-                and not getattr(self, "_freestanding_module", False)
+                not getattr(self, "_freestanding_module", False)
                 and not getattr(self, "_runtime_port_module", False)
                 and not self._expr_looks_cpython(attr.obj)
             ):
                 return self._emit_slot_call_object(expr, "method." + attr.name)
-            # A special method, or a CPython receiver, takes the CPython
-            # bridge, which needs libpython for that specific use.
+            # A CPython receiver takes the CPython bridge, which needs
+            # libpython for that specific use.
             raw_val = self._emit_expr(attr.obj)
             cpy_val, owned = self._marshal_to_cpython_consuming_source(
                 raw_val,

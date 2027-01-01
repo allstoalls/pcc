@@ -6941,6 +6941,42 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "python.classes.builtin-generic-members",
+      "title": "__class_getitem__ and __sizeof__ of the builtin types as attributes",
+      "chapter_ids": [
+        "datamodel.class-creation"
+      ],
+      "scope": "getattr, dir, vars and calls find __class_getitem__ on list, dict, tuple, set, frozenset, slice, enumerate, memoryview, staticmethod, classmethod, BaseExceptionGroup, generator and coroutine types, and on classes derived from them, also through super(); it returns the same alias as the subscription. __sizeof__ answers on every builtin value with the size in pcc's own layout. Limits: __reduce__ of set and frozenset and some attributes of type, function, super, zip, map and reversed that dir() lists are not found. A special method called on a list, dict or tuple display is looked up on the object. Evidence: two native programs compared with CPython 3.15.",
+      "tests": [
+        "tests/python/test_builtin_generic_members.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:79f044bcfa4160e043276e4a7233e09be97bace1808d1eb9019b30dcbfa56b25",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/method_call_fallback_lowering.py",
+            "sha256": "6fd82451b8da44e9092e9051b4ff8ff16ba8cb6feefb8c1ecb2223a679ebb359"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_dependency_closure.py",
+            "sha256": "8d1726827afbd7dfb00ba5a656bf86b9240ae2f2c3ff00e654a228dab99f0e50"
+          },
+          {
+            "path": "pcc/runtime/py/py_class.py",
+            "sha256": "46fbba38148e3fc26bdf3883746da1ecefe982b2259e7662992e913e24252c35"
+          },
+          {
+            "path": "pcc/runtime/py/py_class_members.py",
+            "sha256": "acb8347f3d178386d802c4bb54dbc774ac107450538c254c8a4791faf9f8422d"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {

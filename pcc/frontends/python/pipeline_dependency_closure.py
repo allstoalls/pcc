@@ -1760,6 +1760,12 @@ def _find_absolute_imports(source: str, include_function_bodies: bool, field_sta
             and (".__reduce_ex__(" in masked_source or ".__reduce__(" in masked_source)):
         seen.add("_pcc_reduce")
         out.append("_pcc_reduce")
+    # getattr(cls, "__class_getitem__") may reach the member of a builtin type,
+    # whose aliases this provider makes.
+    if (include_function_bodies and "_pcc_type_alias" not in seen
+            and ('"__class_getitem__"' in source or "'__class_getitem__'" in source)):
+        seen.add("_pcc_type_alias")
+        out.append("_pcc_type_alias")
     # ``__import__(name)`` with a name made at run time can ask for builtins,
     # which every program has in sys.modules.
     if (include_function_bodies and "builtins" not in seen

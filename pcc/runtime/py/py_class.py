@@ -363,6 +363,7 @@ _member_decimal = extern("pcc_class_member_decimal", (c_ptr, c_int64), c_ptr)
 _member_tag = extern("pcc_class_member_tag", (c_ptr,), c_int64)
 _builtin_namespace_get = extern("pcc_class_builtin_namespace_get", (c_int64, c_ptr), c_ptr)
 _builtin_mro_member = extern("pcc_class_builtin_mro_member", (c_ptr, c_ptr, c_int64), c_ptr)
+_generic_member = extern("pcc_class_generic_member", (c_ptr,), c_ptr)
 _class_has_container_base = extern("pcc_class_has_container_base", (c_ptr, c_int64), c_int64)
 py_dict_check = extern("py_dict_check", (c_ptr,), c_int64)
 _super_mro_index = extern("pcc_class_super_mro_index", (c_ptr, c_ptr), c_int64)
@@ -860,7 +861,7 @@ def _class_lookup_in_mro(cls, name):
             if ptr_is_null(member) == 0:
                 # The published namespace keeps its members alive.
                 py_decref(member)
-                if pcc_is_slot_member(member) != 0:
+                if pcc_is_slot_member(member) != 0 or _member_tag(member) == PY_TYPE_CLASSMETHOD:
                     return null()  # _class_attr_lookup_in_mro has it.
                 return member
         elif ptr_is_null(m) == 0:
@@ -3145,6 +3146,7 @@ def _class_attr_lookup_in_mro(cls, name):
     container: int = load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS
     dict_base = _class_dict_base(cls)
     exception: int = _exception_defines(cls, name)
+    generic: int = _strs_eq(name, cstr("__class_getitem__")) if container != 0 else 0
     found = null()
     i: int = 0
     while ptr_is_null(found) != 0 and i < n_mro:
@@ -3153,6 +3155,10 @@ def _class_attr_lookup_in_mro(cls, name):
             i = n_mro
         elif exception != 0 and _exception_answers(m, name) != 0:
             i = n_mro
+        elif generic != 0 and _container_namespace_index(m) >= 0:
+            # list's, set's or frozenset's classmethod. staticmethod and
+            # classmethod have theirs from _generic_member.
+            found = _builtin_namespace_get(_container_namespace_index(m), name)
         elif (ptr_is_null(m) == 0 and container != 0
               and _container_namespace_index(m) >= _DESCRIPTOR_NAMESPACE
               and pcc_descriptor_is_attribute(name) != 0):
@@ -4634,6 +4640,10 @@ def _class_getattr_found(cls, name, held):
                 # list.append: a builtin type's namespace does not change.
                 store_i64(held, 0, 1)
             return _object_member_value(builtin_member, null(), cls, name)
+    if py_err_occurred() == 0 and _strs_eq(name, cstr("__class_getitem__")) != 0:
+        generic_member = _generic_member(cls)
+        if ptr_is_null(generic_member) == 0:
+            return generic_member
     if py_err_occurred() == 0 and _object_member_name(name) != 0 and _mro_builtin_defines(cls, name) == 0:
         member = _object_namespace_get(name)
         if ptr_is_null(member) == 0:

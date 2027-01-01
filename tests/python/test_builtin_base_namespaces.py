@@ -464,9 +464,9 @@ def test_codegen_member_tables_match_the_runtime_namespaces():
         assert set(tables[index].split()) <= NATIVE_EXCEPTION_NAMESPACE_MEMBERS | extra
     tables[2] = default[0]
     assert set(tables[0].split()) == NATIVE_EXCEPTION_NAMESPACE_MEMBERS
-    # dict's __hash__ is None, and fromkeys, a class method, has a lowering of
-    # its own: neither is called with a receiver.
-    assert set(tables[2].split()) - {"__hash__", "fromkeys"} == NATIVE_DICT_NAMESPACE_MEMBERS
+    # dict's __hash__ is None, and the class methods fromkeys and
+    # __class_getitem__ are not called with a receiver.
+    assert set(tables[2].split()) - {"__hash__", "fromkeys", "__class_getitem__"} == NATIVE_DICT_NAMESPACE_MEMBERS
     ordinary = {name for name in NATIVE_DICT_NAMESPACE_MEMBERS if not name.startswith("__")}
     assert set(ClassLowering._DICT_SUBCLASS_RUNTIME_METHODS) == ordinary
     # object's namespace is built entry by entry; every one but __doc__ is
