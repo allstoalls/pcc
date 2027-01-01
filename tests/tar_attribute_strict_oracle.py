@@ -30,14 +30,14 @@ _POINTER_ARGUMENT_METHOD = _METHOD_PREFIX + "_unsafe_ptr_arg"
 # tagged address and leaves everything else to _unsafe_ptr_arg.
 _ADDRESS_ARGUMENT = "_unsafe_address_arg"
 _ADDRESS_ARGUMENT_METHOD = _METHOD_PREFIX + _ADDRESS_ARGUMENT
-_PLATFORM_TEXT_METHOD = _METHOD_PREFIX + "_target_sys_platform_text"
+_PLATFORM_TEXT_METHOD = _METHOD_PREFIX + "_target_abi_platform_text"
 
 # The approved source branch is deliberately frozen rather than reconstructed
 # from the candidate. This check alone is not emitted-code evidence.
 _UTIME_BRANCH = '''
 if intrinsic == "utime_file":
     self._unsafe_expect_arity(intrinsic, expr, 2)
-    if self._target_sys_platform_text() not in ("darwin", "linux"):
+    if self._target_abi_platform_text() not in ("darwin", "linux"):
         raise NotImplementedError(
             "pcc.unsafe.utime_file supports owned Windows/Linux and Darwin libSystem"
         )
@@ -867,7 +867,7 @@ def _require_bound_unsafe_ptr_arguments(source, section, body):
                if callee == 'py_obj_getattr' and result and len(args) == 2
                and has_address(args[1], names, name_size)]
     loaders = [(result, args, line) for result, callee, args, line in whole.calls
-               if result and callee == 'py_obj_load_method_snapshot' and len(args) >= 2
+               if result and callee == 'py_obj_load_method' and len(args) >= 2
                and has_address(args[1], names, name_size)]
     if loaders:
         assert not getters and len(loaders) == len(indices)
@@ -958,12 +958,12 @@ def _require_bound_unsafe_ptr_arguments(source, section, body):
 
 
 def _require_windows_builder_call(section, body, builders):
-    """Bind the call to owner.builder, including the snapshot keyword ABI."""
+    """Bind the call to owner.builder, including the keyword ABI."""
     assignments = dict(re.findall(r'^\s*(%[\w.$]+) = (.*)$', body, re.M))
     whole = _Flow(body, exact_addresses=True)
     names = _binding_cstrings(section, 'call')
     loaders = [(r,a,row) for r,c,a,row in whole.calls
-               if r and c == 'py_obj_load_method_snapshot' and len(a) >= 2
+               if r and c == 'py_obj_load_method' and len(a) >= 2
                and _exact_address(a[1], assignments, names, '[5 x i8]')]
     if not loaders:
         _dynamic_attribute_call(section, body, 'call', receiver=builders)
@@ -1062,13 +1062,11 @@ def _exact_loaded_bound_method_sites(section, body, method, count, assignments, 
               for result, _args, instruction in loaders]
     assert starts == sorted(set(starts))
     seen = set()
-    snapshot = method in (_ADDRESS_ARGUMENT, 'call')
-    invocation = 'py_obj_call_method_snapshot' if snapshot else 'py_obj_call_method'
     registration = 'pcc_gc_frame_enter_lifo_local'
     registrations = [(c, a) for _r, c, a, _ in whole.calls
                      if c in (registration, registration + '_mapped')]
     for pos, (getter, args, getter_instruction) in enumerate(loaders):
-        assert len(args) == (4 if snapshot else 3) and getter_instruction.startswith('call ptr ')
+        assert len(args) == 3 and getter_instruction.startswith('call ptr ')
         origin = _binding_origin(whole, args[0], owners)
         assert origin is not None
         receiver = load_slot(args[0])
@@ -1076,7 +1074,7 @@ def _exact_loaded_bound_method_sites(section, body, method, count, assignments, 
         part = '\n'.join(lines[starts[pos]:starts[pos + 1] if pos + 1 < count else len(lines)])
         flow = _Flow(part, exact_addresses=True)
         borrowed = [(r, a) for r, c, a, line in flow.calls
-                    if r and c == 'py_obj_call_keywords_borrowed_roots' and len(a) == 6
+                    if r and c == 'py_obj_call_keywords_borrowed_roots' and len(a) == 5
                     and line.startswith('call i64 ')
                     and _binding_origin(flow, a[0], {getter}, rooted=True) == getter]
         assert not borrowed or method == 'call'
@@ -1091,22 +1089,14 @@ def _exact_loaded_bound_method_sites(section, body, method, count, assignments, 
                 and _binding_origin(flow, a[0], {getter}, rooted=True) == getter])
             method_root, arg_slot, kwargs_slot, out_slot = map(slot, operands)
             loaded, loaded_args = unique([(r, a) for r, c, a, line in flow.calls
-                if r and c == invocation and len(a) == (5 if snapshot else 3) and line.startswith('call ptr ')
+                if r and c == 'py_obj_call_method' and len(a) == 3 and line.startswith('call ptr ')
                 and _binding_origin(flow, a[0], {getter}) == getter])
-            loaded_method, bound_self, loaded_args_slot = map(load_slot, loaded_args[:3])
+            loaded_method, bound_self, loaded_args_slot = map(load_slot, loaded_args)
             assert (loaded_method, loaded_args_slot) == (method_root, arg_slot)
         assert _binding_origin(whole, 'ptr ' + receiver, owners, rooted=True) == origin
         assert _binding_origin(whole, 'ptr ' + bound_self, owners, rooted=True) == origin
         roots = ((receiver, method_root, bound_self, out_slot) if borrowed else
                  (receiver, method_root, bound_self, arg_slot, kwargs_slot, out_slot))
-        if snapshot:
-            signature = slot(args[3])
-            if borrowed:
-                assert slot(operands[5]) == signature
-            else:
-                assert tuple(map(load_slot, loaded_args[3:])) == (kwargs_slot, signature)
-            assert not flow.edges.get('*' + signature)
-            roots += (signature,)
         assert len(set((*roots, scratch))) == len(roots) + 1 and not seen.intersection((*roots, scratch))
         seen.update((*roots, scratch))
         maps = [unique([(c, a[0]) for c, a in registrations if len(a) == 2 and a[1] == 'ptr ' + root]) for root in roots]
@@ -1181,11 +1171,11 @@ def _exact_loaded_bound_method_sites(section, body, method, count, assignments, 
             assert not flow.edges.get('*' + arg_slot)
         else:
             assert _binding_origin(flow, operands[2], {'*@py_None'}, rooted=True) == '*@py_None'
-        if method == '_target_sys_platform_text':
+        if method == '_target_abi_platform_text':
             unique([r for r, c, a, line in flow.calls if r and c == 'py_tuple_new'
                     and a == ['i64 0'] and line.startswith('call ptr ')
                     and _binding_origin(flow, operands[1], {r}, rooted=True) == r])
-        elif not snapshot:
+        elif method == '_emit_unsafe_file_mutation':
             assert not flow.edges.get('*' + arg_slot)
             transfer, transfer_args = unique([(r, a) for r, c, a, line in flow.calls
                 if r and c == 'py_tuple_from_owned_roots' and len(a) == 3
@@ -1223,7 +1213,7 @@ def _exact_loaded_bound_method_sites(section, body, method, count, assignments, 
 
 def _exact_bound_method_sites(section, body, method, count):
     """Only the two additional observed unsafe-owner bound-call ABIs."""
-    assert (method, count) in (('_target_sys_platform_text', 10), ('_emit_unsafe_file_mutation', 1))
+    assert (method, count) in (('_target_abi_platform_text', 10), ('_emit_unsafe_file_mutation', 1))
     lines = body.splitlines()
     assignments = {}
     for line in lines:
@@ -1276,7 +1266,7 @@ def _exact_bound_method_sites(section, body, method, count):
         assert _binding_origin(flow, operands[2], {'*@py_None'}, rooted=True) == '*@py_None'
         invocation = unique([i for i, row in enumerate(flow.calls) if row[0] == invoke])
         earlier = flow.calls[:invocation]
-        if method == '_target_sys_platform_text':
+        if method == '_target_abi_platform_text':
             empty = unique([r for r, c, a, line in earlier
                 if r and c == 'py_tuple_new' and a == ['i64 0'] and line.startswith('call ptr ')
                 and _binding_origin(flow, operands[1], {r}, rooted=True) == r])
@@ -1304,9 +1294,9 @@ def _exact_bound_method_sites(section, body, method, count):
 def _require_bound_platform_text(source, section, body):
     mutation, _dispatch = _method_source(source)
     calls = [n for n in ast.walk(mutation) if isinstance(n, ast.Call)
-             and isinstance(n.func, ast.Attribute) and n.func.attr == '_target_sys_platform_text']
+             and isinstance(n.func, ast.Attribute) and n.func.attr == '_target_abi_platform_text']
     calls.sort(key=lambda n: (n.lineno, n.col_offset))
-    expected = ast.dump(ast.parse('self._target_sys_platform_text()', mode='eval').body, include_attributes=False)
+    expected = ast.dump(ast.parse('self._target_abi_platform_text()', mode='eval').body, include_attributes=False)
     assert len(calls) == 10 and all(ast.dump(n, include_attributes=False) == expected for n in calls)
     globals_by_name = {}
     for match in _GLOBAL.finditer(section):
@@ -1320,7 +1310,7 @@ def _require_bound_platform_text(source, section, body):
         return rows[0]
 
     for number, (_whole, part, flow, take, assignments) in enumerate(
-            _exact_bound_method_sites(section, body, '_target_sys_platform_text', 10)):
+            _exact_bound_method_sites(section, body, '_target_abi_platform_text', 10)):
         # The utime membership expression consumes the exact result directly,
         # whereas the other nine branches store it to platform_name.
         if number == 5:

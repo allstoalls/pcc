@@ -60,7 +60,7 @@ def _method_ir(pool):
     body = '  br i1 true, label %work, label %bad\nwork:\n'
     callees = ('user_pcc_ir_ir_IRBuilder_call2', 'user_pcc_ir_ir_IRBuilder_sext',
                oracle._METHOD_PREFIX + '_unsafe_expect_arity', oracle._ADDRESS_ARGUMENT_METHOD,
-               oracle._METHOD_PREFIX + '_target_sys_platform_text',
+               oracle._METHOD_PREFIX + '_target_abi_platform_text',
                'user_pcc_frontends_python_codegen_ir_decl_helpers_IrDeclHelperMixin__declare_external_function')
     body += ''.join(f'  call ptr @{callee}()\n' for callee in callees)
     for literal in ('utime_file', 'utime', 'unsafe.utime_file.i32', 'unsafe.utime_file'):
@@ -262,7 +262,7 @@ def test_six_strict_compiler_modules_require_real_tables_and_consumers(name, rec
         record_property("type_infer_owned_dict_get_controls", _check_type_infer_owned_dict_get())
     if name == oracle._WINDOWS:
         record_property("windows_owned_signature_subscript_controls", _check_windows_owned_signature_subscript())
-        _check_windows_builder_snapshot()
+        _check_windows_builder_call()
     if name == oracle._UNSAFE:
         assert oracle.MUTATION_METHOD in required and oracle.DISPATCH_METHOD in required
         assert len(required) == 6
@@ -1013,26 +1013,16 @@ done:
     return 2 + len(damages)
 
 
-def _loaded_site(suffix, names, target_name, arguments, tail, *, snapshot=False):
+def _loaded_site(suffix, names, target_name, arguments, tail):
     f, a, k, out, receiver, bound, scratch = names
     roots = (f, a, k, out, receiver, bound)
-    load_extra = call_extra = extra_reads = variant = mapped = ""
-    if snapshot:
-        variant = "_snapshot"
-        mapped = "_mapped"
-        signature = f"%signature{suffix}"
-        roots += (signature,)
-        load_extra = f", ptr {signature}"
-        call_extra = f", ptr %loaded_k{suffix}, ptr %loaded_sig{suffix}"
-        extra_reads = (f"  %loaded_k{suffix} = load ptr, ptr {k}\n"
-                       f"  %loaded_sig{suffix} = load ptr, ptr {signature}\n")
     registrations = ''.join(
-        f'  call void @pcc_gc_frame_enter_lifo_local{mapped}(ptr @frame, ptr {root})\n'
+        f'  call void @pcc_gc_frame_enter_lifo_local(ptr @frame, ptr {root})\n'
         for root in roots)
     return f"""start{suffix}:
 {registrations}  store ptr %self, ptr {receiver}
   %receiver_value{suffix} = load ptr, ptr {receiver}
-  %getter{suffix} = call ptr @py_obj_load_method{variant}(ptr %receiver_value{suffix}, ptr {target_name}, ptr {scratch}{load_extra})
+  %getter{suffix} = call ptr @py_obj_load_method(ptr %receiver_value{suffix}, ptr {target_name}, ptr {scratch})
   store ptr %getter{suffix}, ptr {f}
   %scratch_value{suffix} = load ptr, ptr {scratch}
   %lookup_bound{suffix} = icmp ne ptr %scratch_value{suffix}, null
@@ -1050,7 +1040,7 @@ move_heap{suffix}:
   br label %ready{suffix}
 ready{suffix}:
   call void @pcc_gc_store_root(ptr {receiver}, ptr null)
-  call void @pcc_gc_frame_leave_lifo_local{mapped}(ptr {receiver})
+  call void @pcc_gc_frame_leave_lifo_local(ptr {receiver})
 {arguments}  %bound_value{suffix} = load ptr, ptr {bound}
   %has_bound{suffix} = icmp ne ptr %bound_value{suffix}, null
   br i1 %has_bound{suffix}, label %loaded{suffix}, label %fallback{suffix}
@@ -1058,7 +1048,7 @@ loaded{suffix}:
   %loaded_f{suffix} = load ptr, ptr {f}
   %loaded_self{suffix} = load ptr, ptr {bound}
   %loaded_args{suffix} = load ptr, ptr {a}
-{extra_reads}  %raw{suffix} = call ptr @py_obj_call_method{variant}(ptr %loaded_f{suffix}, ptr %loaded_self{suffix}, ptr %loaded_args{suffix}{call_extra})
+  %raw{suffix} = call ptr @py_obj_call_method(ptr %loaded_f{suffix}, ptr %loaded_self{suffix}, ptr %loaded_args{suffix})
   store ptr %raw{suffix}, ptr {out}
   %raw_error{suffix} = call i64 @py_err_occurred()
   %raw_failed{suffix} = icmp ne i64 %raw_error{suffix}, 0
@@ -1081,24 +1071,22 @@ invoke_join{suffix}:
 {tail}"""
 
 
-def _check_windows_builder_snapshot():
+def _check_windows_builder_call():
     pool = _Pool()
     slots = ('%fn', '%args', '%kwargs', '%out', '%receiver', '%bound', '%scratch')
-    body = 'entry:\n' + ''.join(f'  {s} = alloca ptr\n' for s in (*slots, '%signature0'))
+    body = 'entry:\n' + ''.join(f'  {s} = alloca ptr\n' for s in slots)
     body += '  store ptr null, ptr %scratch\n  br label %start0\n'
     body += _loaded_site('0', slots, pool.name('call'), """  %pack = call i64 @py_tuple_from_owned_roots(ptr %array, i64 2, ptr %args)
   %dict = call ptr @py_dict_new()
   store ptr %dict, ptr %kwargs
   %kw = load ptr, ptr %kwargs
   call void @py_dict_set(ptr %kw, ptr %name, ptr %value)
-""", '  %result = call ptr @pcc_gc_take_slot(ptr %out)\n  ret ptr %result\n',
-        snapshot=True).replace('store ptr %self,', 'store ptr %builder,')
+""", '  %result = call ptr @pcc_gc_take_slot(ptr %out)\n  ret ptr %result\n').replace('store ptr %self,', 'store ptr %builder,')
     oracle._require_windows_builder_call(pool.declarations, body, {'%builder'})
     for old, new in (
         ('store ptr %builder,', 'store ptr %owner,'),
         ('ptr %array, i64 2', 'ptr %array, i64 1'),
         ('@py_dict_set(ptr %kw,', '@py_dict_set(ptr %other,'),
-        ('load ptr, ptr %signature0', 'load ptr, ptr %kwargs'),
         ('ptr %loaded_self0,', 'ptr %loaded_args0,'),
         ('store ptr %raw0, ptr %out', 'store ptr %raw0, ptr %args'),
         ('label %loaded0, label %fallback0', 'label %fallback0, label %loaded0'),
@@ -1115,14 +1103,14 @@ def _check_windows_builder_snapshot():
                   f'{{ i64 1, i32 4, i32 1, i64 4, i64 -1, i64 -1, [5 x i8] c"{data}" }}\n')
     section = pool.declarations + texts
     values = ('%item0', '%item1', '%item2')
-    direct = body.replace('  %signature0 = alloca ptr\n', '  %signature0 = alloca ptr\n'
+    direct = body.replace('  %scratch = alloca ptr\n', '  %scratch = alloca ptr\n'
                           + ''.join(f'  {value} = alloca ptr\n' for value in values)
                           + '  %sources = alloca [4 x ptr]\n')
     direct = direct[:direct.index('  %pack = ')]
     for index, source in enumerate((*values, 'bitcast (ptr @.str.name to ptr)')):
         direct += (f'  %source{index} = getelementptr [4 x ptr], ptr %sources, i32 0, i32 {index}\n'
                    f'  store ptr {source}, ptr %source{index}\n')
-    direct += """  %invoke = call i64 @py_obj_call_keywords_borrowed_roots(ptr %fn, ptr %bound, ptr %sources, i64 258, ptr %out, ptr %signature0)
+    direct += """  %invoke = call i64 @py_obj_call_keywords_borrowed_roots(ptr %fn, ptr %bound, ptr %sources, i64 258, ptr %out)
   %bad = icmp slt i64 %invoke, 0
   br i1 %bad, label %failure, label %checked
 checked:
@@ -1144,8 +1132,8 @@ done:
         ('ptr %fn, ptr %bound', 'ptr %fn, ptr null'),
         ('ptr %fn, ptr %bound', 'ptr %fn, ptr %item0'),
         ('i64 258', 'i64 3'),
-        ('ptr %out, ptr %signature0)', 'ptr %out, ptr null)'),
-        ('ptr %out, ptr %signature0)', 'ptr %item0, ptr %signature0)'),
+        ('i64 258, ptr %out)', 'i64 258, ptr %out, ptr null)'),
+        ('i64 258, ptr %out)', 'i64 258, ptr %item0)'),
         ('@.str.name to ptr', '@.str.mode to ptr'),
         ('store ptr %item1, ptr %source1', 'store ptr %item0, ptr %source1'),
         ('label %failure, label %checked', 'label %checked, label %failure'),
@@ -1218,42 +1206,42 @@ def _check_owned_pointer_argument_calls():
     with pytest.raises(AssertionError):
         oracle._require_bound_unsafe_ptr_arguments(changed, pool.declarations, body)
 
-    snapshots = []
+    loaded = []
     for n, original in enumerate(calls):
         names = tuple(f'%{part}{n}' for part in (
             'fn', 'items', 'kwargs', 'out', 'receiver', 'bound', 'scratch'))
-        setup.extend(f'  {root} = alloca ptr' for root in (*names[-3:], f'%signature{n}'))
+        setup.extend(f'  {root} = alloca ptr' for root in names[-3:])
         setup.append(f'  store ptr null, ptr %scratch{n}')
         arguments = (f'  %args{n} = call ptr @py_instance_get_field(ptr %expr, i32 3)\n'
                      + original[original.index(f'  %index{n} ='):original.index(f'  %invoke{n} =')])
         tail = original[original.index(f'  %take{n} ='):]
-        snapshots.append(_loaded_site(n, names, method, arguments, tail, snapshot=True))
+        loaded.append(_loaded_site(n, names, method, arguments, tail))
     typed = ('entry:\n' + '\n'.join(setup) + '\n'
-             + ''.join(snapshots[:8]) + pair + ''.join(snapshots[8:]))
+             + ''.join(loaded[:8]) + pair + ''.join(loaded[8:]))
     oracle._require_bound_unsafe_ptr_arguments(source, pool.declarations, typed)
-    snapshot_damages = [
+    loaded_damages = [
         ('ptr %expr, i32 3', 'ptr %expr, i32 2'),
         ('ptr %expr, i32 3', 'ptr %self, i32 3'),
-        ('ptr %scratch7, ptr %signature7', 'ptr %scratch7, ptr %signature6'),
-        ('ptr %loaded_k7, ptr %loaded_sig7', 'ptr %loaded_sig7, ptr %loaded_k7'),
-        ('ptr @frame, ptr %signature7', 'ptr @foreign, ptr %signature7'),
+        (f'ptr {method}, ptr %scratch7)', f'ptr {method}, ptr %scratch6)'),
+        ('ptr %loaded_self7, ptr %loaded_args7', 'ptr %loaded_args7, ptr %loaded_self7'),
+        ('ptr @frame, ptr %bound7', 'ptr @foreign, ptr %bound7'),
         ('store ptr %raw7, ptr %out7', 'store ptr %foreign, ptr %out7'),
         ('ptr %path, ptr %times, ptr %name', 'ptr %times, ptr %path, ptr %name'),
         ('br i1 %has_bound7, label %loaded7, label %fallback7',
          'br i1 %has_bound7, label %fallback7, label %loaded7'),
     ]
-    for old, new in snapshot_damages:
+    for old, new in loaded_damages:
         assert old in typed
         with pytest.raises(AssertionError):
             oracle._require_bound_unsafe_ptr_arguments(source, pool.declarations, typed.replace(old, new, 1))
-    return 3 + len(damages) + len(snapshot_damages)
+    return 3 + len(damages) + len(loaded_damages)
 
 
 def _check_bound_platform_and_dispatch_calls():
     source = (Path(__file__).resolve().parents[1]
               / "pcc/frontends/python/codegen/unsafe_lowering.py").read_text()
     pool = _Pool()
-    target = pool.name('_target_sys_platform_text')
+    target = pool.name('_target_abi_platform_text')
     mutation = pool.name('_emit_unsafe_file_mutation')
     other = pool.name('unrelated')
     def object_string(value):

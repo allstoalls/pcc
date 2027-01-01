@@ -12,7 +12,7 @@ from pcc.proof.extract_primary_side_index import function
 from pcc.proof.extract_root_transfer import normalized,validate_bindings
 ROOT=Path(extract.RUNTIME)
 PINS={
- 'py_class_special.py':{'_direct_class_init':'9225db5e9e31b14d96a92ad4c9c500b42b7fdeb86d278a0df39ca847952e847a',
+ 'py_class_special.py':{'_direct_class_init':'c35af31aa1f52d48c8f4dde089fad21577624017183201a174b54aef6869026a',
                         '_hold_class_function':'3be03dae47c0b785cf062e14effb27a5e24d858537cc12b0404cbb2ba442ad5c',
                         '_direct_number_call':'f09c263b478e531e405f4e35592b0a01ca79c52dd7e86bcbd78f0f82a68fc087'},
  'py_class_members.py':{'_direct_builtin_parent':'5951f3b28aa25271e7d6ca8e529c2a7888e13d07cfe609d788dcee1e6033231c',

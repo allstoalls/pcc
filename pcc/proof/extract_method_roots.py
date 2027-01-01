@@ -7,8 +7,8 @@ goes through the functions; the tables below belong to what is trusted.
 
 Known here: ``pcc_class_method_alone`` and ``pcc_class_wrapped_method_alone``
 have what ``attr_site.py`` says and change nothing but ``first_out``;
-``py_func_try_vector_call_method_roots`` has called nothing where it leaves 0 in
-``handled``; the two roots of the call are not the same one unless the load said
+``py_func_try_vector_call_method_roots`` and ``py_func_try_vector_call_named_roots``
+have called nothing where they leave 0 in ``handled``; the two roots of the call are not the same one unless the load said
 so, which ``same`` asks.
 """
 from __future__ import annotations
@@ -27,6 +27,7 @@ EVENTS = (
     ("TakeClass", "That root, empty until now, has one more reference to the class."),
     ("Refuse", "An error, before anything else."),
     ("Try", "The vector call of the function with the class and the arguments."),
+    ("TryNamed", "That of the function with the class, the arguments and the keywords."),
     ("PutResult", "The result stands over the class in the root of the result."),
     ("DropClass", "The reference that stood there is let go of."),
     ("ClearResult", "The root of the result lets go of what it has and the exception stays."),
@@ -34,10 +35,11 @@ EVENTS = (
     ("PutHeld", "The word of the class stands there too."),
     ("EmptyResult", "NULL stands in the root of the result; nothing is let go of."),
     ("CallHeld", "The ordinary call, with the class in the other root and that of the result empty."),
+    ("CallHeldNamed", "The ordinary call with keywords, with the same two roots."),
     ("ClearHeld", "The other root lets go of what it has and the exception stays."),
     ("CloseHeld", "It is no root any more."),
 )
-QUESTIONS = ("method", "counted", "wrapped", "of_class", "bound", "same", "pending", "handled", "raised")
+QUESTIONS = ("method", "counted", "wrapped", "of_class", "bound", "same", "named", "pending", "handled", "raised")
 
 
 def translate(root=RUNTIME):
@@ -55,13 +57,15 @@ def translate(root=RUNTIME):
     ))
     refused = "return i64(_special_error(cstr('invalid borrowed vector call roots')))"
     call = Ways(functions, {
-        "ptr_eq(class_root, result_slot)": "same", "py_err_occurred()": "pending", "load_i64(handled, 0)": "handled", "ptr_is_null(result)": "raised",
+        "ptr_eq(class_root, result_slot)": "same", "counts > 255": "named", "py_err_occurred()": "pending", "load_i64(handled, 0)": "handled", "ptr_is_null(result)": "raised",
     }, {
-        "result = py_func_try_vector_call_method_roots(load_ptr(callable_slot, 0), cls, sources, count, handled)": "Try()",
+        "result = py_func_try_vector_call_method_roots(load_ptr(callable_slot, 0), cls, sources, counts, handled)": "Try()",
+        "result = py_func_try_vector_call_named_roots(load_ptr(callable_slot, 0), cls, sources, counts, handled)": "TryNamed()",
         "py_cleanup_one_root_preserving_exception(result_slot)": "ClearResult()", "store_ptr(result_slot, 0, result)": "PutResult()",
         "py_decref(cls)": "DropClass()", "pcc_gc_frame_enter(global_addr('pcc_class_of_call_map'), held)": "OpenHeld()",
         "store_ptr(held, 0, cls)": "PutHeld()", "store_ptr(result_slot, 0, null())": "EmptyResult()",
-        "status: i64 = py_obj_call_vector_borrowed_roots(callable_slot, held, sources, count, result_slot, 1)": "CallHeld()",
+        "status = py_obj_call_vector_borrowed_roots(callable_slot, held, sources, counts, result_slot, 1)": "CallHeld()",
+        "status: i64 = py_obj_call_keywords_borrowed_roots(callable_slot, held, sources, counts, result_slot)": "CallHeldNamed()",
         "py_cleanup_one_root_preserving_exception(held)": "ClearHeld()", "pcc_gc_frame_leave(held)": "CloseHeld()",
     }, quiet=(
         "cls = load_ptr(class_root, 0)", "handled = stack_alloc(8)", "published: i64 = i64(pcc_gc_publish_owned_root(result_slot))",
@@ -86,7 +90,7 @@ nothing of that name; ``counted``: it has one more reference; ``wrapped``: the c
 has a classmethod or a staticmethod there, and the instance nothing; ``of_class``: it
 is a classmethod; ``bound``: the load found a function to call with the receiver.
 Those of the call: ``same``: the first operand stands in the root of the result;
-``pending``: an exception is set; ``handled``: the vector call ran the function;
+``named``: the call has keywords; ``pending``: an exception is set; ``handled``: the vector call ran the function;
 ``raised``: it has no result.
 """
 from __future__ import annotations

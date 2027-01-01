@@ -189,18 +189,18 @@ pcc_gc_backend = extern("pcc_gc_backend", (), c_int64)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
 py_iter_adapter_class_kind = extern("py_iter_adapter_class_kind", (c_ptr,), c_int64)
 py_obj_call_keywords_borrowed_roots = extern(
-    "py_obj_call_keywords_borrowed_roots", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr, c_ptr), c_int64
+    "py_obj_call_keywords_borrowed_roots", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_int64
 )
 py_obj_call_vector_borrowed_roots = extern(
     "py_obj_call_vector_borrowed_roots", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr, c_int64), c_int64
 )
 py_func_try_vector_call_keywords = extern(
-    "py_func_try_vector_call_keywords", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
+    "py_func_try_vector_call_keywords", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
 )
 py_obj_call_method_kwargs = extern("py_obj_call_method_kwargs", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 pcc_is_instance_bound_method = extern("pcc_is_instance_bound_method", (c_ptr,), c_int64)
 py_func_try_vector_call_named_roots = extern(
-    "py_func_try_vector_call_named_roots", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr, c_ptr), c_ptr
+    "py_func_try_vector_call_named_roots", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_ptr
 )
 py_func_try_vector_call_method_roots = extern(
     "py_func_try_vector_call_method_roots", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_ptr
@@ -1109,7 +1109,7 @@ def _plain_class_call(slots, tokens, selected) -> int:
     handled = stack_alloc(8)
     store_ptr(slots, 10 * C_POINTER_SIZE, py_func_try_vector_call_keywords(
         load_ptr(slots, 9 * C_POINTER_SIZE), load_ptr(slots, 6 * C_POINTER_SIZE),
-        load_ptr(slots, 2 * C_POINTER_SIZE), load_ptr(slots, 3 * C_POINTER_SIZE), null(), handled))
+        load_ptr(slots, 2 * C_POINTER_SIZE), load_ptr(slots, 3 * C_POINTER_SIZE), handled))
     if load_i64(handled, 0) == 0:
         if _special_prepend(slots, tokens) != 0:
             return -1
@@ -1393,7 +1393,7 @@ def _direct_allocator_call(roots, sources, counts: i64, container: int, initiali
     store_i64(handled, 0, 0)
     if counts > 255:
         store_ptr(instance_slot, 0, py_func_try_vector_call_named_roots(
-            load_ptr(method_slot, 0), load_ptr(cls_slot, 0), sources, counts, null(), handled))
+            load_ptr(method_slot, 0), load_ptr(cls_slot, 0), sources, counts, handled))
     elif counts > 0:
         store_ptr(instance_slot, 0, py_func_try_vector_call_method_roots(
             load_ptr(method_slot, 0), load_ptr(cls_slot, 0), sources, counts, handled))
@@ -1401,7 +1401,7 @@ def _direct_allocator_call(roots, sources, counts: i64, container: int, initiali
         store_ptr(instance_slot, 0, py_func_try_vector_call_keywords(
             load_ptr(method_slot, 0), load_ptr(cls_slot, 0),
             load_ptr(roots, _DIRECT_CALL_ARGS * C_POINTER_SIZE),
-            load_ptr(roots, _DIRECT_CALL_KEYWORDS * C_POINTER_SIZE), null(), handled))
+            load_ptr(roots, _DIRECT_CALL_KEYWORDS * C_POINTER_SIZE), handled))
     if load_i64(handled, 0) == 0:
         return 1
     if ptr_is_null(load_ptr(instance_slot, 0)) != 0:
@@ -1542,7 +1542,7 @@ def _direct_class_init(roots, sources, counts: i64, owner) -> int:
         if _hold_class_function(init_slot, owner, cstr("__init__")) == 0:
             return -1 if py_err_occurred() != 0 else 1
     if counts > 255:
-        py_obj_call_keywords_borrowed_roots(init_slot, instance_slot, sources, counts, returned_slot, null())
+        py_obj_call_keywords_borrowed_roots(init_slot, instance_slot, sources, counts, returned_slot)
     elif counts > 0:
         py_obj_call_vector_borrowed_roots(init_slot, instance_slot, sources, counts, returned_slot, 1)
     else:
@@ -1623,7 +1623,7 @@ def py_instance_call_borrowed_roots(instance, sources, counts: i64, result_slot)
         return i64(1)
     handled = stack_alloc(8)
     if counts > 255:
-        result = py_func_try_vector_call_named_roots(function, instance, sources, counts, null(), handled)
+        result = py_func_try_vector_call_named_roots(function, instance, sources, counts, handled)
     else:
         result = py_func_try_vector_call_method_roots(function, instance, sources, counts, handled)
     status: int = 1
@@ -1670,7 +1670,7 @@ def _direct_call(callable_obj, args, kwargs, result_slot, is_class: int, sources
         store_ptr(result, 0, py_func_try_vector_call_keywords(
             function, receiver,
             load_ptr(roots, _DIRECT_CALL_ARGS * C_POINTER_SIZE),
-            load_ptr(roots, _DIRECT_CALL_KEYWORDS * C_POINTER_SIZE), null(), handled))
+            load_ptr(roots, _DIRECT_CALL_KEYWORDS * C_POINTER_SIZE), handled))
         if load_i64(handled, 0) == 0:
             status = 1
         elif ptr_is_null(load_ptr(result, 0)) != 0:

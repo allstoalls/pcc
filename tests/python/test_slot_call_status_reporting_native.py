@@ -302,10 +302,10 @@ def _assert_actual_status_edges(capture, *, mapped_frames):
         call = calls[0]
         assert call[1].is_int and call[1].width == 64
         assert call[2:4] == ("py_obj_call_keywords_borrowed_roots", False)
-        assert [ty.is_ptr for ty, _ in call[4]] == [True, True, True, False, True, True]
-        callable_slot, bound_self, sources, count, output, snapshot = [value for _, value in call[4]]
-        # No receiver and no method snapshot; no positional, one keyword.
-        assert (bound_self, count, snapshot) == ("null", str(256), "null")
+        assert [ty.is_ptr for ty, _ in call[4]] == [True, True, True, False, True]
+        callable_slot, bound_self, sources, count, output = [value for _, value in call[4]]
+        # No receiver; no positional, one keyword.
+        assert (bound_self, count) == ("null", str(256))
         # The call reads the argument from the slot that the caller cleans up.
         stored = [instruction.data for instruction in instructions if instruction.kind == "store"]
         names = [index for index, row in enumerate(stored) if row[1].startswith("@.pystr.obj.")]

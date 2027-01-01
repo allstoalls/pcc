@@ -72,7 +72,7 @@ def test_bytes_decode_publishes_before_error_check_and_cleanup(case):
         # The generic arm publishes into the same output root. It loads the
         # method, with keywords as without.
         if '=' in expression:
-            assert re.search(r'@py_obj_call_keywords_borrowed_roots\(ptr [^,]+, ptr [^,]+, ptr [^,]+, i64 \d+, ptr '+re.escape(output)+r', ptr [^,)]+\)',body) is not None
+            assert re.search(r'@py_obj_call_keywords_borrowed_roots\(ptr [^,]+, ptr [^,]+, ptr [^,]+, i64 \d+, ptr '+re.escape(output)+r'\)',body) is not None
         else:
             assert re.search(r'call i64[^\n]*@py_obj_call_(?:loaded_method_owned|vector_borrowed)_roots\([^\n]*, ptr '+re.escape(output)+r'(?:, i64 1)?\)',body) is not None
         lookup=re.search(r'(%[-\w.]+) = call ptr[^\n]*@py_obj_load_method\([^\n]*\n([^\n]+)',body)

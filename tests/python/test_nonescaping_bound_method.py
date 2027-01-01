@@ -345,12 +345,12 @@ def test_nonescaping_bound_method_keeps_loaded_and_fallback_paths(tmp_path):
         assert ".loaded.invoke" not in body and ".intercepted." in body, name
         assert _calls(body, "py_obj_getattr") and _rooted_calls(body), name
     body = _body(text, "plain_mutation")
-    # Complex argument evaluation requires the lookup-time captures snapshot,
-    # not the ordinary loaded route. Runtime falls back to a bound object if
-    # the live function does not have an exact prepared capture-free signature.
+    # Python calls the function that it loaded with the defaults it has when
+    # the arguments are evaluated, so an argument that changes them needs no
+    # other call.
     assert ".loaded.invoke" in body
-    assert _calls(body, "py_obj_load_method_snapshot") == 1
-    assert _calls(body, "py_obj_call_method_snapshot") == 1
+    assert _calls(body, "py_obj_load_method") == 1
+    assert _calls(body, "py_obj_call_method") == 1
     assert _rooted_calls(body) == 1
     assert _calls(body, "py_obj_getattr") == 0
     # No subclass overrides ``number``, ``fail`` or ``keep``: the hinted body

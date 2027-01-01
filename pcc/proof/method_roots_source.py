@@ -7,7 +7,7 @@ nothing of that name; ``counted``: it has one more reference; ``wrapped``: the c
 has a classmethod or a staticmethod there, and the instance nothing; ``of_class``: it
 is a classmethod; ``bound``: the load found a function to call with the receiver.
 Those of the call: ``same``: the first operand stands in the root of the result;
-``pending``: an exception is set; ``handled``: the vector call ran the function;
+``named``: the call has keywords; ``pending``: an exception is set; ``handled``: the vector call ran the function;
 ``raised``: it has no result.
 """
 from __future__ import annotations
@@ -64,6 +64,11 @@ class Try(Event):
 
 
 @dataclass(frozen=True)
+class TryNamed(Event):
+    """That of the function with the class, the arguments and the keywords."""
+
+
+@dataclass(frozen=True)
 class PutResult(Event):
     """The result stands over the class in the root of the result."""
 
@@ -99,6 +104,11 @@ class CallHeld(Event):
 
 
 @dataclass(frozen=True)
+class CallHeldNamed(Event):
+    """The ordinary call with keywords, with the same two roots."""
+
+
+@dataclass(frozen=True)
 class ClearHeld(Event):
     """The other root lets go of what it has and the exception stays."""
 
@@ -125,14 +135,17 @@ def load(method: Bool, counted: Bool, wrapped: Bool, of_class: Bool, bound: Bool
     )
 
 
-def call(same: Bool, pending: Bool, handled: Bool, raised: Bool) -> And[Bool, list[Event]]:
+def call(same: Bool, named: Bool, pending: Bool, handled: Bool, raised: Bool) -> And[Bool, list[Event]]:
     """``_call_with_class_of_root``. Yes: its status is that of a call."""
     return (
         (
-            Both(True, [OpenHeld(), PutHeld(), EmptyResult(), CallHeld(), ClearHeld(), CloseHeld()]) if pending
+            Both(True, append([OpenHeld(), PutHeld(), EmptyResult()], append([CallHeldNamed()] if named else [CallHeld()], [ClearHeld(), CloseHeld()]))) if pending
             else (
-                (Both(True, [Try(), ClearResult()]) if raised else Both(True, [Try(), PutResult(), DropClass()])) if handled
-                else Both(True, [Try(), OpenHeld(), PutHeld(), EmptyResult(), CallHeld(), ClearHeld(), CloseHeld()])
+                (
+                    Both(True, append([TryNamed()] if named else [Try()], [ClearResult()])) if raised
+                    else Both(True, append([TryNamed()] if named else [Try()], [PutResult(), DropClass()]))
+                ) if handled
+                else Both(True, append([TryNamed()] if named else [Try()], append([OpenHeld(), PutHeld(), EmptyResult()], append([CallHeldNamed()] if named else [CallHeld()], [ClearHeld(), CloseHeld()]))))
             )
         ) if same
         else Both(False, [Refuse()])

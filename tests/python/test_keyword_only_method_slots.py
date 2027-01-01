@@ -90,8 +90,9 @@ def test_method_formals_retain_only_runtime_slots(signature, offset, slots):
 ])
 def test_keyword_only_scalars_reach_typed_call_slots(target):
     ir = _emit(PROGRAM, target)
-    parent = "call ptr (ptr, ptr, ptr, i1) @user_binding_Parent___init__("
-    static = "call ptr (ptr, i1, double) @user_binding_Builder_make("
+    # A bool stays the object it is: its annotation does not say that it is no int.
+    parent = "call ptr (ptr, ptr, ptr, ptr) @user_binding_Parent___init__("
+    static = "call ptr (ptr, ptr, double) @user_binding_Builder_make("
     # Check the callers, independently of their published callable adapters.
     assert _function(ir, "user_binding_Child___init__").count(parent) == 1
     main = _function(ir, "user_binding_main")

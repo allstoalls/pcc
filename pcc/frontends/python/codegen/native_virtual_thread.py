@@ -193,10 +193,9 @@ class NativeVirtualThreadLoweringMixin:
             # synchronous operands use the lexical region established above.
             bound_self = None
             if isinstance(args[0], Attr):
-                callable_root, bound_self, snapshot = self._emit_slot_call_method_target(
-                    args[0], "vthread.call.target", snapshot_required=False,
-                )
-                assert snapshot is None
+                callable_root = self._emit_slot_attribute_projection(args[0], "vthread.call.target")
+                if callable_root is None:
+                    callable_root, bound_self = self._emit_slot_call_method_target(args[0], "vthread.call.target")
                 roots.append(callable_root)
                 if bound_self is not None:
                     roots.append(bound_self)

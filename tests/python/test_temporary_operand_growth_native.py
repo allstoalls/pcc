@@ -119,6 +119,15 @@ def by_class(a, b, i, out):
         return b.read(half + 3)
 
 
+def by_name(a, b, i, out):
+    half = i + 0.5
+    b.add(more=half * 1e-9)
+    try:
+        return [b.read(value=half + 1), b.read(value=b.read(value=half + 2)[1] + 1), b.label(i=i + 1), b.read(value=str(half) + "s")]
+    except TypeError:
+        return b.read(value=half + 3)
+
+
 class Out:
     def write(self, text):
         return len(text)
@@ -128,13 +137,13 @@ class Out:
 
 
 which, rounds = sys.argv[1], int(sys.argv[2])
-statement = {"equal": equal, "ordered": ordered, "refused": refused, "added": added, "printed": printed, "inherited": inherited, "of_class": of_class, "by_class": by_class}[which]
+statement = {"equal": equal, "ordered": ordered, "refused": refused, "added": added, "printed": printed, "inherited": inherited, "of_class": of_class, "by_class": by_class, "by_name": by_name}[which]
 money, meter, out = Money(5), Louder(), Out()
 for i in range(rounds):
     statement(money, meter, i, out)
 print(which, "ran")
 '''
-STATEMENTS = ("equal", "ordered", "refused", "added", "printed", "inherited", "of_class", "by_class")
+STATEMENTS = ("equal", "ordered", "refused", "added", "printed", "inherited", "of_class", "by_class", "by_name")
 
 
 def _peak(binary, statement, rounds):

@@ -724,7 +724,7 @@ def _part_61(out):
     _append_method(out, '_emit_slot_call_attribute', (('self', 'pos', False), ('expr', 'pos', False), ('label', 'pos', False)))
     _append_method(out, '_emit_slot_attribute_projection', (('self', 'pos', False), ('expr', 'pos', False), ('label', 'pos', False)))
     _append_method(out, '_slot_attribute_runtime_name', (('self', 'pos', False), ('expr', 'pos', False)))
-    _append_method(out, '_emit_slot_call_method_target', (('self', 'pos', False), ('expr', 'pos', False), ('label', 'pos', False), ('snapshot_required', 'pos', True)))
+    _append_method(out, '_emit_slot_call_method_target', (('self', 'pos', False), ('expr', 'pos', False), ('label', 'pos', False)))
 
 
 def _part_62(out):

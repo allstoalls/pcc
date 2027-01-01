@@ -350,7 +350,7 @@ def test_class_defaults_ir_captures_factories_only_in_definition_order(tmp_path,
     constructors = [
         (operands.split(", ")[0], operands.split(", ")[slot]) for call, slot in (
             ("roots[^ \\n]* = call i64 \\(ptr, ptr, i64, ptr\\) @py_obj_call_value_roots", 3),
-            ("keywords[^ \\n]* = call i64 \\(ptr, ptr, ptr, i64, ptr, ptr\\) @py_obj_call_keywords_borrowed_roots", 4),
+            ("keywords[^ \\n]* = call i64 \\(ptr, ptr, ptr, i64, ptr\\) @py_obj_call_keywords_borrowed_roots", 4),
         ) for operands in re.findall(r"%ctor\.invoke\." + call + r"\(([^)]*)\)", probe)
     ]
     # The fully supplied keyword constructor binds statically and calls __init__

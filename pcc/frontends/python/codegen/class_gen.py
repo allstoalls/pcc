@@ -7698,21 +7698,32 @@ class ClassLowering:
         parent = self.parent
         receiver = self._load_class_object(info, "default.static.cls") if static else self_val
         arguments = tuple(arg_exprs)
-        receiver_name = None
-        if method_name == "__new__" and not static:
-            receiver_name = self._fresh("__pcc_new_default_receiver")
-            receiver_slot = parent._alloca_in_entry(_PTR, name=receiver_name + ".addr", init_null=True)
-            parent.builder.store(receiver, receiver_slot)
-            parent.env[receiver_name] = (receiver_slot, _PTR, DynType(name="dyn"))
-            method_def = self._find_method_def(info.name, method_name)
-            arguments = (Name(span=method_def.span, ty=DynType(name="dyn"), ident=receiver_name),) + arguments
-        try:
+        if method_name != "__new__" or static:
             result = parent._emit_callable_attribute_call_on_value(
                 receiver, method_name, arguments, tuple(kwargs), None
             )
-        finally:
-            if receiver_name is not None:
+        else:
+            # The class is an argument of this call, by a name of its own. It
+            # stands in a root, as every operand that a call reads by a name.
+            receiver_name = self._fresh("__pcc_new_default_receiver")
+            previous, saved_cpy = parent._current_try_err_block(), parent._cpy_operand_cleanup_block
+            root = parent._new_slot_call_root(receiver_name)
+            target = previous if previous is not None else parent._ensure_fn_err_exit()
+            try:
+                parent._try_err_block = parent._slot_call_cleanup_block((root,), target)
+                parent._cpy_operand_cleanup_block = parent._try_err_block
+                parent._publish_slot_call_owned(root, parent._gc_retain(receiver, name=receiver_name + ".held"))
+                parent.env[receiver_name] = (root, _PTR, DynType(name="dyn"))
+                method_def = self._find_method_def(info.name, method_name)
+                result = parent._emit_callable_attribute_call_on_value(
+                    receiver, method_name,
+                    (Name(span=method_def.span, ty=DynType(name="dyn"), ident=receiver_name),) + arguments,
+                    tuple(kwargs), None,
+                )
+            finally:
                 parent.env.pop(receiver_name, None)
+                parent._try_err_block, parent._cpy_operand_cleanup_block = previous, saved_cpy
+            parent._release_slot_call_roots((root,))
         return_type = method_fn.function_type.return_type
         if isinstance(return_type, ir.PointerType):
             return result

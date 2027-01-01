@@ -247,7 +247,7 @@ def test_binder_contract_owned_ir(tmp_path, monkeypatch, cell_id):
         kw = body.group(0).index("@user_binder_entry_step_kw(")
         # One star becomes the tuple of positional arguments. With others it
         # extends a list of them.
-        expansion = re.search(r"@py_(tuple_loop_source|list_extend_items)\(", body.group(0)).start()
+        expansion = re.search(r"@py_(tuple_loop_source|list_extend(?:_items)?)\(", body.group(0)).start()
         assert (kw < expansion) is (case == "sole_star_iteration_late")
     if case in ("required_mixed", "reordered_evaluation"):
         owner = "binder_provider" if surface.startswith("imported_") else "binder_entry"

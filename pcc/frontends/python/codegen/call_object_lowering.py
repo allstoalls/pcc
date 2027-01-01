@@ -430,6 +430,11 @@ def borrowed_receiver_slot(host, expr, label, roots, later=()):
     return receiver
 
 
+def _call_operands(positional, keywords):
+    """The values of a call in the order of its sources."""
+    return tuple(positional) + tuple(value for _, value in keywords)
+
+
 def name_keeps_operand(host, expr, later) -> bool:
     """Whether ``expr`` is a private local that holds its object until the
     operation is over: no ``later`` operand binds the name."""
@@ -2538,15 +2543,21 @@ class CallObjectLoweringMixin:
         # The lookup fails at the attribute, the call at the whole call, as
         # CPython locates LOAD_ATTR and CALL.
         load_span = attr_span if attr_span is not None else span
-        if not keywords and self._loads_method_of_roots(positional, receiver):
+        keyword_sources = self._can_call_keyword_sources(positional, keywords)
+        if ((keyword_sources or not keywords)
+                and self._loads_method_of_roots(_call_operands(positional, keywords), receiver)):
             first = self._emit_method_load_of_roots(
                 receiver, self._attr_name_ptr(attr_name), attr_name, method, output, load_span, label,
             )
-            self._emit_vector_loaded_method_call(
-                positional, branch_roots, target, label, method, receiver, None, output, span, first_root=first,
-            )
+            if keywords:
+                self._emit_slot_call_keyword_sources(
+                    positional, keywords, branch_roots, target, label, span, output, method, first, receiver=receiver,
+                )
+            else:
+                self._emit_vector_loaded_method_call(
+                    positional, branch_roots, target, label, method, receiver, None, output, span, first_root=first,
+                )
             return tuple(branch_roots[len(roots):])
-        keyword_sources = self._can_call_keyword_sources(positional, keywords)
         if keywords and not keyword_sources:
             self._slot_call_runtime_call(
                 "py_obj_getattr", (receiver,), result_slot=method,
@@ -2912,7 +2923,7 @@ class CallObjectLoweringMixin:
 
     def _can_call_keyword_sources(self, positional, keywords):
         """Whether the call can pass the slots of its values and its keywords' names."""
-        operands = tuple(positional) + tuple(value for _, value in keywords)
+        operands = _call_operands(positional, keywords)
         return (len(keywords) > 0 and len(operands) <= 8
                 and not getattr(self, "_generator_ctx_stack", ())
                 and not getattr(self, "_async_body_depth", 0)
@@ -2957,16 +2968,18 @@ class CallObjectLoweringMixin:
         return positional, keywords, plan
 
     def _emit_slot_call_keyword_sources(self, positional, keywords, roots, target, label, span, output,
-                                        callable_root, bound_self=None, method_snapshot=None, plan=None):
+                                        callable_root, bound_self=None, plan=None, receiver=None):
         """Call with keywords without a tuple and a mapping of its arguments.
 
         The runtime binds the slots of the values, which stay the caller's,
         to the formals that the names say. It makes the tuple and the mapping
-        for a callable that has no vector form.
+        for a callable that has no vector form. ``bound_self`` is the root of
+        what comes before the arguments, or what _emit_method_load_of_roots
+        gave for the method of ``receiver``.
         """
-        operands = tuple(positional) + tuple(value for _, value in keywords)
+        operands = _call_operands(positional, keywords)
         sources = self._call_operand_sources(
-            operands, roots, target, label, (output, callable_root, bound_self, method_snapshot),
+            operands, roots, target, label, (output, callable_root, bound_self, receiver),
         )
         if sources is None:
             sources = []
@@ -2991,14 +3004,11 @@ class CallObjectLoweringMixin:
         for index, word in enumerate(words):
             address = self.builder.gep(array, [ir.Constant(_I32, 0), ir.Constant(_I32, index)])
             self.builder.store(word, address)
-        nothing = ir.Constant(_CSTR, None)
         status = self.builder.call(
             self.runtime["py_obj_call_keywords_borrowed_roots"],
             [self._as_gc_ptr(callable_root),
-             self._as_gc_ptr(bound_self) if bound_self is not None else nothing,
-             self._as_gc_ptr(array), ir.Constant(_I64, counts),
-             self._as_gc_ptr(output),
-             self._as_gc_ptr(method_snapshot) if method_snapshot is not None else nothing],
+             self._as_gc_ptr(bound_self) if bound_self is not None else ir.Constant(_CSTR, None),
+             self._as_gc_ptr(array), ir.Constant(_I64, counts), self._as_gc_ptr(output)],
             name=self._fresh(label + ".invoke.keywords"),
         )
         self._slot_call_note_published(output)
@@ -3082,25 +3092,23 @@ class CallObjectLoweringMixin:
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
             bound_self = None
-            method_snapshot = None
+            receiver = None
             if loaded_positional_method:
                 if (receiver_slot is not None or module_name is not None
                         or not isinstance(expr.func, Attr)
                         or self._has_unpacked_operands(expr.args, expr.kwargs)):
                     raise L1CodegenError("invalid loaded method request")
-                operands = expr.args + tuple(value for _, value in expr.kwargs)
-                snapshot_required = not all(
-                    isinstance(arg, (IntLit, FloatLit, BoolLit, NoneLit, StrLit))
-                    or isinstance(arg, Name) and arg.ident in self.env
-                    for arg in operands)
-                callable_root, bound_self, method_snapshot = self._emit_slot_call_method_target(
-                    expr.func, label + ".callable", snapshot_required,
-                )
-                roots.append(callable_root)
-                if bound_self is not None:
+                callable_root = self._emit_slot_attribute_projection(expr.func, label + ".callable")
+                if callable_root is not None:
+                    roots.append(callable_root)
+                elif self._calls_method_of_roots(expr):
+                    receiver, callable_root, bound_self = self._emit_slot_call_method_of_roots(
+                        expr, output, roots, target, label,
+                    )
+                else:
+                    callable_root, bound_self = self._emit_slot_call_method_target(expr.func, label + ".callable")
+                    roots.append(callable_root)
                     roots.append(bound_self)
-                if method_snapshot is not None:
-                    roots.append(method_snapshot)
             elif receiver_slot is not None:
                 callable_root = self._new_slot_call_root(label + ".callable")
                 roots.append(callable_root)
@@ -3138,16 +3146,16 @@ class CallObjectLoweringMixin:
                     positional, keywords, plan = checked
                     keyword_sources = True
             borrowed_sources = None
-            if (method_snapshot is None
-                    and not keywords and 1 <= len(positional) <= 8
+            if (not keywords and 1 <= len(positional) <= 8
                     and not self._has_unpacked_operands(expr.args, expr.kwargs)):
                 borrowed_sources = self._call_operand_sources(
-                    positional, roots, target, label, (output, callable_root, bound_self),
+                    positional, roots, target, label, (output, callable_root, bound_self, receiver),
+                    require_local=receiver is None,
                 )
             if keyword_sources:
                 self._emit_slot_call_keyword_sources(
                     positional, keywords, roots, target, label, expr.span, output,
-                    callable_root, bound_self, method_snapshot, plan,
+                    callable_root, bound_self, plan, receiver,
                 )
             elif borrowed_sources is not None:
                 self._emit_borrowed_vector_call(
@@ -3195,12 +3203,7 @@ class CallObjectLoweringMixin:
                     )
                     self.builder.cbranch(has_self, loaded, ordinary)
                     self.builder.position_at_end(loaded)
-                    if method_snapshot is not None:
-                        self._slot_call_runtime_call(
-                            "py_obj_call_method_snapshot", (callable_root, bound_self, args, kwargs, method_snapshot),
-                            result_slot=output, span=expr.span,
-                        )
-                    elif keywords:
+                    if keywords:
                         self._slot_call_runtime_call(
                             "py_obj_call_method_kwargs", (callable_root, bound_self, args, kwargs),
                             result_slot=output, span=expr.span,
@@ -3957,7 +3960,40 @@ class CallObjectLoweringMixin:
             self._cpy_operand_cleanup_block = saved_cpy
         return output
 
-    def _emit_slot_call_method_target(self, expr, label, snapshot_required=False):
+    def _calls_method_of_roots(self, expr) -> bool:
+        """Whether _emit_slot_call_object can load the method of ``expr`` with
+        _emit_slot_call_method_of_roots: the slots of all its operands then
+        go to the call."""
+        positional, keywords = self._slot_call_split_operands(expr)
+        return ((self._can_call_keyword_sources(positional, keywords) or not keywords)
+                and self._loads_method_of_roots(_call_operands(positional, keywords), None))
+
+    def _emit_slot_call_method_of_roots(self, expr, output, roots, target, label):
+        """Load the method that ``expr`` calls, before its arguments. Its
+        receiver, both with a root in ``roots``, and the root of what comes
+        before the arguments (_emit_method_load_of_roots)."""
+        attr = expr.func
+        operands = expr.args + tuple(value for _, value in expr.kwargs)
+        receiver = borrowed_receiver_slot(self, attr.obj, label + ".receiver", roots, operands)
+        if self._value_is_never_gc_object(receiver):
+            # A literal is a value without a slot.
+            literal = receiver
+            receiver = self._new_slot_call_root(label + ".receiver.root")
+            roots.append(receiver)
+            self._publish_slot_call_owned(receiver, literal, label="permanent method receiver")
+        self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+        self._cpy_operand_cleanup_block = self._try_err_block
+        method = self._new_slot_call_root(label + ".method")
+        roots.append(method)
+        self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+        self._cpy_operand_cleanup_block = self._try_err_block
+        name = self._slot_attribute_runtime_name(attr)
+        first = self._emit_method_load_of_roots(
+            receiver, self._attr_name_ptr(name), name, method, output, attr.span, label,
+        )
+        return receiver, method, first
+
+    def _emit_slot_call_method_target(self, expr, label):
         """Load a callable plus its optional bound receiver before arguments.
 
         Both outputs are owning roots. No borrowed pointer or binding flag
@@ -3965,9 +4001,6 @@ class CallObjectLoweringMixin:
         method transfers the receiver owner; other descriptors release their
         temporary receiver immediately, as ordinary attribute evaluation does.
         """
-        projected = self._emit_slot_attribute_projection(expr, label)
-        if projected is not None:
-            return projected, None, None
         previous = self._current_try_err_block()
         target = previous if previous is not None else self._ensure_fn_err_exit()
         saved_cpy = self._cpy_operand_cleanup_block
@@ -3976,10 +4009,6 @@ class CallObjectLoweringMixin:
         roots.append(method)
         bound_self = self._new_slot_call_root(label + ".self")
         roots.append(bound_self)
-        snapshot = None
-        if snapshot_required:
-            snapshot = self._new_slot_call_root(label + ".signature.snapshot")
-            roots.append(snapshot)
         try:
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
@@ -3989,18 +4018,10 @@ class CallObjectLoweringMixin:
             self._cpy_operand_cleanup_block = self._try_err_block
             loaded_self = self._alloca_in_entry(_CSTR, self._fresh(label + ".loaded.self"), init_null=True)
             runtime_name = self._slot_attribute_runtime_name(expr)
-            if snapshot is not None:
-                self._slot_call_runtime_call(
-                    "py_obj_load_method_snapshot", (receiver,), result_slot=method,
-                    suffix_args=(self._attr_name_ptr(runtime_name), loaded_self, self._as_gc_ptr(snapshot)),
-                    span=expr.span,
-                )
-                self._slot_call_note_published(snapshot)
-            else:
-                self._slot_call_runtime_call(
-                    "py_obj_load_method", (receiver,), result_slot=method,
-                    suffix_args=(self._attr_name_ptr(runtime_name), loaded_self), span=expr.span,
-                )
+            self._slot_call_runtime_call(
+                "py_obj_load_method", (receiver,), result_slot=method,
+                suffix_args=(self._attr_name_ptr(runtime_name), loaded_self), span=expr.span,
+            )
             self._emit_attribute_error_if_null(self.builder.load(method), runtime_name, expr.span)
             has_self = self.builder.icmp_unsigned(
                 "!=", self.builder.load(loaded_self), ir.Constant(_CSTR, None),
@@ -4027,7 +4048,7 @@ class CallObjectLoweringMixin:
         finally:
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = saved_cpy
-        return method, bound_self, snapshot
+        return method, bound_self
 
     def _emit_slot_call_kwargs_object(self, kwargs, kwargs_expr, span, label="call.kwargs", callable_root=None):
         self._reject_kwargs_merge_with_explicit_keywords(kwargs_expr, kwargs)

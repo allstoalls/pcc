@@ -632,13 +632,20 @@ class MethodCallExpressionLoweringMixin:
         kwargs: tuple[tuple[str, Expr], ...],
         span,
         *,
+        attribute_error_span=None,
         release_receiver: bool = False,
     ) -> ir.Value:
         name_ptr = self._attr_name_ptr(attr_name)
-        if not kwargs and self._split_starstar_kwargs_unpack(args) is None:
+        kwdict_unpack = self._split_starstar_kwargs_unpack(args)
+        if not kwargs and kwdict_unpack is None:
             return self._emit_loaded_method_call(
                 obj_val, name_ptr, attr_name, args, span,
-                release_receiver=release_receiver,
+                attribute_error_span=attribute_error_span, release_receiver=release_receiver,
+            )
+        if (kwdict_unpack is None and self._can_call_keyword_sources(args, kwargs)
+                and self._can_vector_loaded_method_call(args + tuple(value for _, value in kwargs), obj_val)):
+            return self._emit_rooted_method_call(
+                obj_val, attr_name, args, attribute_error_span, span, "method." + attr_name, release_receiver, kwargs,
             )
         # Keywords too take the loaded-method route: binding a method object
         # (captures tuple plus a copied signature) for a single call was most
@@ -653,8 +660,10 @@ class MethodCallExpressionLoweringMixin:
         )
         if release_receiver:
             self._release_receiver_if_lookup_failed(callable_obj, obj_val, attr_name)
-        self._emit_post_call_err_check(span)
-        kwdict_unpack = self._split_starstar_kwargs_unpack(args)
+        if attribute_error_span is not None:
+            self._emit_attribute_error_if_null(callable_obj, attr_name, attribute_error_span)
+        else:
+            self._emit_post_call_err_check(span)
         arg_exprs = args
         kwargs_expr = None
         if kwdict_unpack is not None:
@@ -674,7 +683,7 @@ class MethodCallExpressionLoweringMixin:
             name=self._fresh(f"callable.attr.{attr_name}.call"),
         )
         self._gc_release(args_tuple)
-        if kwargs:
+        if kwargs or kwargs_expr is not None:
             self._gc_release(kwargs_obj)
         self._gc_release(callable_obj)
         if release_receiver:
@@ -769,9 +778,10 @@ class MethodCallExpressionLoweringMixin:
         self._note_owned_dynamic_call_value(result)
         return result
 
-    def _emit_rooted_method_call(self, obj_val, attr_name, args, attr_span, span, label, owned):
+    def _emit_rooted_method_call(self, obj_val, attr_name, args, attr_span, span, label, owned, keywords=()):
         """_emit_loaded_method_call with the receiver and each argument in a
-        root of its own, so that the call needs no tuple of them."""
+        root of its own, so that the call needs no tuple of them, and no
+        mapping of its ``keywords``."""
         output = self._new_slot_call_root(label + ".result")
         receiver = self._new_slot_call_root(label + ".receiver")
         previous = self._current_try_err_block()
@@ -784,7 +794,7 @@ class MethodCallExpressionLoweringMixin:
                 obj_val = self._gc_retain(obj_val, name=self._fresh(label + ".receiver.held"))
             self._publish_slot_call_owned(receiver, obj_val, label=label + ".receiver")
             added = self._emit_slot_generic_method_call(
-                receiver, attr_name, attr_span, args, (), output, (output, receiver), target, label, span,
+                receiver, attr_name, attr_span, args, keywords, output, (output, receiver), target, label, span,
             )
             self._release_slot_call_roots((receiver,) + added)
         finally:
@@ -795,10 +805,8 @@ class MethodCallExpressionLoweringMixin:
     def _emit_slot_method_call(self, expr, label, receiver_slot=None):
         """``obj.name(args)`` whose result an expression consumes as an object.
 
-        Positional calls load the method without binding it. Explicit keyword
-        calls use the rooted target too. Complex operands keep a checked
-        lookup-time captures snapshot or materialize the original bound
-        object. Unpacking remains on the general call path. ``receiver_slot``
+        Calls load the method without binding it, also with explicit
+        keywords. Unpacking remains on the general call path. ``receiver_slot``
         is the root of a receiver that was evaluated already."""
         if self._has_unpacked_operands(expr.args, expr.kwargs):
             return self._emit_slot_call_object(expr, label)
@@ -1269,8 +1277,6 @@ class MethodCallExpressionLoweringMixin:
                 or not isinstance(attr.obj, (Name, Attr))
                 or self._expr_looks_cpython(attr.obj)
                 or self._expr_returns_unsafe_raw_pointer(attr.obj)
-                # Complex operands use the checked owning capture
-                # snapshot; unsupported signatures bind at lookup.
                 or any(self._expr_returns_unsafe_raw_pointer(arg)
                        for arg in expr.args + tuple(value for _, value in expr.kwargs))):
             return False
@@ -1328,8 +1334,7 @@ class MethodCallExpressionLoweringMixin:
         if adapter is None:
             return self._emit_runtime_bound_user_call(
                 expr, owner.name + "." + attr.name, fn,
-                loaded_positional_method=(
-                    kind == "instance" and self._call_loads_positional_method(expr, owner, fd)),
+                loaded_positional_method=self._call_loads_positional_method(expr, owner, fd),
             )
         return self._emit_checked_method_call(expr, owner, fd, fn, adapter, reassigned)
 
@@ -1356,8 +1361,7 @@ class MethodCallExpressionLoweringMixin:
                 or not _operands_can_lower_twice(expr.args + tuple(value for _, value in expr.kwargs))):
             return self._emit_runtime_bound_user_call(
                 expr, owner.name + "." + attr.name, fn,
-                loaded_positional_method=(
-                    kind == "instance" and self._call_loads_positional_method(expr, owner, fd)),
+                loaded_positional_method=self._call_loads_positional_method(expr, owner, fd),
             )
         return self._emit_checked_method_call(expr, owner, fd, fn, None, family=family)
 
@@ -1981,9 +1985,8 @@ class MethodCallExpressionLoweringMixin:
                         return self._emit_runtime_bound_user_call(
                             expr, binding_owner.name + "." + attr.name, binding_fn,
                             loaded_positional_method=(
-                                class_object is None and kind == "instance"
-                                and self._call_loads_positional_method(
-                                    expr, binding_owner, binding_fd)),
+                                class_object is None
+                                and self._call_loads_positional_method(expr, binding_owner, binding_fd)),
                         )
 
         if attr.name in ("format", "format_map"):

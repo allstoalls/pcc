@@ -130,7 +130,7 @@ def quick(functions, kind):
         KEPT.format("load_ptr(load_ptr(sources, 0), 0)", 0): "Keep(First())", KEPT.format("null()", 0): "Keep(Nothing())",
         "made = py_str_subclass_new(cls, args, null())": "Text()",
         "store_ptr(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE, py_instance_new(load_ptr(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE)))": "Instance()",
-        "py_obj_call_keywords_borrowed_roots(init_slot, instance_slot, sources, counts, returned_slot, null())": "Init()",
+        "py_obj_call_keywords_borrowed_roots(init_slot, instance_slot, sources, counts, returned_slot)": "Init()",
         "py_obj_call_vector_borrowed_roots(init_slot, instance_slot, sources, counts, returned_slot, 1)": "Init()",
         BY_TUPLE: "Init()",
     }, quiet=(

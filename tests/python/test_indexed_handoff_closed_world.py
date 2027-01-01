@@ -180,22 +180,21 @@ def _check_coroutine_warning_import_branch(text):
     assert "err.exit" in reachable(failed)
 
     # The explicit keyword call now uses the single rooted keyword ABI.
-    # Follow the actual receiver, callable and lookup-time signature snapshot
+    # Follow the actual receiver, callable and the receiver that came with it
     # through that call rather than requiring the former packed-argument pair.
     (receiver_label, receiver), = [(label, m.group(1)) for label, block in blocks.items()
         for m in re.finditer(r"@pcc_gc_root_copy\(ptr (%[\w.$]+), ptr @\.modvar\._py_warnings\._wm\)", block)]
     (method_label, lookup), = [(label, match) for label, block in blocks.items()
         for match in re.finditer(
             r"(?P<owner>%[\w.$]+) = load ptr, ptr " + re.escape(receiver) + r"\n"
-            r"(?:[^\n]*\n)*?  (?P<fun>%[\w.$]+) = call ptr \(ptr, ptr, ptr, ptr\) @py_obj_load_method_snapshot\(ptr (?P=owner), ptr getelementptr inbounds \(\[5 x i8\], ptr @\.pyattr\.warn, i32 0, i32 0\), ptr (?P<loaded_self>%[\w.$]+), ptr (?P<snapshot>%[\w.$]+)\)\n"
+            r"(?:[^\n]*\n)*?  (?P<fun>%[\w.$]+) = call ptr \(ptr, ptr, ptr\) @py_obj_load_method\(ptr (?P=owner), ptr getelementptr inbounds \(\[5 x i8\], ptr @\.pyattr\.warn, i32 0, i32 0\), ptr (?P<loaded_self>%[\w.$]+)\)\n"
             r"  store ptr (?P=fun), ptr (?P<slot>%[\w.$]+)", block)]
     (invoke_label, invoke), = [(label, match) for label, block in blocks.items()
         for match in re.finditer(
-            r"(?P<status>%[\w.$]+) = call i64 \(ptr, ptr, ptr, i64, ptr, ptr\) @py_obj_call_keywords_borrowed_roots\(ptr (?P<callable>%[\w.$]+), ptr (?P<self>%[\w.$]+), ptr (?P<array>%[\w.$]+), i64 (?P<count>\d+), ptr (?P<output>%[\w.$]+), ptr (?P<snapshot>%[\w.$]+)\)", block)]
+            r"(?P<status>%[\w.$]+) = call i64 \(ptr, ptr, ptr, i64, ptr\) @py_obj_call_keywords_borrowed_roots\(ptr (?P<callable>%[\w.$]+), ptr (?P<self>%[\w.$]+), ptr (?P<array>%[\w.$]+), i64 (?P<count>\d+), ptr (?P<output>%[\w.$]+)\)", block)]
     assert invoke.group("callable") == lookup.group("slot")
-    assert invoke.group("snapshot") == lookup.group("snapshot")
     assert int(invoke.group("count")) == 1 + 256 * 3
-    assert len({invoke.group(name) for name in ("callable", "self", "array", "output", "snapshot")}) == 5
+    assert len({invoke.group(name) for name in ("callable", "self", "array", "output")}) == 4
 
     # Look up _wm.warn once. Only a bound lookup transfers the original
     # receiver to the same separately initialized self slot passed to invoke.
@@ -258,7 +257,7 @@ def _check_coroutine_warning_import_branch(text):
     assert not (required & reachable(entry, (identity_label,)))
     assert invoke_label not in reachable(failed)
     return identity.group(0), module_name, receiver, lookup.group(0), {
-        "invoke": invoke.group(0), "callable": invoke.group("callable"), "snapshot": invoke.group("snapshot"),
+        "invoke": invoke.group(0), "callable": invoke.group("callable"),
         "self": invoke.group("self"), "move": move, "scalar": scalar, "bind": bind.group(0),
         "keyword_globals": keyword_globals, "keyword_symbols": keyword_symbols,
         "first_keyword_write": writes[4].group(0),
@@ -277,7 +276,7 @@ def _check_coroutine_warning_negative_controls(text):
         _check_strict_stub_inventory(
             body + "\ndefine ptr @a_stub() {\nstrict.nolib.stub:\n  call void @py_raise(ptr null)\n  ret ptr null\n}")
     with pytest.raises(AssertionError):
-        _check_strict_stub_inventory(body.replace("@py_obj_load_method_snapshot", "@py_cpy_load_method_snapshot"))
+        _check_strict_stub_inventory(body.replace("@py_obj_load_method(", "@py_cpy_load_method("))
     branch = re.search(r"br i1 (%[\w.$]+), label %([\w.$]+), label %([\w.$]+)", identity)
     assert branch is not None
     original = branch.group(0)
@@ -288,7 +287,6 @@ def _check_coroutine_warning_negative_controls(text):
         ("ptr " + receiver + ", ptr @.modvar._py_warnings._wm", "ptr " + receiver + ", ptr @wrong_owner"),
         (lookup, lookup.replace("@.pyattr.warn", "@.pyattr.wrong")),
         (route["invoke"], route["invoke"].replace("ptr " + route["callable"], "ptr %wrong_callable", 1)),
-        (route["invoke"], route["invoke"].replace("ptr " + route["snapshot"], "ptr %wrong_snapshot", 1)),
         (route["invoke"], route["invoke"].replace("ptr " + route["self"], "ptr %wrong_self", 1)),
         (route["invoke"], route["invoke"].replace("i64 769,", "i64 513,", 1)),
         (route["invoke"], route["invoke"].replace("@py_obj_call_keywords_borrowed_roots", "@wrong_invoke", 1)),

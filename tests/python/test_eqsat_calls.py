@@ -54,8 +54,10 @@ def test_real_numeric_allocators_use_roots_after_lookup_only_with_a_proof(monkey
     assert packed.count("@py_obj_call_slots(") == 2
 
 
-@pytest.mark.parametrize("arguments", ["value=x", "*x", "**x", "x, x"])
-def test_numeric_constructor_does_not_bypass_the_general_binder(arguments):
+@pytest.mark.parametrize(("arguments", "entry"), [
+    ("value=x", "keywords_borrowed_roots"), ("*x", "slots"), ("**x", "slots"), ("x, x", "vector_borrowed_roots"),
+])
+def test_numeric_constructor_does_not_bypass_the_general_binder(arguments, entry):
     source = f"""class Amount(float):
     def __new__(cls, value):
         return super().__new__(cls, value)
@@ -64,7 +66,7 @@ def call(x):
 """
     body = _function(_emit(source), "user_binding_call")
     assert "ctor.number.invoke.borrowed.roots" not in body
-    assert "@py_obj_call_slots(" in body
+    assert f"@py_obj_call_{entry}(" in body
 
 
 @pytest.mark.parametrize("operands", ["cls, *xs", "cls, value, base=10", "cls, value, **kw"])
@@ -126,22 +128,25 @@ def test_mutable_container_constructors_consume_only_the_checked_plan(monkeypatc
     body = _function(_emit(program), "user_binding_container_bases")
     assert sum("ctor.container.invoke.borrowed.roots" in line and " = call " in line
                for line in body.splitlines()) == 2
-    assert body.count("@py_tuple_from_owned_roots(") == 1  # FrozenTags keeps its allocator.
-    assert body.count("@py_obj_call_slots(") == 1
+    # FrozenTags keeps its allocator, which takes the root of the value too.
+    assert body.count("@py_obj_call_value_roots(") == 1
+    assert "@py_tuple_from_owned_roots(" not in body and "@py_obj_call_slots(" not in body
     monkeypatch.setattr(eqsat_allocator, "accepts", lambda *args: False)
     ordinary = _function(_emit(program), "user_binding_container_bases")
     assert "ctor.container.invoke.borrowed.roots" not in ordinary
-    assert ordinary.count("@py_tuple_from_owned_roots(") == 3
-    assert ordinary.count("@py_obj_call_slots(") == 3
+    assert ordinary.count("@py_tuple_from_owned_roots(") == ordinary.count("@py_obj_call_slots(") == 2
+    assert ordinary.count("@py_obj_call_value_roots(") == 1
 
 
-@pytest.mark.parametrize("operands", ["*xs", "xs, base=10", "**kw", "xs, kw"])
-def test_container_construction_still_packs_unproved_calls(operands):
+@pytest.mark.parametrize(("operands", "entry"), [
+    ("*xs", "slots"), ("xs, base=10", "slots"), ("**kw", "slots"), ("xs, kw", "vector_borrowed_roots"),
+])
+def test_container_construction_leaves_unproved_calls_to_the_binder(operands, entry):
     code = ("class Bag(set): pass\n"
             f"def probe(xs, kw): return Bag({operands})\n")
     body = _function(_emit(code))
     assert "ctor.container.invoke.borrowed.roots" not in body
-    assert "@py_obj_call_slots(" in body
+    assert f"@py_obj_call_{entry}(" in body
 
 
 def test_an_incorrect_search_result_is_rejected(monkeypatch):

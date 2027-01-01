@@ -30,30 +30,30 @@ def as_bound(found: Found, known: Bool, counted: Bool, instance: Nat, cls: Nat, 
     return same_words(found, known, counted, instance, cls, given)
 
 
-def one_reference_while_the_arguments_are_evaluated(raised: Bool) -> Eq[
-        after(loads(OfClass(), True, True), raised, start()), Roots(TheClass(), Null(), False, 1)]:
-    match class_is_kept(True, False, True, raised):
+def one_reference_while_the_arguments_are_evaluated(named: Bool, raised: Bool) -> Eq[
+        after(loads(OfClass(), True, True), named, raised, start()), Roots(TheClass(), Null(), False, 1)]:
+    match class_is_kept(True, named, False, True, raised):
         case Both(before, _):
             return before
 
 
-def none_after_the_call(pending: Bool, handled: Bool) -> Eq[
-        after(append(loads(OfClass(), True, True), did(call(True, pending, handled, False))), False, start()),
+def none_after_the_call(named: Bool, pending: Bool, handled: Bool) -> Eq[
+        after(append(loads(OfClass(), True, True), did(call(True, named, pending, handled, False))), named, False, start()),
         Roots(TheResult(), Null(), False, 0)]:
-    match class_is_kept(True, pending, handled, False):
+    match class_is_kept(True, named, pending, handled, False):
         case Both(_, done):
             return done
 
 
-def none_after_an_exception(pending: Bool, handled: Bool) -> Eq[
-        after(append(loads(OfClass(), True, True), did(call(True, pending, handled, True))), True, start()), start()]:
-    match class_is_kept(True, pending, handled, True):
+def none_after_an_exception(named: Bool, pending: Bool, handled: Bool) -> Eq[
+        after(append(loads(OfClass(), True, True), did(call(True, named, pending, handled, True))), named, True, start()), start()]:
+    match class_is_kept(True, named, pending, handled, True):
         case Both(_, done):
             return done
 
 
-def an_empty_root_for_a_static_method(known: Bool) -> Eq[after(loads(OfNobody(), known, True), False, start()), start()]:
-    match others_leave_it(known, True, False):
+def an_empty_root_for_a_static_method(known: Bool, named: Bool) -> Eq[after(loads(OfNobody(), known, True), named, False, start()), start()]:
+    match others_leave_it(known, True, named, False):
         case Both(_, static):
             return static
 '''
@@ -107,6 +107,10 @@ def runtime_with(folder, function, old, new):
     (CALL, "    store_ptr(result_slot, 0, null())\n", ""),
     (CALL, "    store_ptr(held, 0, cls)\n", ""),
     (CALL, '    pcc_gc_frame_enter(global_addr("pcc_class_of_call_map"), held)\n', ""),
+    # Keywords for the call that has none, or a call that loses them.
+    (CALL, "        if counts > 255:\n            result", "        if counts <= 255:\n            result"),
+    (CALL, "    if counts > 255:\n        status", "    if counts <= 255:\n        status"),
+    (CALL, "            result = py_func_try_vector_call_named_roots(", "            result = py_func_try_vector_call_method_roots("),
 ])
 def test_another_order_of_events_has_no_proof(tmp_path, function, old, new):
     with pytest.raises((Unsupported, CheckError)):
@@ -122,11 +126,15 @@ def body_of(path, name):
 
 def test_the_call_asks_the_root_of_the_result_first():
     """Only the load of a classmethod leaves something there (others_leave_it)."""
+    ask = ("if ptr_is_null(load_ptr(result_slot, 0)) == 0:\n"
+           "    return _call_with_class_of_root(callable_slot, receiver_slot, sources, {}, result_slot)")
     body = body_of(Path(RUNTIME) / "py_class_create.py", "py_obj_call_vector_borrowed_roots")
     assert body[0].startswith("if count <= 0 or count > 8 or ptr_is_null(callable_slot) != 0")
-    assert body[1] == (
-        "if ptr_is_null(load_ptr(result_slot, 0)) == 0:\n"
-        "    return _call_with_class_of_root(callable_slot, receiver_slot, sources, count, result_slot)")
+    assert body[1] == ask.format("count")
+    body = body_of(Path(RUNTIME) / "py_class_create.py", "py_obj_call_keywords_borrowed_roots")
+    assert body[:2] == ["count: int = int(counts) & 255", "named: int = int(counts) >> 8"]
+    assert body[2].startswith("if named <= 0 or count + named > 8 or ptr_is_null(callable_slot) != 0")
+    assert body[3] == ask.format("counts")
 
 
 def test_the_compiler_gives_both_the_same_roots():

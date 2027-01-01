@@ -11,7 +11,8 @@ class that were found.
 ``class_is_kept``: that root owns the class while the arguments are evaluated,
 and it or another root of the collector does while the function runs. In the end
 the root has the result, or nothing where the call raised, and the class has as
-many references as before. ``argument_raised``: so it has where the function was
+many references as before. Both hold with keywords too, which only their own call
+takes (``named``). ``argument_raised``: so it has where the function was
 never called. ``others_leave_it``: for any other method the root of the result
 stays empty, which is how the call tells them apart.
 
@@ -27,8 +28,8 @@ from dataclasses import dataclass
 from pcc.proof.lists import append
 from pcc.proof.method_call import Found, OfClass, OfInstances, OfNobody, words_by_two
 from pcc.proof.method_roots_source import (
-    CallHeld, ClearHeld, ClearResult, CloseHeld, DropClass, EmptyResult, Event, FirstIsReceiver, FirstIsResult, HoldFunction, HoldMethod, Load,
-    OpenHeld, PutHeld, PutResult, Refuse, TakeClass, Try, call, load,
+    CallHeld, CallHeldNamed, ClearHeld, ClearResult, CloseHeld, DropClass, EmptyResult, Event, FirstIsReceiver, FirstIsResult, HoldFunction, HoldMethod, Load,
+    OpenHeld, PutHeld, PutResult, Refuse, TakeClass, Try, TryNamed, call, load,
 )
 from pcc.proof.prelude import And, Both, Eq, Refl
 from pcc.proof.runtime import Bool, Data, Nat
@@ -181,15 +182,17 @@ def close_held(state: State) -> State:
             return Wrong()
 
 
-def step(event: Event, raised: Bool, state: State) -> State:
-    """``raised``: the function has no result."""
+def step(event: Event, named: Bool, raised: Bool, state: State) -> State:
+    """``named``: the call has keywords. ``raised``: the function has no result."""
     match event:
         case TakeClass():
             return take_class(state)
         case FirstIsResult():
             return first_is_result(state)
         case Try():
-            return first_is_result(state)
+            return Wrong() if named else first_is_result(state)
+        case TryNamed():
+            return first_is_result(state) if named else Wrong()
         case PutResult():
             return Wrong() if raised else put_result(state)
         case DropClass():
@@ -203,7 +206,9 @@ def step(event: Event, raised: Bool, state: State) -> State:
         case EmptyResult():
             return empty_result(state)
         case CallHeld():
-            return call_held(raised, state)
+            return Wrong() if named else call_held(raised, state)
+        case CallHeldNamed():
+            return call_held(raised, state) if named else Wrong()
         case ClearHeld():
             return clear_held(state)
         case CloseHeld():
@@ -220,12 +225,12 @@ def step(event: Event, raised: Bool, state: State) -> State:
             return state
 
 
-def after(events: list[Event], raised: Bool, state: State) -> State:
+def after(events: list[Event], named: Bool, raised: Bool, state: State) -> State:
     match events:
         case []:
             return state
         case [event, *rest]:
-            return after(rest, raised, step(event, raised, state))
+            return after(rest, named, raised, step(event, named, raised, state))
 
 
 def did(answer: And[Bool, list[Event]]) -> list[Event]:
@@ -301,31 +306,47 @@ def found_class(counted: Bool) -> list[Event]:
     return loads(OfClass(), True, counted)
 
 
-def class_is_kept(counted: Bool, pending: Bool, handled: Bool, raised: Bool) -> And[
-    Eq[after(found_class(counted), raised, start()), Roots(TheClass(), Null(), False, 1)],
-    Eq[after(append(found_class(counted), did(call(True, pending, handled, raised))), raised, start()), Roots(made(raised), Null(), False, 0)],
+def class_is_kept(counted: Bool, named: Bool, pending: Bool, handled: Bool, raised: Bool) -> And[
+    Eq[after(found_class(counted), named, raised, start()), Roots(TheClass(), Null(), False, 1)],
+    Eq[
+        after(append(found_class(counted), did(call(True, named, pending, handled, raised))), named, raised, start()),
+        Roots(made(raised), Null(), False, 0),
+    ],
 ]:
-    match pending, handled, raised:
-        case (True, _, True):
+    match named, pending, handled, raised:
+        case (True, True, _, True):
             return Both(Refl(), Refl())
-        case (True, _, False):
+        case (True, True, _, False):
             return Both(Refl(), Refl())
-        case (False, True, True):
+        case (True, False, True, True):
             return Both(Refl(), Refl())
-        case (False, True, False):
+        case (True, False, True, False):
             return Both(Refl(), Refl())
-        case (False, False, True):
+        case (True, False, False, True):
             return Both(Refl(), Refl())
-        case (False, False, False):
+        case (True, False, False, False):
+            return Both(Refl(), Refl())
+        case (False, True, _, True):
+            return Both(Refl(), Refl())
+        case (False, True, _, False):
+            return Both(Refl(), Refl())
+        case (False, False, True, True):
+            return Both(Refl(), Refl())
+        case (False, False, True, False):
+            return Both(Refl(), Refl())
+        case (False, False, False, True):
+            return Both(Refl(), Refl())
+        case (False, False, False, False):
             return Both(Refl(), Refl())
 
 
-def argument_raised(counted: Bool) -> Eq[after(append(found_class(counted), [ClearResult()]), True, start()), start()]:
+def argument_raised(counted: Bool, named: Bool) -> Eq[after(append(found_class(counted), [ClearResult()]), named, True, start()), start()]:
     return Refl()
 
 
-def others_leave_it(known: Bool, counted: Bool, raised: Bool) -> And[
-    Eq[after(loads(OfInstances(), known, counted), raised, start()), start()], Eq[after(loads(OfNobody(), known, counted), raised, start()), start()],
+def others_leave_it(known: Bool, counted: Bool, named: Bool, raised: Bool) -> And[
+    Eq[after(loads(OfInstances(), known, counted), named, raised, start()), start()],
+    Eq[after(loads(OfNobody(), known, counted), named, raised, start()), start()],
 ]:
     match known, counted:
         case (True, True):
@@ -336,6 +357,6 @@ def others_leave_it(known: Bool, counted: Bool, raised: Bool) -> And[
             return Both(Refl(), Refl())
 
 
-def not_found_leaves_it(counted: Bool, raised: Bool) -> Eq[after(loads(OfClass(), False, counted), raised, start()), start()]:
+def not_found_leaves_it(counted: Bool, named: Bool, raised: Bool) -> Eq[after(loads(OfClass(), False, counted), named, raised, start()), start()]:
     """Nor does a classmethod that the place does not know: it comes as a bound method."""
     return Refl()

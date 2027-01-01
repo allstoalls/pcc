@@ -123,13 +123,8 @@ pcc_gc_publish_owned_root = extern("pcc_gc_publish_owned_root", (c_ptr,), c_int6
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_obj_getattr_for_call = extern("py_obj_getattr_for_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_func_call_kwargs = extern("py_func_call_kwargs", (c_ptr, c_ptr, c_ptr), c_ptr)
-py_func_snapshot_method_captures = extern("py_func_snapshot_method_captures", (c_ptr,), c_ptr)
-py_func_call_kwargs_snapshot = extern("py_func_call_kwargs_snapshot", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_func_try_vector_call_method = extern(
     "py_func_try_vector_call_method", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
-)
-py_func_try_vector_call_snapshot = extern(
-    "py_func_try_vector_call_snapshot", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
 )
 py_dict_new = extern("py_dict_new", (), c_ptr)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
@@ -214,7 +209,7 @@ py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_abc_metaclass_fill = extern("py_abc_metaclass_fill", (c_ptr,), c_int64)
 py_abc_class_created = extern("py_abc_class_created", (c_ptr,), c_int64)
 py_func_try_vector_call_named_roots = extern(
-    "py_func_try_vector_call_named_roots", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr, c_ptr), c_ptr
+    "py_func_try_vector_call_named_roots", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_ptr
 )
 py_class_call_borrowed_roots = extern("py_class_call_borrowed_roots", (c_ptr, c_ptr, c_int64, c_ptr), c_int64)
 pcc_container_method_call_roots = extern("pcc_container_method_call_roots", (c_ptr, c_ptr, c_int64, c_ptr), c_int64)
@@ -227,7 +222,7 @@ py_instance_call_borrowed_roots = extern(
     "py_instance_call_borrowed_roots", (c_ptr, c_ptr, c_int64, c_ptr), c_int64
 )
 py_func_try_vector_call_keywords = extern(
-    "py_func_try_vector_call_keywords", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
+    "py_func_try_vector_call_keywords", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
 )
 py_func_try_vector_call_method_roots = extern(
     "py_func_try_vector_call_method_roots", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_ptr
@@ -3203,39 +3198,6 @@ def py_obj_property_has_native_getter(obj, name, entry) -> int:
     return 1
 
 
-define_global_i32("pcc_load_method_snapshot_frame_map", 4)
-
-
-@c_abi_export("py_obj_load_method_snapshot")
-def py_obj_load_method_snapshot(obj, name, out_self, snapshot_slot):
-    # The caller registers an empty owning snapshot slot. Resolve exactly
-    # once, before argument evaluation. Legacy, malformed and role-bearing
-    # functions materialize the old bound object at precisely this boundary.
-    if ptr_is_null(snapshot_slot) != 0 or ptr_is_null(load_ptr(snapshot_slot, 0)) == 0:
-        _special_error(cstr("invalid method snapshot slot"))
-        return null()
-    slots = stack_alloc(4 * C_POINTER_SIZE)
-    memset(slots, 0, 4 * C_POINTER_SIZE)
-    pcc_gc_frame_enter(global_addr("pcc_load_method_snapshot_frame_map"), slots)
-    pcc_gc_store_root(ptr_add(slots, C_POINTER_SIZE), obj)
-    store_ptr(slots, 0, py_obj_load_method(load_ptr(slots, C_POINTER_SIZE), name, out_self))
-    if ptr_is_null(load_ptr(slots, 0)) == 0 and ptr_is_null(load_ptr(out_self, 0)) == 0:
-        store_ptr(slots, 2 * C_POINTER_SIZE, py_func_snapshot_method_captures(load_ptr(slots, 0)))
-        if ptr_is_null(load_ptr(slots, 2 * C_POINTER_SIZE)) == 0:
-            pcc_gc_store_root(snapshot_slot, load_ptr(slots, 2 * C_POINTER_SIZE))
-        else:
-            store_ptr(out_self, 0, null())
-            if py_err_occurred() == 0:
-                store_ptr(slots, 3 * C_POINTER_SIZE, py_instance_bind_method(
-                    load_ptr(slots, 0), load_ptr(slots, C_POINTER_SIZE), name))
-            pcc_gc_store_root(slots, null())
-            store_ptr(slots, 0, pcc_gc_take_slot(ptr_add(slots, 3 * C_POINTER_SIZE)))
-    pcc_gc_store_root(ptr_add(slots, 2 * C_POINTER_SIZE), null())
-    pcc_gc_store_root(ptr_add(slots, C_POINTER_SIZE), null())
-    pcc_gc_frame_leave(slots)
-    return pcc_gc_take_slot(slots)
-
-
 @c_abi_export("py_obj_call_method")
 def py_obj_call_method(method, self_obj, args):
     """Call what `py_obj_load_method` returned, with positional `args`."""
@@ -3517,15 +3479,19 @@ def py_obj_call_vector_borrowed_roots(callable_slot, receiver_slot, sources, cou
     return _call_with_tuple_of_roots(callable_slot, receiver_slot, sources, count, result_slot, loaded_method, has_receiver)
 
 
-def _call_with_class_of_root(callable_slot, class_root, sources, count: i64, result_slot) -> i64:
-    """py_obj_call_vector_borrowed_roots for a function in a classmethod,
+def _call_with_class_of_root(callable_slot, class_root, sources, counts: i64, result_slot) -> i64:
+    """py_obj_call_vector_borrowed_roots, or with ``counts >> 8`` keywords
+    py_obj_call_keywords_borrowed_roots, for a function in a classmethod,
     whose class py_load_method_roots put into the root of the result."""
     if ptr_eq(class_root, result_slot) == 0:
         return i64(_special_error(cstr("invalid borrowed vector call roots")))
     cls = load_ptr(class_root, 0)
     if py_err_occurred() == 0:
         handled = stack_alloc(8)
-        result = py_func_try_vector_call_method_roots(load_ptr(callable_slot, 0), cls, sources, count, handled)
+        if counts > 255:
+            result = py_func_try_vector_call_named_roots(load_ptr(callable_slot, 0), cls, sources, counts, handled)
+        else:
+            result = py_func_try_vector_call_method_roots(load_ptr(callable_slot, 0), cls, sources, counts, handled)
         if load_i64(handled, 0) != 0:
             if ptr_is_null(result) != 0:
                 py_cleanup_one_root_preserving_exception(result_slot)
@@ -3539,7 +3505,10 @@ def _call_with_class_of_root(callable_slot, class_root, sources, count: i64, res
     pcc_gc_frame_enter(global_addr("pcc_class_of_call_map"), held)
     store_ptr(held, 0, cls)
     store_ptr(result_slot, 0, null())
-    status: i64 = py_obj_call_vector_borrowed_roots(callable_slot, held, sources, count, result_slot, 1)
+    if counts > 255:
+        status: i64 = py_obj_call_keywords_borrowed_roots(callable_slot, held, sources, counts, result_slot)
+    else:
+        status = py_obj_call_vector_borrowed_roots(callable_slot, held, sources, counts, result_slot, 1)
     py_cleanup_one_root_preserving_exception(held)
     pcc_gc_frame_leave(held)
     return status
@@ -3604,7 +3573,7 @@ def py_obj_call_method_kwargs(method, self_obj, args, kwargs):
     if ptr_is_null(self_obj) != 0:
         return py_obj_call(method, args, kwargs)
     handled = stack_alloc(8)
-    result = py_func_try_vector_call_keywords(method, self_obj, args, kwargs, null(), handled)
+    result = py_func_try_vector_call_keywords(method, self_obj, args, kwargs, handled)
     if load_i64(handled, 0) != 0:
         return result
     made = stack_alloc(C_POINTER_SIZE)
@@ -3678,39 +3647,34 @@ def _immediate_member_one(obj, name, value):
     return pcc_gc_take_slot(output)
 
 
-define_global_i32("pcc_call_method_snapshot_frame_map", 3)
-
-
 define_global_i32("pcc_call_keywords_roots_map", 3)
 
 
 @c_abi_export("py_obj_call_keywords_borrowed_roots")
-def py_obj_call_keywords_borrowed_roots(callable_slot, receiver_slot, sources, counts: i64, result_slot, snapshot_slot) -> i64:
+def py_obj_call_keywords_borrowed_roots(callable_slot, receiver_slot, sources, counts: i64, result_slot) -> i64:
     """`py_obj_call_vector_borrowed_roots` for a call with keywords.
 
     ``sources`` points at the slots of ``counts & 255`` positional values and
     of ``counts >> 8`` keyword values, then has the keywords' names, which are
     exact strings and differ. No source is consumed. Only a call that has no
-    vector form gets a tuple and a mapping made for it. ``receiver_slot`` and
-    ``snapshot_slot`` may be NULL or empty: the method that a lookup returned
-    then is an ordinary value.
+    vector form gets a tuple and a mapping made for it. ``receiver_slot`` may
+    be NULL or empty: the method that a lookup returned then is an ordinary
+    value.
     """
     count: int = int(counts) & 255
     named: int = int(counts) >> 8
     if (named <= 0 or count + named > 8 or ptr_is_null(callable_slot) != 0
-            or ptr_is_null(sources) != 0 or ptr_is_null(result_slot) != 0
-            or ptr_is_null(load_ptr(result_slot, 0)) == 0):
+            or ptr_is_null(sources) != 0 or ptr_is_null(result_slot) != 0):
         return i64(_special_error(cstr("invalid borrowed keyword call roots")))
+    if ptr_is_null(load_ptr(result_slot, 0)) == 0:
+        return _call_with_class_of_root(callable_slot, receiver_slot, sources, counts, result_slot)
     receiver = null()
     if ptr_is_null(receiver_slot) == 0:
         receiver = load_ptr(receiver_slot, 0)
-    snapshot = null()
-    if ptr_is_null(snapshot_slot) == 0 and ptr_is_null(receiver) == 0:
-        snapshot = load_ptr(snapshot_slot, 0)
     if py_err_occurred() == 0:
         handled = stack_alloc(8)
         result = py_func_try_vector_call_named_roots(
-            load_ptr(callable_slot, 0), receiver, sources, counts, snapshot, handled)
+            load_ptr(callable_slot, 0), receiver, sources, counts, handled)
         if load_i64(handled, 0) != 0:
             store_ptr(result_slot, 0, result)
             if ptr_is_null(result) != 0 or pcc_gc_publish_owned_root(result_slot) != 0:
@@ -3746,14 +3710,9 @@ def py_obj_call_keywords_borrowed_roots(callable_slot, receiver_slot, sources, c
             if ptr_is_null(receiver) != 0:
                 status = py_obj_call_slots(callable_slot, roots, keywords, result_slot)
             else:
-                if ptr_is_null(snapshot) == 0:
-                    result = py_obj_call_method_snapshot(
-                        load_ptr(callable_slot, 0), load_ptr(receiver_slot, 0),
-                        load_ptr(roots, 0), load_ptr(keywords, 0), load_ptr(snapshot_slot, 0))
-                else:
-                    result = py_obj_call_method_kwargs(
-                        load_ptr(callable_slot, 0), load_ptr(receiver_slot, 0),
-                        load_ptr(roots, 0), load_ptr(keywords, 0))
+                result = py_obj_call_method_kwargs(
+                    load_ptr(callable_slot, 0), load_ptr(receiver_slot, 0),
+                    load_ptr(roots, 0), load_ptr(keywords, 0))
                 store_ptr(result_slot, 0, result)
                 if ptr_is_null(result) == 0 and pcc_gc_publish_owned_root(result_slot) == 0:
                     status = 0
@@ -3765,48 +3724,6 @@ def py_obj_call_keywords_borrowed_roots(callable_slot, receiver_slot, sources, c
     py_tls_exc_swap_slot(error)
     pcc_gc_frame_leave(roots)
     return i64(status)
-
-
-@c_abi_export("py_obj_call_method_snapshot")
-def py_obj_call_method_snapshot(method, self_obj, args, kwargs, snapshot):
-    if ptr_is_null(self_obj) != 0 or ptr_is_null(snapshot) != 0:
-        _special_error(cstr("missing prepared method snapshot"))
-        return null()
-    handled = stack_alloc(8)
-    if ptr_is_null(kwargs) != 0 or ptr_eq(kwargs, global_load_ptr("py_None")) != 0:
-        result = py_func_try_vector_call_snapshot(method, self_obj, args, snapshot, handled)
-    else:
-        result = py_func_try_vector_call_keywords(method, self_obj, args, kwargs, snapshot, handled)
-    if load_i64(handled, 0) != 0:
-        return result
-    slots = stack_alloc(3 * C_POINTER_SIZE)
-    memset(slots, 0, 3 * C_POINTER_SIZE)
-    pcc_gc_frame_enter(global_addr("pcc_call_method_snapshot_frame_map"), slots)
-    n: int = 0
-    if ptr_is_null(args) == 0:
-        n = py_tuple_len(args)
-    store_ptr(slots, 0, py_tuple_new(n + 1))
-    if ptr_is_null(load_ptr(slots, 0)) != 0:
-        _class_require_result(null(), cstr("py_tuple_new"), cstr("method call argument tuple allocation failed"))
-    else:
-        py_tuple_set_item(load_ptr(slots, 0), 0, self_obj)
-        i: int = 0
-        while i < n and py_err_occurred() == 0:
-            store_ptr(slots, C_POINTER_SIZE, py_tuple_get(args, i))
-            if ptr_is_null(load_ptr(slots, C_POINTER_SIZE)) != 0:
-                break
-            py_tuple_set_item(load_ptr(slots, 0), i + 1, load_ptr(slots, C_POINTER_SIZE))
-            pcc_gc_store_root(ptr_add(slots, C_POINTER_SIZE), null())
-            i = i + 1
-        if i == n and py_err_occurred() == 0:
-            store_ptr(slots, 2 * C_POINTER_SIZE, py_func_call_kwargs_snapshot(
-                method, load_ptr(slots, 0), kwargs, snapshot))
-    if ptr_is_null(load_ptr(slots, 2 * C_POINTER_SIZE)) != 0:
-        _class_require_result(null(), cstr("prepared method call"), cstr("method snapshot call returned NULL without exception"))
-    pcc_gc_store_root(ptr_add(slots, C_POINTER_SIZE), null())
-    pcc_gc_store_root(slots, null())
-    pcc_gc_frame_leave(slots)
-    return pcc_gc_take_slot(ptr_add(slots, 2 * C_POINTER_SIZE))
 
 
 def _instance_method_call_fallback(inst, name, full_args):

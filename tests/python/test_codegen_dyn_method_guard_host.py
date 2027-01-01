@@ -14,6 +14,8 @@ from pcc.frontends.python.codegen.layer1_support import _PCC_FRONTEND_STATIC_NAT
     ("dyn_method_guard", "_emit_dyn_container_method_with_tag_guard",
      "_emit_generic_dyn_method_call_on_value"),
     ("list_method_lowering", "_emit_generic_dyn_method_call_on_value",
+     "_emit_callable_attribute_call_on_value"),
+    ("method_call_expression_lowering", "_emit_callable_attribute_call_on_value",
      "_emit_dynamic_call_args_tuple"),
 ])
 def test_dynamic_container_guard_has_native_host_calls(module, method, callee):

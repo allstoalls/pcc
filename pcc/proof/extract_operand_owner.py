@@ -142,7 +142,7 @@ LOCKS = {
     '_store_walrus_single_target': '9d5583854fa0b33cff31e97c680929a86ae7a0244e0a9b675615a3f2e4f84000',
     '_protocol_vector_call': 'e9f3223cbd1b85d46c1b2675364d5ad20eb8567feb9bcffd4415bacf82c69d04',
     'py_instances_binary_function': '73972cef2ab414a75a78359dcdadae77d3a7dd9b52a5eb322c391c5c6e127a88',
-    'py_instance_call_borrowed_roots': 'c71dba887dbaa1549414feb9ea6837f700446996d09122acb317263021dd7d5f',
+    'py_instance_call_borrowed_roots': 'bafd74b39e8378b49aa9ae301e340ccc7db89fec4f4a5e58bdfa8c791e5178f4',
     '_descriptor_function_call': '0569bec7ef0b66049096537f41662bc5cc161c871f0e0e9940d8580a815952c2',
 }
 

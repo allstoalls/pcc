@@ -30,12 +30,12 @@ from pcc.proof.extract_root_transfer import normalized,validate_bindings
 ROOT=Path(extract.RUNTIME)
 PINS={
  'py_class_special.py':{
-    '_direct_call':'838c45be80b89e89b1df7b8ef84b1446a394c2f4fa96614c3469ba6542261d8d',
+    '_direct_call':'b8c39382ef420cdbd14eff3d26d6f5c704679f78028041e1cde120b813adc3f1',
     '_direct_class_call':'a686f3cc188254578d6dd888956cd453454b62213311cf92a52ed3d280c608d5',
     '_direct_number_call':'f09c263b478e531e405f4e35592b0a01ca79c52dd7e86bcbd78f0f82a68fc087',
-    '_direct_class_init':'9225db5e9e31b14d96a92ad4c9c500b42b7fdeb86d278a0df39ca847952e847a',
+    '_direct_class_init':'c35af31aa1f52d48c8f4dde089fad21577624017183201a174b54aef6869026a',
     '_hold_class_function':'3be03dae47c0b785cf062e14effb27a5e24d858537cc12b0404cbb2ba442ad5c',
-    '_direct_allocator_call':'89554b9e3492159ac2f0ef83c97241e369d7b6bacb8412aec898043097a4b9f0',
+    '_direct_allocator_call':'0fa11d3d1a11787492455ac1b8ab183d2a55b7ec0db2e7c53f8c0dd891bccb76',
     '_direct_container_call':'6fddab5313dd38d726b389c467f536e30c220853e30ecf9091b6003141de7287',
     '_direct_container_init':'37c71c8329d24dd7eb5f855eafc415872278c21b8fd7469e54b7ae5326b35c14',
     'py_class_call_borrowed_roots':'02d485ab1994fc3c96d74e427b72410d78d26196d9e149a142d1836c36e226f5',
@@ -48,8 +48,8 @@ PINS={
  'py_class_create.py':{'py_obj_call_vector_borrowed_roots':'88d388420add59fbef97e1f4eb62d9a81d3f7f858318895a8eef83e903f3bb5c',
                        '_call_with_tuple_of_roots':'f0a108c8ba36bc89cf048ea1088f8999015f89d6228ab6fb4a1fe39aaa8e6269'},
  'py_inherited_members.py':{'pcc_inherited_member_call_roots':'48e046f41c271c4692a86c9b37c1e5e70fb282feaf756d0e2bc4a4c27153f6eb'},
- 'py_func.py':{'py_func_try_vector_call_method_roots':'c5a1772a24b3e8f774944db579ab260ada227cd604cc0cb51872a055d71d0b8c',
-               '_vector_call_bound':'ab08c90b438a42547c5b083b4fd6081d423f771d0f2e5c16975415a1398d40eb'},
+ 'py_func.py':{'py_func_try_vector_call_method_roots':'43db4209fecb9e58a77561df3cfbe856cd34fd1d3983c8b764f50bb87d2cbda6',
+               '_vector_call_bound':'e8e94608d23d4d0e9c55413822b4fbfa034940d2b131844f0c04371880ae72d9'},
  'py_obj.py':{'pcc_gc_store_root':'ce5d1fca4d51121bc65c304d8c96f1a16b2d8d8739c4ae449dc26c13cbc876df',
               'pcc_gc_publish_owned_root':'12ed7635b3136f3a644966466265e8140057b90ba0f683bbcef743b18ebcb2b3',
               'pcc_gc_root_move':'039ecabdf1ad1e8a942649b6e9dc60c41031e55199f8b245d4f41d9d0e8722d3',
