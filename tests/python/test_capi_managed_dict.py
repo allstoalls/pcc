@@ -106,7 +106,9 @@ PyMODINIT_FUNC PyInit_managed(void) {
 """
 
 PROGRAM = """import gc, managed
+assert managed.__spec__.name == 'managed' and managed.__spec__.origin == managed.__file__
 assert type(managed.Direct) is type
+assert managed.Direct.__name__ == "Direct"
 assert type(managed.Direct()) is managed.Direct
 assert managed.is_property(property(len)) and not managed.is_property(len)
 assert managed.dictionary(42) is None

@@ -1836,6 +1836,11 @@ def PyType_Ready(type_obj) -> int:
             meta = global_addr("PyType_Type")
         store_ptr(type_obj, 16, meta)
     _cext_tag_for_type(type_obj)
+    # tp_alloc on a metaclass initially gives a heap type the tag of an
+    # ordinary extension instance. Once registered, dispatch it as a type
+    # token just like PyType_FromSpec does. Its ob_type keeps the metaclass.
+    if load_i32(type_obj, 8) >= PY_TYPE_CEXT_TAG_BASE:
+        store_i32(type_obj, 8, PY_TYPE_NONE)
     store_i64(type_obj, 176, load_i64(type_obj, 176) | (0x1000))  # Py_TPFLAGS_READY
     return 0
 

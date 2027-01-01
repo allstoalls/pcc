@@ -127,6 +127,11 @@ static PyMethodDef probe_methods[] = {
     {"broken_type", broken_type, METH_O, NULL}, {NULL}};
 
 static int probe_exec(PyObject *module) {
+    PyObject *spec = PyObject_GetAttrString(module, "__spec__");
+    if (!spec) return -1;
+    int rc = PyModule_AddObjectRef(module, "exec_spec", spec);
+    Py_DECREF(spec);
+    if (rc < 0) return -1;
     char name[24] = "slotprobe.Box";  /* The type keeps a copy. */
     PySlot slots[] = {
         PySlot_DATA(Py_tp_name, name), PySlot_SIZE(Py_tp_extra_basicsize, sizeof(Extra)),
@@ -152,6 +157,7 @@ PyMODEXPORT_FUNC PyModExport_slotprobe(void) { return probe_slots; }
 PROGRAM = """
 import types
 import slotprobe
+assert slotprobe.exec_spec is slotprobe.__spec__ and slotprobe.exec_spec.name == "slotprobe"
 print(slotprobe.__name__, slotprobe.__doc__, slotprobe.state_is_zero, slotprobe.module_facts(slotprobe))
 Box = slotprobe.Box
 print(Box, Box.__name__, Box.__module__, Box.__doc__, slotprobe.data_size(Box))

@@ -543,17 +543,25 @@ def _native_extension_import_into(module_name, path, linked_init, slots) -> None
     if ptr_eq(load_ptr(module, 0), global_addr("pcc_capi_moduledef_marker")):
         definition = module
         _mark_code_owner_initialized(module_name, 2)
-        store_ptr(slots, _MI_CREATOR * C_POINTER_SIZE, pcc_capi_module_from_def(definition, module_name, origin))
     else:
         _mark_code_owner_initialized(module_name, 1)
         store_ptr(slots, _MI_CREATOR * C_POINTER_SIZE, module)
         pcc_capi_module_single_phase_done(module)
+    # A creator can retain the spec. Keep that same object rooted through
+    # attribute initialization and execution, including failed imports.
+    store_ptr(slots, _MI_AUX * C_POINTER_SIZE, pcc_capi_module_spec(module_name, origin))
+    if ptr_is_null(load_ptr(slots, _MI_AUX * C_POINTER_SIZE)):
+        return
+    if not ptr_is_null(definition):
+        store_ptr(slots, _MI_CREATOR * C_POINTER_SIZE,
+                  pcc_capi_module_from_def(definition, module_name, load_ptr(slots, _MI_AUX * C_POINTER_SIZE)))
     if ptr_is_null(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE)) or py_err_occurred():
         if py_err_occurred() == 0:
             _runtime_error(cstr("native extension exec failed"), module_name)
             return
         return
-    _set_import_attributes(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE), module_name, origin)
+    _set_import_attributes(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE), module_name, origin,
+                           load_ptr(slots, _MI_AUX * C_POINTER_SIZE))
     node = _register(module_name, path, handle)
     if ptr_is_null(node):
         _runtime_error(cstr("native extension import failed"), cstr("out of memory"))
@@ -587,15 +595,16 @@ def _import_slots(export, module_name, path, handle, slots) -> None:
         return
     if py_err_occurred() != 0:
         return
-    spec = pcc_capi_module_spec(module_name, path)
-    if ptr_is_null(spec):
+    store_ptr(slots, _MI_AUX * C_POINTER_SIZE, pcc_capi_module_spec(module_name, path))
+    if ptr_is_null(load_ptr(slots, _MI_AUX * C_POINTER_SIZE)):
         return
     _mark_code_owner_initialized(module_name, 2)
-    store_ptr(slots, _MI_CREATOR * C_POINTER_SIZE, PyModule_FromSlotsAndSpec(table, spec))
-    py_decref(spec)
+    store_ptr(slots, _MI_CREATOR * C_POINTER_SIZE,
+              PyModule_FromSlotsAndSpec(table, load_ptr(slots, _MI_AUX * C_POINTER_SIZE)))
     if ptr_is_null(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE)):
         return
-    _set_import_attributes(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE), module_name, path)
+    _set_import_attributes(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE), module_name, path,
+                           load_ptr(slots, _MI_AUX * C_POINTER_SIZE))
     node = _register(module_name, path, handle)
     if ptr_is_null(node):
         _runtime_error(cstr("native extension import failed"), cstr("out of memory"))
@@ -608,12 +617,14 @@ def _import_slots(export, module_name, path, handle, slots) -> None:
     store_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE, py_sys_modules_finish_import(module_name, load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE)))
 
 
-def _set_import_attributes(module, module_name, origin) -> None:
+def _set_import_attributes(module, module_name, origin, spec) -> None:
     """importlib's _init_module_attrs: an extension module's __file__ is its
     spec's origin, the shared library it was loaded from, and __package__ the
     package its name lies in, unless the module already set one. It runs
     after creation (after PyInit, for single-phase init) and before the exec
     slots, as module_from_spec does."""
+    if PyObject_SetAttrString(module, cstr("__spec__"), spec) != 0:
+        py_clear_exception()
     package: int = strlen(module_name) - 1
     while package > 0 and load_i8(module_name, package) != 46:
         package = package - 1
