@@ -473,6 +473,15 @@ in a separate source tree invalidates the old executable. Compiling the
 selected package still requires support for its Python semantics and any
 native extension ABI.
 
+`PCC_LAZY_MODULES` holds module names with commas between them. Every module of
+the application then imports these modules and their submodules on the first
+use of a name, as if each had listed them in `__lazy_modules__` (PEP 810).
+Imports inside `try`, functions and classes stay as they are, and so do star
+imports. A module that cannot be found is reported at that first use, so a
+service can start without a package that only some of its requests need.
+Under CPython 3.15 `sys.set_lazy_imports("all")` with a filter makes the same
+choice.
+
 The executable holds the entry, every module that the entry imports anywhere,
 and every module that those modules import at module scope. Inside a function of
 a dependency, relative imports count and most absolute ones do not. One case has

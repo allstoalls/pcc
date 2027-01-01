@@ -50,7 +50,9 @@ from pcc.frontends.python.assignment_expressions import (
 )
 from pcc.frontends.python.lazy_import_lowering import (
     LazyImports,
+    LazyModulesError,
     lower_lazy_imports,
+    mark_lazy_modules,
     refused_lazy_import,
 )
 from pcc.frontends.python.namedtuple_classes import lower_namedtuple_classes
@@ -92,7 +94,9 @@ from pcc.frontends.python.method_decorators import (
     split_general_method_decorators,
 )
 from pcc.frontends.python.private_names import mangle_class_body
-from pcc.frontends.python.program_annotations import keeps_program_annotations
+from pcc.frontends.python.program_annotations import (
+    is_application_module, keeps_program_annotations, program_lazy_modules,
+)
 from pcc.frontends.python.string_escapes import decode_escapes as _decode_escapes
 from pcc.frontends.python.type_parameter_names import ALIAS, INTERPOLATION, TEMPLATE, is_type_parameter
 from pcc.frontends.python import py_parse as pp
@@ -186,6 +190,13 @@ def _is_raw(body) -> bool:
 
 def lift_module(mod: pp._Module, filename: str, module_name: str) -> pa.Module:
     lower_annotation_scopes(mod)
+    program = program_lazy_modules() if is_application_module(module_name, filename) else ()
+    if program or mod.lazy_modules:
+        try:
+            mod.body = mark_lazy_modules(
+                mod.body, module_name, os.path.basename(filename) == "__init__.py", program)
+        except LazyModulesError as error:
+            raise LiftError(str(error) + " (" + filename + ", line " + str(error.line) + ")")
     refused = refused_lazy_import(mod.body)
     if refused is not None:
         raise LiftError(refused[1] + " (" + filename + ", line " + str(refused[0].line) + ")")

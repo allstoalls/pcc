@@ -4,7 +4,8 @@ The statement itself imports nothing. Each statement that reads one of its
 names runs the import first: at module level that binds the module's name, and
 in a function a local one, which finds the module that another reader already
 imported. A reader outside the module gets the name from a module
-``__getattr__``.
+``__getattr__``. An ordinary import of a module that ``__lazy_modules__`` or
+``PCC_LAZY_MODULES`` names is such a statement too.
 
 A statement is the unit here, so ``ready and json.dumps(x)`` imports ``json``
 even while ``ready`` is false. A name that the module also binds in another
@@ -77,6 +78,103 @@ def refused_lazy_import(body, place: str = "module"):
             if found is not None:
                 return found
     return None
+
+
+def _literal_modules(value):
+    """The strings of a display of string literals; None for any other value."""
+    if isinstance(value, pp._Dict):
+        elements = value.keys
+    elif isinstance(value, (pp._List, pp._Tuple, pp._Set)):
+        elements = value.elems
+    else:
+        return None
+    names: set = set()
+    for element in elements:
+        if not isinstance(element, pp._Str):
+            return None
+        names.add("".join([part[0] for part in element.parts]))
+    return names
+
+
+class _LazyModules:
+    """Makes the ordinary imports lazy that ``__lazy_modules__`` or the
+    settings of the program name (program_annotations.program_lazy_modules)."""
+
+    def __init__(self, package: str, program):
+        self.package = package
+        self.program = program
+        # What ``__lazy_modules__`` holds where the next statement stands.
+        self.listed: set = set()
+
+    def _is_lazy(self, module: str) -> bool:
+        if module in self.listed:
+            return True
+        for name in self.program:
+            if module == name or module.startswith(name + "."):
+                return True
+        return False
+
+    def _from_module(self, statement) -> str:
+        if not statement.level:
+            return statement.module
+        parts = self.package.split(".")
+        parts = parts[:len(parts) - statement.level + 1]
+        if statement.module:
+            parts.append(statement.module)
+        return ".".join(parts)
+
+    def _imports(self, statement) -> list:
+        """``statement``, or an ``import a, b`` with only one lazy name in parts."""
+        if statement.is_lazy:
+            return [statement]
+        if isinstance(statement, pp._ImportFrom):
+            if self._is_lazy(self._from_module(statement)) and not lazy_import_error(statement, "module"):
+                statement.is_lazy = True
+            return [statement]
+        parts: list = []
+        for name in statement.names:
+            parts.append(pp._Import(names=[name], line=statement.line, is_lazy=self._is_lazy(name[0])))
+        if not any([part.is_lazy for part in parts]):
+            return [statement]
+        return parts
+
+    def block(self, body, place: str = "") -> list:
+        result: list = []
+        for statement in body or ():
+            if isinstance(statement, (pp._Import, pp._ImportFrom)):
+                result.extend(self._imports(statement))
+                continue
+            if (isinstance(statement, (pp._Assign, pp._AugAssign)) and isinstance(statement.target, pp._Name)
+                    and statement.target.ident == "__lazy_modules__"):
+                names = None
+                if isinstance(statement, pp._Assign) and not place:
+                    names = _literal_modules(statement.value)
+                if names is None:
+                    raise LazyModulesError("__lazy_modules__ has to be a display of string literals"
+                                           " at the top of the module", statement.line)
+                self.listed = names
+            elif isinstance(statement, (pp._If, pp._While, pp._For)):
+                statement.body = self.block(statement.body, "block")
+                statement.else_body = self.block(statement.else_body, "block")
+            elif isinstance(statement, pp._With):
+                statement.body = self.block(statement.body, "block")
+            result.append(statement)
+        return result
+
+
+class LazyModulesError(Exception):
+    """A ``__lazy_modules__`` that only running the module could tell."""
+
+    def __init__(self, message: str, line: int):
+        super().__init__(message)
+        self.line = line
+
+
+def mark_lazy_modules(body, module_name: str, is_package: bool, program) -> list:
+    """The module-level ``body`` with ``is_lazy`` set where
+    ``__lazy_modules__``, or ``program``, names the module."""
+    package = module_name if is_package else module_name.rpartition(".")[0]
+    return _LazyModules(package, program).block(body)
 
 
 class LazyImports:
@@ -153,15 +251,15 @@ class LazyImports:
         return result
 
 
-def _names_read(node, wanted, found: set) -> None:
-    """Add the names of ``wanted`` that evaluating ``node`` may read. The body
+def _names_read(node, wanted, found: list) -> None:
+    """Add the names of ``wanted`` that evaluating ``node`` may read, in order. The body
     of a function is not evaluated with its definition."""
     if isinstance(node, tuple):
         for item in node:
             _names_read(item, wanted, found)
     elif isinstance(node, pa.Name):
-        if node.ident in wanted:
-            found.add(node.ident)
+        if node.ident in wanted and node.ident not in found:
+            found.append(node.ident)
     elif isinstance(node, pa.FuncDef):
         _names_read(node.decorators, wanted, found)
         for argument in node.args:
@@ -174,9 +272,9 @@ def _names_read(node, wanted, found: set) -> None:
                 _names_read(_py_ast_field_value(node, field), wanted, found)
 
 
-def _header_reads(statement, wanted) -> set:
+def _header_reads(statement, wanted) -> list:
     """The names read before any block inside ``statement`` starts."""
-    found: set = set()
+    found: list = []
     if isinstance(statement, (pa.If, pa.While)):
         _names_read(statement.cond, wanted, found)
     elif isinstance(statement, pa.For):
@@ -205,9 +303,8 @@ class _Scope:
         done = set(imported)
         result: list = []
         for statement in body:
-            needed = _header_reads(statement, self.wanted)
-            for name in self.imports.names:
-                if name in needed and name not in done:
+            for name in _header_reads(statement, self.wanted):
+                if name not in done:
                     result.extend(self.imports.statements(name, statement.span))
                     done.add(name)
             result.append(self.inside(statement, done))

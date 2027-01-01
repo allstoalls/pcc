@@ -160,6 +160,8 @@ class _Module:
     # Whether it names get_overloads or clear_overloads: then its functions
     # decorated with typing.overload are defined and registered.
     keeps_overloads: bool = False
+    # Whether it names __lazy_modules__ (lazy_import_lowering).
+    lazy_modules: bool = False
     # Names bound by assignment expressions in this scope, including ones
     # inside comprehensions. Signature-only consumers do not visit expressions.
     expression_bindings: tuple = ()
@@ -999,6 +1001,7 @@ class Parser:
         overloads = "get_overloads" in self.source or "clear_overloads" in self.source
         return _Module(body=stmts, type_parameters=level, reads_annotations=reads,
                        template_strings=self.template_strings, keeps_overloads=overloads,
+                       lazy_modules="__lazy_modules__" in self.source,
                        expression_bindings=tuple(self._expression_bindings))
 
     def _parse_scope_block(self):

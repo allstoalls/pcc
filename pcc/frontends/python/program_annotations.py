@@ -11,6 +11,11 @@ The enums of literals are another such question. ``intenum_classes`` makes them
 without the ``enum`` module. Where that is in the program for another module or
 for an extension, those can ask whether a value is an ``Enum``. So then the
 enums of the application are classes of it.
+
+``PCC_LAZY_MODULES`` holds names of modules, with commas between them. Every
+module of the application imports these and their submodules on the first use
+of a name, as if each had them in its ``__lazy_modules__``. It is a setting of
+the user: a program can so leave out what a run does not reach.
 """
 
 from __future__ import annotations
@@ -21,6 +26,7 @@ from pcc.frontends.python.py_parse import reads_annotations
 
 _ENVIRONMENT = "PCC_PROGRAM_READS_ANNOTATIONS"
 _ENUM_ENVIRONMENT = "PCC_PROGRAM_HAS_ENUM"
+_LAZY_ENVIRONMENT = "PCC_LAZY_MODULES"
 
 
 def program_reads_annotations() -> bool:
@@ -56,12 +62,25 @@ def program_keeps_enums() -> bool:
     return program_reads_annotations() or program_has_enum()
 
 
+def program_lazy_modules() -> tuple:
+    """The modules that ``PCC_LAZY_MODULES`` names."""
+    names: list = []
+    for name in os.environ.get(_LAZY_ENVIRONMENT, "").split(","):
+        if name.strip():
+            names.append(name.strip())
+    return tuple(names)
+
+
 def program_question() -> str:
     """What the name of a question about a source text needs after it, if the
     answer depends on the program in these ways."""
+    answer = ""
     if program_reads_annotations():
-        return " with annotations"
-    return " with enum" if program_has_enum() else ""
+        answer = " with annotations"
+    elif program_has_enum():
+        answer = " with enum"
+    lazily = program_lazy_modules()
+    return answer + " without " + ",".join(lazily) if lazily else answer
 
 
 def is_application_module(name: str, path: str) -> bool:

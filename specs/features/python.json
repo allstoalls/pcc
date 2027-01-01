@@ -867,22 +867,26 @@
       "chapter_ids": [
         "statements.lazy-imports"
       ],
-      "scope": "Defer local module and from-import bindings until the first use, including relative imports in packages. The hot benchmark exercises repeated access after resolution. First use and invalid locations have separate tests.",
+      "scope": "Defer local module and from-import bindings until the first use, including relative imports in packages and ordinary imports of the modules that __lazy_modules__ or the PCC_LAZY_MODULES setting names. The modules that one statement needs load in the order in which it reads their names, before the statement runs. __lazy_modules__ has to be a display of string literals at the top of the module. The hot benchmark exercises repeated access after resolution. First use and invalid locations have separate tests.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:1ab81c3a437718e0fe31a473566f3a8a429478337620e2b13933329d0602be87",
+        "source_revision": "sha256:76360dfe861f614ac583c02642880d0ecc5f61e5ae67fcedde71c78d5a0ec30c",
         "sources": [
           {
             "path": "pcc/frontends/python/lazy_import_lowering.py",
-            "sha256": "6b9f29f544143c332f1c33ecd81260fbb639eb276484c1b8a09c3b8fb66af265"
+            "sha256": "e5d557f5f7c367f8315ea0545290f7e964ab659157a60e64c763b7cfb162be9f"
+          },
+          {
+            "path": "pcc/frontends/python/program_annotations.py",
+            "sha256": "6d9aaa0ce2bd5caceab3cebfcc5f988ed6f3111c7fe4b67edf68ca67ea4d6035"
           },
           {
             "path": "pcc/frontends/python/py_lift.py",
-            "sha256": "df7bf26c5977ac0b9ed093e8eeeb1b64e0972fb96070dd8d0a646dd58656ad49"
+            "sha256": "4227c3936b633e803d0e1a5c303af6c60208e50a0599fe66f8d81c0282a2c992"
           },
           {
             "path": "pcc/frontends/python/py_parse.py",
-            "sha256": "f2bff2e3a8cb59e6310f5f346466998606a22a8baf20dd9219159cf7d7995d1b"
+            "sha256": "ac9c53c296d8b3ef31687623dbebff0eb3867adc4b5707d949e4723dc01c7146"
           }
         ]
       },
@@ -890,7 +894,10 @@
         "tests/python/test_native_lazy_imports.py::test_refused_places_have_cpythons_message",
         "tests/python/test_native_lazy_imports.py::test_lazy_names_bind_on_first_use",
         "tests/python/test_native_lazy_imports.py::test_a_module_runs_at_the_first_use_of_its_name",
-        "tests/python/test_native_lazy_imports.py::test_lazy_relative_imports_of_a_package"
+        "tests/python/test_native_lazy_imports.py::test_lazy_relative_imports_of_a_package",
+        "tests/python/test_native_lazy_imports.py::test_lazy_modules_names_the_modules_of_ordinary_imports",
+        "tests/python/test_native_lazy_imports.py::test_a_setting_makes_the_imports_of_a_package_lazy",
+        "tests/python/test_native_lazy_imports.py::test_lazy_modules_that_only_a_run_could_tell_are_refused"
       ],
       "diagnostics": [],
       "evidence": [],

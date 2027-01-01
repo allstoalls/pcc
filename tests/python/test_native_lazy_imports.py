@@ -140,10 +140,100 @@ def up():
     "pack/inner/leaf.py": "deep = 5\n",
 }
 
+# ``__lazy_modules__`` names the modules; the statements are ordinary ones.
+_LISTED = {
+    "prog.py": '''
+import sys
+__lazy_modules__ = ["pack", "one", "two"]
+import one
+import two as second, three
+from pack import leaf, value
+from pack.sub import name
+import pack.sub as whole
+print("start")
+if one.value:
+    import two
+    from one import value as first
+print("under if")
+def read(): return two.value, second.value
+print(read(), first)
+print(leaf.value, value, name, whole.name)
+try:
+    import four
+finally:
+    print("tried")
+__lazy_modules__ = {"pack.sub": 1, "six": 2}
+import five
+import six
+with open("prog.py") as stream:
+    import six as again
+print("end")
+print(again.value, "six" in sys.modules, five.value, three.value, four.value)
+import relative
+print(relative.read())
+''',
+    "pack/__init__.py": "print('pack runs')\nvalue = 'pack'\n",
+    "pack/leaf.py": "print('leaf runs')\nvalue = 'leaf'\n",
+    "pack/sub.py": "print('sub runs')\nname = 'sub'\n",
+    "relative/__init__.py": '''
+__lazy_modules__ = ("relative", "relative.near")
+from . import far
+from .near import value
+from .other import value as eager
+print("relative runs")
+def read(): return value, far.value, eager
+''',
+    "relative/near.py": "print('near runs')\nvalue = 'near'\n",
+    "relative/far.py": "print('far runs')\nvalue = 'far'\n",
+    "relative/other.py": "print('other runs')\nvalue = 'other'\n",
+}
+for _name in ("one", "two", "three", "four", "five", "six"):
+    _LISTED[_name + ".py"] = "print('" + _name + " runs')\nvalue = '" + _name + "'\n"
 
-def _same_as_cpython(folder, pcc_runtime_archive, compile_program):
+# A program whose modules import two heavy ones, and one that is not there.
+_SETTING = {
+    "prog.py": '''
+import user
+import heavy.part
+import light
+from absent.part import thing
+print("start", light.value)
+print(user.optional)
+print(user.read())
+print(heavy.part.value)
+try: thing
+except ImportError as error: print(type(error).__name__, error)
+''',
+    "user.py": '''
+import heavy, heavy_too
+from heavy.part import value
+try:
+    import absent
+    optional = "there"
+except ImportError:
+    optional = "absent"
+def read(): return value, heavy.value
+''',
+    "heavy/__init__.py": "print('heavy runs')\nvalue = 'heavy'\n",
+    "heavy/part.py": "print('part runs')\nvalue = 'part'\n",
+    "heavy_too.py": "print('heavy_too runs')\n",
+    "light.py": "print('light runs')\nvalue = 'light'\n",
+}
+# The same choice under CPython: every import lazy, and a filter on top.
+_FILTERED = '''
+import runpy, sys
+def lazily(importer, name, names):
+    return name in ("heavy", "absent") or name.startswith(("heavy.", "absent."))
+sys.path.insert(0, "")
+sys.set_lazy_imports("all")
+sys.set_lazy_imports_filter(lazily)
+runpy.run_path("prog.py", run_name="__main__")
+'''
+
+
+def _same_as_cpython(folder, pcc_runtime_archive, compile_program, command=("prog.py",)):
     expected = subprocess.run(
-        [sys.executable, "prog.py"], cwd=folder, capture_output=True, text=True, timeout=60)
+        [sys.executable, *command], cwd=folder, capture_output=True, text=True, timeout=60)
     assert expected.returncode == 0, expected.stderr
     compile_program(str(folder / "prog.py"), str(folder / "prog"), backend="self",
                     runtime_archive=str(pcc_runtime_archive))
@@ -175,6 +265,38 @@ def test_lazy_relative_imports_of_a_package(tmp_path, pcc_runtime_archive, pytho
         (tmp_path / file).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / file).write_text(source, encoding="utf-8")
     _same_as_cpython(tmp_path, pcc_runtime_archive, python_program_compiler)
+
+
+def _write(folder, files):
+    for file, source in files.items():
+        (folder / file).parent.mkdir(parents=True, exist_ok=True)
+        (folder / file).write_text(source, encoding="utf-8")
+
+
+def test_lazy_modules_names_the_modules_of_ordinary_imports(tmp_path, pcc_runtime_archive, python_program_compiler):
+    _write(tmp_path, _LISTED)
+    _same_as_cpython(tmp_path, pcc_runtime_archive, python_program_compiler)
+
+
+def test_a_setting_makes_the_imports_of_a_package_lazy(
+        tmp_path, pcc_runtime_archive, python_program_compiler, monkeypatch):
+    monkeypatch.setenv("PCC_LAZY_MODULES", "heavy, absent")
+    _write(tmp_path, _SETTING)
+    _same_as_cpython(tmp_path, pcc_runtime_archive, python_program_compiler, ("-c", _FILTERED))
+
+
+@pytest.mark.parametrize("source", [
+    "__lazy_modules__ = names()\nimport json\n",
+    "__lazy_modules__ = ['json', name]\nimport json\n",
+    "__lazy_modules__ = ['json']\n__lazy_modules__ += ['re']\nimport re\n",
+    "if ready:\n    __lazy_modules__ = ['json']\nimport json\n",
+])
+def test_lazy_modules_that_only_a_run_could_tell_are_refused(source):
+    from pcc.frontends.python import py_parse
+    from pcc.frontends.python.py_lift import lift_module
+
+    with pytest.raises(Exception, match="__lazy_modules__ has to be a display of string literals"):
+        lift_module(py_parse.parse(source), "prog.py", "prog")
 
 
 @pytest.mark.parametrize("source, message", [
