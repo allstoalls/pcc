@@ -93,6 +93,29 @@ holdout with 0.146% control noise and three wins. A 1.49% improvement in
 estimated holdout cost did not establish an instruction win. The result
 includes all five holdout cases with a worse estimate than fixed.
 
+The [second recipe](../../benchmarks/results/tune-408-emitted/recipe.json)
+and [counts](../../benchmarks/results/tune-408-emitted/counts.json) belong to
+7702c8d465. The [portable policy](../../benchmarks/results/tune-408-emitted/rank.py)
+is the result of 31 proposals. The initial 2,991 hot instructions fell to
+2,935, 2,917 and 2,913. No strict improvement occurred in the fourth round.
+The selected expression is `degree - negative - linear + overlap`. It rewards
+longer residual products and reuse of terms in the remainder. It penalizes
+negative coefficients in the signed group and constant residuals. The native
+rank function agreed on 1,343 distinct feature vectors from the two cohorts.
+
+| 16n, median retired instructions saved | Against stock | Against fixed | Worst fixed control noise |
+| --- | ---: | ---: | ---: |
+| Training | 11.22% | 2.58% | 0.162% |
+| Holdout | 12.15% | 2.22% | 0.081% |
+
+All 12 paired comparisons over three sizes passed with five wins apiece.
+Against fixed, holdout loop lengths improved on 34 functions, tied on 58
+and grew by one instruction on programs 010, 058, 060 and 089. None exceeded
+stock. The batch medians do not imply a win on each function. Across both
+experiments all 384 shapes and all 384 normalized polynomials were distinct.
+The learned policy is retained for offline use. Default compilation is
+unchanged. This result does not qualify a wall-time improvement.
+
 Run from the recorded checkout. The new directory must not exist. Save the
 printed seal outside the campaign before starting the judge. The coordinator
 runs the native measurement under the normal process-tree guard and lock.
@@ -119,3 +142,19 @@ with `evolve train "$NEW" --parent "$OUT" --parent-seal "$SEAL"`. No test
 scores are imported. For a published generated experiment, `evolve reproduce
 "$NEW" --recipe "$OUT/recipe.json" --seal "$SEAL"` re-creates both source
 sets and checks their results. This is a reproduction, not a new blind test.
+
+## Compiler overhead
+
+After auditing a campaign, run the command below under the coordinator's
+outer lock and process-tree guard. Supply the digest of the audited
+`counts.json`. Each fresh process projects the same sources, verifies the
+optimizer, emits the largest workload and links it. Reject any mismatch
+with the measured IR, text size or executable hash. The CPython oracle,
+offline learning and test execution are outside this interval. One cold
+observation per arm can expose runaway compiler work. It cannot establish
+a change in elapsed performance.
+
+```sh
+uv run --frozen python -m benchmarks.bench_pcc_tune_policy "$OUT" \
+  --seal "$SEAL" --counts-sha "$COUNTS_SHA" --out "$PROFILE"
+```
