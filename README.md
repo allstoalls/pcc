@@ -16,30 +16,6 @@ same source. Both use pcc's own code generator, linker and runtime by default.
 - **Inside pcc** · [How it works](#how-it-works) · [Self-hosting](#self-hosting) · [Threads without a GIL](#garbage-collection)
 - **[Beyond CPython](#beyond-cpython)** · [Virtual threads](#virtual-threads) · [Value types](#value-types) · [Metal kernels](#gpu-kernels) · [Proofs](#proofs)
 
-## Native NumPy example
-
-**pcc1 can compile programs that use NumPy 2.4.4 on macOS arm64.**
-In the tested scalar configuration, pcc1 built all 19 native extensions.
-Programs compiled by pcc1 imported NumPy and ran array operations, linear
-algebra, FFTs and random number generation without libpython.
-
-This example uses the same two linear equations as the
-[comparison with CPython](tests/integration/numpy_behavior.py).
-
-```python
-import numpy as np
-
-a = np.array([[4.0, 1.0], [2.0, 3.0]])
-x = np.linalg.solve(a, [1.0, 2.0])
-print([round(float(v), 10) for v in np.ravel(x)])  # [0.1, 0.6]
-```
-
-**Can I use `pcc1 -m pip install numpy` today?** The default build ships
-without NumPy. That command worked in a local test distribution that
-bundled a pcc-native NumPy wheel. The next step, compiling an application
-against the installed package, timed out. See
-[what passed and what remains open](#numpy-244-with-pcc1).
-
 ## Where pcc stands
 
 pcc is experimental. The results below come from separate builds. No release
@@ -170,6 +146,18 @@ every package benefits. CPython wheels supply reference results only.
 Each compiler must build the extensions its own programs load.
 
 ### NumPy 2.4.4 with pcc1
+
+pcc1 compiles programs like this one, which run without libpython.
+The [comparison with CPython](tests/integration/numpy_behavior.py)
+solves the same two equations.
+
+```python
+import numpy as np
+
+a = np.array([[4.0, 1.0], [2.0, 3.0]])
+x = np.linalg.solve(a, [1.0, 2.0])
+print([round(float(v), 10) for v in np.ravel(x)])  # [0.1, 0.6]
+```
 
 On macOS arm64, pcc0 and pcc1 each built NumPy using the same scalar
 configuration. Each compiler built Cython 3.2.4, regenerated the nine
