@@ -135,13 +135,15 @@ def pcc_capi_method_invoke_into(
         value = call_ptr_ptr_ptr_i64_ptr(function, self_obj, vector, nargs, names)
     else:
         value = call_ptr2(function, self_obj, args)
-    pcc_extension_lock_leave(entered)
+    # Publish the foreign NEW result before calling any lock helper that
+    # can yield. The owner frame remains registered through lock release.
     pcc_thread_no_park_enter()
     if pcc_capi_is_type_object_value(value) != 0:
         store_ptr(raw_result, 0, value)
     else:
         store_ptr(result, 0, value)
     pcc_thread_no_park_exit()
+    pcc_extension_lock_leave(entered)
 
 
 @c_abi_export("pcc_capi_method_call_entry_address")

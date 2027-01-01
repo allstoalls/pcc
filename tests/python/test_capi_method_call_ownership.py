@@ -27,6 +27,7 @@ class MethodModel:
         self.empty_keywords = empty_keywords
         self.keyword_count = 0 if empty_keywords else (2 if two_keywords else 1)
         self.events = []
+        self.extension_depth = 0
         # Moving unleased objects at polls is the provenance-probe protocol,
         # outside container mode (1db2494e): its root barrier rereads the
         # slot under the graph lock.
@@ -92,6 +93,7 @@ class MethodModel:
             global_load_ptr=lambda name: self.NONE,
             pcc_thread_no_park_depth=lambda: self.depth,
             pcc_thread_no_park_enter=self.enter, pcc_thread_no_park_exit=self.exit,
+            pcc_extension_lock_enter=self.extension_enter, pcc_extension_lock_leave=self.extension_leave,
             pcc_gc_note_frame_enter_checked=self.register, pcc_gc_note_frame_leave=self.leave,
             pcc_gc_root_copy_lease=self.copy, pcc_gc_root_copy_borrowed_lease=self.copy,
             pcc_gc_root_copy=self.root_copy, pcc_gc_root_copy_borrowed=self.root_copy,
@@ -104,10 +106,12 @@ class MethodModel:
             pcc_platform_abort=lambda: (_ for _ in ()).throw(RuntimeError('root failure')),
             pcc_capi_is_type_object_value=self.is_type,
             pcc_capi_class_to_type=self.translate,
+            pcc_capi_integer_to_value=lambda value: value,
             # The fake types stand for no class, as a C extension's own do.
             pcc_capi_type_to_class=lambda value: 0,
             py_runtime_error_if_unset=self.error, PyErr_NoMemory=lambda: self.error('memory'),
             py_err_occurred=lambda: int(self.tls != 0),
+            py_stack_exhausted=lambda context: 0,
             py_clear_exception=self.clear_error, py_tls_exc_swap_slot=self.swap_error,
             py_exc_new=lambda tag, message: self.new('error', message), py_raise=self.raise_error,
             py_decref=self.decref_polled, py_tuple_new=lambda count: self.tuple([0] * count),
@@ -294,6 +298,16 @@ class MethodModel:
 
     def enter(self):
         self.depth += 1
+
+    def extension_enter(self):
+        assert self.depth == 0
+        self.extension_depth += 1
+        return 1
+
+    def extension_leave(self, entered):
+        assert entered == 1 and self.extension_depth > 0 and self.depth == 0
+        self.extension_depth -= 1
+        self.poll()
 
     def exit(self):
         assert self.depth == 1 and self.graph == 0
@@ -582,6 +596,7 @@ class MethodModel:
         return self.ns['pcc_capi_method_call_entry'](self.resolve(self.captures), 0 if null_args else self.resolve(self.args))
 
     def assert_balanced(self, result=0):
+        assert self.extension_depth == 0
         assert self.depth == self.graph == 0 and not self.frames and not self.frame_maps
         assert not self.calloc_blocks, ("leaked raw call-view allocations", self.calloc_blocks)
         assert all(rec['leases'] == 0 for rec in self.objects.values())
@@ -883,6 +898,7 @@ def test_real_entry_and_body_ir_enforce_the_slot_boundary(tmp_path, monkeypatch)
     store = re.search(r'store ptr ' + re.escape(fast.group(1)) + r', ptr %[^\n]+', after_fast)
     assert store is not None and 'call ' not in after_fast[:store.start()]
     assert '@pcc_thread_no_park_enter(' in next_reachable_call(invoke, fast.end())
+    assert invoke.index('@pcc_thread_no_park_exit(') < invoke.index('@pcc_extension_lock_leave(')
     assert '@py_tuple_new(' not in invoke and '@pcc_gc_retain' not in invoke
     assert '@pcc_gc_release' not in invoke
     assert '@pcc_gc_pin(' not in invoke and '@pcc_gc_unpin(' not in invoke
