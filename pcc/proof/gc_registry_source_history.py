@@ -9,9 +9,9 @@ covers those admitted source cuts, not arbitrary production traces.
 """
 from __future__ import annotations
 from dataclasses import dataclass
-from pcc.proof.runtime import Nat,Bool,Fn,Pi,Data,Type,impossible,rewrite
-from pcc.proof.prelude import Eq,Refl,Inl,Inr,cong,sym,trans,Unit
-from pcc.proof.memory import Memory
+from pcc.proof.runtime import Nat,Bool,Fn,Pi,Data,Type,impossible,rewrite,nonneg
+from pcc.proof.prelude import Eq,Refl,Inl,Inr,cong,sym,trans,Unit,subst
+from pcc.proof.memory import Memory,At,Count,is_gone,same_ptr
 from pcc.proof.collector_refinement import look
 from pcc.proof.allocator_rehash_source import word
 from pcc.proof.allocator_hash_probe_source import Hit,Vacancy
@@ -22,7 +22,10 @@ from pcc.proof.managed_pointer_rehash_source import managed_probe
 from pcc.proof.managed_pointer_rehash_registry import rehashed_words
 from pcc.proof.managed_pointer_remove_registry import removed_words
 from pcc.proof.managed_registry_live_transitions import update_resident_live,copy_residents
-from pcc.proof.managed_registry_heap import physical_live,born_memory,retired_memory,raw_birth_registry,survivor_physical_storage
+from pcc.proof.managed_registry_heap import physical_live,born_memory,retired_memory,raw_birth_registry,survivor_physical_storage,fresh_storage_live
+from pcc.proof.raw_birth_header_source import birth_header
+from pcc.proof.root_transfer import put_here,put_away
+from pcc.proof.arithmetic import nat_eq_true
 from pcc.proof.managed_pointer_insert_source import InsertAt,final_word
 from pcc.proof.managed_registry_live import found_resident_is_live
 from pcc.proof.allocator_bind_probe_result import found
@@ -71,6 +74,24 @@ def created(r:Registry,keys:Fn[Nat,Nat],size:Nat,slot:Nat,key:Nat)->Registry:
     return Image(born_memory(r.memory,size),keys,lambda q:final_word(r.read,InsertAt(slot),key,q))
 
 
+def initialized_created(r:Registry,keys:Fn[Nat,Nat],size:Nat,slot:Nat,key:Nat)->Registry:
+    return Image(birth_header(r.memory,size),keys,lambda q:final_word(r.read,InsertAt(slot),key,q))
+
+
+def initialized_live(m:Memory,size:Nat,keys:Fn[Nat,Nat],key:Nat,extent:Eq[8<=size,True])->Eq[
+        physical_live(birth_header(m,size),keys,key),physical_live(born_memory(m,size),keys,key)]:
+    match look(keys(key)==m.next):
+        case Inl(same):
+            identity=nat_eq_true(keys(key),m.next,same)
+            header:Eq[birth_header(m,size).heap(keys(key))(0),Count(nonneg(1))]=subst(
+                lambda b:Eq[birth_header(m,size).heap(b)(0),Count(nonneg(1))],sym(identity),
+                put_here(born_memory(m,size),m.next,0,Count(nonneg(1))))
+            return trans(cong(lambda c:not is_gone(c),header),sym(fresh_storage_live(m,size,keys,key,extent,identity)))
+        case Inr(other):
+            apart:Eq[same_ptr(At(keys(key),0),At(m.next,0)),False]=rewrite(other,Refl())
+            return cong(lambda c:not is_gone(c),put_away(born_memory(m,size),m.next,0,Count(nonneg(1)),keys(key),0,apart))
+
+
 def copied(r:Registry,limit:Nat,bits:Nat,home:Fn[Nat,Nat])->Registry:
     return Image(r.memory,r.block_of,lambda q:rehashed_words(limit,r.read,bits,home,q))
 
@@ -93,6 +114,16 @@ class Publish(Action):
 
 @dataclass(frozen=True)
 class AllocatePublish(Action):
+    keys:Fn[Nat,Nat]
+    size:Nat
+    slot:Nat
+    key:Nat
+    bits:Nat
+    home:Fn[Nat,Nat]
+
+
+@dataclass(frozen=True)
+class AllocateInitializedPublish(Action):
     keys:Fn[Nat,Nat]
     size:Nat
     slot:Nat
@@ -125,6 +156,7 @@ def effect(r:Registry,action:Action)->Registry:
     match action:
         case Publish(keys,slot,key,_,_):return inserted(r,keys,slot,key)
         case AllocatePublish(keys,size,slot,key,_,_):return created(r,keys,size,slot,key)
+        case AllocateInitializedPublish(keys,size,slot,key,_,_):return initialized_created(r,keys,size,slot,key)
         case Rehash(limit,bits,home):return copied(r,limit,bits,home)
         case RemoveRelease(block,bits,origin,home):return released(r,block,bits,origin,home)
         case HeaderFrame(m):return Image(m,r.block_of,r.read)
@@ -171,6 +203,7 @@ def Admitted(r:Registry,action:Action)->Type:
     match action:
         case Publish(keys,slot,key,bits,home):return PublishInput[r,keys,slot,key,bits,home]
         case AllocatePublish(keys,size,slot,key,bits,home):return BirthInput[r,keys,size,slot,key,bits,home]
+        case AllocateInitializedPublish(keys,size,slot,key,bits,home):return BirthInput[r,keys,size,slot,key,bits,home]
         case Rehash(_,_,_):return Unit
         case RemoveRelease(block,bits,origin,home):return ReleaseInput[r,block,bits,origin,home]
         case HeaderFrame(m):return Pi[Nat,lambda k:Eq[physical_live(m,r.block_of,k),physical_live(r.memory,r.block_of,k)]]
@@ -206,6 +239,12 @@ def step_residents(before:Registry,action:Action,admitted:Admitted(before,action
                 case BirthCut(_,same,extent,identity,separated):
                     return lambda q:lambda nz:raw_birth_registry(before.memory,size,keys,before.read,slot,key,
                         extent,identity,remap_residents(before,keys,old,same),separated,q,nz)
+        case AllocateInitializedPublish(keys,size,slot,key,_,_):
+            match admitted:
+                case BirthCut(_,same,extent,identity,separated):
+                    return lambda q:lambda nz:trans(initialized_live(before.memory,size,keys,final_word(before.read,InsertAt(slot),key,q),extent),
+                        raw_birth_registry(before.memory,size,keys,before.read,slot,key,extent,identity,
+                            remap_residents(before,keys,old,same),separated,q,nz))
         case Rehash(limit,bits,home):
             prior:Fn[Nat,Nat]=before.read
             destination:Fn[Nat,Nat]=lambda i:destinations(limit,prior,bits,lambda j:home(prior(j)),i)
