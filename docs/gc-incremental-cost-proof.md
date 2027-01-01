@@ -570,7 +570,7 @@ production full cycles. It counts admission events, not physical slot
 scans, repeated allocator/cursor/probe work, or elapsed pauses. The
 separate pause and lost-log limits in the earlier sections still apply.
 
-## 8. The young log's limit follows the tracked population (2027-01-01, not built)
+## 8. The young log's limit follows the tracked population (2027-01-01)
 
 Before this change the log had 128 chunks whatever the size of the heap. Once
 130,304 hints were logged between two young collections the log was lost, and
@@ -599,20 +599,35 @@ four chunks of hints. Checked in `pcc/proof/gc_incremental_cost.py`, with
   chunk, and 8192 bytes for every 4072 tracked objects, about two each. They
   are allocated only as hints are logged and given back at the next reset.
 
-What this gives and what it does not. The walks over the whole heap are paid
-by the hints: on five million tracked objects the log now holds 1.25 million
-hints, about ten megabytes, before it is lost, where it held 130,304. Premise
-of the count: the chunks of a full log are full, which one thread's chain is
-and several threads' chains are up to one chunk each. The walk also examines
-cells of objects that are not tracked, which this does not count. A single
-stop is not bounded: a young collection still judges every logged object at
-once, and garbage among them is cleared and freed in the stop. The measured
-stop of 73 to 77 ms (70,000 young pairs on 2,000 or 64,000 old nodes) is on a
-heap below 521,216 objects and is unchanged.
+What this gives and what it does not. The capacity theorem is about the
+population sampled at allocation, not necessarily the population at collection.
+The additional checked ledger in `pcc/proof/gc_young_log_slack.py` gives:
 
-Not done: the runtime was not built with this change and no native test or
-benchmark was run. pcc's front end translates the changed module to IR, and
-the proof tests that read `freestanding_gc_tracking.py` were run. The native
-gate `tests/python/fixtures/young_log_bound.c` was read, not run: its
-population is a handful of objects, for which the limit is the 128 chunks it
-expects.
+    chunk capacity * allocated chunks = actual hints + unused hint slots
+    tracked at cap rejection < 4 * (actual hints + unused hint slots)
+    admitted chunk count <= limit at the historical peak sampled quotient
+
+The second line is conditional on cap rejection (not allocation failure), and
+only pays for tracked objects with occupied hints alone when the slack is
+zero. Partial chunks, cached unused chunks and concurrent carrier histories
+must not be omitted. The third line accounts for chunks allocated before a
+subsequent decrease in tracked population. Neither line bounds untracked cells,
+lock wait, physical slot scans, reclamation or a single elapsed pause.
+
+Native verification on the original Linux x86-64: rebuilt complete runtime at
+`5ec29c3c6` and compared with `4d3cee514` using the same
+`benchmarks/c/gc_generational_cost.c` harness. Five alternating AB/BA pairs
+at each old population, 70,000 young pairs; five additional large A/A pairs.
+All 30 fresh processes reclaimed exactly 70,000 objects as expected.
+At 600,000 old objects, all five old runs lost their log (128 chunks,
+129,821 hints), while all five updated runs retained 140,001 hints in 138
+chunks. At 64,000 old objects both versions still lost the log in every run.
+
+Median large-case cycle CPU was 777,994 vs 392,229 microseconds and maximum
+stop 768,292 vs 387,584 microseconds. Small-case CPU was 389,157 vs 455,598
+microseconds. The A/A median second/first CPU ratio was 1.295, and the full
+source revisions differ in more than log capacity. These times are therefore
+observations, not a reliable isolated speedup claim. In particular the
+remaining large-case stop is hundreds of milliseconds, not a hard budget.
+Exact build and executable hashes and all observations:
+`benchmarks/results/gc-young-log-dynamic-linux-x86_64.json`.

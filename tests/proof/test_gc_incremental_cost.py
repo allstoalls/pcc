@@ -85,3 +85,32 @@ def test_archived_cost_evidence_matches_reproducers_and_counts():
         expected=(2*((row["young_pairs"]+1)//2)+2000 if row["middle"] else 2*(row["young_pairs"]//2))
         assert row["retired"]==expected
         assert row["log_lost"]==(row["group"]=="lost_log")
+
+
+def test_young_log_slack_certificate(tmp_path):
+    cert=tmp_path/"young-log-slack.cert"
+    for args in (
+        ["-m","pcc.proof","export",str(cert),str(PROOF/"gc_young_log_slack.py")],
+        ["-m","pcc.proof.recheck",str(cert)],
+    ):
+        result=subprocess.run([sys.executable,*args],cwd=PROOF.parents[1],capture_output=True,text=True,timeout=300)
+        assert result.returncode==0,(result.stdout,result.stderr)
+
+
+def test_dynamic_young_log_native_evidence():
+    root=PROOF.parents[1]
+    data=json.loads((root/"benchmarks/results/gc-young-log-dynamic-linux-x86_64.json").read_text())
+    assert hashlib.sha256((root/"benchmarks/c/gc_generational_cost.c").read_bytes()).hexdigest()==data["harness_sha256"]
+    rows=data["rows"]
+    assert len(rows)==15
+    for old in (600000,64000):
+        pairs=[r for r in rows if r["kind"]=="AB" and r["old"]==old]
+        assert len(pairs)==5
+        for i,r in enumerate(pairs):
+            assert r["order"]==(["baseline","dynamic"] if i%2==0 else ["dynamic","baseline"])
+            a,b=sorted(r["pair"],key=lambda x:x["binary"])
+            assert a["retired"]==b["retired"]==70000
+            assert a["log_lost"]==1
+            assert b["log_lost"]==(old==64000)
+            assert b["logged"]==(129821 if old==64000 else 140001)
+    assert len([r for r in rows if r["kind"]=="AA"])==5

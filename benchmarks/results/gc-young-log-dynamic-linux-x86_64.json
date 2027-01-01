@@ -1,0 +1,690 @@
+{
+  "baseline_archive_sha256": "4db5c8ce7ba24bcc2fad458224e675dc71cb9f11c9a87a838c61836c62dace15",
+  "baseline_commit": "4d3cee5146fd73b8535a790ba7e009201a29d067",
+  "baseline_sha": "f57e88354766bdcc3bcb24e2f92e2e225b7569e5a943aa0334085bd3e9d425a4",
+  "cpu": 0,
+  "dynamic_archive_sha256": "6d1b1045dbe5adc53eed8af60af82e9ca0a83b0fdc056b3cd2c94ecffc686bac",
+  "dynamic_commit": "5ec29c3c6b5d2be0d850a54d80d222e2a06cd295",
+  "dynamic_provenance_sha256": "3a7fa6da67db98a0c795665dd9fc49e4a41442c1dd803409879f4162474b919e",
+  "dynamic_sha": "92f47f02ef214ffd6e8083cdb94f81d92c4673b849ee25ea26f49db80f7759b9",
+  "harness_sha256": "51e1512eb144798a33ebbabf35cb18fc2c7d849ea5c588bbfd5f8b3255152478",
+  "note": "Fresh processes pinned to same CPU, arguments old_nodes 70000 0. Full source revisions differ, not an isolated runtime patch. Concurrent proof checks and A/A CPU variation preclude timing attribution.",
+  "platform": "Linux x86_64 original remote host",
+  "rows": [
+    {
+      "kind": "AB",
+      "old": 600000,
+      "order": [
+        "baseline",
+        "dynamic"
+      ],
+      "pair": [
+        {
+          "binary": "baseline",
+          "chunks": 128,
+          "cycle_cpu_us": 777994,
+          "cycle_us": 778254,
+          "log_lost": 1,
+          "logged": 129821,
+          "middle": 0,
+          "middle_hints": 0,
+          "old_nodes": 600000,
+          "retired": 70000,
+          "stw_count": 1,
+          "stw_max_us": 768292,
+          "stw_sum_us": 768292,
+          "trial": 1,
+          "young_pairs": 70000
+        },
+        {
+          "binary": "dynamic",
+          "chunks": 138,
+          "cycle_cpu_us": 578847,
+          "cycle_us": 581909,
+          "log_lost": 0,
+          "logged": 140001,
+          "middle": 0,
+          "middle_hints": 0,
+          "old_nodes": 600000,
+          "retired": 70000,
+          "stw_count": 1,
+          "stw_max_us": 570564,
+          "stw_sum_us": 570564,
+          "trial": 1,
+          "young_pairs": 70000
+        }
+      ],
+      "trial": 1
+    },
+    {
+      "kind": "AB",
+      "old": 600000,
+      "order": [
+        "dynamic",
+        "baseline"
+      ],
+      "pair": [
+        {
+          "binary": "dynamic",
+          "chunks": 138,
+          "cycle_cpu_us": 392229,
+          "cycle_us": 392444,
+          "log_lost": 0,
+          "logged": 140001,
+          "middle": 0,
+          "middle_hints": 0,
+          "old_nodes": 600000,
+          "retired": 70000,
+          "stw_count": 1,
+          "stw_max_us": 387584,
+          "stw_sum_us": 387584,
+          "trial": 2,
+          "young_pairs": 70000
+        },
+        {
+          "binary": "baseline",
+          "chunks": 128,
+          "cycle_cpu_us": 749510,
+          "cycle_us": 749506,
+          "log_lost": 1,
+          "logged": 129821,
+          "middle": 0,
+          "middle_hints": 0,
+          "old_nodes": 600000,
+          "retired": 70000,
+          "stw_count": 1,
+          "stw_max_us": 737654,
+          "stw_sum_us": 737654,
+          "trial": 2,
+          "young_pairs": 70000
+        }
+      ],
+      "trial": 2
+    },
+    {
+      "kind": "AB",
+      "old": 600000,
+      "order": [
+        "baseline",
+        "dynamic"
+      ],
+      "pair": [
+        {
+          "binary": "baseline",
+          "chunks": 128,
+          "cycle_cpu_us": 610883,
+          "cycle_us": 611035,
+          "log_lost": 1,
+          "logged": 129821,
+          "middle": 0,
+          "middle_hints": 0,
+          "old_nodes": 600000,
+          "retired": 70000,
+          "stw_count": 1,
+          "stw_max_us": 596870,
+          "stw_sum_us": 596870,
+          "trial": 3,
+          "young_pairs": 70000
+        },
+        {
+          "binary": "dynamic",
+          "chunks": 138,
+          "cycle_cpu_us": 310242,
+          "cycle_us": 310238,
+          "log_lost": 0,
+          "logged": 140001,
+          "middle": 0,
+          "middle_hints": 0,
+          "old_nodes": 600000,
+          "retired": 70000,
+          "stw_count": 1,
+          "stw_max_us": 309344,
+          "stw_sum_us": 309344,
+          "trial": 3,
+          "young_pairs": 70000
+        }
+      ],
+      "trial": 3
+    },
+    {
+      "kind": "AB",
+      "old": 600000,
+      "order": [
+        "dynamic",
+        "baseline"
+      ],
+      "pair": [
+        {
+          "binary": "dynamic",
+          "chunks": 138,
+          "cycle_cpu_us": 326881,
+          "cycle_us": 326875,
+          "log_lost": 0,
+          "logged": 140001,
+          "middle": 0,
+          "middle_hints": 0,
+          "old_nodes": 600000,
+          "retired": 70000,
+          "stw_count": 1,
+          "stw_max_us": 322031,
+          "stw_sum_us": 322031,
+          "trial": 4,
+          "young_pairs": 70000
+        },
+        {
+          "binary": "baseline",
+          "chunks": 128,
+          "cycle_cpu_us": 824955,
+          "cycle_us": 841278,
+          "log_lost": 1,
+          "logged": 129821,
+          "middle": 0,
+          "middle_hints": 0,
+          "old_nodes": 600000,
+          "retired": 70000,
+          "stw_count": 1,
+          "stw_max_us": 815680,
+          "stw_sum_us": 815680,
+          "trial": 4,
+          "young_pairs": 70000
+        }
+      ],
+      "trial": 4
+    },
+    {
+      "kind": "AB",
+      "old": 600000,
+      "order": [
+        "baseline",
+        "dynamic"
+      ],
+      "pair": [
+        {
+          "binary": "baseline",
+          "chunks": 128,
+          "cycle_cpu_us": 1004409,
+          "cycle_us": 1126333,
+          "log_lost": 1,
+          "logged": 129821,
+          "middle": 0,
+          "middle_hints": 0,
+          "old_nodes": 600000,
+          "retired": 70000,
+          "stw_count": 1,
+          "stw_max_us": 1111630,
+          "stw_sum_us": 1111630,
+          "trial": 5,
+          "young_pairs": 70000
+        },
+        {
+          "binary": "dynamic",
+          "chunks": 138,
+          "cycle_cpu_us": 751679,
+          "cycle_us": 875165,
+          "log_lost": 0,
+          "logged": 140001,
+          "middle": 0,
+          "middle_hints": 0,
+          "old_nodes": 600000,
+          "retired": 70000,
+          "stw_count": 1,
+          "stw_max_us": 865615,
+          "stw_sum_us": 865615,
+          "trial": 5,
+          "young_pairs": 70000
+        }
+      ],
+      "trial": 5
+    },
+    {
+      "kind": "AB",
+      "old": 64000,
+      "order": [
+        "baseline",
+        "dynamic"
+      ],
+      "pair": [
+        {
+          "binary": "baseline",
+          "chunks": 128,
+          "cycle_cpu_us": 245951,
+          "cycle_us": 248046,
+          "log_lost": 1,
+          "logged": 129821,
+          "middle": 0,
+          "middle_hints": 0,
+          "old_nodes": 64000,
+          "retired": 70000,
+          "stw_count": 1,
+          "stw_max_us": 241453,
+          "stw_sum_us": 241453,
+          "trial": 1,
+          "young_pairs": 70000
+        },
+        {
+          "binary": "dynamic",
+          "chunks": 128,
+          "cycle_cpu_us": 304099,
+          "cycle_us": 304104,
+          "log_lost": 1,
+          "logged": 129821,
+          "middle": 0,
+          "middle_hints": 0,
+          "old_nodes": 64000,
+          "retired": 70000,
+          "stw_count": 1,
+          "stw_max_us": 302880,
+          "stw_sum_us": 302880,
+          "trial": 1,
+          "young_pairs": 70000
+        }
+      ],
+      "trial": 1
+    },
+    {
+      "kind": "AB",
+      "old": 64000,
+      "order": [
+        "dynamic",
+        "baseline"
+      ],
+      "pair": [
+        {
+          "binary": "dynamic",
+          "chunks": 128,
+          "cycle_cpu_us": 541792,
+          "cycle_us": 586396,
+          "log_lost": 1,
+          "logged": 129821,
+          "middle": 0,
+          "middle_hints": 0,
+          "old_nodes": 64000,
+          "retired": 70000,
+          "stw_count": 1,
+          "stw_max_us": 583959,
+          "stw_sum_us": 583959,
+          "trial": 2,
+          "young_pairs": 70000
+        },
+        {
+          "binary": "baseline",
+          "chunks": 128,
+          "cycle_cpu_us": 393929,
+          "cycle_us": 394040,
+          "log_lost": 1,
+          "logged": 129821,
+          "middle": 0,
+          "middle_hints": 0,
+          "old_nodes": 64000,
+          "retired": 70000,
+          "stw_count": 1,
+          "stw_max_us": 389591,
+          "stw_sum_us": 389591,
+          "trial": 2,
+          "young_pairs": 70000
+        }
+      ],
+      "trial": 2
+    },
+    {
+      "kind": "AB",
+      "old": 64000,
+      "order": [
+        "baseline",
+        "dynamic"
+      ],
+      "pair": [
+        {
+          "binary": "baseline",
+          "chunks": 128,
+          "cycle_cpu_us": 322842,
+          "cycle_us": 322875,
+          "log_lost": 1,
+          "logged": 129821,
+          "middle": 0,
+          "middle_hints": 0,
+          "old_nodes": 64000,
+          "retired": 70000,
+          "stw_count": 1,
+          "stw_max_us": 309609,
+          "stw_sum_us": 309609,
+          "trial": 3,
+          "young_pairs": 70000
+        },
+        {
+          "binary": "dynamic",
+          "chunks": 128,
+          "cycle_cpu_us": 735765,
+          "cycle_us": 823513,
+          "log_lost": 1,
+          "logged": 129821,
+          "middle": 0,
+          "middle_hints": 0,
+          "old_nodes": 64000,
+          "retired": 70000,
+          "stw_count": 1,
+          "stw_max_us": 815218,
+          "stw_sum_us": 815218,
+          "trial": 3,
+          "young_pairs": 70000
+        }
+      ],
+      "trial": 3
+    },
+    {
+      "kind": "AB",
+      "old": 64000,
+      "order": [
+        "dynamic",
+        "baseline"
+      ],
+      "pair": [
+        {
+          "binary": "dynamic",
+          "chunks": 128,
+          "cycle_cpu_us": 455598,
+          "cycle_us": 455645,
+          "log_lost": 1,
+          "logged": 129821,
+          "middle": 0,
+          "middle_hints": 0,
+          "old_nodes": 64000,
+          "retired": 70000,
+          "stw_count": 1,
+          "stw_max_us": 446254,
+          "stw_sum_us": 446254,
+          "trial": 4,
+          "young_pairs": 70000
+        },
+        {
+          "binary": "baseline",
+          "chunks": 128,
+          "cycle_cpu_us": 526462,
+          "cycle_us": 564989,
+          "log_lost": 1,
+          "logged": 129821,
+          "middle": 0,
+          "middle_hints": 0,
+          "old_nodes": 64000,
+          "retired": 70000,
+          "stw_count": 1,
+          "stw_max_us": 527393,
+          "stw_sum_us": 527393,
+          "trial": 4,
+          "young_pairs": 70000
+        }
+      ],
+      "trial": 4
+    },
+    {
+      "kind": "AB",
+      "old": 64000,
+      "order": [
+        "baseline",
+        "dynamic"
+      ],
+      "pair": [
+        {
+          "binary": "baseline",
+          "chunks": 128,
+          "cycle_cpu_us": 389157,
+          "cycle_us": 389217,
+          "log_lost": 1,
+          "logged": 129821,
+          "middle": 0,
+          "middle_hints": 0,
+          "old_nodes": 64000,
+          "retired": 70000,
+          "stw_count": 1,
+          "stw_max_us": 383951,
+          "stw_sum_us": 383951,
+          "trial": 5,
+          "young_pairs": 70000
+        },
+        {
+          "binary": "dynamic",
+          "chunks": 128,
+          "cycle_cpu_us": 297277,
+          "cycle_us": 297273,
+          "log_lost": 1,
+          "logged": 129821,
+          "middle": 0,
+          "middle_hints": 0,
+          "old_nodes": 64000,
+          "retired": 70000,
+          "stw_count": 1,
+          "stw_max_us": 291529,
+          "stw_sum_us": 291529,
+          "trial": 5,
+          "young_pairs": 70000
+        }
+      ],
+      "trial": 5
+    },
+    {
+      "kind": "AA",
+      "old": 600000,
+      "order": [
+        "baseline",
+        "baseline"
+      ],
+      "pair": [
+        {
+          "binary": "baseline",
+          "chunks": 128,
+          "cycle_cpu_us": 556422,
+          "cycle_us": 560525,
+          "log_lost": 1,
+          "logged": 129821,
+          "middle": 0,
+          "middle_hints": 0,
+          "old_nodes": 600000,
+          "retired": 70000,
+          "stw_count": 1,
+          "stw_max_us": 551575,
+          "stw_sum_us": 551575,
+          "trial": 1,
+          "young_pairs": 70000
+        },
+        {
+          "binary": "baseline",
+          "chunks": 128,
+          "cycle_cpu_us": 837932,
+          "cycle_us": 837953,
+          "log_lost": 1,
+          "logged": 129821,
+          "middle": 0,
+          "middle_hints": 0,
+          "old_nodes": 600000,
+          "retired": 70000,
+          "stw_count": 1,
+          "stw_max_us": 819999,
+          "stw_sum_us": 819999,
+          "trial": 1,
+          "young_pairs": 70000
+        }
+      ],
+      "trial": 1
+    },
+    {
+      "kind": "AA",
+      "old": 600000,
+      "order": [
+        "baseline",
+        "baseline"
+      ],
+      "pair": [
+        {
+          "binary": "baseline",
+          "chunks": 128,
+          "cycle_cpu_us": 746199,
+          "cycle_us": 850787,
+          "log_lost": 1,
+          "logged": 129821,
+          "middle": 0,
+          "middle_hints": 0,
+          "old_nodes": 600000,
+          "retired": 70000,
+          "stw_count": 1,
+          "stw_max_us": 832333,
+          "stw_sum_us": 832333,
+          "trial": 2,
+          "young_pairs": 70000
+        },
+        {
+          "binary": "baseline",
+          "chunks": 128,
+          "cycle_cpu_us": 641430,
+          "cycle_us": 641413,
+          "log_lost": 1,
+          "logged": 129821,
+          "middle": 0,
+          "middle_hints": 0,
+          "old_nodes": 600000,
+          "retired": 70000,
+          "stw_count": 1,
+          "stw_max_us": 618084,
+          "stw_sum_us": 618084,
+          "trial": 2,
+          "young_pairs": 70000
+        }
+      ],
+      "trial": 2
+    },
+    {
+      "kind": "AA",
+      "old": 600000,
+      "order": [
+        "baseline",
+        "baseline"
+      ],
+      "pair": [
+        {
+          "binary": "baseline",
+          "chunks": 128,
+          "cycle_cpu_us": 630901,
+          "cycle_us": 630940,
+          "log_lost": 1,
+          "logged": 129821,
+          "middle": 0,
+          "middle_hints": 0,
+          "old_nodes": 600000,
+          "retired": 70000,
+          "stw_count": 1,
+          "stw_max_us": 616319,
+          "stw_sum_us": 616319,
+          "trial": 3,
+          "young_pairs": 70000
+        },
+        {
+          "binary": "baseline",
+          "chunks": 128,
+          "cycle_cpu_us": 677423,
+          "cycle_us": 677441,
+          "log_lost": 1,
+          "logged": 129821,
+          "middle": 0,
+          "middle_hints": 0,
+          "old_nodes": 600000,
+          "retired": 70000,
+          "stw_count": 1,
+          "stw_max_us": 658397,
+          "stw_sum_us": 658397,
+          "trial": 3,
+          "young_pairs": 70000
+        }
+      ],
+      "trial": 3
+    },
+    {
+      "kind": "AA",
+      "old": 600000,
+      "order": [
+        "baseline",
+        "baseline"
+      ],
+      "pair": [
+        {
+          "binary": "baseline",
+          "chunks": 128,
+          "cycle_cpu_us": 552134,
+          "cycle_us": 552152,
+          "log_lost": 1,
+          "logged": 129821,
+          "middle": 0,
+          "middle_hints": 0,
+          "old_nodes": 600000,
+          "retired": 70000,
+          "stw_count": 1,
+          "stw_max_us": 533808,
+          "stw_sum_us": 533808,
+          "trial": 4,
+          "young_pairs": 70000
+        },
+        {
+          "binary": "baseline",
+          "chunks": 128,
+          "cycle_cpu_us": 715169,
+          "cycle_us": 842144,
+          "log_lost": 1,
+          "logged": 129821,
+          "middle": 0,
+          "middle_hints": 0,
+          "old_nodes": 600000,
+          "retired": 70000,
+          "stw_count": 1,
+          "stw_max_us": 772940,
+          "stw_sum_us": 772940,
+          "trial": 4,
+          "young_pairs": 70000
+        }
+      ],
+      "trial": 4
+    },
+    {
+      "kind": "AA",
+      "old": 600000,
+      "order": [
+        "baseline",
+        "baseline"
+      ],
+      "pair": [
+        {
+          "binary": "baseline",
+          "chunks": 128,
+          "cycle_cpu_us": 525417,
+          "cycle_us": 525453,
+          "log_lost": 1,
+          "logged": 129821,
+          "middle": 0,
+          "middle_hints": 0,
+          "old_nodes": 600000,
+          "retired": 70000,
+          "stw_count": 1,
+          "stw_max_us": 512436,
+          "stw_sum_us": 512436,
+          "trial": 5,
+          "young_pairs": 70000
+        },
+        {
+          "binary": "baseline",
+          "chunks": 128,
+          "cycle_cpu_us": 1117866,
+          "cycle_us": 1269793,
+          "log_lost": 1,
+          "logged": 129821,
+          "middle": 0,
+          "middle_hints": 0,
+          "old_nodes": 600000,
+          "retired": 70000,
+          "stw_count": 1,
+          "stw_max_us": 1265319,
+          "stw_sum_us": 1265319,
+          "trial": 5,
+          "young_pairs": 70000
+        }
+      ],
+      "trial": 5
+    }
+  ]
+}
