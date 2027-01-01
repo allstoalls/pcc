@@ -1,0 +1,906 @@
+{
+  "driver": "55af813621080274a08f70625f5caacecc089c38b0ff6d0e8ab2d7106ce7eccd",
+  "evidence_sha256": "df34779fedfdb07107acaf25f9ebe31dff7f4e986c743a6b579876a0678eb682",
+  "holdout": "16408064037fbe883ff4b48ef90a3249edfa06029f212e0c8959bfdcbe6b4c61",
+  "host": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "images": {
+    "holdout-1": {
+      "fixed": {
+        "ir_sha256": "f5c9f86ab45c3b5d8fc6f412f76b0ecc897fb08f97fc5d7a2d36a0c95a3cc125",
+        "sha256": "bed5e125c2d658d8670542311888976ca5f46ff82036ce18243eb176830c1a59",
+        "text_bytes": 17020
+      },
+      "fixed_control": {
+        "ir_sha256": "f5c9f86ab45c3b5d8fc6f412f76b0ecc897fb08f97fc5d7a2d36a0c95a3cc125",
+        "sha256": "bed5e125c2d658d8670542311888976ca5f46ff82036ce18243eb176830c1a59",
+        "text_bytes": 17020
+      },
+      "learned": {
+        "ir_sha256": "c3c2ada04c76cef3ea6d79b90cb4a720c69abc8892da0c249a7c9eabf16db345",
+        "sha256": "acd15debb99e1c567bbcced4630d6d348f7fb2c72b01f011420f4ad8dc59e7d4",
+        "text_bytes": 16688
+      },
+      "stock": {
+        "ir_sha256": "af9bff47616b2f481a8b1a96ebd555060635228ffba65377ecfa88b7ca671717",
+        "sha256": "4e0e89fd29f10dea9f3d0cc6a11736057081a7667383be6a07c155ae846e0aaf",
+        "text_bytes": 19432
+      },
+      "stock_control": {
+        "ir_sha256": "af9bff47616b2f481a8b1a96ebd555060635228ffba65377ecfa88b7ca671717",
+        "sha256": "4e0e89fd29f10dea9f3d0cc6a11736057081a7667383be6a07c155ae846e0aaf",
+        "text_bytes": 19432
+      }
+    },
+    "holdout-16": {
+      "fixed": {
+        "ir_sha256": "fb26888601e93b8b955a84b825a122e0af6aba357b2fe58c12bf9f9e8967715a",
+        "sha256": "397b3dd41827da6bf2bb339d8f6fbc9bd6d4bf2544fa2395cb620db75321afbc",
+        "text_bytes": 16980
+      },
+      "fixed_control": {
+        "ir_sha256": "fb26888601e93b8b955a84b825a122e0af6aba357b2fe58c12bf9f9e8967715a",
+        "sha256": "397b3dd41827da6bf2bb339d8f6fbc9bd6d4bf2544fa2395cb620db75321afbc",
+        "text_bytes": 16980
+      },
+      "learned": {
+        "ir_sha256": "0b79cb5ec8cc5ab7aeb763657232abd8a9185945462e83724b2cdbc94ab18ae1",
+        "sha256": "e20af5fcb367c993020603805091583299295e875caaba89727fdf814ce0b278",
+        "text_bytes": 16648
+      },
+      "stock": {
+        "ir_sha256": "34de2951e314437c15cacf5c2e5b6fb6ef50b09d6a4058450c73684fe7909c58",
+        "sha256": "848a75e1416d05dc0f91f083409cbe72579cdbc461437178bc355dffa595645a",
+        "text_bytes": 19392
+      },
+      "stock_control": {
+        "ir_sha256": "34de2951e314437c15cacf5c2e5b6fb6ef50b09d6a4058450c73684fe7909c58",
+        "sha256": "848a75e1416d05dc0f91f083409cbe72579cdbc461437178bc355dffa595645a",
+        "text_bytes": 19392
+      }
+    },
+    "holdout-4": {
+      "fixed": {
+        "ir_sha256": "930430fc67569ebcf81e53024d1e497533b1960a01d6a63188112b65e55b7268",
+        "sha256": "68f5023118c780380af210b74404d8de54eccbc463abd5fe435e1f7de273ddbc",
+        "text_bytes": 17036
+      },
+      "fixed_control": {
+        "ir_sha256": "930430fc67569ebcf81e53024d1e497533b1960a01d6a63188112b65e55b7268",
+        "sha256": "68f5023118c780380af210b74404d8de54eccbc463abd5fe435e1f7de273ddbc",
+        "text_bytes": 17036
+      },
+      "learned": {
+        "ir_sha256": "30f3f306208d11c5dcb0eb4a5ca03c18404e6b442a665d8ebcd5b6656c765f8d",
+        "sha256": "31ab19bc7a6182f74fefc1bb8006f81b270a3db0f8bf8005aca8026806a8747d",
+        "text_bytes": 16704
+      },
+      "stock": {
+        "ir_sha256": "31dc9d7b1f38e579f3581ce9a92712e44bc3ec9a0af97f9e154473c278618c6b",
+        "sha256": "cd60fcca177bd47c2ebb830c28c13d2178e4623c1e55fc860ba6d58983951a99",
+        "text_bytes": 19448
+      },
+      "stock_control": {
+        "ir_sha256": "31dc9d7b1f38e579f3581ce9a92712e44bc3ec9a0af97f9e154473c278618c6b",
+        "sha256": "cd60fcca177bd47c2ebb830c28c13d2178e4623c1e55fc860ba6d58983951a99",
+        "text_bytes": 19448
+      }
+    },
+    "training-1": {
+      "fixed": {
+        "ir_sha256": "2725cb28479625496385205bed91306e6a51d1bbbdaed9819a1db29983a3ede7",
+        "sha256": "a6fe04cafbd227d9d3af77807af8d2d60de1528bb64b973f93ce24cbad67c573",
+        "text_bytes": 15752
+      },
+      "fixed_control": {
+        "ir_sha256": "2725cb28479625496385205bed91306e6a51d1bbbdaed9819a1db29983a3ede7",
+        "sha256": "a6fe04cafbd227d9d3af77807af8d2d60de1528bb64b973f93ce24cbad67c573",
+        "text_bytes": 15752
+      },
+      "learned": {
+        "ir_sha256": "48d7100c42ab5704bc59e75eab37c2417684993b8b3ad82744a40ebecba34a77",
+        "sha256": "f6ecb8690eb2e7cb269c62820c3ddec5d4369dd74a99ca46039e5200f99d7fe3",
+        "text_bytes": 15300
+      },
+      "stock": {
+        "ir_sha256": "da232db14ffabe63cff882b521a86e46a532d10ebbdb4f1ab17d9a9e7caaf6c0",
+        "sha256": "975a43618cf4f4a9ce7cc67e9dedfa84e861da0ac4485fa2f4e6a46613801a38",
+        "text_bytes": 17052
+      },
+      "stock_control": {
+        "ir_sha256": "da232db14ffabe63cff882b521a86e46a532d10ebbdb4f1ab17d9a9e7caaf6c0",
+        "sha256": "975a43618cf4f4a9ce7cc67e9dedfa84e861da0ac4485fa2f4e6a46613801a38",
+        "text_bytes": 17052
+      }
+    },
+    "training-16": {
+      "fixed": {
+        "ir_sha256": "3842c1fa1ec6cda963170bf3f124c47c614eff03865e23f473823b0ef53453f9",
+        "sha256": "1c554040857debea6664228c80c3f1fae465db359b3ec76a02ac577abcdc8a7e",
+        "text_bytes": 15712
+      },
+      "fixed_control": {
+        "ir_sha256": "3842c1fa1ec6cda963170bf3f124c47c614eff03865e23f473823b0ef53453f9",
+        "sha256": "1c554040857debea6664228c80c3f1fae465db359b3ec76a02ac577abcdc8a7e",
+        "text_bytes": 15712
+      },
+      "learned": {
+        "ir_sha256": "1691c5533d96a00ebbbf46d2b1cb965857d6066db2a640644d37b80cb47f7ae1",
+        "sha256": "4acfa452537ff90cd0375a5edd3a39494e34970b9dd3593a89ed8446142a72ed",
+        "text_bytes": 15260
+      },
+      "stock": {
+        "ir_sha256": "cd2c76f262eb1a866fe945d219f6a0d1b1d0fdc0b01c82a4e86fd65932c53cf4",
+        "sha256": "1f1e9351beed2913ddda6bde3be8e3ebd8cc854767af7598f09665fffeb92202",
+        "text_bytes": 17012
+      },
+      "stock_control": {
+        "ir_sha256": "cd2c76f262eb1a866fe945d219f6a0d1b1d0fdc0b01c82a4e86fd65932c53cf4",
+        "sha256": "1f1e9351beed2913ddda6bde3be8e3ebd8cc854767af7598f09665fffeb92202",
+        "text_bytes": 17012
+      }
+    },
+    "training-4": {
+      "fixed": {
+        "ir_sha256": "3fb9ffd8f539e50cce643195c13a9ba7f61237566fc6d5a0412fbacac55a4c41",
+        "sha256": "9f5fdf78126da931cca2d43d0503dceb0e5e84eb63f5c7df58b20104f1615c05",
+        "text_bytes": 15744
+      },
+      "fixed_control": {
+        "ir_sha256": "3fb9ffd8f539e50cce643195c13a9ba7f61237566fc6d5a0412fbacac55a4c41",
+        "sha256": "9f5fdf78126da931cca2d43d0503dceb0e5e84eb63f5c7df58b20104f1615c05",
+        "text_bytes": 15744
+      },
+      "learned": {
+        "ir_sha256": "5ee5b1f61b3f9dda76d360e01495f954309948b2a7f0b02f809d99e528efe0ac",
+        "sha256": "945051a45f7e6b6a9e50302934e4ee7680565a5b381eac5e51f060403f917ced",
+        "text_bytes": 15292
+      },
+      "stock": {
+        "ir_sha256": "a8709c6a77765d275411028f285a80182ad23a4f4f5aa665ef2de77ca1a7ece6",
+        "sha256": "c2fe498bf1fc5f5a80001d25a1caaab90767871398a518d70e7bf910dc48dbee",
+        "text_bytes": 17044
+      },
+      "stock_control": {
+        "ir_sha256": "a8709c6a77765d275411028f285a80182ad23a4f4f5aa665ef2de77ca1a7ece6",
+        "sha256": "c2fe498bf1fc5f5a80001d25a1caaab90767871398a518d70e7bf910dc48dbee",
+        "text_bytes": 17044
+      }
+    }
+  },
+  "iterations": 32768,
+  "pairs": 5,
+  "result": {
+    "comparisons": {
+      "holdout-1": {
+        "fixed": {
+          "base": 117375814,
+          "change_pct": -1.9490676333030588,
+          "control": 117398334,
+          "control_noise_pct": 0.78997810034106,
+          "losses": 0,
+          "trial": 115088080,
+          "verdict": "gain",
+          "wins": 5
+        },
+        "stock": {
+          "base": 129444051,
+          "change_pct": -11.090483408928542,
+          "control": 129505332,
+          "control_noise_pct": 0.9721034531127493,
+          "losses": 0,
+          "trial": 115088080,
+          "verdict": "gain",
+          "wins": 5
+        }
+      },
+      "holdout-16": {
+        "fixed": {
+          "base": 1713745827,
+          "change_pct": -2.221138129137512,
+          "control": 1713897813,
+          "control_noise_pct": 0.08062099165991876,
+          "losses": 0,
+          "trial": 1675681165,
+          "verdict": "gain",
+          "wins": 5
+        },
+        "stock": {
+          "base": 1907418882,
+          "change_pct": -12.149282949166063,
+          "control": 1907372407,
+          "control_noise_pct": 0.05908621632434441,
+          "losses": 0,
+          "trial": 1675681165,
+          "verdict": "gain",
+          "wins": 5
+        }
+      },
+      "holdout-4": {
+        "fixed": {
+          "base": 436846270,
+          "change_pct": -2.1688609130163794,
+          "control": 436881152,
+          "control_noise_pct": 0.220336597837123,
+          "losses": 0,
+          "trial": 427371682,
+          "verdict": "gain",
+          "wins": 5
+        },
+        "stock": {
+          "base": 485368701,
+          "change_pct": -11.949064470063552,
+          "control": 485132514,
+          "control_noise_pct": 0.33206059268988675,
+          "losses": 0,
+          "trial": 427371682,
+          "verdict": "gain",
+          "wins": 5
+        }
+      },
+      "training-1": {
+        "fixed": {
+          "base": 108944522,
+          "change_pct": -2.2639752368641353,
+          "control": 108957953,
+          "control_noise_pct": 0.34660738244439715,
+          "losses": 0,
+          "trial": 106478045,
+          "verdict": "gain",
+          "wins": 5
+        },
+        "stock": {
+          "base": 118597949,
+          "change_pct": -10.219320065981918,
+          "control": 118566568,
+          "control_noise_pct": 1.5830411208363482,
+          "losses": 0,
+          "trial": 106478045,
+          "verdict": "gain",
+          "wins": 5
+        }
+      },
+      "training-16": {
+        "fixed": {
+          "base": 1579484798,
+          "change_pct": -2.5789047195375447,
+          "control": 1579722716,
+          "control_noise_pct": 0.16186121754233618,
+          "losses": 0,
+          "trial": 1538751390,
+          "verdict": "gain",
+          "wins": 5
+        },
+        "stock": {
+          "base": 1733230693,
+          "change_pct": -11.220624224198417,
+          "control": 1733579458,
+          "control_noise_pct": 0.2382193011047251,
+          "losses": 0,
+          "trial": 1538751390,
+          "verdict": "gain",
+          "wins": 5
+        }
+      },
+      "training-4": {
+        "fixed": {
+          "base": 403864902,
+          "change_pct": -2.65645242923338,
+          "control": 403320750,
+          "control_noise_pct": 0.23209482476914678,
+          "losses": 0,
+          "trial": 393136423,
+          "verdict": "gain",
+          "wins": 5
+        },
+        "stock": {
+          "base": 441993567,
+          "change_pct": -11.053813369188692,
+          "control": 442051313,
+          "control_noise_pct": 0.32773090619334644,
+          "losses": 0,
+          "trial": 393136423,
+          "verdict": "gain",
+          "wins": 5
+        }
+      }
+    },
+    "instruction_transfer": true
+  },
+  "samples": {
+    "holdout-1": [
+      {
+        "counts": {
+          "fixed": 117767500,
+          "fixed_control": 117962434,
+          "learned": 115436087,
+          "stock": 129850425,
+          "stock_control": 130095763
+        },
+        "order": [
+          "stock_control",
+          "learned",
+          "fixed",
+          "stock",
+          "fixed_control"
+        ]
+      },
+      {
+        "counts": {
+          "fixed": 117375814,
+          "fixed_control": 117431804,
+          "learned": 115088080,
+          "stock": 130776616,
+          "stock_control": 129505332
+        },
+        "order": [
+          "stock",
+          "fixed",
+          "learned",
+          "stock_control",
+          "fixed_control"
+        ]
+      },
+      {
+        "counts": {
+          "fixed": 118286317,
+          "fixed_control": 117351881,
+          "learned": 115176028,
+          "stock": 129762730,
+          "stock_control": 129818054
+        },
+        "order": [
+          "fixed_control",
+          "stock_control",
+          "learned",
+          "fixed",
+          "stock"
+        ]
+      },
+      {
+        "counts": {
+          "fixed": 117261373,
+          "fixed_control": 117405953,
+          "learned": 115054858,
+          "stock": 129397333,
+          "stock_control": 129415834
+        },
+        "order": [
+          "fixed",
+          "learned",
+          "stock_control",
+          "fixed_control",
+          "stock"
+        ]
+      },
+      {
+        "counts": {
+          "fixed": 118048041,
+          "fixed_control": 117398334,
+          "learned": 115110330,
+          "stock": 129377928,
+          "stock_control": 130319251
+        },
+        "order": [
+          "stock",
+          "fixed_control",
+          "stock_control",
+          "learned",
+          "fixed"
+        ]
+      },
+      {
+        "counts": {
+          "fixed": 117363236,
+          "fixed_control": 117293412,
+          "learned": 114857555,
+          "stock": 129444051,
+          "stock_control": 129462813
+        },
+        "order": [
+          "learned",
+          "stock_control",
+          "fixed_control",
+          "stock",
+          "fixed"
+        ]
+      }
+    ],
+    "holdout-16": [
+      {
+        "counts": {
+          "fixed": 1714073270,
+          "fixed_control": 1715353928,
+          "learned": 1680112204,
+          "stock": 1908788670,
+          "stock_control": 1908599857
+        },
+        "order": [
+          "stock_control",
+          "learned",
+          "fixed",
+          "stock",
+          "fixed_control"
+        ]
+      },
+      {
+        "counts": {
+          "fixed": 1715279075,
+          "fixed_control": 1713896200,
+          "learned": 1675982158,
+          "stock": 1908361297,
+          "stock_control": 1907725391
+        },
+        "order": [
+          "stock",
+          "fixed",
+          "learned",
+          "stock_control",
+          "fixed_control"
+        ]
+      },
+      {
+        "counts": {
+          "fixed": 1713657115,
+          "fixed_control": 1713897813,
+          "learned": 1675277293,
+          "stock": 1907097568,
+          "stock_control": 1907360205
+        },
+        "order": [
+          "fixed_control",
+          "stock_control",
+          "learned",
+          "fixed",
+          "stock"
+        ]
+      },
+      {
+        "counts": {
+          "fixed": 1713745827,
+          "fixed_control": 1713945023,
+          "learned": 1675292414,
+          "stock": 1907315402,
+          "stock_control": 1906991334
+        },
+        "order": [
+          "fixed",
+          "learned",
+          "stock_control",
+          "fixed_control",
+          "stock"
+        ]
+      },
+      {
+        "counts": {
+          "fixed": 1713631038,
+          "fixed_control": 1713443072,
+          "learned": 1675681165,
+          "stock": 1907418882,
+          "stock_control": 1907372407
+        },
+        "order": [
+          "stock",
+          "fixed_control",
+          "stock_control",
+          "learned",
+          "fixed"
+        ]
+      },
+      {
+        "counts": {
+          "fixed": 1713815290,
+          "fixed_control": 1713952993,
+          "learned": 1677461345,
+          "stock": 1908580495,
+          "stock_control": 1907452787
+        },
+        "order": [
+          "learned",
+          "stock_control",
+          "fixed_control",
+          "stock",
+          "fixed"
+        ]
+      }
+    ],
+    "holdout-4": [
+      {
+        "counts": {
+          "fixed": 437425149,
+          "fixed_control": 437462566,
+          "learned": 427255839,
+          "stock": 485404108,
+          "stock_control": 485539454
+        },
+        "order": [
+          "stock_control",
+          "learned",
+          "fixed",
+          "stock",
+          "fixed_control"
+        ]
+      },
+      {
+        "counts": {
+          "fixed": 437590037,
+          "fixed_control": 436625866,
+          "learned": 427442543,
+          "stock": 485368701,
+          "stock_control": 486444252
+        },
+        "order": [
+          "stock",
+          "fixed",
+          "learned",
+          "stock_control",
+          "fixed_control"
+        ]
+      },
+      {
+        "counts": {
+          "fixed": 436846270,
+          "fixed_control": 436949400,
+          "learned": 427367783,
+          "stock": 485276853,
+          "stock_control": 484938123
+        },
+        "order": [
+          "fixed_control",
+          "stock_control",
+          "learned",
+          "fixed",
+          "stock"
+        ]
+      },
+      {
+        "counts": {
+          "fixed": 436850050,
+          "fixed_control": 437227056,
+          "learned": 427659968,
+          "stock": 486748815,
+          "stock_control": 485132514
+        },
+        "order": [
+          "fixed",
+          "learned",
+          "stock_control",
+          "fixed_control",
+          "stock"
+        ]
+      },
+      {
+        "counts": {
+          "fixed": 436824122,
+          "fixed_control": 436831248,
+          "learned": 427138550,
+          "stock": 485506823,
+          "stock_control": 484985518
+        },
+        "order": [
+          "stock",
+          "fixed_control",
+          "stock_control",
+          "learned",
+          "fixed"
+        ]
+      },
+      {
+        "counts": {
+          "fixed": 436591355,
+          "fixed_control": 436881152,
+          "learned": 427371682,
+          "stock": 485072290,
+          "stock_control": 485451796
+        },
+        "order": [
+          "learned",
+          "stock_control",
+          "fixed_control",
+          "stock",
+          "fixed"
+        ]
+      }
+    ],
+    "training-1": [
+      {
+        "counts": {
+          "fixed": 109381074,
+          "fixed_control": 109285356,
+          "learned": 106835731,
+          "stock": 118978411,
+          "stock_control": 119252518
+        },
+        "order": [
+          "stock_control",
+          "learned",
+          "fixed",
+          "stock",
+          "fixed_control"
+        ]
+      },
+      {
+        "counts": {
+          "fixed": 108944522,
+          "fixed_control": 108920992,
+          "learned": 106478045,
+          "stock": 118597949,
+          "stock_control": 118574814
+        },
+        "order": [
+          "stock",
+          "fixed",
+          "learned",
+          "stock_control",
+          "fixed_control"
+        ]
+      },
+      {
+        "counts": {
+          "fixed": 108916469,
+          "fixed_control": 108957953,
+          "learned": 106349190,
+          "stock": 118559207,
+          "stock_control": 118527369
+        },
+        "order": [
+          "fixed_control",
+          "stock_control",
+          "learned",
+          "fixed",
+          "stock"
+        ]
+      },
+      {
+        "counts": {
+          "fixed": 108934707,
+          "fixed_control": 108947507,
+          "learned": 106339986,
+          "stock": 118541580,
+          "stock_control": 118566568
+        },
+        "order": [
+          "fixed",
+          "learned",
+          "stock_control",
+          "fixed_control",
+          "stock"
+        ]
+      },
+      {
+        "counts": {
+          "fixed": 108961357,
+          "fixed_control": 108999525,
+          "learned": 106779349,
+          "stock": 120414939,
+          "stock_control": 118508721
+        },
+        "order": [
+          "stock",
+          "fixed_control",
+          "stock_control",
+          "learned",
+          "fixed"
+        ]
+      },
+      {
+        "counts": {
+          "fixed": 109371877,
+          "fixed_control": 108992786,
+          "learned": 106502802,
+          "stock": 119438567,
+          "stock_control": 118632234
+        },
+        "order": [
+          "learned",
+          "stock_control",
+          "fixed_control",
+          "stock",
+          "fixed"
+        ]
+      }
+    ],
+    "training-16": [
+      {
+        "counts": {
+          "fixed": 1584017821,
+          "fixed_control": 1588167942,
+          "learned": 1541920088,
+          "stock": 1740923348,
+          "stock_control": 1739002741
+        },
+        "order": [
+          "stock_control",
+          "learned",
+          "fixed",
+          "stock",
+          "fixed_control"
+        ]
+      },
+      {
+        "counts": {
+          "fixed": 1583454665,
+          "fixed_control": 1580891666,
+          "learned": 1541295017,
+          "stock": 1739432943,
+          "stock_control": 1735289278
+        },
+        "order": [
+          "stock",
+          "fixed",
+          "learned",
+          "stock_control",
+          "fixed_control"
+        ]
+      },
+      {
+        "counts": {
+          "fixed": 1579384587,
+          "fixed_control": 1579722716,
+          "learned": 1538751390,
+          "stock": 1733089442,
+          "stock_control": 1733128331
+        },
+        "order": [
+          "fixed_control",
+          "stock_control",
+          "learned",
+          "fixed",
+          "stock"
+        ]
+      },
+      {
+        "counts": {
+          "fixed": 1579484798,
+          "fixed_control": 1581039578,
+          "learned": 1538959374,
+          "stock": 1734303938,
+          "stock_control": 1734431156
+        },
+        "order": [
+          "fixed",
+          "learned",
+          "stock_control",
+          "fixed_control",
+          "stock"
+        ]
+      },
+      {
+        "counts": {
+          "fixed": 1579465749,
+          "fixed_control": 1579333689,
+          "learned": 1538428406,
+          "stock": 1733230693,
+          "stock_control": 1733579458
+        },
+        "order": [
+          "stock",
+          "fixed_control",
+          "stock_control",
+          "learned",
+          "fixed"
+        ]
+      },
+      {
+        "counts": {
+          "fixed": 1579517554,
+          "fixed_control": 1579113020,
+          "learned": 1538481326,
+          "stock": 1733042696,
+          "stock_control": 1732882367
+        },
+        "order": [
+          "learned",
+          "stock_control",
+          "fixed_control",
+          "stock",
+          "fixed"
+        ]
+      }
+    ],
+    "training-4": [
+      {
+        "counts": {
+          "fixed": 403542881,
+          "fixed_control": 403757194,
+          "learned": 393927416,
+          "stock": 441786152,
+          "stock_control": 442036696
+        },
+        "order": [
+          "stock_control",
+          "learned",
+          "fixed",
+          "stock",
+          "fixed_control"
+        ]
+      },
+      {
+        "counts": {
+          "fixed": 403112616,
+          "fixed_control": 403209184,
+          "learned": 392929488,
+          "stock": 443012388,
+          "stock_control": 442051313
+        },
+        "order": [
+          "stock",
+          "fixed",
+          "learned",
+          "stock_control",
+          "fixed_control"
+        ]
+      },
+      {
+        "counts": {
+          "fixed": 403934039,
+          "fixed_control": 402996529,
+          "learned": 392874849,
+          "stock": 441849882,
+          "stock_control": 441601706
+        },
+        "order": [
+          "fixed_control",
+          "stock_control",
+          "learned",
+          "fixed",
+          "stock"
+        ]
+      },
+      {
+        "counts": {
+          "fixed": 404433466,
+          "fixed_control": 404430219,
+          "learned": 393136423,
+          "stock": 441993567,
+          "stock_control": 441827538
+        },
+        "order": [
+          "fixed",
+          "learned",
+          "stock_control",
+          "fixed_control",
+          "stock"
+        ]
+      },
+      {
+        "counts": {
+          "fixed": 403630009,
+          "fixed_control": 403450319,
+          "learned": 393745959,
+          "stock": 441927754,
+          "stock_control": 442065851
+        },
+        "order": [
+          "stock",
+          "fixed_control",
+          "stock_control",
+          "learned",
+          "fixed"
+        ]
+      },
+      {
+        "counts": {
+          "fixed": 403864902,
+          "fixed_control": 403320750,
+          "learned": 393966433,
+          "stock": 443532170,
+          "stock_control": 442078578
+        },
+        "order": [
+          "learned",
+          "stock_control",
+          "fixed_control",
+          "stock",
+          "fixed"
+        ]
+      }
+    ]
+  },
+  "schema": "pcc.optimizer.counts.v2",
+  "scorer": {
+    "sha256": "9ceae7ed450768b962962bbe1a9f56cdf7252241f2fbd7d32f38935979b035a3",
+    "text_bytes": 64600,
+    "vectors": 1343
+  },
+  "seal": "61cbe058d983f153b3c270c3a20d6a7c2fe0c48db5622a7641d37e89343f88ea"
+}

@@ -358,6 +358,8 @@ def summarize(args):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(required=True)
+    from scripts.tune_evolution.campaign import register
+    register(commands)
     run = argparse.ArgumentParser(add_help=False)
     run.add_argument("--root", type=Path, default=trials.ROOT)
     run.add_argument("--archive", type=Path, required=True)

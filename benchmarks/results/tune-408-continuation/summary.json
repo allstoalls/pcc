@@ -1,0 +1,111 @@
+{
+  "schema": "pcc.optimizer.continuation.v1",
+  "source": "tune-408-estimated/training",
+  "source_seal": "75082cfe065766f6072d58cfcddd5eae4799ee2f88088ce5e0bbd2c9e1cf5be5",
+  "parent": "61cbe058d983f153b3c270c3a20d6a7c2fe0c48db5622a7641d37e89343f88ea",
+  "initial": [
+    "add",
+    [
+      "sub",
+      [
+        "sub",
+        "degree",
+        "negative"
+      ],
+      "linear"
+    ],
+    "overlap"
+  ],
+  "trajectory": [
+    2955,
+    2951,
+    2948,
+    2948
+  ],
+  "proposals": 24,
+  "selected": [
+    "add",
+    [
+      "sub",
+      [
+        "add",
+        [
+          "sub",
+          [
+            "sub",
+            "degree",
+            "negative"
+          ],
+          "linear"
+        ],
+        "overlap"
+      ],
+      "overlap"
+    ],
+    "pairs"
+  ],
+  "self_improvements": [
+    {
+      "policy": [
+        "add",
+        [
+          "sub",
+          [
+            "add",
+            [
+              "sub",
+              [
+                "sub",
+                "degree",
+                "negative"
+              ],
+              "linear"
+            ],
+            "overlap"
+          ],
+          "overlap"
+        ],
+        "linear"
+      ],
+      "proof_checked_costs": {
+        "raw": 5,
+        "stock": 3,
+        "final": 1
+      }
+    },
+    {
+      "policy": [
+        "add",
+        [
+          "add",
+          [
+            "sub",
+            [
+              "add",
+              [
+                "sub",
+                [
+                  "sub",
+                  "degree",
+                  "negative"
+                ],
+                "linear"
+              ],
+              "overlap"
+            ],
+            "overlap"
+          ],
+          "pairs"
+        ],
+        "linear"
+      ],
+      "proof_checked_costs": {
+        "raw": 6,
+        "stock": 4,
+        "final": 2
+      }
+    }
+  ],
+  "search_sha256": "20799dbaeb8f712b26ebfa87fa811b4f9d66b80065706ad71b1ded11b85f149d",
+  "holdout": null
+}
