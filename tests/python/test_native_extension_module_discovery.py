@@ -68,6 +68,16 @@ def _modules(source, name):
     return names[1:]
 
 
+@pytest.mark.parametrize("prefix", ["", "_"])
+def test_extension_implicit_frame_and_reload_dependencies(site, prefix):
+    extension = site / "pkg" / "_native.so"
+    extension.write_bytes((prefix + "PyImport_ReloadModule\0" + prefix + "PyEval_GetFrameBuiltins\0").encode())
+    source = site / "pkg" / "user.py"
+    source.write_text("from pkg import _native\n")
+    names = _modules(source, "pkg.user")
+    assert names.count("importlib") == names.count("builtins") == 1
+
+
 def test_packed_string_table_is_split_by_its_lengths():
     data = b"\x01\x02\x03\x04" * 5 + _packed_table("secrets", "ordered", "collections.abc")
     assert closure._packed_string_table_names(data) == ["__name__", "secrets", "ordered", "collections.abc"]
