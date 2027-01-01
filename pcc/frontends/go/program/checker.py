@@ -58,6 +58,7 @@ class Checker:
     def __init__(self, package, file):
         self.package, self.file = package, file
         self.bound, self.scope, self.function = {}, None, None
+        self.several = None
         self.iota = None
         self.generic = False  # Set when a type parameter was named.
 
@@ -326,7 +327,7 @@ class Checker:
         if e.op == "unary":
             return E("unary", type, e.pos, self.assign(e.x, type), None, e.z)
         if e.op == "builtin":
-            return E("builtin", type, e.pos, e.x, [self.assign(a, type) for a in e.y])
+            return E("builtin", type, e.pos, e.x, [self.assign(a, type) for a in e.y], e.z)
         self.error("internal error: untyped " + e.op, e)
 
     def convert(self, e, type, generic, pos):
@@ -498,7 +499,6 @@ class Checker:
             return x
         if found.method is None:
             return E("interface method", found.type, node.pos, x, found.index)
-        instance = found.method.instance(found.owner.arguments, found.method.generic_types())
         pointer = isinstance(x.type, t.Pointer)
         if found.method.pointer and not pointer:
             if not addressable(x):
@@ -508,6 +508,7 @@ class Checker:
             x = E("deref", x.type.element, node.pos, x)
         if found.method.parameters:
             return E("generic", None, node.pos, found.method, (), (x, found.owner.arguments))
+        instance = found.method.instance(found.owner.arguments)
         self.use(instance)
         return E("method", instance.type, node.pos, x, instance)
 
@@ -536,11 +537,17 @@ class Checker:
         found = lookup.lookup(type, node.name, self.package)
         if found is None or found is lookup.AMBIGUOUS or found.field is not None or not lookup.callable_on(type, found):
             self.error("%s undefined (type %s has no method %s)" % (node.name, t.describe(type), node.name), node)
-        signature = lookup.signature(found)
-        full = t.function((type,) + signature.parameters, signature.results, signature.variadic)
-        if found.method is not None:
-            self.use(found.method.instance(found.owner.arguments))
-        return E("method expression", full, node.pos, type, (node.name, self.package))
+        if found.method is None:
+            return self._method_expression(type, found.type, (node.name, self.package, ()), node)
+        if found.method.parameters:
+            return E("generic", None, node.pos, found.method, (), (None, found.owner.arguments, type, self.package))
+        instance = found.method.instance(found.owner.arguments)
+        self.use(instance)
+        return self._method_expression(type, instance.type, (node.name, self.package, ()), node)
+
+    def _method_expression(self, type, signature, named, node):
+        """`named` is the name, the package where it is written, and the type arguments of the method."""
+        return E("method expression", with_receiver(type, signature), node.pos, type, named)
 
     # Operators
 
@@ -929,16 +936,19 @@ class Checker:
         for parameter, argument in zip(function.parameters, arguments):
             if argument is None:
                 self.error("in call to %s, cannot infer %s" % (function.name, parameter[0]), node)
+        self.satisfied(function, arguments, node, e.z[1] if e.z is not None else ())
         if e.z is not None:
-            x, receiver = e.z
-            instance = function.instance(receiver, arguments)
+            instance = function.instance(e.z[1], arguments)
             self.use(instance)
-            return E("method", instance.type, node.pos, x, instance)
-        self.satisfied(function, arguments, node)
+            if e.z[0] is None:
+                return self._method_expression(e.z[2], instance.type, (function.name, e.z[3], arguments), node)
+            return E("method", instance.type, node.pos, e.z[0], instance)
         return self.instance(function.instance((), arguments), node)
 
-    def satisfied(self, function, arguments, node):
-        checker = function.checker().bind({p[0]: a for p, a in zip(function.parameters, arguments)})
+    def satisfied(self, function, arguments, node, receiver=()):
+        bound = dict(zip(function.receiver_names, receiver))
+        bound.update((p[0], a) for p, a in zip(function.parameters, arguments))
+        checker = function.checker().bind(bound)
         for (name, constraint, _), argument in zip(function.parameters, arguments):
             if t.mentions(argument):
                 continue
@@ -948,12 +958,13 @@ class Checker:
 
     def _inference(self, e):
         function = e.x
-        parameters = function.generic_types()
+        receiver = e.z[1] if e.z is not None else ()
+        parameters = function.generic_types(receiver)
         found = Inference(parameters)
         for parameter, argument in zip(parameters, e.y):
             found.bound[parameter] = argument
-        receiver = e.z[1] if e.z is not None else ()
-        return found, function.generic_signature(receiver)
+        signature = function.generic_signature(receiver)
+        return found, with_receiver(e.z[2], signature) if e.z is not None and e.z[0] is None else signature
 
     def infer_call(self, e, node):
         inference, signature = self._inference(e)
@@ -1013,6 +1024,11 @@ class Checker:
             self.error("cannot use generic function %s without instantiation" % e.x.name, e)
         inference.constraints()
         return self.assign(self.instantiated(e, inference.arguments(), e), type)
+
+
+def with_receiver(type, signature):
+    """The type of a method expression: the receiver is the first parameter."""
+    return t.function((type,) + signature.parameters, signature.results, signature.variadic)
 
 
 def lookup_assignable(own, type):

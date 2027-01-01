@@ -58,6 +58,9 @@ func caught(sig uint32, info *siginfo, context unsafe.Pointer) {
 			printframes(uintptr(regs.pc), uintptr(regs.fp), 40, gp, 0)
 			exit(2)
 		}
+		if regs.pc == 0 {
+			regs.pc = regs.lr // The call of a nil function: its caller has the fault.
+		}
 		gp.sig, gp.sigcode0, gp.sigcode1, gp.sigpc = sig, uintptr(info.si_code), address, uintptr(regs.pc)
 		routineOf(gp).faultlr = uintptr(regs.lr)
 		regs.lr = regs.pc

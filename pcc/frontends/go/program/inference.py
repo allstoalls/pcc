@@ -54,6 +54,8 @@ class Inference:
                 found = lookup.lookup(y, name, package)
                 if found is None or found is lookup.AMBIGUOUS or found.field is not None:
                     return False
+                if found.method is not None and found.method.parameters:
+                    return False
                 if not self.unify(signature, lookup.signature(found)):
                     return False
             return True

@@ -181,7 +181,7 @@ class FunctionName(Object):
         super().__init__(name, package, file, node)
         self.base, self.pointer, self.receiver_names = base, pointer, receiver_names
         self.parameters = node.parameters
-        self._parameter_types = None
+        self._parameter_types = {}
         self.linkname = None
         self.instances = {}
         self.identity = None
@@ -192,14 +192,18 @@ class FunctionName(Object):
             return prefix + ("(*%s)." if self.pointer else "%s.") % self.base.name + self.name
         return prefix + self.name + (self.identity or "")
 
-    def generic_types(self):
-        if self._parameter_types is None:
-            self._parameter_types = parameter_types(self, self.parameters, self.checker())
-        return self._parameter_types
+    def generic_types(self, receiver_arguments=()):
+        """The type parameters, for signatures that do not know the arguments yet. Those of a method can have constraints
+        that name the type parameters of its receiver."""
+        found = self._parameter_types.get(receiver_arguments)
+        if found is None:
+            checker = self.checker().bind(dict(zip(self.receiver_names, receiver_arguments)))
+            found = self._parameter_types[receiver_arguments] = parameter_types(self, self.parameters, checker)
+        return found
 
     def generic_signature(self, receiver_arguments=()):
         """The type of the function with its type parameters for what nobody has given."""
-        return self.instance(receiver_arguments, self.generic_types()).type
+        return self.instance(receiver_arguments, self.generic_types(receiver_arguments)).type
 
     def instance(self, receiver_arguments=(), arguments=()):
         key = receiver_arguments, arguments

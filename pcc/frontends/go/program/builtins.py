@@ -8,7 +8,12 @@ from .checker import E, has_calls
 
 
 def call(checker, name, node):
-    return _CALLS[name](checker, node, node.arguments)
+    before, checker.several = checker.several, None
+    found = _CALLS[name](checker, node, node.arguments)
+    several, checker.several = checker.several, before
+    if several is not None and found.op == "builtin":
+        found.z = several
+    return found
 
 
 def _count(checker, node, low, high=None):
@@ -17,11 +22,17 @@ def _count(checker, node, low, high=None):
         checker.error("%s arguments for %s" % ("not enough" if have < low else "too many", node.function.name), node)
 
 
-def _values(checker, node, count):
-    """The values of `count` arguments. One call can give all of them."""
+def _all(checker, node):
+    """The values of the arguments. One call can give all of them, and the expression keeps that call (`E.z`)."""
     found = checker.values(node.arguments)
     if isinstance(found, E):
-        checker.error("several values from one call in a call of a built-in function are not supported", node)
+        checker.several = found
+        return [E("part", type, node.pos, index) for index, type in enumerate(found.type.elements)]
+    return found
+
+
+def _values(checker, node, count):
+    found = _all(checker, node)
     if len(found) != count:
         _count(checker, node, count, count)
     return found
@@ -33,9 +44,7 @@ def _make(type, node, name, *parts):
 
 def _append(checker, node, arguments):
     _count(checker, node, 1)
-    given = checker.values(arguments)
-    if isinstance(given, E):
-        checker.error("several values from one call in append are not supported", node)
+    given = _all(checker, node)
     first = checker.value(given[0]) if given[0].type is not t.NIL else given[0]
     under = first.type.underlying
     if not isinstance(under, t.SliceType):
@@ -162,7 +171,7 @@ def _make_call(checker, node, arguments):
 
 def _extreme(checker, node, arguments):
     _count(checker, node, 1)
-    name, given = node.function.name, checker.values(arguments)
+    name, given = node.function.name, _all(checker, node)
     x = given[0]
     for other in given[1:]:
         x, _ = checker.matched("<", x, other, node)
@@ -195,7 +204,7 @@ def _panic(checker, node, arguments):
 
 
 def _print(checker, node, arguments):
-    given = [checker.value(one) if one.type is not t.NIL else one for one in checker.values(arguments)]
+    given = [checker.value(one) if one.type is not t.NIL else one for one in _all(checker, node)]
     for index, one in enumerate(given):
         if one.op == "const" and one.type is t.INT and not isinstance(arguments[index], s.Call):
             given[index] = E("const", t.INT64, one.pos, one.x)

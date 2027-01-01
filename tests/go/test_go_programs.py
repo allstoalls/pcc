@@ -7,6 +7,8 @@ Each file in `programs` is one program:
 * formatting: fmt, errors, sort, strconv, files;
 * libraries: encoding/json, regexp, text/template, math/big, crypto, compress/gzip, time, calls through reflect;
 * network: TCP, HTTP, other programs, signals;
+* details: several values for a predeclared function, packages of names in reflect, calls of nil functions;
+* methods: type parameters of methods;
 * traces: who called whom, with file and line, and a panic that ends the program.
 """
 import re
@@ -27,11 +29,51 @@ def both(tmp_path, name):
 
 
 @needs_library
-@pytest.mark.parametrize("name", ("language", "goroutines", "formatting", "libraries", "network"))
+@pytest.mark.parametrize("name", ("language", "goroutines", "formatting", "libraries", "network", "details", "methods"))
 def test_program_does_what_go_makes_of_it(tmp_path, name):
     made, expected = both(tmp_path, name)
     assert (made.returncode, made.stdout, made.stderr) == (expected.returncode, expected.stdout, expected.stderr)
     assert expected.returncode == 0 and len(expected.stdout + expected.stderr) > 100
+
+
+SYSTEM = {
+    "main.go": """package main
+
+import (
+	"syscall"
+	_ "unsafe"
+)
+
+//go:linkname call syscall.syscall
+func call(fn, a1, a2, a3 uintptr) (r1, r2 uintptr, err syscall.Errno)
+
+var libc_umask_trampoline_addr uintptr
+
+//go:cgo_import_dynamic libc_umask umask "/usr/lib/libSystem.B.dylib"
+
+func main() {
+	call(libc_umask_trampoline_addr, 0o27, 0, 0)
+	before, _, _ := call(libc_umask_trampoline_addr, 0o22, 0, 0)
+	println(before)
+}
+""",
+    "addresses_darwin_arm64.s": """#include "textflag.h"
+
+TEXT libc_umask_trampoline<>(SB),NOSPLIT,$0-0
+	JMP	libc_umask(SB)
+GLOBL	·libc_umask_trampoline_addr(SB), RODATA, $8
+DATA	·libc_umask_trampoline_addr(SB)/8, $libc_umask_trampoline<>(SB)
+""",
+}
+
+
+@needs_library
+def test_addresses_of_system_functions_in_variables(tmp_path):
+    # golang.org/x/sys declares the functions of macOS this way.
+    made = sources.run(sources.compiled(tmp_path, SYSTEM))
+    assert (made.returncode, made.stderr) == (0, "23\n")
+    expected = sources.run(sources.reference(tmp_path, "-ldflags=-checklinkname=0"))
+    assert (expected.returncode, expected.stderr) == (0, "23\n")
 
 
 def _without_addresses(text):

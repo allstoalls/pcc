@@ -16,6 +16,8 @@ from .statements import Function, function_body, initializer
 from .tokens import GoError
 from .values import mangled, shape
 
+_ADDRESS = "_trampoline_addr"
+
 
 def package_code(program, package):
     """(a module with the function that initializes the package, {symbol of a variable: a module that defines it})"""
@@ -42,7 +44,7 @@ def package_code(program, package):
     for variable in zero:
         if variable.name != "_" and not (variable.linkname and program.definition(variable.symbol()) not in (
                 None, variable)):
-            pieces[variable.symbol()] = _definition(program, variable, Image(0), "")
+            pieces[variable.symbol()] = _outside(program, variable) or _definition(program, variable, Image(0), "")
     writer = Body(code)
     nothing = shape((), ())
     for own, function in _order(package, dynamic):
@@ -58,6 +60,20 @@ def package_code(program, package):
 
 def initial(package):
     return "initialize." + mangled(package.symbol)
+
+
+def _outside(program, variable):
+    """The module for a variable that assembler fills with the address of a function of the system: `golang.org/x/sys`
+    names them so."""
+    if not variable.name.endswith(_ADDRESS):
+        return None
+    outside = program.dynamic.get(variable.name[:-len(_ADDRESS)])
+    if outside is None:
+        return None
+    module = Module(program, "")
+    module.declared[outside] = "declare i64 @" + outside + "()"
+    module.define(mangled(variable.symbol()), "global ptr @" + outside + ", align 8")
+    return module
 
 
 def _definition(program, variable, image, prefix, module=None):
@@ -161,9 +177,10 @@ def references(package, function, memory):
                 instance = one.y
                 work.append(one.x)
             elif one.op == "method expression":
-                method = lookup.lookup(one.x, *one.y)
+                name, outside, arguments = one.y
+                method = lookup.lookup(one.x, name, outside)
                 if method.method is not None:
-                    instance = method.method.instance(method.owner.arguments)
+                    instance = method.method.instance(method.owner.arguments, arguments)
             else:
                 work += [one.x, one.y]
             if isinstance(instance, objects.Instance) and instance.function.package is package:

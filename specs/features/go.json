@@ -4119,7 +4119,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:2a895971f4dd6bd08a3d97c6023df80dd6eead1acf79ca6d00ba4f8b2e9f87e1",
+        "source_revision": "sha256:e85bcae7e30aa8e573628f057cbbd69c0366f9d97975c8cf185703ec41ac5fbc",
         "sources": [
           {
             "path": "pcc/frontends/go/program/__init__.py",
@@ -4131,15 +4131,15 @@
           },
           {
             "path": "pcc/frontends/go/program/builtins.py",
-            "sha256": "4fcfd991acecdd0062f15773e33d13ba2c861cf9ad7349fa43b1e491d6d834d1"
+            "sha256": "2e4aac766cfb34b7ccda1512c37d69b7b901d8ecb57f626101f02854f1dd9aba"
           },
           {
             "path": "pcc/frontends/go/program/checker.py",
-            "sha256": "6e211ff0038930de293eccca1b464af4479e0cb0ad9c914ffdcc583aa0721601"
+            "sha256": "4d28ae0de5dedc0c5959ca52c2f44373b0134bb6b336558a2dbc1c545adfe7d9"
           },
           {
             "path": "pcc/frontends/go/program/codegen.py",
-            "sha256": "2199538eac8d374ea0cecd9e66ad3dc332e36a450db4202791f2de893a686c0e"
+            "sha256": "459536531697043ebc96d312ad6df10209607c885a096368aa925a361b94ec88"
           },
           {
             "path": "pcc/frontends/go/program/constants.py",
@@ -4147,7 +4147,7 @@
           },
           {
             "path": "pcc/frontends/go/program/descriptors.py",
-            "sha256": "f52fed30ddbb9335591ad5d84e713759a1a88a4b007ebd29d8701fcb4bb22632"
+            "sha256": "0bce5134b9a9fb47088cbb8d324418488cd552ab56b800f2fb7e46ddcc2089ac"
           },
           {
             "path": "pcc/frontends/go/program/emission.py",
@@ -4155,11 +4155,11 @@
           },
           {
             "path": "pcc/frontends/go/program/inference.py",
-            "sha256": "82f3952fc46ec516d1f0b0067b39a9fb9fd3aafc01b5b43a569d7e3c8a0a849b"
+            "sha256": "f98c7555b03fb0786d799f5cd65e5160ed22c6a595378931a28d65f3bfa32d59"
           },
           {
             "path": "pcc/frontends/go/program/initialization.py",
-            "sha256": "8af8315c38d8fae25c3149665b32d2bd2f64ea3b24fe89c28ac64b7dd4e7992b"
+            "sha256": "b8717c5da202ce1995e44533fb9a55b7170a661675b8bc1118ae9c2dc31cdc47"
           },
           {
             "path": "pcc/frontends/go/program/intrinsics.py",
@@ -4178,8 +4178,12 @@
             "sha256": "bb961a9fc087c85183b1a0396159bbe9158514c7019c548d1974b63591704140"
           },
           {
+            "path": "pcc/frontends/go/program/library/internal/reflectlite/pcc.go",
+            "sha256": "cfcee1c4feba8bccb097430414a40d9e1b508923019f6e8df92d01adac4ac6f1"
+          },
+          {
             "path": "pcc/frontends/go/program/library/reflect/pcc.go",
-            "sha256": "8766995a77721eaabf0b80c624bb267dc6f2d8ac0d8ed5d43f4208d2e2425ad9"
+            "sha256": "8f71a1d6a10f6b60847ed3b67222f5e251940dd7873cdaede0d0a97a5f90bf85"
           },
           {
             "path": "pcc/frontends/go/program/library/runtime/pcc_barrier.go",
@@ -4207,7 +4211,7 @@
           },
           {
             "path": "pcc/frontends/go/program/library/runtime/pcc_signal.go",
-            "sha256": "9fe8b73015c0b97d36a52dd2a3ba516dd8d892f1ca9922a53b2ac023eb923bd4"
+            "sha256": "2d0c265e9fcf45ec956040d1e689b3cb2e14ba3e9ffba5788323a5ed5d241c87"
           },
           {
             "path": "pcc/frontends/go/program/library/runtime/pcc_trace.go",
@@ -4219,15 +4223,15 @@
           },
           {
             "path": "pcc/frontends/go/program/lookup.py",
-            "sha256": "9716ebe8dbb396207d6a66b4f2fda973766fb82996a5e5beca133d3154774e82"
+            "sha256": "b3b0b7a788f5f27002e8d00d4f46f53ba685f9b776a0f10f9c49c254f13249f0"
           },
           {
             "path": "pcc/frontends/go/program/objects.py",
-            "sha256": "7064ced4c54660e68362cbba6cc5d50c287d9ad329f981e020d356d7eef85039"
+            "sha256": "23767b610d73e55909c03bce2351fa6fa3d380d415aeacc607a39337e32b486e"
           },
           {
             "path": "pcc/frontends/go/program/operations.py",
-            "sha256": "a3e86f3989355b567c78473664e51a867744e6d4be1b3e668b91f85caabad807"
+            "sha256": "485ac204986089349866c6bddce35d956c99546c2736b38a5b8f138105236f2e"
           },
           {
             "path": "pcc/frontends/go/program/packages.py",
@@ -4282,7 +4286,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:fc35c2859e1a449fbc3fcd8ebb2087669dd2b123acad4fc8d5103559330950f5",
+        "source_revision": "sha256:1645d1628799bf9ab7f1c9274340524ad188ca52a05bce18dc1fdab7dd41b577",
         "sources": [
           {
             "path": "pcc/backend/self_backend_aarch64_darwin_calls.py",
@@ -4298,7 +4302,7 @@
           },
           {
             "path": "pcc/frontends/go/program/codegen.py",
-            "sha256": "2199538eac8d374ea0cecd9e66ad3dc332e36a450db4202791f2de893a686c0e"
+            "sha256": "459536531697043ebc96d312ad6df10209607c885a096368aa925a361b94ec88"
           },
           {
             "path": "pcc/frontends/go/program/emission.py",
@@ -4310,7 +4314,7 @@
           },
           {
             "path": "pcc/frontends/go/program/library/runtime/pcc_signal.go",
-            "sha256": "9fe8b73015c0b97d36a52dd2a3ba516dd8d892f1ca9922a53b2ac023eb923bd4"
+            "sha256": "2d0c265e9fcf45ec956040d1e689b3cb2e14ba3e9ffba5788323a5ed5d241c87"
           },
           {
             "path": "pcc/frontends/go/program/library/runtime/pcc_trace.go",
@@ -4318,7 +4322,7 @@
           },
           {
             "path": "pcc/frontends/go/program/operations.py",
-            "sha256": "a3e86f3989355b567c78473664e51a867744e6d4be1b3e668b91f85caabad807"
+            "sha256": "485ac204986089349866c6bddce35d956c99546c2736b38a5b8f138105236f2e"
           }
         ]
       },

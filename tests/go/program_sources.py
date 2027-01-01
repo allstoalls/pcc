@@ -47,14 +47,14 @@ def compiled(tmp_path, files, jobs=4):
     return output
 
 
-def reference(tmp_path):
+def reference(tmp_path, *flags):
     """The same program, made by Go's own toolchain."""
     command = os.path.join(os.path.dirname(ROOT), "bin", "go")
     environment = {**os.environ, "GOROOT": os.path.dirname(ROOT), "GOTOOLCHAIN": "local", "GOPROXY": "off",
                    "CGO_ENABLED": "0", "GOFLAGS": "-mod=mod"}
     cache = environment.setdefault("GOCACHE", str(tmp_path / "cache"))
     with reference_build_slot(cache):
-        subprocess.run([command, "build", "-o", str(tmp_path / "reference"), "."], cwd=tmp_path / "program",
+        subprocess.run([command, "build", *flags, "-o", str(tmp_path / "reference"), "."], cwd=tmp_path / "program",
                        env=environment, check=True, timeout=REFERENCE_BUILD_SECONDS, stdin=subprocess.DEVNULL)
     return tmp_path / "reference"
 

@@ -309,8 +309,12 @@ class Body(Operations):
                 arguments = [keep(one.type, value) for one, value in zip(arguments, self.evaluated(arguments))]
             later = E("call", e.type, e.pos, function, arguments)
         elif e.op == "builtin":
+            before = self.parts
+            if e.z is not None:
+                self.parts = [self.held(type, one) for type, one in zip(e.z.type.elements, self.values(e.z))]
             later = E("builtin", e.type, e.pos, e.x, [
                 one if one.op in ("const", "nil") else keep(one.type, self.value(one)) for one in e.y])
+            self.parts = before
         else:
             later = E(e.op, e.type, e.pos, keep(e.x.type, self.value(e.x)), e.y, e.z)
         name = self.module.unique("later")

@@ -180,7 +180,7 @@ class Tables:
         put(44, self.types.get(t.pointer(type), 0), 4)
         self.rest(module, type, image, put)
         if uncommon:
-            path = type.package.path if type.named and type.package is not None else ""
+            path = type.package.symbol if type.named and type.package is not None else ""
             if type.named and type.package is not None and type.package.symbol == "main":
                 path = "main"
             put(base, self.name(path, public=False) if path else 0, 4)
@@ -194,7 +194,7 @@ class Tables:
         at = place + 8 * len(after)
         for name, package, found in methods:
             codes = kept.get((name, package))
-            put(at, self.name(name, package=None if package is None else package.path), 4)
+            put(at, self.name(name, package=None if package is None else package.symbol), 4)
             if codes is None:
                 put(at + 4, -1, 4)
                 put(at + 8, -1, 4)
@@ -247,7 +247,7 @@ class Tables:
             offsets = t.layout(under)[2]
             outside = next((f.package for f in under.fields if not exported(f.name) and f.package), None)
             if outside is not None:
-                image.pointers[at] = self.name_pointer(module, self.name(outside.path, public=False))
+                image.pointers[at] = self.name_pointer(module, self.name(outside.symbol, public=False))
             fields = Image(24 * len(under.fields))
             for number, field in enumerate(under.fields):
                 name = self.name(field.name, field.tag, field.embedded)
@@ -260,10 +260,10 @@ class Tables:
             if outside is None and type.named:
                 outside = type.package
             if outside is not None:
-                image.pointers[at] = self.name_pointer(module, self.name(outside.path, public=False))
+                image.pointers[at] = self.name_pointer(module, self.name(outside.symbol, public=False))
             rows = Image(8 * len(under.methods))
             for number, (name, package, signature) in enumerate(under.methods):
-                name = self.name(name, package=None if package is None else package.path)
+                name = self.name(name, package=None if package is None else package.symbol)
                 rows.data[8 * number:8 * number + 8] = name.to_bytes(4, "little") + self.types[signature].to_bytes(
                     4, "little")
             self.list(module, image, put, at + 8, rows, len(under.methods))

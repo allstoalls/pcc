@@ -109,6 +109,12 @@ def callable_on(type, found):
     return found.method is None or not found.method.pointer or found.indirect
 
 
+def _in_method_set(type, found):
+    """Whether an interface can reach what `lookup` found. A method with type parameters of its own satisfies none."""
+    return not (found is None or found is AMBIGUOUS or found.field is not None or not callable_on(type, found)
+                or found.method is not None and found.method.parameters)
+
+
 def signature(found):
     """The type of a method that `lookup` found."""
     if found.method is None:
@@ -127,7 +133,7 @@ def method_set(type):
         if not isinstance(type, t.Pointer) or not isinstance(type.element.underlying, (t.Pointer, t.Interface)):
             for name, package in method_names(type):
                 found = lookup(type, name, package)
-                if found is None or found is AMBIGUOUS or found.field is not None or not callable_on(type, found):
+                if not _in_method_set(type, found):
                     continue
                 rows.append((name, package, found))
         rows.sort(key=lambda row: (row[0], row[1].path if row[1] else ""))
@@ -148,7 +154,7 @@ def missing_method(type, wanted):
         return None
     for name, package, signature_ in wanted.methods:
         found = lookup(type, name, package)
-        if found is None or found is AMBIGUOUS or found.field is not None or not callable_on(type, found):
+        if not _in_method_set(type, found):
             return name
         if signature(found) is not signature_:
             return name

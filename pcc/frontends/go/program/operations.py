@@ -259,24 +259,28 @@ class Operations(Writer):
             self.places[local] = "memory", self.add(("ptr", "%context"), offset)
 
     def method_expression(self, e):
-        name, package = e.y
+        name, package, arguments = e.y
         full = e.type
         wanted = shape(full.parameters, full.results)
-        code = "expression." + mangled(t.symbol(e.x)) + "." + name
+        code = "expression." + mangled(t.symbol(e.x) + "." + name + "".join("$" + t.symbol(a) for a in arguments))
         if code not in self.module.defined:
             self.module.defined.add(code)
             writer = type(self)(self.module)
             values, out, _ = writer.receive(wanted)
-            writer.give_back(wanted, writer.call_method(e.x, name, package, values[0], values[1:]), out)
+            writer.give_back(wanted, writer.call_method(
+                e.x, name, package, values[0], values[1:], arguments), out)
             writer.finish(code, wanted, internal=True)
         return [self.module.function_object("@" + code)]
 
-    def call_method(self, type, name, package, receiver, arguments):
+    def call_method(self, type, name, package, receiver, arguments, type_arguments=()):
         """Call a method that the type has, or one of an embedded field."""
         local = objects.Local("x", type, None, self.pos)
         self.places[local] = ("memory", receiver[0]) if scalars(type) is None else ("value", receiver)
         checker = Checker(package, None) if package is not None else Checker(next(iter(self.program.order)), None)
-        return self.call_values(checker.select(E("local", type, self.pos, local), name, At(self.pos)), arguments)
+        found = checker.select(E("local", type, self.pos, local), name, At(self.pos))
+        if type_arguments:
+            found = checker.instantiated(found, type_arguments, At(self.pos))
+        return self.call_values(found, arguments)
 
     def nil_check(self, pointer):
         """Fail as a use of the pointer would, if it is nil."""
@@ -1191,7 +1195,13 @@ class Operations(Writer):
     # Built-in functions
 
     def builtin(self, e):
-        return _BUILTINS[e.x](self, e, e.y)
+        if e.z is None:
+            return _BUILTINS[e.x](self, e, e.y)
+        before, self.parts = self.parts, [self.held(type, one) for type, one in zip(
+            e.z.type.elements, self.values(e.z))]
+        found = _BUILTINS[e.x](self, e, e.y)
+        self.parts = before
+        return found
 
     def count(self, e, arguments):
         x = arguments[0]
