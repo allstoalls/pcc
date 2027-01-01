@@ -7,8 +7,11 @@ it sets or copies something.
 from _thread import _forget_nothing, _LocalState, _thread_states, _weakref_new
 from pcc.extern import c_int64, c_obj, c_void, extern
 
-# CPython has these functions in C.
+# CPython has these functions in C: they are in no traceback, and a signal's
+# handler runs before or after one of them, never inside it. One that raised in
+# PyContext_Enter() would leave its caller in a context that it cannot exit.
 __pcc_builtin_functions__ = True
+__pcc_recursion_counts__ = ()
 
 __all__ = ('Context', 'ContextVar', 'Token', 'copy_context')
 

@@ -29,6 +29,7 @@ from pcc.unsafe import (
 )
 
 py_decref            = extern("py_decref",            (c_ptr,),                   c_void)
+py_signal_poll       = extern("py_signal_poll",       (),                         c_int64)
 py_str_check         = extern("py_str_check",         (c_ptr,),                   c_int64)
 py_str_len           = extern("py_str_len",           (c_ptr,),                   c_int64)
 py_str_utf8          = extern("py_str_utf8",          (c_ptr,),                   c_ptr)
@@ -98,6 +99,8 @@ def _write_fd(fd: int, text):
             if number != 4:
                 # EINTR (4 on Darwin and Linux) retries; others raise OSError.
                 py_os_raise_errno(number)
+                return null()
+            if py_signal_poll() != 0:
                 return null()
         elif wrote == 0:
             py_os_raise_errno(5)

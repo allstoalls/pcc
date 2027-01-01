@@ -43,6 +43,7 @@ pcc_platform_ftruncate = extern(
     "pcc_platform_ftruncate", (c_int64, c_int64), c_int64
 )
 pcc_thread_safepoint = extern("pcc_thread_safepoint", (), c_void)
+py_signal_poll = extern("py_signal_poll", (), c_int64)
 py_file_fdopen_options = extern("py_file_fdopen_options",
     (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_int64), c_ptr)
 py_file_open_buffered = extern("py_file_open_buffered",
@@ -749,7 +750,7 @@ def _os_pwrite_entry(captures, args):
         status: int = pcc_platform_pwrite(descriptor, load_ptr(view, 0), load_i64(view, 16), offset)
         while status == -4 and not py_err_occurred():
             pcc_thread_safepoint()
-            if not py_err_occurred():
+            if py_signal_poll() == 0 and not py_err_occurred():
                 status = pcc_platform_pwrite(descriptor, load_ptr(view, 0), load_i64(view, 16), offset)
         if not py_err_occurred():
             if status < 0:
@@ -787,7 +788,7 @@ def _os_ftruncate_entry(captures, args):
         status: int = pcc_platform_ftruncate(descriptor, length)
         while status == -4 and not py_err_occurred():
             pcc_thread_safepoint()
-            if not py_err_occurred():
+            if py_signal_poll() == 0 and not py_err_occurred():
                 status = pcc_platform_ftruncate(descriptor, length)
         if not py_err_occurred():
             if status < 0:

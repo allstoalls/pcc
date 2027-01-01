@@ -18,6 +18,7 @@ py_incref = extern("py_incref", (c_ptr,), c_void)
 pcc_gc_scheduler_root_register_handle = extern("pcc_gc_scheduler_root_register_handle", (c_ptr,), c_ptr)
 pcc_gc_scheduler_root_unregister_handle = extern("pcc_gc_scheduler_root_unregister_handle", (c_ptr,), c_void)
 pcc_thread_safepoint = extern("pcc_thread_safepoint", (), c_void)
+py_signal_poll = extern("py_signal_poll", (), c_int64)
 pcc_platform_sleep_ns = extern("pcc_platform_sleep_ns", (c_int64,), c_int64)
 
 
@@ -68,7 +69,7 @@ def _lock_error(status: int):
 
 def _wait_piece() -> int:
     pcc_thread_safepoint()
-    if py_err_occurred() != 0:
+    if py_signal_poll() != 0 or py_err_occurred() != 0:
         return 0
     pcc_platform_sleep_ns(5000000)
     pcc_thread_safepoint()

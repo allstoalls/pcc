@@ -606,6 +606,11 @@
       "id": "library.asyncio-never-awaited",
       "title": "Standard library: detect never-awaited coroutines",
       "url": "https://docs.python.org/3.15/library/asyncio-dev.html#detect-never-awaited-coroutines"
+    },
+    {
+      "id": "library.signal-handlers",
+      "title": "Standard library: execution of Python signal handlers",
+      "url": "https://docs.python.org/3.15/library/signal.html#execution-of-python-signal-handlers"
     }
   ],
   "features": [
@@ -5540,6 +5545,47 @@
           {
             "path": "pcc/stdlib/asyncio/base_events.py",
             "sha256": "c956d905826a64399e0b8780bdce2584dedc838eb54f79d95f4ed11d4d7caa32"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.signals.interrupted-calls",
+      "title": "Python signal handlers during file calls",
+      "chapter_ids": [
+        "library.signal-handlers"
+      ],
+      "scope": "A read, write, open, lock or truncation that a signal interrupts runs the Python handler and goes on, or raises what the handler raised (PEP 475). A handler that raises inside a library function that stands for C code leaves its state usable.",
+      "tests": [
+        "tests/python/test_signals_during_calls.py::test_a_read_goes_on_after_the_handler",
+        "tests/python/test_signals_during_calls.py::test_a_raising_handler_leaves_the_context_usable"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:60092d81dfaf929516c6e8a050115dd378b9720bc2b6b06f95380a9818c08bb5",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_file.py",
+            "sha256": "8e502451dd0a45e835d7567b3fb5a2898d53f1573ef8c13ff269222050ec2d55"
+          },
+          {
+            "path": "pcc/runtime/py/py_file_lock.py",
+            "sha256": "d8c4efcae3f8d7f3a432f7a39c6d1ab9a8a23efd6f7054fa5c8116bf7c0d06a8"
+          },
+          {
+            "path": "pcc/runtime/py/py_file_open.py",
+            "sha256": "acce03fe8ee4b328eb9952ce3f27696ba7c32805c6a63a5d28053b81ef85b308"
+          },
+          {
+            "path": "pcc/runtime/py/py_print_sys.py",
+            "sha256": "546264e0e66accf538f8f751992d8a6ad1d17984bcca5343d4ef4319cd0e0349"
+          },
+          {
+            "path": "pcc/stdlib/_contextvars.py",
+            "sha256": "d52e3f4a65bdd16248eeec1a7492ff57f23ab5814be1fab400a0fcaf8e2f0101"
           }
         ]
       },

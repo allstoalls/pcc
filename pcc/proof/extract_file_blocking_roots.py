@@ -25,7 +25,7 @@ PINS = {
     '_file_read_body': '6a0dcb15087388e958652e9237b5f87e2d3796d713cdbe88f42ca27575ecda0a',
     '_file_binary_read': 'e781ba080ca7aa180610b677e653e82ca07ab61e26e261b6d2b5d83b9cbf5809',
     '_file_receive': '352b2c8a26a471be9355404c7d751bc83366665a7e79e37e5948d8d23755420e',
-    '_file_receive_direct': '19effe49f9800d556be6bc7dd89852b3bc65b72665e94c218312b054ea897ab5',
+    '_file_receive_direct': '1ad5417130d593a5b9401f23d68d67e99e395b82619e2a898eac2fe53f7f4c09', '_file_interrupted': '50fe312f7eda03e47e5544e3b4b280dc7798c7ad9fac08c23983dd06a97ea6e0',
     '_file_fill': '0cfeed7e62a0e76ca693c8522c8be87f9024835504a94b77747c0e9ed256e131',
     '_file_source': 'db8be898d82b53c0b5ab1938fd0e547131b755c3c1ec2e6503f5b42a7a0e2843',
     '_file_lower': 'a003180b16c81d7c1585ff67f81ae6c9363f212765d35cb183792dc219442037',
@@ -42,11 +42,11 @@ PINS = {
     'pcc_file_blocking_leave': '02fcb3259dbceb6ec86208105b91af6d2b69d767bf712aaa1018acea2cfa44c8',
 },
 'freestanding_thread_kernel_pthread.py': {
-    'pcc_thread_blocking_enter': '6139fb8be2e40d8e74c94aa445c230c3499ded6dff7e3c448311ac33e42ae213',
+    'pcc_thread_blocking_enter': '15a109882e6038175c695ecde6300313d0c203cb03b6a6bdde50876ba5723720',
     '_enter_exited': '475b050a3aa9c482c355c297654d1ba5263b21b895d9ec49c8b68ea04a4b6f8d',
     '_thread_record_mark': 'f34b8a2071e0149ce76672e8664a14d22128e82587bdac401204a74c7541700c',
     '_thread_snapshot_roots': 'e1d756502d13c823e42ec045fed8f697e77ccd95152fcdc5d78ed183f446698a',
-    'pcc_thread_blocking_leave': '446fa2b6200d5e01747d0a2106a821c2de87c38e9d789a1f82121076fd825616',
+    'pcc_thread_blocking_leave': '491239b4cf4bf704779227f889d83a3084609b138221838fffb06756e6651eb1',
     '_leave_exited': 'c5fbd930b9080fa1ede7e99c3e8969d1713bccd802bf0150546455f66686ec47',
 },
 'freestanding_gc_frame_registry.py': {

@@ -105,6 +105,7 @@ py_module_attr_store = extern("py_module_attr_store", (c_ptr, c_ptr, c_ptr), c_i
 py_module_attr_remove = extern("py_module_attr_remove", (c_ptr, c_ptr), c_int64)
 pcc_platform_ftruncate = extern("pcc_platform_ftruncate", (c_int64, c_int64), c_int64)
 pcc_thread_safepoint = extern("pcc_thread_safepoint", (), c_void)
+py_signal_poll = extern("py_signal_poll", (), c_int64)
 pcc_thread_blocking_enter = extern("pcc_thread_blocking_enter", (c_ptr,), c_int64)
 pcc_file_blocking_leave = extern("pcc_file_blocking_leave", (c_int64,), c_void)
 
@@ -1368,6 +1369,16 @@ def _stream_read(target, count: int, fp) -> int:
     return received
 
 
+def _file_interrupted() -> int:
+    """Between a call that a signal ended and its repetition: the signal's
+    Python handler runs now, not after the data that the call waits for
+    (PEP 475). -1 when the handler raised."""
+    pcc_thread_safepoint()
+    if py_signal_poll() != 0 or py_err_occurred() != 0:
+        return -1
+    return 0
+
+
 def _file_seek_code(position: int) -> int:
     """The errno of a seek_file() that failed."""
     if (load_i8(target_sys_platform(), 0) == 100 or load_i8(target_sys_platform(), 0) == 105):
@@ -1395,8 +1406,7 @@ def _file_receive_direct(fp, target, size: int) -> int:
             return -2
         if code != 4:
             return _file_raise_errno(code, null())
-        pcc_thread_safepoint()
-        if py_err_occurred() != 0:
+        if _file_interrupted() != 0:
             return -1
 
 
@@ -2098,8 +2108,7 @@ def _file_write_raw(slots, data, count: int) -> int:
             return 0
         if code != 4:
             return _file_raise_errno(code, null())
-        pcc_thread_safepoint()
-        if py_err_occurred() != 0:
+        if _file_interrupted() != 0:
             return -1
     store_ptr(slots, _FILE_RESULT * _FILE_BYTES, py_int_from_i64(wrote))
     return _file_adopt(slots, _FILE_RESULT)
@@ -3023,8 +3032,7 @@ def _file_truncate_body(file, size: int):
             return null()
     status: int = pcc_platform_ftruncate(fileno(fp), size)
     while status == -4:
-        pcc_thread_safepoint()
-        if py_err_occurred() != 0:
+        if _file_interrupted() != 0:
             return null()
         status = pcc_platform_ftruncate(fileno(fp), size)
     if status < 0:

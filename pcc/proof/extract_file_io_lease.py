@@ -10,7 +10,7 @@ from pcc.proof.extract_root_transfer import normalized, validate_bindings
 ROOT=Path(extract.RUNTIME)
 PINS={'py_file.py': {'_file_seek_body': '4be91654f7428b485cd1a6c84f1e085107767a847e62ab4f1be458eae2c4ac3b',
                     '_file_tell_body': '9c46cafd74eeed8c8126e8d5efd2d4c6f030842a17ffee198a4ea110da066b53',
-                    '_file_truncate_body': 'c75d65d05c4baf6f77bfe4d69e27c7edce762e3f571dda1b9629d49b81408737',
+                    '_file_truncate_body': '0b2986bfa505aa2a73768bec7167edeb93682d5d4246e080fa32971611486c03', '_file_interrupted': '50fe312f7eda03e47e5544e3b4b280dc7798c7ad9fac08c23983dd06a97ea6e0',
                     '_file_flush_body': '561fe6ce8280f0f4fae59382a267f167a182ad199f9a7b23e81cc63a006f1930',
                     '_file_fileno_body': 'a9695802d593f0d0e9fdf94658a2ce969e08a527ef9c0a87d577bf8be0555db8',
                     'pcc_file_read_all': 'acf564bd50ded4b09047996ea4401ea38003a538430773c94f769efa766fb0ba',
