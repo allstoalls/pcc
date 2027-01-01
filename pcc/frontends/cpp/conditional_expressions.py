@@ -121,7 +121,7 @@ def _class_operand(parser, operand, dtype, coord):
     """This operand as a prvalue of class `dtype`: its C value, or a plan that constructs it."""
     from pcc.frontends.cpp.class_result_prvalues import converted
     from pcc.frontends.cpp.class_values import available, converted_value, same_class_value
-    from pcc.frontends.cpp.conversion_functions import converted as from_function
+    from pcc.frontends.cpp.conversion_functions import converted as from_function, object_lvalue
     from pcc.frontends.cpp.parser import Expression
     operand = from_function(parser, operand, dtype, coord)
     if available(parser, dtype):
@@ -158,7 +158,7 @@ def _class_value(parser, condition, consequent, alternative, coord):
 def _to_class(parser, consequent, alternative, coord):
     """[expr.cond]/4: the operand that converts to the class type of the other one, converted."""
     from pcc.frontends.cpp.class_temporaries import takes
-    from pcc.frontends.cpp.conversion_functions import select
+    from pcc.frontends.cpp.conversion_functions import object_lvalue, select
     from pcc.frontends.cpp.inheritance import derived_to_base
 
     def possible(source, target):
@@ -168,7 +168,7 @@ def _to_class(parser, consequent, alternative, coord):
         if is_class_type(source.dtype) and derived_to_base(source.dtype, wanted):
             return not const_qualified(source.dtype) or const_qualified(target.dtype)
         source = parser._decay_array(source)
-        return bool(is_class_type(source.dtype) and select(source.dtype, wanted, parser.types)
+        return bool(is_class_type(source.dtype) and select(source.dtype, wanted, parser.types, lvalue=object_lvalue(source))
                     or takes(source, wanted, parser.types))
     first, second = possible(consequent, alternative), possible(alternative, consequent)
     if first and second:
@@ -183,12 +183,12 @@ def _to_class(parser, consequent, alternative, coord):
 def _to_scalar(parser, consequent, alternative, coord):
     """[expr.cond]/4.3: a class operand becomes the type of the other, scalar one."""
     from pcc.frontends.cpp.class_temporaries import converts
-    from pcc.frontends.cpp.conversion_functions import converted, select
+    from pcc.frontends.cpp.conversion_functions import converted, object_lvalue, select
     swapped = is_class_type(alternative.dtype)
     held, scalar = (alternative, consequent) if swapped else (consequent, alternative)
     scalar = parser._decay_array(scalar)
     target = unqualified(scalar.dtype)
-    if select(held.dtype, target, parser.types):
+    if select(held.dtype, target, parser.types, lvalue=object_lvalue(held)):
         if converts(target, unqualified(held.dtype), scalar.lvalue, parser.types, scalar.null_pointer):
             raise CppDiagnostic('cpp.invalid-operands', 'each conditional operand converts to the type of the other', coord)
         held = parser._convert(converted(parser, held, target, coord), target, coord)

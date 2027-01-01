@@ -1,6 +1,6 @@
 """Implicit and explicit conversion functions to scalar types, references and classes.
 
-N4659 [class.conv.fct], [over.match.conv], [over.match.copy], [over.match.ctor],
+N4659 [class.conv.fct], [over.match.funcs]/4-5, [over.match.conv], [over.match.copy], [over.match.ctor],
 [over.best.ics], [conv]/4-6. A class object converts in initializers, arguments, results, assignments, conditions,
 constant expressions and as an operand of a built-in operator. GAPS are valid
 C++17 that is not implemented. INVALID must be rejected by both compilers.
@@ -16,6 +16,26 @@ from tests.cpp.owned_execution import compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
 PROGRAMS = (
+    ('qualified-conversions', 42, '''
+struct Box {
+    int value;
+    operator int() & { return 2; }
+    operator int() && noexcept;
+};
+Box::operator int() && noexcept { return value; }
+template<class T> struct Held {
+    T value;
+    operator T &&() && { return static_cast<T &&>(value); }
+};
+int take(int n) { return n; }
+int cpp_test_entry() {
+    Box b{40};
+    if (b.operator int() != 2 || static_cast<Box &&>(b).operator int() != 40) return 1;
+    Held<int> holder{42};
+    if (static_cast<Held<int> &&>(holder).operator int &&() != 42) return 2;
+    return take(b) + take(static_cast<Box &&>(b));
+}
+'''),
     ('initialization-and-arguments', 108, '''
 struct S { int v; operator int() const { return v; } };
 struct D { double v; operator double() const { return v; } };
@@ -238,6 +258,8 @@ int cpp_test_entry() { A<int> a{1}; A<long> b{2}; A<short> c{3}; A<char> d{4}; A
 )
 S = 'struct S{int v;operator int()const{return v;}};'
 INVALID = (
+    ('struct T{operator int() && {return 1;}}; int f(T &t){return t;}', 'cpp.invalid-conversion'),
+    ('struct T{operator int() & {return 1;}}; int f(T &t){return static_cast<T &&>(t);}', 'cpp.invalid-conversion'),
     ('struct S{explicit operator int()const{return 1;}};int f(S s){return s;}', 'cpp.invalid-conversion'),
     ('struct S{explicit operator int()const{return 1;}};int f(S s){return s+1;}', None),
     ('struct S{operator int(){return 1;}};int f(const S&s){return s;}', 'cpp.invalid-conversion'),

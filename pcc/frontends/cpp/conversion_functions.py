@@ -57,7 +57,8 @@ def _declarator(parser):
         raise CppDiagnostic("cpp.invalid-conversion-function", "a conversion function has no parameters", coord)
     parser._expect(")")
     const = parser._accept("const") is not None
-    return dtype, const, parse_exception_specification(parser) is True, coord
+    qualifier = parser.cursor.take().value if parser._peek().value in ("&", "&&") else None
+    return dtype, const, qualifier, parse_exception_specification(parser) is True, coord
 
 
 def _declaration(parser, symbol, coord):
@@ -80,7 +81,7 @@ def parse(parser, definition, explicit, constexpr, inline=False, virtual=None):
     from pcc.frontends.cpp.members import declare_member_function
     from pcc.frontends.cpp.virtual_functions import declare_virtual, parse_member_specifiers
 
-    dtype, const, nonthrowing, coord = _declarator(parser)
+    dtype, const, qualifier, nonthrowing, coord = _declarator(parser)
     specifiers, pure = parse_member_specifiers(parser)
     if is_class_type(dtype):
         parser._complete_value_types((dtype,), definition)
@@ -94,6 +95,7 @@ def parse(parser, definition, explicit, constexpr, inline=False, virtual=None):
         _unsupported("this declaration of a conversion function is not implemented", parser._peek().coord)
     symbol = Symbol(name_for(dtype), "function", coord, arity=0, dtype=dtype, parameters=())
     symbol.conversion_type = dtype
+    symbol.method_ref_qualifier = qualifier
     symbol.conversion_explicit = explicit
     symbol.constexpr = symbol.constexpr_function = constexpr
     symbol = declare_member_function(definition, symbol, const)
@@ -160,7 +162,7 @@ def parse_definition(parser, inline=False, constexpr=False):
         definition.scope.check_named_member_access(*access)
     parser.scope = Scope(definition.scope)
     try:
-        dtype, const, nonthrowing, coord = _declarator(parser)
+        dtype, const, qualifier, nonthrowing, coord = _declarator(parser)
         if parser._peek().value != "{":
             raise CppDiagnostic("cpp.member-definition-required",
                                 "an out-of-class member declaration must be a definition", coord)
@@ -168,6 +170,7 @@ def parse_definition(parser, inline=False, constexpr=False):
         await_class(parser, dtype, coord)
         symbol = Symbol(name_for(dtype), "function", coord, arity=0, dtype=dtype, parameters=())
         symbol.constexpr_function = constexpr
+        symbol.method_ref_qualifier = qualifier
         symbol = declare_member_function(definition, symbol, const, outside=True)
         if symbol.nonthrowing != nonthrowing:
             raise CppDiagnostic("cpp.conflicting-exception-specification",
@@ -203,20 +206,33 @@ def _declared(dtype):
     return found
 
 
-def _callable(source):
+def object_lvalue(expression):
+    """A materialized temporary is still an rvalue for its member functions."""
+    return (expression.lvalue or getattr(expression, "assignment_result", False)) and not getattr(
+        expression, "rvalue_object", False)
+
+
+def _callable(source, lvalue=None):
     """The declared functions that this object can call, each with the rank of its object parameter."""
     if not is_class_type(source) or volatile_qualified(source):
         return []
     complete_if_defined(source)
     constant = const_qualified(source)
-    return [(function, int(function.method_const and not constant)) for function in _declared(source)
-            if function.method_const or not constant]
+    candidates = [f for f in _declared(source) if f.method_const or not constant]
+    if lvalue is not None and any(f.method_ref_qualifier for f in candidates):
+        from pcc.frontends.cpp.members import accepting_object
+        # Reference binding breaks ties only among conversions to the same type.
+        groups = {}
+        for function in candidates:
+            groups.setdefault(function.name, []).append(function)
+        candidates = [f for group in groups.values() for f in accepting_object(group, not lvalue)]
+    return [(f, int(f.method_const and not constant)) for f in candidates]
 
 
-def function_pointers(source):
+def function_pointers(source, lvalue=None):
     """The types of functions and pointers to them that this object converts to without a template ([over.call.object]/2)."""
     found = []
-    for function, _rank in _callable(source):
+    for function, _rank in _callable(source, lvalue):
         dtype = result_type(function.conversion_type)
         if (not function.template_parameters and not function.conversion_explicit and dtype not in found
                 and function_type(unqualified(dtype.pointee) if pointer_type(dtype) else dtype)):
@@ -224,10 +240,10 @@ def function_pointers(source):
     return found
 
 
-def _specialized(source, needed):
+def _specialized(source, needed, lvalue):
     """_callable() with the conversion function that each template gives for the type `needed`."""
     found = []
-    for function, rank in _callable(source):
+    for function, rank in _callable(source, lvalue):
         if function.template_parameters:
             from pcc.frontends.cpp.conversion_templates import specialize
             function = specialize(function, needed)
@@ -255,11 +271,11 @@ def _result_rank(result, destination, types):
     return 0 if result is destination else 2 if derived_to_base(result, destination) else None
 
 
-def select(source, destination, types, *, direct=False):
+def select(source, destination, types, *, direct=False, lvalue=None):
     """[over.match.conv]: the best functions for this conversion. More than one are ambiguous."""
     best, best_rank = [], None
     destination = unqualified(destination)
-    for function, object_rank in _specialized(source, destination):
+    for function, object_rank in _specialized(source, destination, lvalue):
         result = result_type(function.conversion_type)
         rank = _result_rank(result, destination, types)
         if rank is None or function.conversion_explicit and not (direct and (rank == 0 or is_class_type(destination))):
@@ -273,11 +289,11 @@ def select(source, destination, types, *, direct=False):
     return _preferred(best)
 
 
-def select_referent(source, reference, *, direct=False):
+def select_referent(source, reference, *, direct=False, lvalue=None):
     """[over.match.ref]: the best functions whose result this lvalue reference to a non-const type can refer to."""
     from pcc.frontends.cpp.references import base_compatible, directly_compatible
     found = []
-    for function, object_rank in _specialized(source, reference.referent):
+    for function, object_rank in _specialized(source, reference.referent, lvalue):
         result = function.conversion_type
         if isinstance(result, ReferenceType) and not result.rvalue and (direct or not function.conversion_explicit):
             if directly_compatible(result.referent, reference, True):
@@ -294,7 +310,7 @@ def referent(parser, expression, reference, coord, *, direct=False):
     if (reference.rvalue or binds_temporary(reference.referent) or not is_class_type(expression.dtype)
             or direct_binding(expression, reference) or not _known(parser, expression.dtype)):
         return expression
-    functions = select_referent(expression.dtype, reference, direct=direct)
+    functions = select_referent(expression.dtype, reference, direct=direct, lvalue=object_lvalue(expression))
     if len(functions) > 1:
         raise CppDiagnostic("cpp.ambiguous-conversion", "several conversion functions convert equally well", coord)
     return _call(parser, expression, functions[0], coord) if functions else expression
@@ -353,7 +369,8 @@ def named(parser, expression, coord, qualified=False):
                             "a call of this conversion function by name is not implemented", coord)
     parser._expect("operator")
     dtype = unqualified(parser._abstract_pointer_type(parser._type(check_lowering=False)))
-    found = [(rank, function) for function, rank in _specialized(expression.dtype, result_type(dtype))
+    found = [(rank, function) for function, rank in _specialized(
+        expression.dtype, result_type(dtype), object_lvalue(expression))
              if same_type(function.conversion_type, dtype)]
     if not found:
         raise CppDiagnostic("cpp.no-member", "the class has no conversion function to this type", coord)
@@ -404,7 +421,7 @@ def converted(parser, expression, destination, coord, *, direct=False):
         return expression
     if is_class_type(destination):
         return _converted_class(parser, expression, unqualified(destination), coord, direct)
-    functions = select(expression.dtype, destination, parser.types, direct=direct)
+    functions = select(expression.dtype, destination, parser.types, direct=direct, lvalue=object_lvalue(expression))
     if not functions:
         raise CppDiagnostic("cpp.invalid-conversion", "the class has no conversion function for this type", coord)
     if len(functions) > 1:
@@ -418,7 +435,7 @@ def _converted_class(parser, expression, owner, coord, direct):
     source = unqualified(expression.dtype)
     if source is owner or not _callable(expression.dtype) or derived_to_base(source, owner):
         return expression
-    functions = select(expression.dtype, owner, parser.types, direct=direct)
+    functions = select(expression.dtype, owner, parser.types, direct=direct, lvalue=object_lvalue(expression))
     if not functions or _completed(owner, coord).definition is None or _constructed(
             parser, expression, owner, functions[0], coord, direct):
         return expression
@@ -441,14 +458,14 @@ def argument(parser, owner, arguments, coord, *, direct, braces=False):
     return [converted(parser, arguments[0], owner, coord, direct=direct)]
 
 
-def _only(source, types, accepted=None):
+def _only(source, types, accepted=None, lvalue=None):
     """The function that a built-in operator uses, None, or a diagnosed choice.
 
     Each result type is the parameter of some built-in candidate. If all of
     them select one function, no other candidate can be better.
     """
     chosen = None
-    for function, _rank in _callable(source):
+    for function, _rank in _callable(source, lvalue):
         result = result_type(function.conversion_type)
         if function.template_parameters and not getattr(result, "cpp_template_id_pattern", False):
             raise CppDiagnostic("cpp.unsupported.class-operators",
@@ -457,7 +474,7 @@ def _only(source, types, accepted=None):
         if (function.template_parameters or function.conversion_explicit or is_class_type(result)
                 or accepted is not None and not accepted(result)):
             continue
-        best = select(source, result, types)
+        best = select(source, result, types, lvalue=lvalue)
         if len(best) != 1 or chosen is not None and best[0] is not chosen:
             raise CppDiagnostic("cpp.unsupported.class-operators",
                                 "a built-in operator for a class with several conversion functions is not implemented",
@@ -473,7 +490,7 @@ def operand(parser, expression, coord, accepted=None):
     """
     if not is_class_type(expression.dtype) or not _known(parser, expression.dtype):
         return expression
-    function = _only(expression.dtype, parser.types, accepted)
+    function = _only(expression.dtype, parser.types, accepted, object_lvalue(expression))
     return expression if function is None else _call(parser, expression, function, coord)
 
 
@@ -483,13 +500,13 @@ def constant_operand(parser, expression, coord):
                    lambda dtype: parser.types.integral(dtype) or is_enum_type(dtype))
 
 
-def builtin_operand(dtype, types):
+def builtin_operand(dtype, types, lvalue=None):
     """The parameter type of the built-in candidate for this operand, or None."""
     if array_type(dtype):
         return PointerType(dtype.element)
     dtype = unqualified(dtype)
     if is_class_type(dtype):
-        function = _only(dtype, types)
+        function = _only(dtype, types, lvalue=lvalue)
         return None if function is None else builtin_operand(result_type(function.conversion_type), types)
     if is_enum_type(dtype) and dtype.scoped or not types.arithmetic_operand(dtype):
         return dtype

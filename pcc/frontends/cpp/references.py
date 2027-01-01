@@ -222,7 +222,7 @@ def conversion_rank(source, destination, lvalue, types, null_pointer=False, *, u
                                      lvalue=lvalue, user_conversions=user_conversions)
     if user_conversions:
         from pcc.frontends.cpp.conversion_functions import select_referent
-        if select_referent(source, destination):
+        if select_referent(source, destination, lvalue=lvalue):
             return USER_CONVERSION
     return None
 
@@ -242,7 +242,7 @@ def value_conversion_rank(source, destination, types, null_pointer=False, *, lva
     if rank is None and user_conversions:
         from pcc.frontends.cpp.class_temporaries import converts
         from pcc.frontends.cpp.conversion_functions import select
-        if select(source, destination, types) or converts(source, destination, lvalue, types, null_pointer):
+        if select(source, destination, types, lvalue=lvalue) or converts(source, destination, lvalue, types, null_pointer):
             return USER_CONVERSION
     return rank
 

@@ -144,9 +144,9 @@ def _default_class(parser, definition):
 
 def _conversion(parser, argument, owner, coord, direct):
     """The conversion function that gives the `owner`, and whether several do so equally well."""
-    from pcc.frontends.cpp.conversion_functions import _callable, _constructed, select
+    from pcc.frontends.cpp.conversion_functions import _constructed, object_lvalue, select
     _complete(argument.dtype, coord)
-    functions = select(argument.dtype, owner, parser.types, direct=direct) if _callable(argument.dtype) else []
+    functions = select(argument.dtype, owner, parser.types, direct=direct, lvalue=object_lvalue(argument))
     if not functions or _constructed(parser, argument, owner, functions[0], coord, direct):
         return None, False
     return functions[0], len(functions) > 1
@@ -208,10 +208,10 @@ def _class(parser, dtype, arguments, coord, direct):
 
 
 def _scalar(parser, argument, dtype, coord, direct):
-    from pcc.frontends.cpp.conversion_functions import select
+    from pcc.frontends.cpp.conversion_functions import object_lvalue, select
     if is_class_type(argument.dtype):
         _complete(argument.dtype, coord)
-        functions = select(argument.dtype, dtype, parser.types, direct=direct)
+        functions = select(argument.dtype, dtype, parser.types, direct=direct, lvalue=object_lvalue(argument))
         if len(functions) != 1 or not _usable(functions[0]):
             return None
         return Operation(functions[0].nonthrowing, False)
