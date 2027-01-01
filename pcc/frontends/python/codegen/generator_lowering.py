@@ -263,6 +263,73 @@ def bind_generator_operand_root(host, name):
     return slot, flag
 
 
+def _resumed_context(host):
+    """The context of the resume function that is being written, or None."""
+    contexts = getattr(host, "_generator_ctx_stack", ())
+    if contexts and contexts[-1].get("resume_function") is host.current_function:
+        return contexts[-1]
+    return None
+
+
+def take_generator_operand(host):
+    """An operand cell that earlier code is done with, marked as owning, or None.
+
+    Every cell is a place in the frame that each later suspension saves, so a
+    body with new cells for each ``await`` grows with the square of their number.
+    """
+    ctx = host._generator_ctx_stack[-1]
+    free = ctx.get("free_operands")
+    if not free:
+        return None
+    slot = free.pop()
+    host.builder.store(ir.Constant(_I1, 1), host._slot_call_root_record(slot)[1])
+    note_generator_operand(ctx, slot)
+    return slot
+
+
+def note_generator_operand(ctx, slot) -> None:
+    """The statement that is being written has this cell until it ends."""
+    operands = ctx.get("statement_operands")
+    if operands is not None:
+        operands.append(slot)
+
+
+def free_generator_operands(host, roots) -> None:
+    """Let later code have these cells. They are empty on every way to it: what
+    had them released or moved their owners, and so did its error exits."""
+    ctx = _resumed_context(host)
+    if ctx is None:
+        return
+    operands = ctx.get("statement_operands")
+    free = ctx.setdefault("free_operands", [])
+    for slot in roots:
+        if not host._slot_call_root_is_registered(slot) or host._slot_call_only_reads(slot):
+            continue
+        _slot, flag, lifo = host._slot_call_root_record(slot)
+        if flag is None or lifo:
+            continue
+        if operands is not None:
+            ctx["statement_operands"] = operands = [one for one in operands if one is not slot]
+        free.append(slot)
+
+
+def begin_statement_operands(host, stmt):
+    """Where a simple statement of a resume function collects its cells, or None.
+    A statement inside of another one leaves them to that one."""
+    ctx = _resumed_context(host)
+    if (ctx is None or ctx.get("statement_operands") is not None
+            or not isinstance(stmt, (Assign, AugAssign, ExprStmt, Return))):
+        return None
+    ctx["statement_operands"] = []
+    return ctx
+
+
+def end_statement_operands(host, ctx) -> None:
+    operands = ctx["statement_operands"]
+    ctx["statement_operands"] = None
+    free_generator_operands(host, operands)
+
+
 def emit_generator_operand_restores(host) -> None:
     """Restore in original order, batching only adjacent existing owning cells.
 

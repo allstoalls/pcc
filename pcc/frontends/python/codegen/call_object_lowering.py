@@ -731,9 +731,13 @@ class CallObjectLoweringMixin:
             self._emit_current_gc_frame_enter_lifo(self._gc_one_slot_frame_map(), slot)
         else:
             from pcc.frontends.python.codegen.generator_lowering import (
-                bind_generator_operand_root,
+                bind_generator_operand_root, note_generator_operand, take_generator_operand,
             )
+            slot = take_generator_operand(self)
+            if slot is not None:
+                return slot
             slot, flag = bind_generator_operand_root(self, name)
+            note_generator_operand(generator_contexts[-1], slot)
         if not hasattr(self, "_slot_call_root_records"):
             self._slot_call_root_records = []
         record = (slot, flag, lifo)

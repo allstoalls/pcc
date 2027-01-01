@@ -16,7 +16,9 @@ from pcc.frontends.python.codegen.errors import CodegenDiagnosticError, L1Codege
 from pcc.frontends.python.codegen.generation_lowering import GenerationLoweringMixin
 from pcc.frontends.python.codegen.generator_lowering import (
     begin_generator_statement_spills,
+    begin_statement_operands,
     emit_generator_spilled_inplace,
+    end_statement_operands,
     finish_generator_statement_spills,
     plan_generator_statement_spills,
     synchronous_generator_statement_context,
@@ -411,6 +413,7 @@ class L1CodeGenEntrypointMixin:
                 self._operand_scratch_entry = self._current_entry_block
                 self._operand_scratch_slots = []
             self._operand_scratch_cursor = 0
+        operand_context = None if payload_scope else begin_statement_operands(self, stmt)
         try:
             spill = plan_generator_statement_spills(self, stmt)
             if spill is None:
@@ -437,6 +440,8 @@ class L1CodeGenEntrypointMixin:
             self._codegen_trace_dump(exc)
             raise
         finally:
+            if operand_context is not None:
+                end_statement_operands(self, operand_context)
             self._operand_scratch_cursor = saved_cursor
             self.module.source_span = previous_error_span
             if lexical_context is not None:
