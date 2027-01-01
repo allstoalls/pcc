@@ -321,6 +321,8 @@ class ConsumerModel:
                    # CPython's '__float__ returned non-float' TypeError (code 3).
                    py_raise_conversion_result_error=lambda receiver,text,result: setattr(
                        self, 'pending', self.new('exception',80,(3,'conversion result'))),
+                   py_raise_not_a_str=lambda receiver,method,result: setattr(
+                       self, 'pending', self.new('exception',80,(3,'not a str'))),
                    py_raise_owned=raise_owned, py_tuple_new=self.tuple_new,
                    py_tuple_set_item=self.tuple_set,
                    # No class here has a compiled method: the named protocol runs.

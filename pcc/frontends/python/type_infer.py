@@ -4383,6 +4383,9 @@ def _infer_stmt(ctx: _InferCtx, scope: _Scope, stmt: Stmt) -> Stmt:
                     and len(s.targets) == 1 and isinstance(s.targets[0], Name)):
                 new_body.append(_infer_assign(ctx, class_scope, s, class_default=True))
                 continue
+            if isinstance(s, Assign) and _class_has_valueclass_decorator(stmt):
+                new_body.append(_infer_assign(ctx, class_scope, s, machine_layout=True))
+                continue
             if isinstance(s, FuncDef):
                 self_ty = ctx.class_types.get(stmt.name)
                 # Mixin self_ty propagation: if the current class is a
@@ -7178,7 +7181,10 @@ def _may_be_class_binding(ctx: _InferCtx, scope: _Scope, value: Expr) -> bool:
     return False
 
 
-def _infer_assign(ctx: _InferCtx, scope: _Scope, stmt: Assign, class_default: bool = False) -> Assign:
+def _infer_assign(
+    ctx: _InferCtx, scope: _Scope, stmt: Assign, class_default: bool = False, machine_layout: bool = False,
+) -> Assign:
+    """``machine_layout``: the annotation is the layout of a field, as in a value class."""
     from pcc.frontends.python.py_ast import assignment_storage_annotation
     if not stmt.has_value:
         # A bare annotation neither reads a name nor overwrites its current
@@ -7274,7 +7280,7 @@ def _infer_assign(ctx: _InferCtx, scope: _Scope, stmt: Assign, class_default: bo
         # give this instance a different layout or fix a method target.
         bind_ty = value.ty
         preserve_value_storage = True
-    elif _is_only_a_hint(ctx, ann_ty, value.ty):
+    elif not machine_layout and _is_only_a_hint(ctx, ann_ty, value.ty):
         # Python does not compare a value with a variable's annotation. This
         # one is something else, so the name holds any object.
         bind_ty = TYPE_DYN

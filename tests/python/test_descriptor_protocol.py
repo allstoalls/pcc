@@ -104,12 +104,21 @@ def test_class_body_keeps_the_initializer_object_and_the_annotation(tmp_path):
 @pytest.mark.parametrize("statement", [
     "size: int = Setting(1)",
     "def f():\n    size: int = Setting(1)",
+    "class C:\n    size: int = 'invalid'",
+])
+def test_an_annotation_does_not_refuse_another_value(statement):
+    from pcc.frontends.python.py_lift import parse_and_lift
+    from pcc.frontends.python.type_infer import infer_module
+
+    infer_module(parse_and_lift(DECLARATIONS + "\n" + statement + "\n", "settings.py", "settings"))
+
+
+@pytest.mark.parametrize("statement", [
     "from pcc import i64\nclass C:\n    size: i64 = Setting(1)",
     "__pcc_runtime_port__ = True\nclass C:\n    size: int = Setting(1)",
     "import pcc\n@pcc.valueclass\nclass C:\n    size: int = Setting(1)",
-    "class C:\n    size: int = 'invalid'",
 ])
-def test_class_defaults_do_not_change_other_assignment_checks(statement):
+def test_an_annotation_that_is_a_layout_refuses_another_value(statement):
     from pcc.frontends.python.py_lift import parse_and_lift
     from pcc.frontends.python.type_infer import infer_module
     from pcc.frontends.python.types import PyFrontendError
