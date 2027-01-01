@@ -6332,6 +6332,30 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "python.imports.type-checking-value",
+      "title": "TYPE_CHECKING as a value",
+      "chapter_ids": [
+        "statements.local-import"
+      ],
+      "scope": "typing.TYPE_CHECKING is false wherever a program reads it: in and, or and not, as an argument or a default, in a class body, a comprehension, a lambda and a formatted string, under another name, and as an attribute of the module.",
+      "tests": [
+        "tests/python/test_type_checking_as_a_value.py::test_the_constant_in_expressions"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:b1c3e3c24f17d3f4f5f527291f2f73de438e1249a0d61bfe70adfa2982cfbb5e",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/name_lowering.py",
+            "sha256": "c781d610dc112566467bd78cd3a8af6dd828bdde63f368e601ef20af4f908994"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {

@@ -1067,6 +1067,8 @@ class NameLoweringMixin:
                     return sys_exit
             if builtin_value is not None and builtin_value.startswith("abc."):
                 return self._emit_abc_value(builtin_value, expr)
+            if builtin_value == "typing.TYPE_CHECKING":
+                return self._emit_native_module_constant({"value_kind": "bool", "value": False})
             if builtin_value in ("typing.Generic", "typing.Protocol", "typing.TypeVar"):
                 return self._emit_typing_runtime_value(builtin_value, expr)
             if builtin_value in ("os.fdopen", "os.open", "os.close", "os.mkdir", "os.pwrite", "os.ftruncate"):
