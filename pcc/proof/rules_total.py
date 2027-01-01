@@ -21,21 +21,26 @@ Where there is room, ``sort_within`` proves that the type of a type stays
 within the tower too. In a dependent match the hypothesis goes first so
 that its type is generalized over the next subject.
 
-Still to prove are preservation by reduction and the induction along ``decide``.
+``pars_within`` follows the bound through any sequence of parallel steps.
+The induction along ``decide`` is separate.
 """
 from __future__ import annotations
 from pcc.proof.prelude import And, Both, Cons, Eq, List, Pair, Refl, Tt, Unit, sym, trans
 from pcc.proof.rules_consistent import Less, Within, second_part
-from pcc.proof.rules_fits import Same, larger
-from pcc.proof.rules_reduction import Alike, alike_rename
+from pcc.proof.rules_fits import Same, larger, prod_fits, small_then
 from pcc.proof.rules_normal import Tower, ValidWithin, belongs, filled_up, in_universe, up
+from pcc.proof.rules_reduction import (
+    Alike, Go, Par, ParApp, ParBeta, ParLam, ParNum, ParProd, ParRec, ParRecSucc, ParRecZero, Pars, ParSort, ParSucc, ParVar, ParZero, Stay,
+    alike_rename, alike_turn, par_same, target,
+)
 from pcc.proof.rules_terms import (
-    App, Lam, Num, Prod, Rec, Rename, Sort, Subst, Succ, Term, Var, Zero, ext, exts, first, ids, rename, rename_step_type, shift, step_type,
+    App, Lam, Num, Prod, Rec, Rename, Sort, Subst, Succ, Term, Var, Zero, ext, exts, first, ids, put_in, rename, rename_step_type, shift, step_type,
     subst, subst_ids, subst_step_type,
 )
 from pcc.proof.rules_typing import (
     At, Convert, Fills, HasSort, Here, LamPart, LamParts, More, OfApp, OfLam, OfNum, OfProd, OfRec, OfSort, OfSucc, OfVar, OfZero, ProdPart,
-    ProdParts, Renames, There, Typed, Valid, as_type, fills_alike, fills_exts, fills_first, in_place, lam_parts, motive_at, other_domain,
+    ProdParts, Renames, There, Typed, Valid, as_type, contracted, fills_alike, fills_exts, fills_first, in_place, lam_parts, motive_at,
+    one_alike, other_domain, rec_reduced, rec_unfolded, step_typed, typed_par, typed_pars,
     prod_parts, renames_ext, shifted_in, succ_part, type_sort, typed_put_in, typed_rename, typed_shift, typed_subst, unshifted, var_sort,
 )
 from pcc.proof.runtime import Fn, Level, Nat, Pi, Type, impossible, suc
@@ -409,3 +414,177 @@ def sort_within[u: Level](
             return within_in_place(n, e, motive_at(ctx, p, k, level, dp, dk), Both(one, four))
         case (_, Convert(_, _, _, _, _), Both(_, two)):
             return two
+
+
+# -- reduction ---------------------------------------------------------------
+
+
+def contracted_within(
+    h: Nat, ctx: List[Term], d0: Term, b: Term, a: Term, a1: Term, domain: Term, codomain: Term, n: Nat, ra: Par[a, a1],
+    ds: Typed[ctx, put_in(codomain, a), Sort(n)], da: Typed[ctx, a1, domain], parts: LamParts[ctx, d0, b, Prod(domain, codomain)],
+    one: Within(h, Sort(n), ds), two: Within(h, domain, da), three: LamWithin(h, parts),
+) -> Within(h, put_in(codomain, a), contracted(ctx, d0, b, a, a1, domain, codomain, n, ra, ds, da, parts)):
+    match parts, three:
+        case (LamPart(result, i, _, dd, _, db, fits), Both(dom, Both(_, body))):
+            match prod_fits(d0, result, domain, codomain, fits):
+                case Both(same, _):
+                    return Both(put_in_within(
+                        h, ctx, d0, b, result, a1, db, Convert(domain, i, da, Same(alike_turn(same)), dd), body, Both(two, dom)
+                    ), one)
+
+
+def motive_low[u: Level](
+    h: Nat, low: Fn[Nat, Term, Type[u]], tower: Tower[h, low], ctx: List[Term], valid: Valid[ctx], fine: ValidWithin(h, valid),
+    p: Term, level: Nat, dp: Typed[ctx, p, Prod(Num(), Sort(level))], within: Within(h, Prod(Num(), Sort(level)), dp),
+) -> Less[level, h]:
+    return level_low(h, low, tower, ctx, App(p, Zero()), level, valid, fine, motive_at(ctx, p, Zero(), level, dp, OfZero()), Both(within, Tt()))
+
+
+def step_within(
+    h: Nat, ctx: List[Term], p: Term, level: Nat, dp: Typed[ctx, p, Prod(Num(), Sort(level))],
+    within: Within(h, Prod(Num(), Sort(level)), dp), less: Less[level, h],
+) -> Within(h, Sort(level), step_typed(ctx, p, level, dp)):
+    once = shift_within(h, ctx, Num(), p, Prod(Num(), Sort(level)), dp, within)
+    twice = shift_within(
+        h, Cons(Num(), ctx), App(shift(p), Var(0)), shift(p), Prod(Num(), Sort(level)),
+        typed_shift(ctx, Num(), p, Prod(Num(), Sort(level)), dp), once,
+    )
+    return Both(less, Both(small_then(1, suc(level), h, Refl(), less), Both(less, Both(Both(once, Tt()), Both(twice, Tt())))))
+
+
+def rec_reduced_within(
+    h: Nat, ctx: List[Term], p: Term, n: Term, p1: Term, z1: Term, s1: Term, n1: Term, level: Nat, rp: Par[p, p1], rn: Par[n, n1],
+    dp: Typed[ctx, p, Prod(Num(), Sort(level))], dn: Typed[ctx, n, Num()], dp1: Typed[ctx, p1, Prod(Num(), Sort(level))],
+    dz1: Typed[ctx, z1, App(p, Zero())], ds1: Typed[ctx, s1, step_type(p)], dn1: Typed[ctx, n1, Num()],
+    less: Less[level, h], motive: Within(h, Prod(Num(), Sort(level)), dp), number: Within(h, Num(), dn),
+    one: Within(h, Prod(Num(), Sort(level)), dp1), two: Within(h, App(p, Zero()), dz1), three: Within(h, step_type(p), ds1),
+    four: Within(h, Num(), dn1),
+) -> Within(h, App(p, n), rec_reduced(ctx, p, n, p1, z1, s1, n1, level, rp, rn, dp, dn, dp1, dz1, ds1, dn1)):
+    return Both(Both(one, Both(
+        Both(two, Both(one, Tt())), Both(Both(three, step_within(h, ctx, p1, level, dp1, one, less)), four)
+    )), Both(motive, number))
+
+
+def rec_unfolded_within(
+    h: Nat, ctx: List[Term], p: Term, n: Term, p1: Term, z1: Term, s1: Term, n1: Term, level: Nat, rn: Par[n, n1],
+    dp: Typed[ctx, p, Prod(Num(), Sort(level))], dn: Typed[ctx, n, Num()], ds1: Typed[ctx, s1, step_type(p)], dn1: Typed[ctx, n1, Num()],
+    rec: Typed[ctx, Rec(p1, z1, s1, n1), App(p, n)], motive: Within(h, Prod(Num(), Sort(level)), dp), number: Within(h, Num(), dn),
+    step: Within(h, step_type(p), ds1), reduced: Within(h, Num(), dn1), result: Within(h, App(p, n), rec),
+) -> Within(h, App(p, Succ(n)), rec_unfolded(ctx, p, n, p1, z1, s1, n1, level, rn, dp, dn, ds1, dn1, rec)):
+    return Both(Both(Both(step, reduced), Both(result, Both(motive, reduced))), Both(motive, number))
+
+
+def par_within[u: Level, v: Term](
+    h: Nat, low: Fn[Nat, Term, Type[u]], tower: Tower[h, low], ctx: List[Term], t: Term, c: Term, valid: Valid[ctx], fine: ValidWithin(h, valid),
+    d: Typed[ctx, t, c], within: Within(h, c, d), r: Par[t, v],
+) -> Within(h, c, typed_par(ctx, t, c, valid, d, r)):
+    """One parallel step, including beta contraction and unfolding a recursion."""
+    match t, d, r, within:
+        case (Var(_), OfVar(_), ParVar(), _):
+            return within
+        case (Sort(_), OfSort(), ParSort(), _):
+            return within
+        case (Prod(a, b), OfProd(i, j, da, db, _), ParProd(ra, rb), Both(less, Both(one, two))):
+            match target(a, ra), target(b, rb):
+                case (Pair(a1, Refl()), Pair(b1, Refl())):
+                    return Both(less, Both(par_within(h, low, tower, ctx, a, Sort(i), valid, fine, da, one, ra), other_domain_within(
+                        h, ctx, a, a1, i, alike_turn(one_alike(a, ra)), da, one, b1, Sort(j),
+                        typed_par(Cons(a, ctx), b, Sort(j), More(i, valid, da), db, rb),
+                        par_within(h, low, tower, Cons(a, ctx), b, Sort(j), More(i, valid, da), Both(one, fine), db, two, rb),
+                    )))
+        case (Lam(a, b), OfLam(result, i, j, da, dc, db, Refl()), ParLam(ra, rb), Both(one, Both(two, three))):
+            match target(a, ra), target(b, rb):
+                case (Pair(a1, Refl()), Pair(b1, Refl())):
+                    return Both(Both(par_within(h, low, tower, ctx, a, Sort(i), valid, fine, da, one, ra), Both(
+                        other_domain_within(h, ctx, a, a1, i, alike_turn(one_alike(a, ra)), da, one, result, Sort(j), dc, two),
+                        other_domain_within(
+                            h, ctx, a, a1, i, alike_turn(one_alike(a, ra)), da, one, b1, result,
+                            typed_par(Cons(a, ctx), b, result, More(i, valid, da), db, rb),
+                            par_within(h, low, tower, Cons(a, ctx), b, result, More(i, valid, da), Both(one, fine), db, three, rb),
+                        ),
+                    )), Both(level_low(h, low, tower, Cons(a, ctx), result, j, More(i, valid, da), Both(one, fine), dc, two), Both(one, two)))
+        case (App(f, a), OfApp(domain, codomain, df, da, Refl()), ParApp(rf, ra), Both(one, two)):
+            match target(a, ra), sort_within(
+                h, low, tower, ctx, App(f, a), put_in(codomain, a), valid, fine, d, within, Tt()
+            ), type_sort(ctx, App(f, a), put_in(codomain, a), valid, d):
+                case (Pair(_, Refl()), result, Pair(_, _)):
+                    return Both(Both(
+                        par_within(h, low, tower, ctx, f, Prod(domain, codomain), valid, fine, df, one, rf),
+                        par_within(h, low, tower, ctx, a, domain, valid, fine, da, two, ra),
+                    ), result)
+        case (App(Lam(d0, b), a), OfApp(domain, codomain, df, da, Refl()), ParBeta(rb, ra), Both(one, two)):
+            match target(b, rb), target(a, ra), sort_within(
+                h, low, tower, ctx, App(Lam(d0, b), a), put_in(codomain, a), valid, fine, d, within, Tt()
+            ), type_sort(ctx, App(Lam(d0, b), a), put_in(codomain, a), valid, d):
+                case (Pair(b1, Refl()), Pair(a1, Refl()), result, Pair(n, ds)):
+                    df1 = typed_par(ctx, Lam(d0, b), Prod(domain, codomain), valid, df, ParLam(par_same(d0), rb))
+                    return contracted_within(
+                        h, ctx, d0, b1, a, a1, domain, codomain, n, ra, ds, typed_par(ctx, a, domain, valid, da, ra),
+                        lam_parts(ctx, d0, b1, Prod(domain, codomain), df1), result,
+                        par_within(h, low, tower, ctx, a, domain, valid, fine, da, two, ra),
+                        lam_parts_within(h, ctx, d0, b1, Prod(domain, codomain), df1, par_within(
+                            h, low, tower, ctx, Lam(d0, b), Prod(domain, codomain), valid, fine, df, one, ParLam(par_same(d0), rb)
+                        )),
+                    )
+        case (Num(), OfNum(), ParNum(), _):
+            return within
+        case (Zero(), OfZero(), ParZero(), _):
+            return within
+        case (Succ(k), OfSucc(dk), ParSucc(rk), _):
+            return par_within(h, low, tower, ctx, k, Num(), valid, fine, dk, within, rk)
+        case (Rec(p, z, _, Zero()), OfRec(_, _, _, dz, _, _, Refl(), Refl()), ParRecZero(rz), Both(_, Both(two, _))):
+            return par_within(h, low, tower, ctx, z, App(p, Zero()), valid, fine, dz, two, rz)
+        case (Rec(p, z, s, Succ(n)), OfRec(level, _, dp, dz, ds, dn, Refl(), Refl()), ParRecSucc(rp, rz, rs, rn),
+              Both(one, Both(two, Both(three, four)))):
+            match target(p, rp), target(z, rz), target(s, rs), target(n, rn):
+                case (Pair(p1, Refl()), Pair(z1, Refl()), Pair(s1, Refl()), Pair(n1, Refl())):
+                    dm = succ_part(ctx, n, Num(), dn)
+                    number = succ_part_within(h, ctx, n, Num(), dn, four)
+                    dp1 = typed_par(ctx, p, Prod(Num(), Sort(level)), valid, dp, rp)
+                    dz1 = typed_par(ctx, z, App(p, Zero()), valid, dz, rz)
+                    ds1 = typed_par(ctx, s, step_type(p), valid, ds, rs)
+                    dn1 = typed_par(ctx, n, Num(), valid, dm, rn)
+                    step = par_within(h, low, tower, ctx, s, step_type(p), valid, fine, ds, three, rs)
+                    reduced = par_within(h, low, tower, ctx, n, Num(), valid, fine, dm, number, rn)
+                    return rec_unfolded_within(
+                        h, ctx, p, n, p1, z1, s1, n1, level, rn, dp, dm, ds1, dn1,
+                        rec_reduced(ctx, p, n, p1, z1, s1, n1, level, rp, rn, dp, dm, dp1, dz1, ds1, dn1), one, number, step, reduced,
+                        rec_reduced_within(
+                            h, ctx, p, n, p1, z1, s1, n1, level, rp, rn, dp, dm, dp1, dz1, ds1, dn1,
+                            motive_low(h, low, tower, ctx, valid, fine, p, level, dp, one), one, number,
+                            par_within(h, low, tower, ctx, p, Prod(Num(), Sort(level)), valid, fine, dp, one, rp),
+                            par_within(h, low, tower, ctx, z, App(p, Zero()), valid, fine, dz, two, rz), step, reduced,
+                        ),
+                    )
+        case (Rec(p, z, s, n), OfRec(level, _, dp, dz, ds, dn, Refl(), Refl()), ParRec(rp, rz, rs, rn),
+              Both(one, Both(two, Both(three, four)))):
+            match target(p, rp), target(z, rz), target(s, rs), target(n, rn):
+                case (Pair(p1, Refl()), Pair(z1, Refl()), Pair(s1, Refl()), Pair(n1, Refl())):
+                    return rec_reduced_within(
+                        h, ctx, p, n, p1, z1, s1, n1, level, rp, rn, dp, dn,
+                        typed_par(ctx, p, Prod(Num(), Sort(level)), valid, dp, rp), typed_par(ctx, z, App(p, Zero()), valid, dz, rz),
+                        typed_par(ctx, s, step_type(p), valid, ds, rs), typed_par(ctx, n, Num(), valid, dn, rn),
+                        motive_low(h, low, tower, ctx, valid, fine, p, level, dp, one), one, four,
+                        par_within(h, low, tower, ctx, p, Prod(Num(), Sort(level)), valid, fine, dp, one, rp),
+                        par_within(h, low, tower, ctx, z, App(p, Zero()), valid, fine, dz, two, rz),
+                        par_within(h, low, tower, ctx, s, step_type(p), valid, fine, ds, three, rs),
+                        par_within(h, low, tower, ctx, n, Num(), valid, fine, dn, four, rn),
+                    )
+        case (_, Convert(old, _, d1, _, _), _, Both(one, two)):
+            return Both(par_within(h, low, tower, ctx, t, old, valid, fine, d1, one, r), two)
+
+
+def pars_within[u: Level, v: Term](
+    h: Nat, low: Fn[Nat, Term, Type[u]], tower: Tower[h, low], ctx: List[Term], t: Term, c: Term, valid: Valid[ctx], fine: ValidWithin(h, valid),
+    d: Typed[ctx, t, c], within: Within(h, c, d), r: Pars[t, v],
+) -> Within(h, c, typed_pars(ctx, t, c, valid, d, r)):
+    match r:
+        case Stay():
+            return within
+        case Go(head, tail):
+            match target(t, head):
+                case Pair(k, Refl()):
+                    return pars_within(
+                        h, low, tower, ctx, k, c, valid, fine, typed_par(ctx, t, c, valid, d, head),
+                        par_within(h, low, tower, ctx, t, c, valid, fine, d, within, head), tail,
+                    )

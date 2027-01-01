@@ -14,13 +14,15 @@ CLAIMS = '''
 from pcc.proof.prelude import Cons, List
 from pcc.proof.rules_consistent import Less, Within
 from pcc.proof.rules_normal import Tower, ValidWithin
+from pcc.proof.rules_reduction import Par, Pars
 from pcc.proof.rules_terms import Lam, Prod, Rename, Sort, Subst, Term, first, rename, shift, subst
 from pcc.proof.rules_total import (
     FillsWithin, LamWithin, ProdWithin, Room, SortWithin, lam_parts_within, level_low, prod_parts_within, put_in_within, rename_within,
-    shift_within, sort_within, subst_within, var_sort_within,
+    par_within, pars_within, shift_within, sort_within, subst_within, var_sort_within,
 )
 from pcc.proof.rules_typing import (
-    At, Fills, Renames, Typed, Valid, lam_parts, prod_parts, type_sort, typed_put_in, typed_rename, typed_shift, typed_subst, var_sort,
+    At, Fills, Renames, Typed, Valid, lam_parts, prod_parts, type_sort, typed_par, typed_pars,
+    typed_put_in, typed_rename, typed_shift, typed_subst, var_sort,
 )
 from pcc.proof.runtime import Fn, Level, Nat, Type
 
@@ -82,6 +84,20 @@ def claim_sort_within[u: Level](
     d: Typed[ctx, t, c], within: Within(n, c, d), room: Room(n, c, d),
 ) -> SortWithin(n, type_sort(ctx, t, c, valid, d)):
     return sort_within(n, low, tower, ctx, t, c, valid, fine, d, within, room)
+
+
+def claim_par_within[u: Level, v: Term](
+    h: Nat, low: Fn[Nat, Term, Type[u]], tower: Tower[h, low], ctx: List[Term], t: Term, c: Term, valid: Valid[ctx], fine: ValidWithin(h, valid),
+    d: Typed[ctx, t, c], within: Within(h, c, d), r: Par[t, v],
+) -> Within(h, c, typed_par(ctx, t, c, valid, d, r)):
+    return par_within(h, low, tower, ctx, t, c, valid, fine, d, within, r)
+
+
+def claim_pars_within[u: Level, v: Term](
+    h: Nat, low: Fn[Nat, Term, Type[u]], tower: Tower[h, low], ctx: List[Term], t: Term, c: Term, valid: Valid[ctx], fine: ValidWithin(h, valid),
+    d: Typed[ctx, t, c], within: Within(h, c, d), r: Pars[t, v],
+) -> Within(h, c, typed_pars(ctx, t, c, valid, d, r)):
+    return pars_within(h, low, tower, ctx, t, c, valid, fine, d, within, r)
 '''
 
 #: Lemmas that say more than is true, each as a change of the module's text.
@@ -103,7 +119,7 @@ def test_the_claims_hold():
 
 def test_the_module_says_what_it_leaves_open():
     text = Path(rules_total.__file__).read_text("utf-8")
-    assert "Still to prove" in text and "induction" in text
+    assert "The induction along ``decide`` is separate" in text
     assert "def total" not in text
 
 

@@ -564,47 +564,63 @@ def rec_unfolded(
 
 
 def typed_par[u: Term](ctx: List[Term], t: Term, c: Term, valid: Valid[ctx], d: Typed[ctx, t, c], r: Par[t, u]) -> Typed[ctx, u, c]:
+    """Name the recursive derivations before inspecting the reducts.
+
+    Their calls then stay in this function. The cases on the reducts can
+    compute separately, including when the reductions are still unknown.
+    """
     match t, d, r:
         case (Var(_), OfVar(at), ParVar()):
             return OfVar(at)
         case (Sort(_), OfSort(), ParSort()):
             return OfSort()
         case (Prod(a, b), OfProd(i, j, da, db, e), ParProd(ra, rb)):
-            match target(a, ra), target(b, rb):
-                case (Pair(a1, Refl()), Pair(b1, Refl())):
-                    return OfProd(i, j, typed_par(ctx, a, Sort(i), valid, da, ra), other_domain(
-                        ctx, a, a1, i, alike_turn(one_alike(a, ra)), da, b1, Sort(j),
-                        typed_par(Cons(a, ctx), b, Sort(j), More(i, valid, da), db, rb),
+            match (
+                typed_par(ctx, a, Sort(i), valid, da, ra),
+                typed_par(Cons(a, ctx), b, Sort(j), More(i, valid, da), db, rb),
+                target(a, ra), target(b, rb),
+            ):
+                case (da1, db1, Pair(a1, Refl()), Pair(b1, Refl())):
+                    return OfProd(i, j, da1, other_domain(
+                        ctx, a, a1, i, alike_turn(one_alike(a, ra)), da, b1, Sort(j), db1,
                     ), e)
         case (Lam(a, b), OfLam(result, i, j, da, dc, db, e), ParLam(ra, rb)):
-            match target(a, ra), target(b, rb):
-                case (Pair(a1, Refl()), Pair(b1, Refl())):
+            match (
+                typed_par(ctx, a, Sort(i), valid, da, ra),
+                typed_par(Cons(a, ctx), b, result, More(i, valid, da), db, rb),
+                target(a, ra), target(b, rb),
+            ):
+                case (da1, db1, Pair(a1, Refl()), Pair(b1, Refl())):
                     return as_type(e, Convert(
                         Prod(a1, result), larger(i, j), OfLam(
-                            result, i, j, typed_par(ctx, a, Sort(i), valid, da, ra),
+                            result, i, j, da1,
                             other_domain(ctx, a, a1, i, alike_turn(one_alike(a, ra)), da, result, Sort(j), dc),
                             other_domain(
-                                ctx, a, a1, i, alike_turn(one_alike(a, ra)), da, b1, result,
-                                typed_par(Cons(a, ctx), b, result, More(i, valid, da), db, rb),
+                                ctx, a, a1, i, alike_turn(one_alike(a, ra)), da, b1, result, db1,
                             ), Refl(),
                         ), Same(alike_turn(one_alike(Prod(a, result), ParProd(ra, par_same(result))))), OfProd(i, j, da, dc, Refl()),
                     ))
         case (App(f, a), OfApp(domain, codomain, df, da, e), ParApp(rf, ra)):
-            match target(a, ra), type_sort(ctx, App(f, a), put_in(codomain, a), valid, OfApp(domain, codomain, df, da, Refl())):
-                case (Pair(a1, Refl()), Pair(n, ds)):
+            match (
+                typed_par(ctx, f, Prod(domain, codomain), valid, df, rf),
+                typed_par(ctx, a, domain, valid, da, ra),
+                target(a, ra), type_sort(ctx, App(f, a), put_in(codomain, a), valid, OfApp(domain, codomain, df, da, Refl())),
+            ):
+                case (df1, da1, Pair(a1, Refl()), Pair(n, ds)):
                     return as_type(e, Convert(
-                        put_in(codomain, a1), n, OfApp(
-                            domain, codomain, typed_par(ctx, f, Prod(domain, codomain), valid, df, rf), typed_par(ctx, a, domain, valid, da, ra), Refl()
-                        ), Same(alike_turn(one_alike(put_in(codomain, a), par_put_in(codomain, a, a1, par_same(codomain), ra)))), ds,
+                        put_in(codomain, a1), n, OfApp(domain, codomain, df1, da1, Refl()),
+                        Same(alike_turn(one_alike(put_in(codomain, a), par_put_in(codomain, a, a1, par_same(codomain), ra)))), ds,
                     ))
         case (App(Lam(d0, b), a), OfApp(domain, codomain, df, da, e), ParBeta(rb, ra)):
-            match target(b, rb), target(a, ra), type_sort(ctx, App(Lam(d0, b), a), put_in(codomain, a), valid, OfApp(domain, codomain, df, da, Refl())):
-                case (Pair(b1, Refl()), Pair(a1, Refl()), Pair(n, ds)):
+            match (
+                typed_par(ctx, a, domain, valid, da, ra),
+                typed_par(ctx, Lam(d0, b), Prod(domain, codomain), valid, df, ParLam(par_same(d0), rb)),
+                target(b, rb), target(a, ra), type_sort(ctx, App(Lam(d0, b), a), put_in(codomain, a), valid, OfApp(domain, codomain, df, da, Refl())),
+            ):
+                case (da1, df1, Pair(b1, Refl()), Pair(a1, Refl()), Pair(n, ds)):
                     return as_type(e, contracted(
-                        ctx, d0, b1, a, a1, domain, codomain, n, ra, ds, typed_par(ctx, a, domain, valid, da, ra), lam_parts(
-                            ctx, d0, b1, Prod(domain, codomain),
-                            typed_par(ctx, Lam(d0, b), Prod(domain, codomain), valid, df, ParLam(par_same(d0), rb)),
-                        )
+                        ctx, d0, b1, a, a1, domain, codomain, n, ra, ds, da1,
+                        lam_parts(ctx, d0, b1, Prod(domain, codomain), df1),
                     ))
         case (Num(), OfNum(), ParNum()):
             return OfNum()
@@ -615,23 +631,32 @@ def typed_par[u: Term](ctx: List[Term], t: Term, c: Term, valid: Valid[ctx], d: 
         case (Rec(p, z, _, Zero()), OfRec(_, _, _, dz, _, _, Refl(), e), ParRecZero(rz)):
             return as_type(e, typed_par(ctx, z, App(p, Zero()), valid, dz, rz))
         case (Rec(p, z, s, Succ(n)), OfRec(level, _, dp, dz, ds, dn, Refl(), e), ParRecSucc(rp, rz, rs, rn)):
-            match target(p, rp), target(z, rz), target(s, rs), target(n, rn):
-                case (Pair(p1, Refl()), Pair(z1, Refl()), Pair(s1, Refl()), Pair(n1, Refl())):
+            match (
+                typed_par(ctx, s, step_type(p), valid, ds, rs),
+                typed_par(ctx, n, Num(), valid, succ_part(ctx, n, Num(), dn), rn),
+                typed_par(ctx, p, Prod(Num(), Sort(level)), valid, dp, rp),
+                typed_par(ctx, z, App(p, Zero()), valid, dz, rz),
+                target(p, rp), target(z, rz), target(s, rs), target(n, rn),
+            ):
+                case (ds1, dn1, dp1, dz1, Pair(p1, Refl()), Pair(z1, Refl()), Pair(s1, Refl()), Pair(n1, Refl())):
                     return as_type(e, rec_unfolded(
-                        ctx, p, n, p1, z1, s1, n1, level, rn, dp, succ_part(ctx, n, Num(), dn), typed_par(ctx, s, step_type(p), valid, ds, rs),
-                        typed_par(ctx, n, Num(), valid, succ_part(ctx, n, Num(), dn), rn), rec_reduced(
+                        ctx, p, n, p1, z1, s1, n1, level, rn, dp, succ_part(ctx, n, Num(), dn), ds1, dn1,
+                        rec_reduced(
                             ctx, p, n, p1, z1, s1, n1, level, rp, rn, dp, succ_part(ctx, n, Num(), dn),
-                            typed_par(ctx, p, Prod(Num(), Sort(level)), valid, dp, rp), typed_par(ctx, z, App(p, Zero()), valid, dz, rz),
-                            typed_par(ctx, s, step_type(p), valid, ds, rs), typed_par(ctx, n, Num(), valid, succ_part(ctx, n, Num(), dn), rn),
+                            dp1, dz1, ds1, dn1,
                         ),
                     ))
         case (Rec(p, z, s, n), OfRec(level, _, dp, dz, ds, dn, Refl(), e), ParRec(rp, rz, rs, rn)):
-            match target(p, rp), target(z, rz), target(s, rs), target(n, rn):
-                case (Pair(p1, Refl()), Pair(z1, Refl()), Pair(s1, Refl()), Pair(n1, Refl())):
+            match (
+                typed_par(ctx, p, Prod(Num(), Sort(level)), valid, dp, rp),
+                typed_par(ctx, z, App(p, Zero()), valid, dz, rz),
+                typed_par(ctx, s, step_type(p), valid, ds, rs),
+                typed_par(ctx, n, Num(), valid, dn, rn),
+                target(p, rp), target(z, rz), target(s, rs), target(n, rn),
+            ):
+                case (dp1, dz1, ds1, dn1, Pair(p1, Refl()), Pair(z1, Refl()), Pair(s1, Refl()), Pair(n1, Refl())):
                     return as_type(e, rec_reduced(
-                        ctx, p, n, p1, z1, s1, n1, level, rp, rn, dp, dn, typed_par(ctx, p, Prod(Num(), Sort(level)), valid, dp, rp),
-                        typed_par(ctx, z, App(p, Zero()), valid, dz, rz), typed_par(ctx, s, step_type(p), valid, ds, rs),
-                        typed_par(ctx, n, Num(), valid, dn, rn),
+                        ctx, p, n, p1, z1, s1, n1, level, rp, rn, dp, dn, dp1, dz1, ds1, dn1,
                     ))
         case (_, Convert(old, n, d1, fits, ds), _):
             return Convert(old, n, typed_par(ctx, t, old, valid, d1, r), fits, ds)
