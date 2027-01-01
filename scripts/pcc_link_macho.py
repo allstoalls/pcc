@@ -612,6 +612,8 @@ def main(argv: list[str] | None = None) -> int:
             archive_inputs=len(args.archive),
         )
         _write_link_profile(args.profile_json, payload)
+    if session is not None:
+        session.limit_size()
     return 0
 
 

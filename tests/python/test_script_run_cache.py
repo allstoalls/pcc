@@ -192,6 +192,67 @@ def test_user_sweep_only_removes_receipted_idle_images(root, tmp_path):
     assert link.is_symlink()
 
 
+def _former(root, name, age_days, files):
+    directory = root / name
+    directory.mkdir(parents=True)
+    used = time.time() - age_days * 86400
+    for file in files:
+        path = directory / file
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(b"former")
+        os.utime(path, (used, used))
+    os.utime(directory, (used, used))
+    return directory
+
+
+def test_publication_holds_the_cache_to_its_size(root, monkeypatch):
+    monkeypatch.setenv("PCC_COMPILER_CACHE_MAX_UNUSED_DAYS", "30")
+    monkeypatch.setitem(retention.CACHE_LIMITS, "py-run-cache", 400)
+    images = [root / (key * 64) / "app" for key in "abcd"]
+    for days, image in zip((4, 3, 2), images):
+        with ScriptRunCache(str(image)) as cache:
+            _publish(cache)
+        os.utime(image.parent, (time.time() - days * 86400,) * 2)
+    each = retention._script_cache_entry(images[0].parent)[1]
+    # Room for two of them: the oldest idle entry goes, a running launch stays.
+    monkeypatch.setitem(retention.CACHE_LIMITS, "py-run-cache", each * 3)
+    (root / ".swept").unlink()
+    with ScriptRunCache(str(images[0])) as reader:
+        assert reader.hit
+        os.utime(images[0].parent, (time.time() - 4 * 86400,) * 2)
+        with ScriptRunCache(str(images[3])) as cache:
+            _publish(cache)
+        assert images[0].is_file()
+    assert [image.is_file() for image in images] == [True, False, True, True]
+    with ScriptRunCache(str(images[3])) as hit:
+        assert hit.hit
+
+
+def test_names_of_earlier_versions_go_after_thirty_days(root, monkeypatch):
+    monkeypatch.setenv("PCC_COMPILER_CACHE_MAX_UNUSED_DAYS", "30")
+    image = root / ("a" * 64) / "app"
+    old = _former(root, "0123456789abcdef", 31, ("app", "app.77/module.ll"))
+    empty = _former(root, "1123456789abcdef", 31, ())
+    recent = _former(root, "2123456789abcdef", 29, ("app",))
+    other = _former(root, "notes", 90, ("text",))
+    target = _former(root.parent, "elsewhere", 90, ("text",))
+    link = root / "3123456789abcdef"
+    link.symlink_to(target, target_is_directory=True)
+    with ScriptRunCache(str(image)) as cache:
+        _publish(cache)
+    assert not old.exists() and not empty.exists()
+    assert (recent / "app").is_file() and (other / "text").is_file()
+    assert link.is_symlink() and (target / "text").is_file()
+
+
+def test_publication_leaves_custom_roots_to_their_owner(root, monkeypatch):
+    monkeypatch.setenv("PCC_PY_RUN_CACHE_DIR", str(root))
+    old = _former(root, "0123456789abcdef", 90, ("app",))
+    with ScriptRunCache(str(root / ("a" * 64) / "app")) as cache:
+        _publish(cache)
+    assert old.is_dir() and not (root / ".swept").exists()
+
+
 def test_directory_replacement_and_recent_use_cancel_a_pending_sweep(root):
     image = root / ("f" * 64) / "app"
     with ScriptRunCache(str(image)) as cache:

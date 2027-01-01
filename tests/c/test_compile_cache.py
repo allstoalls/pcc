@@ -299,3 +299,28 @@ def test_evaluator_backend_self_env_can_run_simple_program(monkeypatch):
         optimize=False,
         use_system_cpp=False,
     ) == 0
+
+
+def test_a_compile_holds_the_cache_to_its_size_and_a_hit_counts_as_use(tmp_path, monkeypatch):
+    from pcc.tools import compiler_cache_retention as retention
+
+    monkeypatch.delenv("PCC_COMPILER_CACHE_RETENTION", raising=False)
+    cache_dir = tmp_path / "cache"
+
+    def compile_unit(value):
+        unit = TranslationUnit("unit%d.c" % value, None, "int unit%d(void) { return %d; }\n" % (value, value))
+        known = set(cache_dir.glob("??/*.json"))
+        CEvaluator().compile_translation_units([unit], use_system_cpp=False, jobs=1, cache_dir=str(cache_dir))
+        added = set(cache_dir.glob("??/*.json")) - known
+        return added.pop() if added else None
+
+    units = [compile_unit(value) for value in range(3)]
+    size = max(unit.stat().st_size for unit in units)
+    for days, unit in zip((3, 2, 1), units):
+        os.utime(unit, (unit.stat().st_mtime - days * 86400,) * 2)
+    # A hit makes the oldest unit the newest.
+    assert compile_unit(0) is None
+    monkeypatch.setitem(retention.CACHE_LIMITS, "compile-cache", size * 7 // 2)
+    (cache_dir / ".swept").unlink()
+    newest = compile_unit(3)
+    assert [unit.exists() for unit in units + [newest]] == [True, False, False, True]

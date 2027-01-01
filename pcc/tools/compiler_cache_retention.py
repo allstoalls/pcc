@@ -1,9 +1,12 @@
-"""Bound persistent Python frontend and self-backend object caches.
+"""Bound the persistent caches of pcc.
 
-This module is intentionally host-owned.  Compiled pcc stages invoke it through
-their existing host-Python subprocess boundary; it is not part of the native
-compiler closure.  Cache use must remain a performance optimization: every
-public helper catches lifecycle failures at its caller and degrades to a miss.
+`maintain_cache` holds the frontend IR and object caches to their policy.
+`limit_cache` does it for the IR of C and C++ units, incremental Mach-O links
+and the executables of scripts, from the process that has added an entry.
+`sweep_user_caches` is the manual command over all trees.  The host compiler
+and pcc1 both run this code.  Cache use must remain a performance optimization:
+every public helper catches lifecycle failures at its caller and degrades to a
+miss.
 
 Entries are removed in two phases.  A single maintenance owner first renames a
 complete entry into the cache-local quarantine, then removes the quarantined
@@ -22,6 +25,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import sys
 import time
 from typing import Iterable, Sequence
@@ -44,6 +48,21 @@ _LAST_USED_SUFFIX = ".pcc-last-used"
 _LEASE_INFIX = ".pcc-lease."
 _EVICT_SUFFIX = ".pcc-evict"
 _HEX = frozenset("0123456789abcdef")
+# The caches that `limit_cache` holds to a size. Removing stops at four fifths
+# of it, so that the next pass has nothing to remove.
+CACHE_LIMITS = {
+    # One build of a large C++ project keeps about 7 GiB.
+    "compile-cache": 10 * 1024 * 1024 * 1024,
+    "macho-incremental-link": 1024 * 1024 * 1024,
+    "py-run-cache": 1024 * 1024 * 1024,
+}
+_SCRIPTS = "py-run-cache"
+# Directories between a cache and its two-digit shards.
+_CACHE_KINDS = {"macho-incremental-link": ("image", "merged", "native")}
+# When `limit_cache` last listed a cache: the time of this file.
+_LISTED = ".swept"
+# The drivers named a script's directory by 16 digits before the full SHA-256.
+_FORMER_SCRIPT_DIGITS = 16
 # Objects that codegen workers keep (pcc/frontends/python/direct_object_cache.py).
 _DIRECT_OBJECTS_DIR = "direct"
 # The modules of each program graph (pcc/frontends/python/module_action_dag.py).
@@ -170,8 +189,34 @@ def _script_cache_entry(directory: Path):
         return None
 
 
+def _former_script_entry(directory: Path):
+    """A directory under the name an earlier pcc gave it, which no driver of
+    this version reads: when it was last written and its size."""
+    try:
+        if len(directory.name) != _FORMER_SCRIPT_DIGITS or not _is_hex(directory.name):
+            return None
+        state = directory.lstat()
+        if not stat.S_ISDIR(state.st_mode):
+            return None
+        size, latest_ns = _directory_size(directory)
+        return max(state.st_mtime, latest_ns / 1_000_000_000), size
+    except OSError:
+        return None
+
+
+def _retire_former_script(directory, used, size, protected, dry_run):
+    if _former_script_entry(directory) != (used, size) or _is_named(directory, protected):
+        return False
+    if not dry_run:
+        shutil.rmtree(directory, ignore_errors=True)
+        return not directory.exists()
+    return True
+
+
 def _retire_script(directory, used, size, protected, dry_run):
     """Try the driver's directory lock, then revalidate the exact victim."""
+    if not _is_digest(directory.name):
+        return _retire_former_script(directory, used, size, protected, dry_run)
     if os.name != "posix":
         return False
     import fcntl
@@ -220,7 +265,7 @@ def _entries_at_depth(root: Path, depth: int) -> list[tuple[float, int, Path]]:
             continue
         for child in children:
             if root.name == "py-run-cache":
-                script = _script_cache_entry(child)
+                script = _script_cache_entry(child) or _former_script_entry(child)
                 if script:
                     rows.append((script[0], script[1], child))
                 continue
@@ -307,6 +352,103 @@ def user_cache_budget_bytes() -> tuple[int, int]:
     return high, low
 
 
+def _rows_to_remove(rows, high, low, stale_before):
+    """The rows unused since ``stale_before``, then the oldest while there are
+    more than ``high`` bytes, until ``low`` are left. Rows are (time of last
+    use, bytes, ...) with the oldest first."""
+    victims = [row for row in rows if row[0] < stale_before]
+    remaining = sum(row[1] for row in rows) - sum(row[1] for row in victims)
+    if remaining > high:
+        for row in rows:
+            if remaining <= low:
+                break
+            if row[0] >= stale_before:
+                victims.append(row)
+                remaining -= row[1]
+    return victims
+
+
+def _keyed_files(root: str, kinds: Sequence[str]) -> list[tuple[float, int, str]]:
+    """What a cache of files keeps in ``[kind/]<2 digits>/<key>.<suffix>``.
+
+    Anything else in the directory is not the cache's. What a killed writer
+    left, a file or a private directory, has the key in its name as well.
+    """
+    rows = []
+    for parent in [os.path.join(root, kind) for kind in kinds] or [root]:
+        for shard in _names(parent):
+            if len(shard) != 2 or not _is_hex(shard):
+                continue
+            directory = os.path.join(parent, shard)
+            for name in _names(directory):
+                key = name.split(".", 1)[0]
+                # A C unit's name leaves out the digits of the shard.
+                if key == name or len(key) not in (62, 64) or not _is_hex(key):
+                    continue
+                path = os.path.join(directory, name)
+                try:
+                    state = os.lstat(path)
+                except OSError:
+                    continue
+                size = state.st_size
+                if stat.S_ISDIR(state.st_mode):
+                    size = _directory_size(Path(path))[0]
+                rows.append((state.st_mtime, size, path))
+    rows.sort()
+    return rows
+
+
+def _names(directory: str) -> list[str]:
+    try:
+        return os.listdir(directory)
+    except OSError:
+        return []
+
+
+def _remove_keyed(path: str) -> bool:
+    """Readers and writers take a missing file for a miss, and an open one
+    stays readable. They need no lease."""
+    try:
+        if os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path)
+        else:
+            os.unlink(path)
+        return True
+    except OSError:
+        return False
+
+
+def limit_cache(name: str, root: str) -> int:
+    """Hold the cache ``name`` in the directory ``root`` to its limits.
+
+    For a process that has added an entry. One process in five minutes lists
+    the directory. Returns the bytes removed. A failure leaves the rest of the
+    cache as it is.
+    """
+    if not retention_enabled():
+        return 0
+    try:
+        policy = policy_from_environment()
+        now = time.time()
+        listed = os.path.join(root, _LISTED)
+        if not _sweep_due(Path(listed), policy.auto_interval_seconds, now):
+            return 0
+        with open(listed, "wb"):
+            pass
+        os.utime(listed)
+        high = CACHE_LIMITS[name]
+        stale_before = now - policy.max_unused_days * 86400.0
+        if name == _SCRIPTS:
+            directory = Path(root)
+            victims = _rows_to_remove(_entries_at_depth(directory, 1), high, high * 4 // 5, stale_before)
+            return _sweep_victims(directory, victims, dry_run=False, now=now)[1] if victims else 0
+        victims = _rows_to_remove(
+            _keyed_files(root, _CACHE_KINDS.get(name, ())), high, high * 4 // 5, stale_before)
+        return sum(size for _used, size, path in victims if _remove_keyed(path))
+    except (OSError, ValueError):
+        return 0
+
+
 def _sweep_stamp_path(home: str | os.PathLike | None = None) -> Path:
     base = Path(home) if home is not None else Path.home()
     return base / ".cache" / "pcc" / ".user-cache-sweep-stamp"
@@ -363,16 +505,7 @@ def sweep_user_caches(
     pooled.sort(key=lambda row: row[0])          # globally oldest first
 
     total = sum(size for _u, size, _p in pooled)
-    victims = [row for row in pooled if row[0] < stale_cutoff]
-    remaining = total - sum(size for _u, size, _p in victims)
-    if remaining > high:
-        for row in pooled:
-            if remaining <= low:
-                break
-            if row[0] < stale_cutoff:
-                continue
-            victims.append(row)
-            remaining -= row[1]
+    victims = _rows_to_remove(pooled, high, low, stale_cutoff)
 
     removed = 0
     reclaimed = 0
@@ -433,8 +566,12 @@ def policy_from_environment() -> RetentionPolicy:
     ).validated()
 
 
+def _is_hex(text: str) -> bool:
+    return all(char in _HEX for char in text)
+
+
 def _is_digest(text: str) -> bool:
-    return len(text) == 64 and all(char in _HEX for char in text)
+    return len(text) == 64 and _is_hex(text)
 
 
 def _cache_root(root: os.PathLike[str] | str) -> Path:

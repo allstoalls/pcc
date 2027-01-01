@@ -15,9 +15,9 @@ itself. Directories without another root are below `~/.cache/pcc`.
 | Library images ([`pipeline_library_link.py`](../pcc/frontends/python/pipeline_library_link.py)) | `library-link` | own, the archive is named by path and times | 512 MiB |
 | Index of the runtime archive ([`pipeline_runtime_prelink.py`](../pcc/frontends/python/pipeline_runtime_prelink.py)) | `runtime-link` | own | 12 files |
 | Worker objects ([`direct_object_cache.py`](../pcc/frontends/python/direct_object_cache.py)), objects of the text route, frontend IR and module graphs | `self-backend-object-cache`, or the directory a bootstrap or Tune names | objects shared, frontend IR by path | 10 GiB and 30 days, only for compiles that name a cache identity |
-| IR of C and C++ units ([`c_evaluator.py`](../pcc/frontends/c/evaluator/c_evaluator.py)) | `compile-cache` | own for the host compiler, shared for one `pcc1` | none, `sweep` |
-| Executables of scripts ([`cli_shared_paths.py`](../pcc/driver/cli_shared_paths.py)) | `py-run-cache` | own | none, `sweep` |
-| Incremental Mach-O links, `scripts/pcc_link_macho.py` only | `macho-incremental-link` | shared | none, `sweep` |
+| IR of C and C++ units ([`c_evaluator.py`](../pcc/frontends/c/evaluator/c_evaluator.py)) | `compile-cache` | own for the host compiler, shared for one `pcc1` | 10 GiB and 30 days |
+| Executables of scripts ([`cli_shared_paths.py`](../pcc/driver/cli_shared_paths.py)) | `py-run-cache` | own | 1 GiB and 30 days |
+| Incremental Mach-O links, `scripts/pcc_link_macho.py` only | `macho-incremental-link` | shared | 1 GiB and 30 days |
 | Parser tables of the C frontend | `$TMPDIR/pcc-ply-cache` | shared, by a version that an edit of the grammar must raise | the system's |
 | Downloaded packages | `package-cache` | shared | none |
 | Test runtimes and self-host stages ([`runtime_build_cache.py`](../tests/runtime_build_cache.py)) | `test-artifacts` | own | none, `sweep` |
@@ -27,6 +27,29 @@ itself. Directories without another root are below `~/.cache/pcc`.
 A checkpoint of Stage1 or Stage2 and the compiled library of a wheel
 (`pcc/runtime/library/TARGET.pcl`) are inputs that a caller names or an
 installation carries. pcc does not write them on its own.
+
+## C and C++ units, scripts and incremental links
+
+These three caches hold themselves to the limits in the table
+(`limit_cache` in
+[`compiler_cache_retention.py`](../pcc/tools/compiler_cache_retention.py)).
+The process that has added an entry lists the cache, at most once in five
+minutes, and removes what nothing used for 30 days. While the rest is above the
+size, it goes on with the entries unused for longest, down to four fifths of
+the size. A hit renews a file's time, and a script's at most once an hour.
+
+Only names that the cache makes are looked at, so other files in a directory
+given with `--cache-dir` stay, and so do the dumps in `llvm-dumps`. A file that
+goes while another compile wants it is a miss. A script's directory goes only
+under its lock. One that an earlier pcc named with 16 digits goes after 30 days,
+since no driver reads it.
+
+The limit does not apply to `PCC_PY_RUN_CACHE_DIR`, whose owner cleans it, nor
+to incremental links below an object cache, which the next section covers. One
+build of gRPC's C++ sources keeps about 7 GiB in `compile-cache`.
+
+`PCC_COMPILER_CACHE_RETENTION`, `PCC_COMPILER_CACHE_MAX_UNUSED_DAYS` and
+`PCC_COMPILER_CACHE_AUTO_INTERVAL_SECONDS` from the table below apply here too.
 
 ## Objects and IR behind a cache identity
 
@@ -117,11 +140,12 @@ fresh private compilation. Custom roots keep their one-file contract. Their
 owner is responsible for the contents, and the driver rejects indirect or
 empty images.
 
-The user cache sweep includes `~/.cache/pcc/py-run-cache`. It checks the
+A publication holds `~/.cache/pcc/py-run-cache` to its limits, and the user
+cache sweep includes it. Both check the
 publication receipt and image identity, then tries the same lock without
 waiting and rechecks the entry. A cache hit refreshes the directory time
-at most once an hour. The sweep skips active entries, older images without
-receipts, extra files, symlinks and custom `PCC_PY_RUN_CACHE_DIR` roots.
+at most once an hour. They skip active entries, images without receipts under
+a current name, extra files, symlinks and custom `PCC_PY_RUN_CACHE_DIR` roots.
 Windows keeps atomic publication without POSIX directory locks or eviction.
 
 ## What makes a worker's object stale

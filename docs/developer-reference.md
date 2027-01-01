@@ -1644,7 +1644,7 @@ General compiler:
 |---|---|---|
 | `PCC_BACKEND` | `self` | Owned backend used when `--backend` is unset. |
 | `PCC_IR_SCAFFOLD` | `off`, `on`, `auto` | Default for the closed-world Python IR scaffold; unset means `on`. |
-| `PCC_COMPILE_CACHE_DIR` / `PCC_DISABLE_COMPILE_CACHE` | path / truthy | Override or disable the TU compile cache. |
+| `PCC_COMPILE_CACHE_DIR` / `PCC_DISABLE_COMPILE_CACHE` | path / truthy | Override or disable the TU compile cache, which keeps [at most 10 GiB](compiler-cache-retention.md#c-and-c-units-scripts-and-incremental-links). |
 
 Runtime, GC, and bootstrap:
 

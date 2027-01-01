@@ -435,6 +435,11 @@ def _load_compiled_artifact(cache_dir, cache_key):
     artifact.setdefault("func_return_types", {})
     artifact.setdefault("return_type", None)
     artifact.setdefault("pass_report", {})
+    try:
+        # What was used last is removed last.
+        os.utime(path)
+    except OSError:
+        pass
     return artifact
 
 
@@ -1143,6 +1148,9 @@ def _compile_translation_unit_artifact_job(
             evaluation_entry=evaluation_entry,
         )
         _store_compiled_artifact(normalized_cache_dir, cache_key, artifact)
+        from pcc.tools.compiler_cache_retention import limit_cache
+
+        limit_cache("compile-cache", normalized_cache_dir)
         return artifact
 
     return _invoke_compile_preprocessed_translation_unit_artifact(

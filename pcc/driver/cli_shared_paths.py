@@ -134,6 +134,10 @@ class ScriptRunCache:
             except OSError:
                 # Future launches and eviction both ignore an incomplete pair.
                 pass
+            # This entry is the newest one, and its directory is locked.
+            from pcc.tools.compiler_cache_retention import limit_cache
+
+            limit_cache("py-run-cache", os.path.dirname(os.path.dirname(self.path)))
         return True
 
     def __exit__(self, exc_type, exc_value, traceback):

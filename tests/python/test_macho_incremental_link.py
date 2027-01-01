@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 from pathlib import Path
 
 from pcc.backend import macho_spec as spec
@@ -464,3 +465,40 @@ def test_exact_images_are_keyed_by_the_stack_map_format(tmp_path: Path, monkeypa
     assert images[VERSION] != images[RUNTIME_TABLE_VERSION]
     assert len(_image_stack_map(images[RUNTIME_TABLE_VERSION])) < len(_image_stack_map(images[VERSION]))
     assert len(list((tmp_path / "cache" / "image").rglob("*.macho"))) == 2
+
+
+def test_a_link_holds_its_own_cache_to_a_size_and_a_hit_counts_as_use(tmp_path: Path, monkeypatch) -> None:
+    from pcc.backend.macho_incremental import incremental_link_session_from_environment
+    from pcc.tools import compiler_cache_retention as retention
+
+    for name in ("PCC_COMPILER_CACHE_RETENTION", "PCC_MACHO_INCREMENTAL_LINK_CACHE", "PCC_SELF_BACKEND_OBJECT_CACHE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setitem(retention.CACHE_LIMITS, "macho-incremental-link", 1)
+
+    def link_in(directory: Path, used_days_ago: float):
+        session = incremental_link_session_from_environment(Path(__file__).resolve().parents[2])
+        assert session.cache_dir == directory
+        session.link([_caller(), _helper(_NOP)])
+        files = [path for path in directory.glob("*/??/*")]
+        for path in files:
+            os.utime(path, (path.stat().st_mtime - used_days_ago * 86400,) * 2)
+        return session, files
+
+    monkeypatch.setenv("PCC_MACHO_INCREMENTAL_LINK_CACHE_DIR", str(tmp_path / "own"))
+    _session, files = link_in(tmp_path / "own", 20)
+    images = [path for path in files if path.parent.parent.name == "image"]
+    assert len(files) == 4 and len(images) == 2
+    old = images[0].stat().st_mtime
+    session, _files = link_in(tmp_path / "own", 0)
+    assert session.stats.image_hits == 1
+    assert all(path.stat().st_mtime > old + 86400 for path in images)
+    session.limit_size()
+    assert not any(path.exists() for path in files)
+
+    # The object cache's own policy covers the directory below it.
+    monkeypatch.delenv("PCC_MACHO_INCREMENTAL_LINK_CACHE_DIR")
+    monkeypatch.setenv("PCC_SELF_BACKEND_OBJECT_CACHE_DIR", str(tmp_path / "objects"))
+    session, files = link_in(tmp_path / "objects" / "macho-incremental-v1", 20)
+    session.limit_size()
+    assert files and all(path.exists() for path in files)
+    assert not (session.cache_dir / ".swept").exists()

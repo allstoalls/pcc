@@ -8,6 +8,8 @@ import subprocess
 import sys
 import time
 
+import pytest
+
 from pcc.frontends.python import compile_cache
 from pcc.tools import compiler_cache_retention as retention
 
@@ -72,6 +74,86 @@ def test_user_sweep_honors_automatic_disable(tmp_path, monkeypatch):
     report = retention.sweep_user_caches(home=tmp_path, automatic=True)
     assert report["skipped_reason"] == "disabled"
     assert entry.is_dir()
+
+
+def _keyed_file(root, number, size, age_days, kind="", suffix=".json", digits=64):
+    """A cache file ``kind/<shard>/<key><suffix>`` last used ``age_days`` ago."""
+    key = f"{number:02x}" + "0" * 62
+    path = root / kind / key[:2] / (key[64 - digits:] + suffix)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"x" * size)
+    used = time.time() - age_days * 86400
+    os.utime(path, (used, used))
+    return path
+
+
+@pytest.fixture
+def small_limits(monkeypatch):
+    monkeypatch.delenv("PCC_COMPILER_CACHE_RETENTION", raising=False)
+    monkeypatch.setattr(retention, "CACHE_LIMITS", dict.fromkeys(retention.CACHE_LIMITS, 100))
+
+
+def test_limit_removes_the_units_unused_for_longest(tmp_path, small_limits):
+    units = [_keyed_file(tmp_path, number, 30, age, digits=62) for number, age in enumerate((4, 1, 3, 2))]
+    assert retention.limit_cache("compile-cache", str(tmp_path)) == 60
+    assert [unit.exists() for unit in units] == [False, True, False, True]
+    # The next pass is due in five minutes.
+    units += [_keyed_file(tmp_path, number, 30, 5, digits=62) for number in range(10, 14)]
+    assert retention.limit_cache("compile-cache", str(tmp_path)) == 0
+    swept = tmp_path / ".swept"
+    os.utime(swept, (swept.stat().st_mtime - 301,) * 2)
+    assert retention.limit_cache("compile-cache", str(tmp_path)) == 120
+    assert [unit.exists() for unit in units] == [False, True, False, True] + [False] * 4
+
+
+def test_limit_removes_what_was_unused_for_thirty_days_and_what_killed_writers_left(tmp_path, small_limits):
+    old = _keyed_file(tmp_path, 1, 5, 31, digits=62)
+    recent = _keyed_file(tmp_path, 2, 5, 29, digits=62)
+    private = tmp_path / "03" / ("0" * 62 + ".json.tmp.77.0")
+    private.mkdir(parents=True)
+    (private / "artifact.json").write_bytes(b"half")
+    used = time.time() - 31 * 86400
+    os.utime(private, (used, used))
+    assert retention.limit_cache("compile-cache", str(tmp_path)) == 9
+    assert recent.exists() and not old.exists() and not private.exists()
+
+
+def test_limit_leaves_files_that_are_not_the_caches(tmp_path, small_limits):
+    """A directory given with --cache-dir can hold anything else."""
+    kept = [tmp_path / name for name in (
+        "ab/notes.txt", "ab/" + "0" * 62, "ab/" + "0" * 61 + "g.json", "image/photo.png",
+        "llvm-dumps/77/unit.ir", "abc/" + "0" * 62 + ".json",
+    )]
+    for path in kept:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"y" * 200)
+        os.utime(path, (1, 1))
+    for name in ("compile-cache", "macho-incremental-link"):
+        (tmp_path / ".swept").unlink(missing_ok=True)
+        assert retention.limit_cache(name, str(tmp_path)) == 0
+    assert all(path.read_bytes() == b"y" * 200 for path in kept)
+
+
+def test_limit_counts_all_kinds_of_a_link_cache_together(tmp_path, small_limits):
+    image = _keyed_file(tmp_path, 1, 45, 3, "image", ".macho")
+    checksum = _keyed_file(tmp_path, 1, 10, 3, "image", ".macho.sha256")
+    native = _keyed_file(tmp_path, 2, 40, 2, "native", ".pco")
+    merged = _keyed_file(tmp_path, 3, 35, 1, "merged", ".pco")
+    assert retention.limit_cache("macho-incremental-link", str(tmp_path)) == 55
+    assert not image.exists() and not checksum.exists()
+    assert native.exists() and merged.exists()
+
+
+def test_limit_honors_the_switch_and_survives_a_missing_directory(tmp_path, monkeypatch, small_limits):
+    unit = _keyed_file(tmp_path, 1, 500, 40, digits=62)
+    monkeypatch.setenv("PCC_COMPILER_CACHE_RETENTION", "off")
+    assert retention.limit_cache("compile-cache", str(tmp_path)) == 0
+    assert unit.exists() and not (tmp_path / ".swept").exists()
+    monkeypatch.delenv("PCC_COMPILER_CACHE_RETENTION")
+    assert retention.limit_cache("compile-cache", str(tmp_path / "absent")) == 0
+    monkeypatch.setenv("PCC_COMPILER_CACHE_MAX_UNUSED_DAYS", "many")
+    assert retention.limit_cache("compile-cache", str(tmp_path)) == 0
+    assert unit.exists()
 
 
 def test_user_sweep_preserves_leases_locks_protected_paths_and_installations(tmp_path, monkeypatch):

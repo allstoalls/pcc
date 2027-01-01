@@ -534,11 +534,31 @@ class IncrementalMachOLinker:
         if not identity:
             raise IncrementalLinkError("linker source identity must not be empty")
         self.cache_dir = Path(cache_dir)
+        # False below the object cache, whose own policy covers it.
+        self.limits_size = True
         self.source_identity = identity
         self.stats = IncrementalLinkStats()
 
     def _cache_path(self, kind: str, key: str, suffix: str) -> Path:
         return self.cache_dir / kind / key[:2] / (key + suffix)
+
+    def _cached(self, path: Path) -> bytes | None:
+        """The payload of a hit, which counts as used now."""
+        payload = _checked_cache_read(path)
+        if payload is not None and self.limits_size:
+            try:
+                os.utime(path)
+                os.utime(path.with_name(path.name + ".sha256"))
+            except OSError:
+                pass
+        return payload
+
+    def limit_size(self) -> None:
+        """Remove old entries now and then, after a link that may have added some."""
+        if self.limits_size:
+            from pcc.tools.compiler_cache_retention import limit_cache
+
+            limit_cache("macho-incremental-link", str(self.cache_dir))
 
     def _store_exact(
         self,
@@ -599,7 +619,7 @@ class IncrementalMachOLinker:
         _feed(digest, b"assembly", assembly.encode("utf-8"))
         key = digest.hexdigest()
         path = self._cache_path("native", key, ".pco")
-        payload = _checked_cache_read(path)
+        payload = self._cached(path)
         if payload is not None:
             try:
                 native = (
@@ -693,7 +713,7 @@ class IncrementalMachOLinker:
         )
         replace_cached_image = False
         if image_path is not None:
-            cached_image = _checked_cache_read(image_path)
+            cached_image = self._cached(image_path)
             if cached_image is not None:
                 try:
                     validate_executable_imports(cached_image)
@@ -724,7 +744,7 @@ class IncrementalMachOLinker:
         reused_merge = False
         replace_cached_layout = False
         if layout_path is not None:
-            cached_merged = _checked_cache_read(layout_path)
+            cached_merged = self._cached(layout_path)
             if cached_merged is not None:
                 try:
                     merged = _patch_merged_payloads(
@@ -812,6 +832,7 @@ def incremental_link_session_from_environment(
         if object_cache.strip().lower() in _FALSE_VALUES:
             return None
 
+    in_object_cache = False
     explicit_dir = str(
         os.environ.get(INCREMENTAL_CACHE_DIR_ENV, "") or ""
     ).strip()
@@ -823,6 +844,7 @@ def incremental_link_session_from_environment(
         ).strip()
         if object_dir:
             cache_dir = Path(object_dir).expanduser() / "macho-incremental-v1"
+            in_object_cache = True
         else:
             cache_dir = (
                 Path("~").expanduser()
@@ -854,7 +876,9 @@ def incremental_link_session_from_environment(
         b"version",
         ".".join(str(value) for value in sys.version_info[:3]),
     )
-    return IncrementalMachOLinker(cache_dir, runtime_digest.hexdigest())
+    linker = IncrementalMachOLinker(cache_dir, runtime_digest.hexdigest())
+    linker.limits_size = not in_object_cache
+    return linker
 
 
 __all__ = [
