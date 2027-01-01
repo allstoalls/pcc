@@ -4461,18 +4461,19 @@
       "scope": "An ordinary class can assign a descriptor or a metaclass input to a name annotated with a Python scalar, str or bytes. Preserve the object in the class namespace and the written annotation in metadata. Local and imported field reads cannot rely on a call-initialized attribute having the hinted builtin layout before an instance assignment. Dataclass, value class, runtime and machine declarations retain their existing storage rules.",
       "tests": [
         "tests/python/test_descriptor_protocol.py::test_class_body_keeps_the_initializer_object_and_the_annotation",
-        "tests/python/test_descriptor_protocol.py::test_class_defaults_do_not_change_other_assignment_checks",
+        "tests/python/test_descriptor_protocol.py::test_an_annotation_does_not_refuse_another_value",
+        "tests/python/test_descriptor_protocol.py::test_an_annotation_that_is_a_layout_refuses_another_value",
         "tests/python/test_descriptor_protocol.py::test_descriptor_and_metaclass_defaults_match_cpython"
       ],
       "diagnostics": [],
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:4503b85b42d987f09c3b244a1df8ed343ca46060966e1b41a8214bbc2a683ef4",
+        "source_revision": "sha256:a803c57e605ddbc55ed7a2dbbf7c86f21b88fcf82c16fc6c32bb2032e93c9355",
         "sources": [
           {
             "path": "pcc/frontends/python/pipeline_context.py",
-            "sha256": "aa7dead4494f0ef9b72fdffa16125d3a097b7f43eda74e4126f037ea61efa293"
+            "sha256": "ac3e3ffe6d1635396a326c1599d93f9fc6a6234ad30cbe7566bd406a2fea0219"
           },
           {
             "path": "pcc/frontends/python/py_ast.py",
@@ -4480,7 +4481,7 @@
           },
           {
             "path": "pcc/frontends/python/type_infer.py",
-            "sha256": "f355a39d141bf6c7e74dd463c7c73bd2274005efcc004d88e6254159e0f032f9"
+            "sha256": "7908ec37929a7ca7a7b8a3f309a9cdf18479ab220c9204c9dca4437e449410a7"
           }
         ]
       },
