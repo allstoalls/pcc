@@ -1079,8 +1079,42 @@ that the decision is independent of the chosen normalization.
 against one header. Its result type is implicit in each constructor.
 Formation still takes fuel. After formation, the maximum of the computed
 field heights suffices for the positivity decision. This covers direct
-and functional recursion in a single family. The richer group, index and
-older-family cases above are proved on machine observations.
+and functional recursion in a single family.
+
+### From typed core groups to strict positivity inputs
+
+`rules_extraction.extract(depth, fuel, previous, group)` takes a list of
+earlier groups (newest first) and a new group. It replays the earlier
+groups from the empty signature. Every stored parameter permission
+comes from a group that passed formation and strict positivity.
+An unsuccessful search, ill-formed input or unavailable history returns
+`Nothing()`. A successful reading includes a decision on the extracted
+tables. A negative decision refutes the structural rule on those inputs.
+
+- `rules_mutual.py` introduces a nonempty group with shared parameters,
+  dependent indices and explicit constructor results. Header slot zero
+  names the most recently introduced family. Only the constructors see
+  the group. Result heads must be the declared owner at its original
+  parameters and exactly its index arity.
+- `rules_spine.py` supplies a reduction path and a normal form, with a
+  reconstruction equation for the head and arguments in order. Uniform
+  references use function eta. Index absence means independence under
+  substitution for the target.
+- `rules_observe.py` relates each field to its view. A nested reference
+  uses the earlier family's declared kind at that occurrence. Each
+  argument instantiates the remaining kind. Higher-order arguments open
+  at fresh variables, shifting the term and target under each binder.
+- `rules_group_input.py` collects fields and result indices for every
+  member and shared parameter. It also checks later header domains.
+  `permission` and `enabled` prove both directions of the stored flag.
+
+`rules_extraction_examples.py` computes the indexed, mutual and nested
+examples inside the checker. `test_rules_extraction.py` translates the
+same groups to kernel declarations and compares outcomes and permissions.
+This correspondence covers the de Bruijn core at a selected universe
+instance. Comparing against the independent reader exercises the live
+implementation. A proof of equivalence for the full machine and a
+semantic interpretation of the resulting declarations remain separate.
 
 ### A second kernel: equality as a path
 
