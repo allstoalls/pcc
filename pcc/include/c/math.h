@@ -1,5 +1,6 @@
 #include "_fake_defines.h"
 #include "_fake_typedefs.h"
+#include <__pcc_math_constants.h>
 
 /* C99 7.12: the evaluation types. FLT_EVAL_METHOD == 0 on arm64/x86_64
  * darwin, so they are plain float/double. */
