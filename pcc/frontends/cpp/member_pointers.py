@@ -273,10 +273,9 @@ def selected_member(parser, selected, owner, declaring, coord):
         else:
             from pcc.frontends.cpp.class_template_members import request_body
             request_body(parser, selected, coord)
-    if selected.method_ref_qualifier:
-        unsupported(coord, "a pointer to a member function with a ref-qualifier is not implemented")
     dtype = MemberPointerType(declaring, FunctionType(
-        selected.dtype, selected.parameters, form=(bool(selected.nonthrowing), (), "")), selected.method_const)
+        selected.dtype, selected.parameters, form=(bool(selected.nonthrowing), (), selected.method_ref_qualifier or "")),
+        selected.method_const)
     return constant(parser, selected, dtype, coord)
 
 
@@ -558,6 +557,14 @@ def bind(parser, left, coord):
     if not is_class_type(left.dtype):
         raise CppDiagnostic("cpp.invalid-operands", "the left operand must have class type", coord)
     require_complete(left.dtype, coord)
+    # [expr.mptr.oper] Check the original category before materialization
+    # or base adjustment turns the object into an addressable lvalue.
+    member = unqualified(right.dtype)
+    if function_type(member.function):
+        qualifier = member.function.form[2]
+        if (qualifier == "&&" and left.lvalue) or (qualifier == "&" and not member.const and not left.lvalue):
+            raise CppDiagnostic("cpp.invalid-operands", "object does not match the member function ref-qualifier",
+                                coord)
     result = _designated_by(parser, left, right, coord)
     if not callable_member(result):
         from pcc.frontends.cpp.class_temporaries import keep_object

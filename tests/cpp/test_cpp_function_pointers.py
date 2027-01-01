@@ -15,6 +15,14 @@ from tests.cpp.owned_execution import compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
 PROGRAMS = (
+    ('empty-return-in-partial-specialization', 42, '''
+struct Empty {};
+template<class F, class P> struct Kind { static constexpr int n = 1; };
+template<class F> struct Kind<F, Empty (*)()> { static constexpr int n = 42; };
+int cpp_test_entry() {
+    return Kind<int, Empty (*)()>::n + Kind<int, int (*)()>::n - 1;
+}
+'''),
     ('comparison-callbacks', 550605, '''
 typedef int (Compare)(const void *, const void *, void *);
 static int ascending(const void *a, const void *b, void *count) {

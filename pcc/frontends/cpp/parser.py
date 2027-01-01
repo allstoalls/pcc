@@ -1055,7 +1055,7 @@ class CppParser:
                 if qualified and index + 1 < len(chunks) and not member:
                     raise CppDiagnostic("cpp.invalid-function-type", "only a member function has cv-qualifiers or a "
                                         "ref-qualifier", chunk.coord)
-                if member and (chunk.ref_qualifier or "volatile" in chunk.qualifiers) or (
+                if member and "volatile" in chunk.qualifiers or (
                         qualified and not member and declaration.name is not None and not typedef):
                     raise CppDiagnostic("cpp.unsupported.function-declarators", "cv/ref-qualified function declarators "
                                         "are not implemented here", chunk.coord)

@@ -82,8 +82,10 @@ def require_class_operands(parser, types, coord, *, used=True):
             continue
         if not used and trivially_copied(owner):
             continue  # Also in a template, where no value of the class is available.
-        if not available(parser, owner) and not (
-                left_out(parser, owner, coord) if position else returned(parser, owner)) and not in_memory(owner, coord):
+        # A signature retained for template matching does not construct
+        # a result. An actual call still needs an ordinary result context.
+        empty = left_out(parser, owner, coord) if position else returned(parser, owner, retained=not used)
+        if not available(parser, owner) and not empty and not in_memory(owner, coord):
             unsupported(coord, "function types with by-value classes require their call ABI")
 
 
