@@ -670,11 +670,11 @@ define_global_cstr("pcc_capi_instance_method_name", "instancemethod")
 define_global_struct_words(
     "PyInstanceMethod_Type",
     1, 0x100000000, 0, 0, "pcc_capi_instance_method_name",
-    24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0x4000,  # Py_TPFLAGS_HAVE_GC
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyBaseObject_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
-_INSTANCE_CALLABLE = 16
+_INSTANCE_CALLABLE = 24
 PyCallable_Check = extern("PyCallable_Check", (c_ptr,), c_int32)
 PyType_Ready = extern("PyType_Ready", (c_ptr,), c_int32)
 PyMethod_New = extern("PyMethod_New", (c_ptr, c_ptr), c_ptr)
