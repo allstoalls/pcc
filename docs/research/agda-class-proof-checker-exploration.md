@@ -619,6 +619,9 @@ In the regression, `q` has type `Q (lambda x: f(x))` and `g` expects
 of applying `g` to the original `q`. The running kernel, `infer`, `decide`
 and quick inference accept the application. All four reject replacing
 the expansion by the identity function when `f` is a free variable.
+`rules_eta_application.py` proves validity of both five-entry contexts
+and the two answers of `infer` at zero fuel. It also constructs the
+typing derivation for the accepted application.
 
 ### A condition inside a function can be used in its proof
 
