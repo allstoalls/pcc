@@ -9,9 +9,9 @@ own provability is a theorem (``lob``), the system proves this of itself
 (``lob_internal``), and a consistent system does not prove its own
 consistency (``not_thm_con``).
 
-The Agda record holds its sentences and theorems as fields.  Here they are
-parameters of the record, which fixes its universe levels; and where the Agda
-module is opened for one system, each function here takes the system.
+The system holds its sentences and theorems as fields. Each theorem
+names both levels of the system explicitly. Where the Agda module is
+opened for one system, each function here takes the system.
 
 The Agda module is an independent proof of ``Start/AbstractLob.lean`` of
 lambda-computability.  SPDX-License-Identifier: Apache-2.0
@@ -25,12 +25,14 @@ from pcc.proof.prelude import And, Both, Empty, Exists, Pair, Tt, Unit
 from pcc.proof.runtime import Data, Fn, Level, Pi, Type
 
 
-class ProvabilitySystem[s: Level, t: Level, Sen: Type[s], Thm: Fn[Sen, Type[t]]](Data):
+class ProvabilitySystem[s: Level, t: Level](Data):
     """What the theorems ``Thm`` of the sentences ``Sen`` say about provability."""
 
 
 @dataclass(frozen=True)
-class System[s: Level, t: Level, Sen: Type[s], Thm: Fn[Sen, Type[t]]](ProvabilitySystem[Sen, Thm]):
+class System[s: Level, t: Level](ProvabilitySystem[s, t]):
+    Sen: Type[s]
+    Thm: Fn[Sen, Type[t]]
     imp: Fn[Sen, Sen, Sen]
     bot: Sen
     box: Fn[Sen, Sen]
@@ -43,55 +45,55 @@ class System[s: Level, t: Level, Sen: Type[s], Thm: Fn[Sen, Type[t]]](Provabilit
     diag: Pi[Sen, lambda b: Exists[Sen, lambda l: And[Thm(imp(l)(imp(box(l))(b))), Thm(imp(imp(box(l))(b))(l))]]]
 
 
-def Consistent[s: Level, t: Level, Sen: Type[s], Thm: Fn[Sen, Type[t]]](T: ProvabilitySystem[Sen, Thm]) -> Type[t]:
-    return Fn[Thm(T.bot), Empty]
+def Consistent[s: Level, t: Level](T: ProvabilitySystem[s, t]) -> Type[t]:
+    return Fn[T.Thm(T.bot), Empty]
 
 
-def con[s: Level, t: Level, Sen: Type[s], Thm: Fn[Sen, Type[t]]](T: ProvabilitySystem[Sen, Thm]) -> Sen:
+def con[s: Level, t: Level](T: ProvabilitySystem[s, t]) -> T.Sen:
     """The sentence that says the system is consistent."""
     return T.imp(T.box(T.bot))(T.bot)
 
 
-def imp_self[s: Level, t: Level, Sen: Type[s], Thm: Fn[Sen, Type[t]]](T: ProvabilitySystem[Sen, Thm], a: Sen) -> Thm(T.imp(a)(a)):
+def imp_self[s: Level, t: Level](T: ProvabilitySystem[s, t], a: T.Sen) -> T.Thm(T.imp(a)(a)):
     aa = T.imp(a)(a)
     return T.mp(T.imp(a)(aa))(aa)(
         T.mp(T.imp(a)(T.imp(aa)(a)))(T.imp(T.imp(a)(aa))(aa))(T.ax_s(a)(aa)(a))(T.ax_k(a)(aa))
     )(T.ax_k(a)(a))
 
 
-def weaken[s: Level, t: Level, Sen: Type[s], Thm: Fn[Sen, Type[t]]](T: ProvabilitySystem[Sen, Thm], a: Sen, b: Sen, h: Thm(b)) -> Thm(T.imp(a)(b)):
+def weaken[s: Level, t: Level](T: ProvabilitySystem[s, t], a: T.Sen, b: T.Sen, h: T.Thm(b)) -> T.Thm(T.imp(a)(b)):
     return T.mp(b)(T.imp(a)(b))(T.ax_k(b)(a))(h)
 
 
-def mp_under[s: Level, t: Level, Sen: Type[s], Thm: Fn[Sen, Type[t]]](
-    T: ProvabilitySystem[Sen, Thm], a: Sen, b: Sen, c: Sen, h1: Thm(T.imp(a)(T.imp(b)(c))), h2: Thm(T.imp(a)(b))
-) -> Thm(T.imp(a)(c)):
+def mp_under[s: Level, t: Level](
+    T: ProvabilitySystem[s, t], a: T.Sen, b: T.Sen, c: T.Sen, h1: T.Thm(T.imp(a)(T.imp(b)(c))), h2: T.Thm(T.imp(a)(b))
+) -> T.Thm(T.imp(a)(c)):
     return T.mp(T.imp(a)(b))(T.imp(a)(c))(
         T.mp(T.imp(a)(T.imp(b)(c)))(T.imp(T.imp(a)(b))(T.imp(a)(c)))(T.ax_s(a)(b)(c))(h1)
     )(h2)
 
 
-def imp_trans[s: Level, t: Level, Sen: Type[s], Thm: Fn[Sen, Type[t]]](
-    T: ProvabilitySystem[Sen, Thm], a: Sen, b: Sen, c: Sen, h1: Thm(T.imp(a)(b)), h2: Thm(T.imp(b)(c))
-) -> Thm(T.imp(a)(c)):
+def imp_trans[s: Level, t: Level](
+    T: ProvabilitySystem[s, t], a: T.Sen, b: T.Sen, c: T.Sen, h1: T.Thm(T.imp(a)(b)), h2: T.Thm(T.imp(b)(c))
+) -> T.Thm(T.imp(a)(c)):
     return mp_under(T, a, b, c, weaken(T, a, T.imp(b)(c), h2), h1)
 
 
-def box_mp[s: Level, t: Level, Sen: Type[s], Thm: Fn[Sen, Type[t]]](T: ProvabilitySystem[Sen, Thm], a: Sen, b: Sen, h: Thm(T.box(T.imp(a)(b)))) -> Thm(
+def box_mp[s: Level, t: Level](T: ProvabilitySystem[s, t], a: T.Sen, b: T.Sen, h: T.Thm(T.box(T.imp(a)(b)))) -> T.Thm(
     T.imp(T.box(a))(T.box(b))
 ):
     return T.mp(T.box(T.imp(a)(b)))(T.imp(T.box(a))(T.box(b)))(T.d2(a)(b))(h)
 
 
-def box_mono[s: Level, t: Level, Sen: Type[s], Thm: Fn[Sen, Type[t]]](T: ProvabilitySystem[Sen, Thm], a: Sen, b: Sen, h: Thm(T.imp(a)(b))) -> Thm(
+def box_mono[s: Level, t: Level](T: ProvabilitySystem[s, t], a: T.Sen, b: T.Sen, h: T.Thm(T.imp(a)(b))) -> T.Thm(
     T.imp(T.box(a))(T.box(b))
 ):
     return box_mp(T, a, b, T.d1(T.imp(a)(b))(h))
 
 
-def box_diag_imp_box[s: Level, t: Level, Sen: Type[s], Thm: Fn[Sen, Type[t]]](
-    T: ProvabilitySystem[Sen, Thm], b: Sen, l: Sen, h: Thm(T.imp(l)(T.imp(T.box(l))(b)))
-) -> Thm(T.imp(T.box(l))(T.box(b))):
+def box_diag_imp_box[s: Level, t: Level](
+    T: ProvabilitySystem[s, t], b: T.Sen, l: T.Sen, h: T.Thm(T.imp(l)(T.imp(T.box(l))(b)))
+) -> T.Thm(T.imp(T.box(l))(T.box(b))):
     return mp_under(
         T, T.box(l), T.box(T.box(l)), T.box(b),
         imp_trans(
@@ -102,7 +104,7 @@ def box_diag_imp_box[s: Level, t: Level, Sen: Type[s], Thm: Fn[Sen, Type[t]]](
     )
 
 
-def lob[s: Level, t: Level, Sen: Type[s], Thm: Fn[Sen, Type[t]]](T: ProvabilitySystem[Sen, Thm], b: Sen, h: Thm(T.imp(T.box(b))(b))) -> Thm(b):
+def lob[s: Level, t: Level](T: ProvabilitySystem[s, t], b: T.Sen, h: T.Thm(T.imp(T.box(b))(b))) -> T.Thm(b):
     """What the system proves from its own provability, it proves."""
     match T.diag(b):
         case Pair(l, Both(h1, h2)):
@@ -110,7 +112,7 @@ def lob[s: Level, t: Level, Sen: Type[s], Thm: Fn[Sen, Type[t]]](T: ProvabilityS
             return T.mp(T.box(l))(b)(h3)(T.d1(l)(T.mp(T.imp(T.box(l))(b))(l)(h2)(h3)))
 
 
-def compose_internal[s: Level, t: Level, Sen: Type[s], Thm: Fn[Sen, Type[t]]](T: ProvabilitySystem[Sen, Thm], x: Sen, y: Sen, z: Sen) -> Thm(
+def compose_internal[s: Level, t: Level](T: ProvabilitySystem[s, t], x: T.Sen, y: T.Sen, z: T.Sen) -> T.Thm(
     T.imp(T.imp(y)(z))(T.imp(T.imp(x)(y))(T.imp(x)(z)))
 ):
     return imp_trans(
@@ -118,7 +120,7 @@ def compose_internal[s: Level, t: Level, Sen: Type[s], Thm: Fn[Sen, Type[t]]](T:
     )
 
 
-def lob_internal[s: Level, t: Level, Sen: Type[s], Thm: Fn[Sen, Type[t]]](T: ProvabilitySystem[Sen, Thm], b: Sen) -> Thm(T.imp(T.box(T.imp(T.box(b))(b)))(T.box(b))):
+def lob_internal[s: Level, t: Level](T: ProvabilitySystem[s, t], b: T.Sen) -> T.Thm(T.imp(T.box(T.imp(T.box(b))(b)))(T.box(b))):
     """The system proves Loeb's theorem of itself."""
     match T.diag(b):
         case Pair(l, Both(h1, h2)):
@@ -134,13 +136,13 @@ def lob_internal[s: Level, t: Level, Sen: Type[s], Thm: Fn[Sen, Type[t]]](T: Pro
             )
 
 
-def not_thm_con[s: Level, t: Level, Sen: Type[s], Thm: Fn[Sen, Type[t]]](T: ProvabilitySystem[Sen, Thm], consistent: Consistent(T), h: Thm(con(T))) -> Empty:
+def not_thm_con[s: Level, t: Level](T: ProvabilitySystem[s, t], consistent: Consistent(T), h: T.Thm(con(T))) -> Empty:
     """A consistent system does not prove that it is consistent."""
     return consistent(lob(T, T.bot, h))
 
 
-def not_thm_reflection[s: Level, t: Level, Sen: Type[s], Thm: Fn[Sen, Type[t]]](
-    T: ProvabilitySystem[Sen, Thm], a: Sen, unproved: Fn[Thm(a), Empty], reflection: Thm(T.imp(T.box(a))(a))
+def not_thm_reflection[s: Level, t: Level](
+    T: ProvabilitySystem[s, t], a: T.Sen, unproved: Fn[T.Thm(a), Empty], reflection: T.Thm(T.imp(T.box(a))(a))
 ) -> Empty:
     """Nor that what it proves of a sentence it does not prove is true."""
     return unproved(lob(T, a, reflection))
@@ -148,7 +150,9 @@ def not_thm_reflection[s: Level, t: Level, Sen: Type[s], Thm: Fn[Sen, Type[t]]](
 
 # A system that exists and is consistent: the sentences are the types, a theorem
 # is a member, and every sentence counts as provable.
-TRUE_BOX: ProvabilitySystem[Type, lambda a: a] = System(
+TRUE_BOX: ProvabilitySystem[1, 0] = System[1, 0](
+    Type,
+    lambda a: a,
     lambda a: lambda b: Fn[a, b],
     Empty,
     lambda a: Unit,

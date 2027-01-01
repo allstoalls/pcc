@@ -744,17 +744,31 @@ class Elaborator(LoopBodies):
     def const_type(self, name, levels=()):
         return Machine(self.sig).evaluate(self.sig.type_of(name, levels), ())
 
-    def constant_at(self, name, line):
-        """A global with fresh unknown levels, and its type.
+    def constant_at(self, name, line, levels=None):
+        """A global at the supplied levels or fresh unknowns, and its type.
 
         In its own declaration a name keeps the levels of that declaration.
         """
         info = self.sig.info(name)
-        if info.complete:
+        if not info.complete:
+            own = own_levels(info.nlevels)
+            if levels is not None and levels != own:
+                self.fail(line, f"{self._short(name)} must refer to itself at its own levels")
+            levels = own
+        elif levels is None:
             levels = tuple(self.metas.fresh_level() for _ in range(info.nlevels))
-        else:
-            levels = own_levels(info.nlevels)
         return Const(name, levels), self.const_type(name, levels)
+
+    def family_arguments(self, local, entry, args, arity):
+        """Split a complete level prefix from the ordinary bracket arguments.
+
+        Count arguments before interpreting them. A numeral in an existing
+        application can be an index, including in a partially applied family.
+        """
+        count = self.sig.info(entry.name).nlevels
+        if count and len(args) == count + arity:
+            return tuple(self.level_expression(local, arg) for arg in args[:count]), args[count:]
+        return None, args
 
     def conditional(self, local, type_value, line, arguments):
         """``ite`` at the universe of ``type_value``."""
@@ -1943,11 +1957,13 @@ class Elaborator(LoopBodies):
                 self.fail(e.line, f"{name} takes no arguments; a universe is written Type[u]")
             level = self.level_expression(local, args[0])
             return Sort(level), VSort(level_add(level, 1))
+        levels = None
         if entry.kind in ("data", "alias"):
             if style != "index":
                 self.fail(e.line, f"{name} is a type; apply it as {name}[...]")
             flags = entry.implicit
             explicit = len(flags) - sum(1 for flag in flags if flag)
+            levels, args = self.family_arguments(local, entry, args, explicit)
             # A family with only its first arguments is a function of the others.
             if len(args) > explicit or (len(args) < explicit and entry.kind == "alias"):
                 self.fail(
@@ -1966,6 +1982,7 @@ class Elaborator(LoopBodies):
                 self.fail(e.line, f"{name} takes {entry.explicit} arguments but {len(args)} are given")
             slots = [("meta", None)] * entry.leading
             if given is not None:
+                levels, given = self.family_arguments(local, entry, given, len(entry.positions))
                 if len(given) != len(entry.positions):
                     self.fail(e.line, f"{name} has {len(entry.positions)} type parameters")
                 for index, argument in enumerate(given):
@@ -1982,7 +1999,7 @@ class Elaborator(LoopBodies):
         else:
             self.fail(e.line, f"{name} cannot be applied")
         return self.apply_slots(
-            local, *self.constant_at(entry.name, e.line), slots, expected, e.line
+            local, *self.constant_at(entry.name, e.line, levels), slots, expected, e.line
         )
 
     def item(self, local, base, e):

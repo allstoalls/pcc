@@ -299,16 +299,15 @@ def test_loeb_needs_the_sentence_to_follow_from_its_provability(tmp_path):
     path = _tampered(
         tmp_path,
         "abstract_lob",
-        "T: ProvabilitySystem[Sen, Thm], b: Sen, h: Thm(T.imp(T.box(b))(b))) -> Thm(b):",
-        "T: ProvabilitySystem[Sen, Thm], b: Sen, h: Thm(T.imp(T.box(b))(T.box(b)))) -> Thm(b):",
+        "T: ProvabilitySystem[s, t], b: T.Sen, h: T.Thm(T.imp(T.box(b))(b))) -> T.Thm(b):",
+        "T: ProvabilitySystem[s, t], b: T.Sen, h: T.Thm(T.imp(T.box(b))(T.box(b)))) -> T.Thm(b):",
     )
     _check_rejects(path, "is required")
 
 
 def test_the_example_system_is_one_universe_up(session):
     """Its sentences are the types, so a record fixed at the lowest universe would not hold it."""
-    type_ = session.kernel.sig.type_of("church_turing.abstract_lob.TRUE_BOX")
-    family = type_.fn.fn
+    family = session.kernel.sig.type_of("church_turing.abstract_lob.TRUE_BOX")
     assert (family.name, family.levels) == ("church_turing.abstract_lob.ProvabilitySystem", (1, 0))
 
 
