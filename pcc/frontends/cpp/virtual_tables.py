@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.base_graph import (
-    routes, specifiers, subobject, virtual_bases,
+    inherited, routes, specifiers, subobject, virtual_bases,
 )
 from pcc.frontends.cpp.base_layout import offset
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
@@ -135,9 +135,12 @@ def owner_of(definition, table):
 def base_offset_slots(dtype):
     """The virtual base classes in the order of their offsets in the table of this class."""
     from pcc.frontends.cpp.virtual_functions import primary_base
-    primary = primary_base(unqualified(dtype).definition)
-    found = [] if primary is None else base_offset_slots(primary)
-    return found + [base for base in virtual_bases(dtype) if not any([known is base for known in found])]
+    known = inherited(dtype)
+    if known.offset_slots is None:
+        primary = primary_base(unqualified(dtype).definition)
+        found = [] if primary is None else base_offset_slots(primary)
+        known.offset_slots = found + [base for base in known.virtual_bases if not any([item is base for item in found])]
+    return known.offset_slots
 
 
 class Placement:

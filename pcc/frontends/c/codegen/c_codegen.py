@@ -8,6 +8,7 @@ from dataclasses import dataclass
 # Both frontends use the owned IR builder.
 from pcc.ir.compat import ir_c as ir
 from pcc.frontends.python.pipeline_targets import host_target_triple
+from pcc.support.recursion import nested_frames
 from pcc.backend.self_backend_target_match import (
     is_aarch64_linux_triple, is_x86_64_linux_triple, is_x86_64_windows_triple, target_os_name,
 )
@@ -2014,6 +2015,11 @@ class CCodeGenerator(
                     self._di_set_location(inst, node)
 
     def generate_code(self, node):
+        # A member, an initializer and a layout ask each enclosed record in turn.
+        with nested_frames(16):
+            return self._generate_unit(node)
+
+    def _generate_unit(self, node):
         self._init_debug_info()
         self.unwinding = getattr(node, "unwinding", None)
         normal = self.codegen(node)
@@ -4062,7 +4068,22 @@ class CCodeGenerator(
         """Return natural alignment of an IR type in bytes."""
         if isinstance(ir_type, (UnevaluatedVLAType, ir.ArrayType)):
             return self._ir_type_align(ir_type.element)
-        return _ir_type_align_static(ir_type)
+        if not _is_struct_ir_type(ir_type) or getattr(ir_type, "custom_align", None) is not None:
+            return _ir_type_align_static(ir_type)
+        # Each access path asks for every record on it, and a record for those inside of it.
+        elements, alignment = getattr(ir_type, "known_alignment", None) or (None, 0)
+        if elements is not ir_type.elements or not elements:
+            elements, alignment = ir_type.elements, _ir_type_align_static(ir_type)
+            if not self._awaits_body(ir_type):
+                ir_type.known_alignment = elements, alignment
+        return alignment
+
+    def _awaits_body(self, ir_type):
+        """Whether the type is a record without members, which can get them later, or contains one."""
+        while isinstance(ir_type, ir.ArrayType):
+            ir_type = ir_type.element
+        return (_is_struct_ir_type(ir_type) and getattr(ir_type, "known_alignment", None) is None
+                and (not ir_type.elements or any([self._awaits_body(element) for element in ir_type.elements])))
 
     def _ir_type_size(self, ir_type):
         """Compute byte size of an IR type with proper alignment/padding."""

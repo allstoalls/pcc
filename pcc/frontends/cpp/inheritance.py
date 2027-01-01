@@ -17,7 +17,7 @@ from contextlib import contextmanager
 
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.base_graph import (
-    ACCESS_ORDER, BaseSpecifier, base_chain, find_member, is_proper_base, route, route_access, routes, virtual_bases,
+    ACCESS_ORDER, BaseSpecifier, base_chain, find_member, inherited, is_proper_base, route, route_access, routes, virtual_bases,
 )
 from pcc.frontends.cpp.base_layout import base_address, storage
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
@@ -97,8 +97,7 @@ def converted_chain(dtype):
 def is_empty_class(dtype):
     """Itanium empty class: no data members, virtual functions or nonempty bases."""
     definition = unqualified(dtype).definition
-    return (not definition.members and not definition.dynamic
-            and all([is_empty_class(specifier.dtype) for specifier in definition.bases]))
+    return not definition.members and not definition.dynamic and inherited(definition).empty
 
 
 def parse_base_clause(parser, definition_keyword, dtype):

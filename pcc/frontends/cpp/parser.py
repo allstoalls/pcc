@@ -256,6 +256,11 @@ class CppParser:
         self.cpp20 = False
 
     def parse(self, text, filename=""):
+        from pcc.support.recursion import nested_frames
+        with nested_frames(8):  # For a question about a complete class that asks its bases in turn.
+            return self._parse_unit(text, filename)
+
+    def _parse_unit(self, text, filename):
         from pcc.backend.self_backend_target_match import is_aarch64_linux_triple, is_x86_64_windows_triple
         from pcc.frontends.cpp.driver import CPP20_MARK, CPP23_MARK
         self.scope = Scope()

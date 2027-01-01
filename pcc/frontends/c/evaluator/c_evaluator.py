@@ -28,6 +28,7 @@ from pcc.frontends.c.preprocessor_compat import (
 from pcc.driver.project import TranslationUnit
 from pcc.tools.work_directory import owned_prefix, work_directory
 from pcc.driver.paths import owned_header_directories, resolve_pcc_dir_from_environment
+from pcc.support.recursion import nested_frames
 
 lazy from ctypes import (
     c_float,
@@ -1214,6 +1215,10 @@ def _raise_if_duplicate_external_definitions(compiled_units):
 
 
 
+# What the self backend takes for a record inside of another one, to parse its type and to lay it out.
+BACKEND_FRAMES = 16
+
+
 class CEvaluator(object):
 
     def __init__(
@@ -1513,15 +1518,15 @@ class CEvaluator(object):
         pic: bool = False,
     ):
         """Emit compiled translation units to file(s) instead of running."""
-        self._emit_compiled_units_self_backend(
-            compiled_units,
-            emit_obj=emit_obj,
-            emit_asm=emit_asm,
-            emit_llvm=emit_llvm,
-            optimize=optimize,
-            pic=pic,
-        )
-        return
+        with nested_frames(BACKEND_FRAMES):
+            self._emit_compiled_units_self_backend(
+                compiled_units,
+                emit_obj=emit_obj,
+                emit_asm=emit_asm,
+                emit_llvm=emit_llvm,
+                optimize=optimize,
+                pic=pic,
+            )
 
     def validate_owned_freestanding_request(self, link_args=None):
         """Admit the real production runtime before a public C compilation."""
@@ -1557,7 +1562,8 @@ class CEvaluator(object):
         if runtime is None:
             runtime_root = os.path.join(resolve_pcc_dir_from_environment(__file__), "runtime")
             runtime = ensure_target_runtime(runtime_root, self.target_triple)
-        emitted = [(str(unit[0]), emit_owned_object(str(unit[1]), self.target_triple)) for unit in units]
+        with nested_frames(BACKEND_FRAMES):
+            emitted = [(str(unit[0]), emit_owned_object(str(unit[1]), self.target_triple)) for unit in units]
         for path in objects:
             with open(path, "rb") as stream:
                 emitted.append((path, stream.read()))
@@ -1586,7 +1592,8 @@ class CEvaluator(object):
         validate_shared_request(self.target_triple, compiled_units, link_args)
         prepared = (self._prepare_self_backend_units(compiled_units, optimize=optimize)
                     if self._normalize_opt_level(optimize) > 0 else compiled_units)
-        write_shared_library(prepared, output, target=self.target_triple, link_args=link_args)
+        with nested_frames(BACKEND_FRAMES):
+            write_shared_library(prepared, output, target=self.target_triple, link_args=link_args)
 
     def emit_executable(self, compiled_units, output: str, *, optimize=True,
                         link_args=None, freestanding_libc=False):
@@ -1934,7 +1941,8 @@ class CEvaluator(object):
         needs_subsections_via_symbols = False
         for _unit_name, ir_text, _unit_return_type, _external_defs in compiled_units:
             target_id = self_backend_target_identity(parse_self_backend_target_triple(ir_text))
-            asm_lines = emit_self_asm(ir_text).splitlines()
+            with nested_frames(BACKEND_FRAMES):
+                asm_lines = emit_self_asm(ir_text).splitlines()
             if asm_lines and asm_lines[-1] == ".subsections_via_symbols":
                 asm_lines = asm_lines[:-1]
             if target_id == "self-aarch64-darwin-v0" or target_id in IOS_TARGET_IDS:
@@ -2182,9 +2190,7 @@ class CEvaluator(object):
                 # owned object emission and semantic stackmap merging; the
                 # explicitly requested system-cc oracle still performs the link.
                 link_input = os.path.join(tmpdir, "self_backend.o")
-                self._emit_compiled_units_self_backend(
-                    prepared_units, emit_obj=link_input, optimize=False,
-                )
+                self.emit_compiled_units(prepared_units, emit_obj=link_input, optimize=False)
                 if target_id == "self-x86_64-windows-v0":
                     # Large frames call pcc's own stack probe.
                     from pcc.backend.coff_x86_64 import emit_object

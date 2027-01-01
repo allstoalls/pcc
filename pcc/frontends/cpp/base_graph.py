@@ -35,16 +35,56 @@ def direct_bases(dtype):
     return [specifier.dtype for specifier in specifiers(dtype)]
 
 
+class Inherited:
+    """What a class has from its direct bases.
+
+    A base class is complete where a base-specifier names it, and a complete
+    class gets no further members. These facts therefore depend on the
+    base-clause alone, and a class adds its bases to what they have themselves.
+    """
+
+    def __init__(self, bases):
+        from pcc.frontends.cpp.inheritance import is_empty_class
+        self.bases = bases
+        self.chain, self.virtual_bases, self.construction_order = [], [], []
+        for specifier in bases:
+            base, known = unqualified(specifier.dtype), inherited(specifier.dtype)
+            virtual = [base] if specifier.virtual else []
+            _add(self.chain, [specifier.dtype, *known.chain])
+            _add(self.virtual_bases, virtual + known.virtual_bases)
+            _add(self.construction_order, known.construction_order + virtual)
+        # A dependent base of a template has no definition.
+        defined = [specifier.dtype for specifier in bases
+                   if getattr(unqualified(specifier.dtype), "definition", None) is not None]
+        definitions = [unqualified(dtype).definition for dtype in defined]
+        self.polymorphic = any([definition.polymorphic for definition in definitions])
+        self.dynamic = bool(self.virtual_bases) or any([definition.dynamic for definition in definitions])
+        self.empty = all([is_empty_class(dtype) for dtype in defined])
+        self.offset_slots = None  # virtual_tables.base_offset_slots
+
+
+def _add(found, classes):
+    """Add those of the distinct `classes` that `found` does not have."""
+    known = {id(item) for item in found}
+    found.extend([item for item in classes if id(item) not in known])
+
+
+def inherited(dtype):
+    """The Inherited of a class, or of a definition that is not complete. A ClassDefinition keeps it."""
+    definition = dtype if hasattr(dtype, "bases") else getattr(unqualified(dtype), "definition", None)
+    if definition is None:
+        return Inherited(())
+    found = getattr(definition, "inherited", None)
+    if found is None or found.bases is not definition.bases:
+        found = Inherited(definition.bases)
+        if hasattr(definition, "inherited"):
+            definition.inherited = found
+    return found
+
+
 def base_chain(dtype):
     """The proper base classes of a class, each once and after the classes that name it first."""
-    found, pending = [], direct_bases(dtype)[::-1]
-    while pending:
-        current = pending.pop()
-        if any([item is current for item in found]):
-            continue
-        found.append(current)
-        pending.extend(direct_bases(current)[::-1])
-    return found
+    return list(inherited(dtype).chain)
 
 
 def is_proper_base(base, derived):
@@ -64,13 +104,14 @@ def subobject(route):
 def routes(derived, base=None):
     """All routes from a class to its base class subobjects, or to those of the class `base`."""
     base = None if base is None else unqualified(base)
-    found, pending = [], [(specifier,) for specifier in specifiers(derived)[::-1]]
+    found, route, pending = [], [], [(0, specifier) for specifier in specifiers(derived)[::-1]]
     while pending:
-        route = pending.pop()
-        current = unqualified(route[-1].dtype)
+        depth, specifier = pending.pop()
+        route[depth:] = [specifier]
+        current = unqualified(specifier.dtype)
         if base is None or current is base:
-            found.append(route)
-        pending.extend([(*route, specifier) for specifier in specifiers(current)[::-1]])
+            found.append(tuple(route))
+        pending.extend([(depth + 1, following) for following in specifiers(current)[::-1]])
     return found
 
 
@@ -91,26 +132,12 @@ def route(derived, base, coord):
 
 def virtual_bases(dtype):
     """The virtual base classes, direct and indirect, in inheritance graph order."""
-    found = []
-    for item in routes(dtype):
-        base = unqualified(item[-1].dtype)
-        if item[-1].virtual and not any([known is base for known in found]):
-            found.append(base)
-    return found
+    return list(inherited(dtype).virtual_bases)
 
 
 def construction_order(dtype):
     """The virtual base classes in the order of their initialization ([class.base.init]/13.1)."""
-    found = []
-
-    def visit(current):
-        for specifier in specifiers(current):
-            visit(specifier.dtype)
-            base = unqualified(specifier.dtype)
-            if specifier.virtual and not any([known is base for known in found]):
-                found.append(base)
-    visit(dtype)
-    return found
+    return list(inherited(dtype).construction_order)
 
 
 def _is_static(symbol):

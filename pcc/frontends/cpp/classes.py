@@ -29,6 +29,7 @@ from pcc.frontends.cpp.class_result_guards import pending_node, reject_pending
 
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp import deduced_results
+from pcc.frontends.cpp.base_graph import inherited
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.elaborated_types import final_specifier, names_type
 from pcc.frontends.cpp.constants import NOT_CONSTANT, glvalue_fact, not_constant, unmodeled
@@ -260,10 +261,12 @@ class ClassDefinition:
         self.virtual_functions = []
         # The BaseSpecifiers of the direct bases (base_graph.py).
         self.bases = ()
+        self.inherited = None  # What the class has from them (base_graph.inherited).
         self.using_declarations = []  # member_using.py
         self.used_assignments = []  # The same for `operator=`.
         # The tables of a complete dynamic class (virtual_tables.py) and its layout (base_layout.py).
         self.virtual_tables, self.record = [], None
+        self.pod, self.empty_subobjects = None, None  # Of a complete class, for the layout of others (base_layout.py).
         self.uses_tables = False  # Whether a constructor or destructor of this unit stores their addresses.
         self.complete = False
         # The enclosing declaration provides the injected name for the current
@@ -373,14 +376,12 @@ class ClassDefinition:
     @property
     def polymorphic(self):
         # [class.virtual]/1: declared or inherited virtual functions.
-        return bool(self.virtual_functions) or any(
-            [specifier.dtype.definition.polymorphic for specifier in self.bases])
+        return bool(self.virtual_functions) or inherited(self).polymorphic
 
     @property
     def dynamic(self):
         """Whether the objects have a table pointer, for virtual functions or for virtual bases."""
-        return bool(self.virtual_functions) or any(
-            [specifier.virtual or specifier.dtype.definition.dynamic for specifier in self.bases])
+        return bool(self.virtual_functions) or inherited(self).dynamic
 
     @property
     def abstract(self):

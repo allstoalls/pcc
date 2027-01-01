@@ -117,7 +117,9 @@ def _initialized(owner, without):
 
 def constructed_members(dtype):
     owner = unqualified(dtype)
-    return any(_constructed_member(member) for without in (False, True) for member in _initialized(owner, without))
+    # Only a union has another member for a list without clauses. Two questions for each base would double with the depth.
+    return any(_constructed_member(member) for without in ((False, True) if owner.is_union else (False,))
+               for member in _initialized(owner, without))
 
 
 def _constructed_member(member):

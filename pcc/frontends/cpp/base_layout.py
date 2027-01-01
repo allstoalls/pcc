@@ -43,7 +43,18 @@ def _pod_member(member, pod):
     from pcc.frontends.cpp.classes import is_class_type
     element = _element(member.dtype)
     return (not isinstance(element, ReferenceType) and getattr(member, "default_initializer_tokens", None) is None
-            and (not is_class_type(element) or pod(element)))
+            and (not is_class_type(element) or _pod(element, pod)))
+
+
+def _pod(dtype, rule):
+    """The answer of the one `rule` that the target has, which a complete class keeps."""
+    owner = unqualified(dtype)
+    if owner.definition.pod is not None:
+        return owner.definition.pod
+    found = rule(owner)
+    if owner.complete:
+        owner.definition.pod = found
+    return found
 
 
 def _pod_cxx03(dtype):
@@ -71,20 +82,20 @@ def _pod_cxx11(dtype):
     definition, bases = owner.definition, base_chain(owner)
     return (not definition.dynamic and trivial_default(definition)
             and (definition.destructor is None or bool(getattr(definition.destructor, "destructor_trivial", False)))
-            and copies_memory(definition, False) and copies_memory(definition, True)
             and not (definition.members and any(unqualified(specifier.dtype) is _element(definition.members[0].dtype)
                                                 for specifier in definition.bases))
             and len({member.access for member in definition.members}) <= 1
             and sum(bool(item.definition.members) for item in [owner, *bases]) <= 1
             and all(_pod_member(member, _pod_cxx11) for member in definition.members)
-            and all(_pod_cxx11(specifier.dtype) for specifier in definition.bases))
+            and all(_pod(specifier.dtype, _pod_cxx11) for specifier in definition.bases)
+            and copies_memory(definition, False) and copies_memory(definition, True))  # Last, as they ask all bases.
 
 
 def pod_for_layout(dtype, types):
     """Whether the tail padding of the class stays unused. Apple's arm64 ABI and
     WebAssembly's ask for a POD of C++11."""
-    return (_pod_cxx11 if types.target_triple.startswith(("arm64-apple", "aarch64-apple", "wasm64-"))
-            else _pod_cxx03)(dtype)
+    return _pod(dtype, _pod_cxx11 if types.target_triple.startswith(("arm64-apple", "aarch64-apple", "wasm64-"))
+                else _pod_cxx03)
 
 
 @dataclass
@@ -126,16 +137,16 @@ def ordered_bases(definition):
 
 def record(dtype, types, coord):
     """The layout of a class that is no union."""
+    owner = unqualified(dtype)
+    definition = owner.definition
+    if definition.record is not None:
+        return definition.record
     from pcc.frontends.c.c_abi_layout import CAbiScalarLayout, pointer_scalar_layout
     from pcc.frontends.cpp import bit_fields
     from pcc.frontends.cpp.base_graph import virtual_bases
     from pcc.frontends.cpp.inheritance import is_empty_class
     from pcc.frontends.cpp.size_queries import limited, member_layout, object_layout
     from pcc.frontends.cpp.virtual_functions import owns_vptr
-    owner = unqualified(dtype)
-    definition = owner.definition
-    if definition.record is not None:
-        return definition.record
     direct = [specifier.dtype for _index, specifier in ordered_bases(definition)]
     shared = virtual_bases(owner)
     names = {id(specifier.dtype): BASE_FIELD + (str(index) if index else "")
@@ -159,8 +170,7 @@ def record(dtype, types, coord):
         """The first offset from `start` on at which no empty subobject of the part meets one of its class."""
         if not compared:
             return start
-        found = []
-        _empty_subobjects(part, types, coord, found, 0, complete)
+        found = _empty_subobjects(part, types, coord, complete)
         while any([(id(item), start + place) in occupied for item, place in found]):
             start += step
         occupied.update([(id(item), start + place) for item, place in found])
@@ -187,9 +197,8 @@ def record(dtype, types, coord):
             return
         layout = limited(object_layout(base, types, coord), owner)
         following = -(-position // (layout.alignment * 8)) * layout.alignment
-        found = []
-        _empty_subobjects(base, types, coord, found, 0)
-        free = not compared or not any([(id(item), place) in occupied for item, place in found])
+        free = not compared or not any([(id(item), place) in occupied
+                                        for item, place in _empty_subobjects(base, types, coord)])
         start = settled(base, 0 if free else following, layout.alignment)
         extent = max(extent, start + layout.size)
         empty_bases.append(BaseStorage(base, None, start, layout.size, layout.alignment, True, virtual))
@@ -317,35 +326,37 @@ def base_address(item, record_node, operator, dtype, coord):
     return c_ast.Cast(c_ast.Typename(None, [], pointer, coord), address, coord)
 
 
-def _empty_subobjects(dtype, types, coord, found, base, complete=False):
-    """Add the (class, offset) of the empty subobjects of `dtype` at the offset `base` to `found`.
-
-    A `complete` object has its virtual bases too.
-    """
+def _empty_subobjects(dtype, types, coord, complete=False):
+    """The (class, offset) of the empty subobjects of `dtype`. A `complete` object has its virtual bases too."""
     from pcc.frontends.cpp.base_graph import virtual_bases
     from pcc.frontends.cpp.classes import is_class_type
     from pcc.frontends.cpp.inheritance import is_empty_class
     from pcc.frontends.cpp.size_queries import object_layout
     dtype = unqualified(dtype)
     if array_type(dtype):
-        size = object_layout(dtype.element, types, coord).size
-        for index in range(min(dtype.bound or 0, MAX_COMPARED_ELEMENTS)):
-            _empty_subobjects(dtype.element, types, coord, found, base + index * size, complete)
-        return
+        found = _empty_subobjects(dtype.element, types, coord, complete)
+        size = object_layout(dtype.element, types, coord).size if found else 0
+        return [(item, index * size + place) for index in range(min(dtype.bound or 0, MAX_COMPARED_ELEMENTS))
+                for item, place in found]
     if not is_class_type(dtype) or isinstance(dtype, ReferenceType):
-        return
-    if is_empty_class(dtype):
-        found.append((dtype, base))
+        return []
     definition = dtype.definition
-    for specifier in definition.bases:
-        if not specifier.virtual:
-            _empty_subobjects(specifier.dtype, types, coord, found, base + offset(definition, specifier.dtype))
+    found = definition.empty_subobjects
+    if found is None:
+        found = [(dtype, 0)] if is_empty_class(dtype) else []
+        offsets = [0] * len(definition.members) if dtype.is_union else record(dtype, types, coord).members
+        parts = [(specifier.dtype, offset(definition, specifier.dtype), False)
+                 for specifier in definition.bases if not specifier.virtual]
+        parts += [(member.dtype, start, True) for member, start in zip(definition.members, offsets)]
+        for part, start, whole in parts:
+            found += [(item, start + place) for item, place in _empty_subobjects(part, types, coord, whole)]
+        if dtype.complete:
+            definition.empty_subobjects = found
     if complete and definition.bases:
         for shared in virtual_bases(dtype):
-            _empty_subobjects(shared, types, coord, found, base + offset(definition, shared, virtual=True))
-    offsets = [0] * len(definition.members) if dtype.is_union else record(dtype, types, coord).members
-    for member, start in zip(definition.members, offsets):
-        _empty_subobjects(member.dtype, types, coord, found, base + start, True)
+            start = offset(definition, shared, virtual=True)
+            found = found + [(item, start + place) for item, place in _empty_subobjects(shared, types, coord)]
+    return found
 
 
 def overlaps(dtype, types, coord):
