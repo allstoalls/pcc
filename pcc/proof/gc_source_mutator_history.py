@@ -1,8 +1,11 @@
-"""Compose source-bound ordinary ownership transitions into a heap history.
+"""Compose source-bound ownership transitions into a heap history.
 
 The physical snapshot must still agree with the resulting model. The
-history builds the abstract Run from admitted ordinary source events;
+history builds the abstract Run from admitted source events, including
+private bound-method publication and saved-record hold reclassification;
 it does not assert that every production event is already covered.
+Method cases distinguish the actual managed and immediate targets.
+The source traces have to justify that classification.
 Borrowed-root removal is excluded: a boolean root set cannot distinguish
 several registered slots naming the same object.
 """
@@ -16,6 +19,9 @@ from pcc.proof.collector_counted_heap import longer,one
 from pcc.proof.gc_counted_root_moves import root_replaced,root_retaining_replace,root_transferred,root_transfer_replace
 from pcc.proof.gc_field_store_plan_moves import committed_state,commit_run
 from pcc.proof.gc_mutator_field_moves import field_insert,field_remove
+from pcc.proof.callback_hold_ownership_source import Captured,valid
+from pcc.proof.gc_callback_hold_reclassify import reclassified,dropped_record_transfer
+from pcc.proof.gc_bound_method_publication import regular_method,address_method,regular_run,address_run,callable_field,receiver_immediate_run,no_heap_targets_run,retained_callable,failure_run
 
 
 class Event(Data):pass
@@ -83,6 +89,45 @@ class Terminal(Event):
     v:Nat
 
 
+@dataclass(frozen=True)
+class ReclassifyRecord(Event):
+    obj:Nat
+    saved:Nat
+    current:Nat
+    owner:Nat
+    old_held:Bool
+    retire:Bool
+
+
+@dataclass(frozen=True)
+class BoundMethodBirth(Event):
+    method:Nat
+    callable_obj:Nat
+    receiver:Nat
+
+
+@dataclass(frozen=True)
+class AddressMethodBirth(Event):
+    method:Nat
+    receiver:Nat
+
+
+@dataclass(frozen=True)
+class ImmediateReceiverMethodBirth(Event):
+    method:Nat
+    callable_obj:Nat
+
+
+@dataclass(frozen=True)
+class ImmediateTargetsMethodBirth(Event):
+    method:Nat
+
+
+@dataclass(frozen=True)
+class MethodAllocationFailure(Event):
+    callable_obj:Nat
+
+
 def effect(h:Heap,event:Event)->Heap:
     match event:
         case Birth(v):return perform(h,Allocate(v))
@@ -96,6 +141,12 @@ def effect(h:Heap,event:Event)->Heap:
         case TakeHold(v):return perform(h,Hold(v))
         case DropHold(v):return perform(h,Unhold(v))
         case Terminal(v):return perform(h,Dispose(v))
+        case ReclassifyRecord(obj,_,_,_,_,_):return reclassified(h,obj)
+        case BoundMethodBirth(method,callable_obj,receiver):return regular_method(h,method,callable_obj,receiver)
+        case AddressMethodBirth(method,receiver):return address_method(h,method,receiver)
+        case ImmediateReceiverMethodBirth(method,callable_obj):return callable_field(h,method,callable_obj)
+        case ImmediateTargetsMethodBirth(method):return perform(h,Allocate(method))
+        case MethodAllocationFailure(callable_obj):return perform(retained_callable(h,callable_obj),Release(callable_obj))
 
 
 def Admitted(h:Heap,event:Event)->Type:
@@ -111,6 +162,15 @@ def Admitted(h:Heap,event:Event)->Type:
         case TakeHold(v):return And[Eq[h.live(v),True],Eq[h.held(v),False]]
         case DropHold(v):return Eq[h.held(v),True]
         case Terminal(v):return And[Eq[h.counts(v),0],Eq[h.rooted(v),False]]
+        case ReclassifyRecord(obj,saved,current,owner,old_held,retire):
+            return And[Eq[valid(Captured(obj,saved,current,owner,old_held,retire)),False],
+                And[Eq[h.live(obj),True],Eq[h.held(obj),True]]]
+        case BoundMethodBirth(method,callable_obj,receiver):
+            return And[Eq[h.live(method),False],And[Eq[h.live(callable_obj),True],Eq[h.live(receiver),True]]]
+        case AddressMethodBirth(method,receiver):return And[Eq[h.live(method),False],Eq[h.live(receiver),True]]
+        case ImmediateReceiverMethodBirth(method,callable_obj):return And[Eq[h.live(method),False],Eq[h.live(callable_obj),True]]
+        case ImmediateTargetsMethodBirth(method):return Eq[h.live(method),False]
+        case MethodAllocationFailure(callable_obj):return Eq[h.live(callable_obj),True]
 
 
 def source_step_run(h:Heap,event:Event,admitted:Admitted(h,event))->Run[h,effect(h,event)]:
@@ -126,6 +186,16 @@ def source_step_run(h:Heap,event:Event,admitted:Admitted(h,event))->Run[h,effect
         case TakeHold(v):return one(h,Hold(v),admitted)
         case DropHold(v):return one(h,Unhold(v),admitted)
         case Terminal(v):return one(h,Dispose(v),admitted)
+        case ReclassifyRecord(obj,saved,current,owner,old_held,retire):
+            return dropped_record_transfer(h,obj,saved,current,owner,old_held,retire,
+                admitted.left,admitted.right.left,admitted.right.right).right
+        case BoundMethodBirth(method,callable_obj,receiver):
+            return regular_run(h,method,callable_obj,receiver,admitted.left,admitted.right.left,admitted.right.right)
+        case AddressMethodBirth(method,receiver):return address_run(h,method,receiver,admitted.left,admitted.right)
+        case ImmediateReceiverMethodBirth(method,callable_obj):
+            return receiver_immediate_run(h,method,callable_obj,admitted.left,admitted.right)
+        case ImmediateTargetsMethodBirth(method):return no_heap_targets_run(h,method,admitted)
+        case MethodAllocationFailure(callable_obj):return failure_run(h,callable_obj,admitted)
 
 
 class SourceHistory[before:Heap,after:Heap](Data):pass

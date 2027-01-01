@@ -2,7 +2,7 @@
 from pathlib import Path
 import subprocess
 import sys
-from pcc.proof import extract,extract_lone_birth,extract_lone_death
+from pcc.proof import extract,extract_lone_birth,extract_lone_death,extract_kept_method,extract_callback_hold_ownership
 from tests.proof.test_gc_field_store_plan_moves import test_prepared_commit_source as prepared_source
 
 PROOF=Path(extract.__file__).parent
@@ -13,6 +13,8 @@ def test_actual_history_source():
     assert extract_lone_birth.translate()==(PROOF/"lone_birth_source.py").read_text()
     assert extract_lone_death.translate()==(PROOF/"lone_death_source.py").read_text()
     assert extract.translate_disposal()==(PROOF/"collector_disposal_source.py").read_text()
+    assert extract_kept_method.translate()==(PROOF/"kept_method_source.py").read_text()
+    assert extract_callback_hold_ownership.translate()==(PROOF/"callback_hold_ownership_source.py").read_text()
 
 
 def test_independent_source_mutator_history(tmp_path):
