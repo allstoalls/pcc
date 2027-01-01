@@ -3778,18 +3778,18 @@
       "chapter_ids": [
         "capi.type-free"
       ],
-      "scope": "PyType_Ready supplies a default tp_free callback when a static extension type has none. Preserve its explicit or inherited callback and keep the storage live through tp_dealloc. Exercise repeated readiness and allocation with PyType_GenericAlloc.",
+      "scope": "PyType_Ready supplies a default tp_free callback when a static extension type has none. Preserve its explicit or inherited callback and keep the storage live through tp_dealloc. Exercise repeated readiness and allocation with PyType_GenericAlloc. A type over a class written in Python finds the default callback in that base too: its tp_dealloc ends with the tp_free of tp_base, read by PyType_GetSlot.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:9a786f27cda57c7bf48301b59636c9096689ff2649a3187cd6d0d25f71e71aad",
+        "source_revision": "sha256:2a8fa8dd61a5b0ebedff47cfc54c3d79f8143d115f26945dcc2a7c75f71278d3",
         "sources": [
           {
             "path": "pcc/runtime/py/py_capi_type_runtime.py",
-            "sha256": "8d07fa547da57003d130cd5b75bca743c57715495912fb6abf34532f789c7f5a"
+            "sha256": "89651009a6e78cff78b7929b974f0179dcadb7da63ead617980b8b0dd4ea282d"
           },
           {
             "path": "pcc/runtime/py/py_capi_memory_runtime.py",
-            "sha256": "e4fd69f12479a6106aed6e5c7fad7d1e2a19cd78e0348ec752c40a68fcbfc3cf"
+            "sha256": "9ab0e2011dd2ae269b756c559f4ff476bbb6c33a2bc0a253b3ad1fcc0924156d"
           }
         ]
       },

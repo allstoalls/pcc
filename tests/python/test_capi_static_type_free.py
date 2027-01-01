@@ -1,5 +1,6 @@
-"""A static type's deallocator frees its object once, through Py_TYPE(self)->tp_free
-after PyType_Ready or the function that matches its allocation.
+"""A type's deallocator frees its object once: a static type's through Py_TYPE(self)->tp_free
+after PyType_Ready or the function that matches its allocation, and one over a Python class
+through the tp_free of that class.
 
 https://docs.python.org/3.15/c-api/typeobj.html#c.PyTypeObject.tp_free
 """
@@ -99,8 +100,36 @@ static PyObject *check_raw(PyObject *self, PyObject *unused) {
     return PyLong_FromLong(100 * drops + shared);
 }
 
+/* A type over a class of the program, which has no tp_free of its own. */
+static void over_drop(PyObject *self) {
+    PyTypeObject *own = Py_TYPE(self);
+    freefunc end = (freefunc)PyType_GetSlot(own->tp_base, Py_tp_free);
+    ++drops;
+    if (end != NULL) {
+        ++releases;
+        end(self);
+    }
+    Py_DECREF(own);
+}
+static PyType_Slot over_slots[] = {{Py_tp_dealloc, over_drop}, {0, NULL}};
+static PyType_Spec over_spec = {"readyfree.Over", 0, 0, Py_TPFLAGS_DEFAULT, over_slots};
+
+static PyObject *check_class(PyObject *self, PyObject *base) {
+    PyObject *over = PyType_FromSpecWithBases(&over_spec, base);
+    if (over == NULL) return NULL;
+    drops = releases = 0;
+    for (int i = 0; i < 8; i++) {
+        PyObject *one = PyObject_CallNoArgs(over);
+        if (one == NULL) break;
+        Py_DECREF(one);
+    }
+    Py_DECREF(over);
+    return PyErr_Occurred() ? NULL : PyLong_FromLong(100 * drops + releases);
+}
+
 static PyMethodDef methods[] = {
     {"check", check, METH_NOARGS, NULL}, {"check_raw", check_raw, METH_NOARGS, NULL},
+    {"check_class", check_class, METH_O, NULL},
     {NULL, NULL, 0, NULL}
 };
 static PyModuleDef definition = {
@@ -110,8 +139,19 @@ PyMODINIT_FUNC PyInit_readyfree(void) {
     return PyModule_Create(&definition);
 }
 """
-PROGRAM = "import readyfree\nprint(readyfree.check(), readyfree.check(), readyfree.check_raw())\n"
-EXPECTED = "2416 2416 800\n"
+PROGRAM = """
+import readyfree
+
+class Plain:
+    __slots__ = ()
+
+class Later(Plain):
+    __slots__ = ()
+
+print(readyfree.check(), readyfree.check(), readyfree.check_raw())
+print(readyfree.check_class(Plain), readyfree.check_class(Later))
+"""
+EXPECTED = "2416 2416 800\n808 808\n"
 
 
 @pytest.mark.integration

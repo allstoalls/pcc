@@ -997,6 +997,8 @@ def _class_type_make(cls, made) -> None:
     store_i64(made, 40, load_i32(cls, 88))  # tp_basicsize: the instance size
     store_i64(made, 176, flags)  # tp_flags
     store_ptr(made, 264, base_type)  # tp_base
+    # A C type over the class ends its tp_dealloc with the tp_free of its base.
+    store_ptr(made, 328, function_addr("pcc_capi_type_default_free"))
     store_ptr(made, 920, cls)
     if py_exc_matches(cls, pcc_gc_load_ptr(null(), global_addr("py_exc_classes"))) != 0:
         pcc_capi_exception_type_ready(made)
