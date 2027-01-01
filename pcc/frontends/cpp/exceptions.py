@@ -282,7 +282,12 @@ def _exception_declaration(parser, coord):
     if isinstance(dtype, ReferenceType):
         if dtype.rvalue:
             raise CppDiagnostic("cpp.invalid-exception-type", "a handler cannot catch by rvalue reference", coord)
-        _object_type(parser, dtype.referent, coord, "caught")
+        if is_class_type(dtype.referent):
+            # [except.handle]/2: a reference binds the complete base
+            # subobject. No instance of the abstract class is created.
+            require_complete(dtype.referent, coord)
+        else:
+            _object_type(parser, dtype.referent, coord, "caught")
     else:
         _object_type(parser, dtype, coord, "caught")
     return name, dtype

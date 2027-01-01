@@ -56,6 +56,15 @@ static int differs(const char *expected) {
 '''
 
 PROGRAMS = [
+    ('abstract-catch', '', '''
+struct Error { virtual int number() const = 0; };
+struct Concrete : Error { int number() const override { return 42; } };
+static int check() {
+    try { throw Concrete(); }
+    catch (const Error &e) { return e.number() - 42; }
+    return 1;
+}
+'''),
     ('exception-ptr', '#include <exception>\n', '''
 // C++17 [propagation]. Dependent throws may overlap the original handler.
 struct Saved {
@@ -508,6 +517,7 @@ static int check(){ int r=0; try{ f(false); r=1; }catch(int e){ r=e-2; } return 
 '''),
 ]
 INVALID = [
+    ('struct A{virtual void f()=0;}; void g(){try{} catch(A a){}}', 'cpp.abstract-class'),
     ('int f(int k){ if(k) goto in; try{ in: return 1; }catch(...){ return 2; } }\nint main(){return f(0);}', 'cpp.jump-into-try'),
     ('int f(int k){ try{ if(k) throw 1; return 1; }catch(int){ in: return 2; } goto in; }\nint main(){return f(0);}', 'cpp.jump-into-try'),
     ('void f(){ try{ }catch(...){}catch(int){} }\nint main(){f();}', 'cpp.handler-after-ellipsis'),
