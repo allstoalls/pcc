@@ -6703,6 +6703,39 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "python.typing.decorators",
+      "title": "@overload and @final on a definition that stays",
+      "chapter_ids": [
+        "library.typing",
+        "compound.function-decorators"
+      ],
+      "scope": "@overload runs on every stub that the next definition of its name does not replace, under and over other decorators, so calling such a stub raises NotImplementedError. @final runs in a module that names __final__ and sets it. Limit: a stub that the next definition replaces is left out together with its other decorators, whose effects CPython would run. Evidence: two native programs compared with CPython on host pcc0.",
+      "tests": [
+        "tests/python/test_typing_decorators.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:689a73cd03f5c09674885b1e8beae3ac974a9c3a8b318945142c9e05e2f2c6dd",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/pipeline_dependency_closure.py",
+            "sha256": "123f1f60a22cf80ce0d7685faa2d622cddbccef42c484bb1cb6cddcc5a5bcea1"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_import_scan.py",
+            "sha256": "238d6f6bedb82941c44307355596f01b73d143564cb03dd2928ec27a92b775c5"
+          },
+          {
+            "path": "pcc/frontends/python/typing_values.py",
+            "sha256": "aa3156cc55590cbd881ab41d15f8455604c10ae9aae24e2836246279eb126350"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {

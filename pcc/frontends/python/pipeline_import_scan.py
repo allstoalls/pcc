@@ -444,6 +444,54 @@ def _base_is_typing_name(head: str, names, modules) -> bool:
     return not root or root in names or root.split(".")[0] in modules
 
 
+def _replaces_stub(lines, at: int) -> bool:
+    """Whether a later def of its block replaces the one that the decorator
+    in line ``at`` belongs to (method_decorators.drop_superseded_overloads)."""
+    depth = len(lines[at]) - len(lines[at].lstrip())
+    name = ""
+    for line in lines[at + 1:]:
+        code = line.strip()
+        if not code:
+            continue
+        if len(line) - len(line.lstrip()) < depth:
+            return False
+        if len(line) - len(line.lstrip()) > depth:
+            continue
+        head = code[len("async "):].lstrip() if code.startswith("async ") else code
+        if head.startswith("def "):
+            defined = _leading_name(head[len("def "):].lstrip())
+            if name == defined:
+                return True
+            name = name or defined
+    return False
+
+
+def typing_decorator_modules(source: str) -> list[str]:
+    """The owned module of ``overload`` and ``final`` when ``source`` applies
+    one of them at run time (typing_values.py): ``@overload`` on a def that no
+    later one replaces, ``@final`` in a module that names ``__final__``. Only
+    the source with its literals and all its statements tells."""
+    marks_final = FINAL_MARK in source
+    if "typing" not in source or not marks_final and "overload" not in source:
+        return []
+    text = _source_import_discovery_text(source)
+    names, modules = _typing_imports(text)
+    applied = {}
+    for name in COMPILE_TIME_DECORATORS:
+        for local in names:
+            if names[local] == name:
+                applied[local] = name
+        for module in modules:
+            applied[module + "." + name] = name
+    lines = text.splitlines()
+    for at, line in enumerate(lines):
+        line = line.strip()
+        name = applied.get(line[1:].strip()) if line[:1] == "@" else None
+        if name == "final" and marks_final or name == "overload" and not _replaces_stub(lines, at):
+            return [VALUE_MODULES[name]]
+    return []
+
+
 def _source_typing_value_modules(source: str) -> list[str]:
     """The owned modules that hold the names of typing ``source`` evaluates
     (typing_values.py): each one outside an annotation. It includes every
@@ -468,7 +516,6 @@ def _source_typing_value_modules(source: str) -> list[str]:
     if not spellings:
         return found
     evaluated = (reads_annotations(source) or program_reads_annotations()) and "import annotations" not in source
-    marks_final = FINAL_MARK in source
     importing = False
     for line in text.splitlines():
         stripped = line.strip()
@@ -481,7 +528,7 @@ def _source_typing_value_modules(source: str) -> list[str]:
                 continue
             at = line.find(spelling)
             while at >= 0:
-                if _evaluates_typing_name(line, at, spelling, name, names, modules, evaluated, marks_final):
+                if _evaluates_typing_name(line, at, spelling, name, names, modules, evaluated):
                     found.append(owner)
                     break
                 at = line.find(spelling, at + 1)
@@ -549,14 +596,14 @@ def _reads_member(source: str, modules, name: str) -> bool:
     return False
 
 
-def _evaluates_typing_name(line, at, spelling, name, names, modules, evaluated, marks_final) -> bool:
+def _evaluates_typing_name(line, at, spelling, name, names, modules, evaluated) -> bool:
     head = line[:at]
     rest = line[at + len(spelling):at + len(spelling) + 1]
     if head and (head[-1].isalnum() or head[-1] in "_.") or rest and (rest.isalnum() or rest == "_"):
         return False
     before = head.strip()
     if before == "@" and name in COMPILE_TIME_DECORATORS:
-        return name == "final" and marks_final
+        return False
     if name == "cast" and rest == "(":
         # A simple projection does not need the runtime function. Strings
         # are blank in this scan. Keep the binder for unpacking, keywords,
@@ -992,6 +1039,7 @@ def _scan_import_specs(source: str, top_level_only: bool) -> list[str]:
     if type_parameters & 2:
         out.append("_typing_params")
     out.extend(_source_typing_value_modules(source))
+    out.extend(typing_decorator_modules(source))
     # Dependency discovery precedes class lifting. Include the owned factory
     # even if the source only imports NamedTuple (possibly under an alias).
     if "NamedTuple" in source and "class" in source and _mentions_typing_name(source, ("NamedTuple",)):

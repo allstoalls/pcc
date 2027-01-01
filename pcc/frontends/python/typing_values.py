@@ -27,9 +27,10 @@ does. A
 call ``cast(T, value)`` evaluates both operands and returns the second one,
 and ``@final`` puts ``__final__`` into the body of its class.
 
-``@overload`` is applied, and get_overloads finds the function, only in a
-module that names get_overloads or clear_overloads
-(py_parse._Module.keeps_overloads); elsewhere the lifter drops the stubs.
+The lifter drops an ``@overload`` stub that a later def of its block replaces
+(method_decorators.drop_superseded_overloads), except in a module that names
+get_overloads or clear_overloads (py_parse._Module.keeps_overloads). The
+decorator is applied to every stub that is left.
 """
 
 from __future__ import annotations
@@ -129,10 +130,9 @@ def _private_modules() -> dict:
 _PUBLIC_MODULES = _value_modules()
 # typing's name -> the owned module that defines its run-time object.
 VALUE_MODULES = _PUBLIC_MODULES | _private_modules()
-# Decorators that class and function lowering apply on their own.
+# Decorators that a program mostly does without: see typing_decorator_modules in pipeline_import_scan.
 COMPILE_TIME_DECORATORS = ("final", "overload")
 FINAL_MARK = "__final__"
-_OVERLOAD_READERS = ("clear_overloads", "get_overloads")
 # Resolve aliases through __mro_entries__ and inherit the actual IO and
 # protocol classes with their abstract methods. Import discovery uses this too.
 RUNTIME_BASES = _ABC_ALIASES + _PROTOCOL_MODULE_CLASSES + _SPECIAL_FORMS + (
@@ -168,7 +168,6 @@ class _Uses:
         self.bound = set()  # names that something else binds
         self.read = set()   # local names read outside annotations
         self.listed = set()  # the strings of ``__all__``
-        self.keeps_overloads = False  # whether ``@overload`` is applied
         self.keeps_final = False  # whether ``@final`` marks a function
 
 
@@ -617,10 +616,7 @@ def _is_name(node, _uses) -> bool:
 
 
 def _is_compile_time_decorator(decorator, uses) -> bool:
-    name = _typing_name(decorator, uses)
-    if name == "overload":
-        return not uses.keeps_overloads
-    return name == "final" and not uses.keeps_final
+    return _typing_name(decorator, uses) == "final" and not uses.keeps_final
 
 
 def _final_mark(span):
@@ -628,13 +624,11 @@ def _final_mark(span):
     return Assign(span, (Name(span, _DYN, FINAL_MARK),), BoolLit(span, BoolType(name="bool"), True))
 
 
-def _find_decorator_readers(node, uses) -> None:
-    """Whether the module reads what ``@overload`` or ``@final`` records."""
-    if _typing_name(node, uses) in _OVERLOAD_READERS:
-        uses.keeps_overloads = True
-    elif isinstance(node, Attr) and node.name == FINAL_MARK or isinstance(node, StrLit) and node.value == FINAL_MARK:
+def _find_final_readers(node, uses) -> None:
+    """Whether the module reads what ``@final`` records."""
+    if isinstance(node, Attr) and node.name == FINAL_MARK or isinstance(node, StrLit) and node.value == FINAL_MARK:
         uses.keeps_final = True
-    _walk(node, uses, _find_decorator_readers)
+    _walk(node, uses, _find_final_readers)
 
 
 def _member_read(node, uses):
@@ -682,8 +676,8 @@ def lower_typing_values(module: Module) -> Module:
 
     if declares_raw_module(module):
         return module
-    if "overload" in uses.names.values() or "final" in uses.names.values() or uses.modules:
-        _find_decorator_readers(module.body, uses)
+    if "final" in uses.names.values() or uses.modules:
+        _find_final_readers(module.body, uses)
     _find_uses(module.body, uses)
     rewrite = _Rewrite(uses, module.body)
     defined = set()
