@@ -9,7 +9,7 @@ from pcc.proof.extract_root_transfer import normalized, validate_bindings
 from pcc.proof.extract_instance_payload_publication import translate as publication
 
 ROOT=Path(extract.RUNTIME)
-PINS={'py_descriptor_members.py': {'_payload_slot': '90f35d1c8561fe82bf2c4be599fbd710612f7782e9421da3f9cecd72751408d3',
+PINS={'py_descriptor_members.py': {'_payload_slot': 'c4b59ba7424f37e24672dece9787e1ca61e3ae3ded18dad9cc0a1077a3dcf980',
                               '_load_held': 'd6413c4dd31d9a38a83294fca3c5a514265e130e9bd167af75cf3a3a4e3904e9',
                               'pcc_descriptor_owned': '380945a6bc5d3419cc705fb653bb7a464289f9d70af0e71562caa44de057d15d',
                               'pcc_descriptor_behind_owned': '0dc0f69762a7dd823575b4ee5b500d5e6ce01aea4aee54979eb42959dcbe5d2c',
@@ -19,6 +19,7 @@ PINS={'py_descriptor_members.py': {'_payload_slot': '90f35d1c8561fe82bf2c4be599f
                               '_replace': 'fba00a311b5b716fcd6b734862ab433cf134c3e3555aaf14d767814406ef7d81'},
  'py_slot_members.py': {'_slot_access': '5fded571b9bf45f5a521a45dc300c470fe2352c72f7978ba95906302f6ace199'},
  'py_class_members.py': {'_property_own_name': 'd83f6ad109538e5a7b55822014ca8e373f7c88a36b463592e536d84abf7fbeaa'},
+ 'py_capi_type_runtime.py': {'pcc_capi_property_payload_slot': 'bd84eb201f18a4bba546d75d6a5918671304f4cab4f1093c59127a8e00ce164e'},
  'py_class.py': {'_instance_field_load': '498108c520475de6f00e1d405d362451348cc801d34a67b5abf2f1872f795034',
                  '_fields_lock_themselves': '42db361536e024c5c380b71f149ffd9da808e36ca7c42c483a1846d55f84f3d6',
                  '_instance_builtin_payload_slot': '23f75f0d399c037b9c580803c113445170b30c9f1317142d559508d55be84599'},
@@ -78,6 +79,10 @@ def translate(root=ROOT):
         ("py_descriptor_members.py","_entry","pcc_descriptor_owned"),
         ("py_slot_members.py","_slot_access","pcc_descriptor_behind_owned"),
         ("py_class_members.py","_property_own_name","pcc_descriptor_owned"),
+        # A property subclass of an extension reads and writes through the
+        # snapshot and gives it back after the call.
+        ("py_capi_type_runtime.py","pcc_capi_property_get","pcc_descriptor_owned"),
+        ("py_capi_type_runtime.py","pcc_capi_property_set","pcc_descriptor_owned"),
     ]):
         raise ValueError("unaccounted descriptor snapshot consumer")
     # Recheck the real field publication/instance scan and frozen geometry.

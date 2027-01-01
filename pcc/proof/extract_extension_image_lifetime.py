@@ -7,14 +7,14 @@ from pcc.proof.extract_primary_side_index import function
 from pcc.proof.extract_root_transfer import normalized,validate_bindings
 ROOT=Path(extract.RUNTIME)
 PINS={
-    ('py_capi_type_runtime.py','PyType_Ready'):"919c128acaadbbf12251bda14023c650a70a57e6ee0c28a29a1cdc39c4a26e3b",
+    ('py_capi_type_runtime.py','PyType_Ready'):"ec6094683bee740aa34d041144974cc4a8e9337f2e21c01b0db2b5fae2b0bd17",
     ('py_capi_type_runtime.py','_cext_tag_for_type'):"945310fb9e12413b67dfcb0c216d360129049fe4087ba28aaf5065c0b1302ce1",
     ('py_capi_core_runtime.py','pcc_capi_publish_static_header'):"4ca2efdee05308f40b1084ee8acce15cf9af0865e226f014abe05f34739db476",
     ('py_extension_loader_runtime.py','_find_retained_extension_image'):"f4e3a45425a6c0040a5405f441d517363bfce48d04b2c935d7f7afc5355b457e",
     ('py_extension_loader_runtime.py','_open_retained_extension_image'):"81ebdcb4826a4995fd6b118d972027a111d5c767133089870aaa4f2873d348ab",
     ('py_extension_loader_runtime.py','_find_code_owner'):"0cea1347215ebfc0a6ded19e85fb9a8ca5cdf1a1af48ccb85e834ae1784209fa",
     ('py_extension_loader_runtime.py','_retain_extension_code'):"a72bd043e0e104eb893a430fce340f875fc498de94466ed18859461388484661",
-    ('py_extension_loader_runtime.py','_native_extension_import_into'):"956009e2d6bc24252ccc273d44e0630b422273a45e0cc24b673faf76e4793df5",
+    ('py_extension_loader_runtime.py','_native_extension_import_into'):"a6f3cf07c799c9980eaf1af976ec26c04a4ee0c35209c9f7c1dfd2d115b80e14",
     ('py_extension_loader_runtime.py','_path_beside_extensions'):"a4905f9259228f6580b481bac006315dd01d28f701e8aaa3ee6f8caa6ad94072",
     ('freestanding_linux_static_loader.py','_open_file'):"2d32c565aa56b4a2fc1702914d87a1140e69d2c28cb592630bdc5f11e8b32fa7",
     ('freestanding_linux_static_loader.py','dlclose'):"1eb5333a51b8acdd33df16c989a9f809c25d415c86c51b91545dac60e66316ad",
