@@ -4119,7 +4119,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:8191167822298e6abc3aff03337270965ee7addd0b1446650ac46408b0dc8260",
+        "source_revision": "sha256:f58e83f5cad1e3c5e78bb72ceb2aac19453daa33cdad84fe5885ebfa34c15277",
         "sources": [
           {
             "path": "pcc/frontends/go/program/__init__.py",
@@ -4219,7 +4219,7 @@
           },
           {
             "path": "pcc/frontends/go/program/library/runtime/pcc_proc.go",
-            "sha256": "ca1d8716a9c1f32771e01fac7583abc6bca3896bd16a251b16ae006432d49f86"
+            "sha256": "67d30a2dd29ff951b354f0cb615f5230ae6ad8a01ca3fce2d0e28e26477002c3"
           },
           {
             "path": "pcc/frontends/go/program/library/runtime/pcc_profile.go",
@@ -4227,7 +4227,7 @@
           },
           {
             "path": "pcc/frontends/go/program/library/runtime/pcc_signal.go",
-            "sha256": "124e9fde13549b2f00701ec90b7fac0876e009acf929dd7768fc74af7b741933"
+            "sha256": "251daadd741ada9887de54fecee810185998ace74aa6eef9c103b9f3d4928003"
           },
           {
             "path": "pcc/frontends/go/program/library/runtime/pcc_thread.go",
@@ -4310,7 +4310,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:ed93cbe858380b3e2057eef0bfad174e679c796f296cd248fd58658fa92f58bf",
+        "source_revision": "sha256:46f087a6ce467ae70e7b0a5cd9d0e671d8b728340da867e6a78d3bfda6c04885",
         "sources": [
           {
             "path": "pcc/backend/self_backend_aarch64_darwin_calls.py",
@@ -4338,7 +4338,7 @@
           },
           {
             "path": "pcc/frontends/go/program/library/runtime/pcc_signal.go",
-            "sha256": "124e9fde13549b2f00701ec90b7fac0876e009acf929dd7768fc74af7b741933"
+            "sha256": "251daadd741ada9887de54fecee810185998ace74aa6eef9c103b9f3d4928003"
           },
           {
             "path": "pcc/frontends/go/program/library/runtime/pcc_trace.go",
@@ -4404,7 +4404,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:fb5c93569e190a7cc5cde7723b7ece4973d4ae19e48d62de0e6a95776b937d19",
+        "source_revision": "sha256:6294f141ae460b81ced4699627bc44fb953b2547b359f669f7686eab8d19a923",
         "sources": [
           {
             "path": "pcc/frontends/go/program/builds.py",
@@ -4452,7 +4452,7 @@
           },
           {
             "path": "pcc/frontends/go/program/library/runtime/pcc_proc.go",
-            "sha256": "ca1d8716a9c1f32771e01fac7583abc6bca3896bd16a251b16ae006432d49f86"
+            "sha256": "67d30a2dd29ff951b354f0cb615f5230ae6ad8a01ca3fce2d0e28e26477002c3"
           },
           {
             "path": "pcc/frontends/go/program/library/runtime/pcc_thread.go",

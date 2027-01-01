@@ -91,13 +91,12 @@ func caught(sig uint32, info *siginfo, context unsafe.Pointer) {
 		}
 	}
 	if signalwanted[sig>>5]&(1<<(sig&31)) != 0 {
-		signalbits[sig>>5] |= 1 << (sig & 31)
-		if outside != 0 { // This may be a thread that waits in a system call.
-			at := (*int32)(unsafe.Pointer(callc(abi.FuncPCABI0(libc_error_trampoline), 0, 0, 0, 0, 0, 0)))
-			before := *at
-			wakepoller()
-			*at = before
-		}
+		atomic.Or(&signalbits[sig>>5], 1<<(sig&31))
+		// The thread that runs the program may be about to wait, and this one may wait in a system call.
+		at := (*int32)(unsafe.Pointer(callc(abi.FuncPCABI0(libc_error_trampoline), 0, 0, 0, 0, 0, 0)))
+		before := *at
+		wakepoller()
+		*at = before
 	}
 }
 

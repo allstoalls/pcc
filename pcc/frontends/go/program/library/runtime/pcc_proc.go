@@ -189,6 +189,7 @@ func findready() *routine {
 		}
 		if !netpollinited() {
 			netpollGenericInit()
+			continue // A signal that came before this could not wake the poller.
 		}
 		if delay < 0 && outside == 0 && !netpollAnyWaiters() && !signalwait && finalroutine == nil {
 			fatalsleep()
