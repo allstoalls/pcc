@@ -1066,9 +1066,8 @@ For a parameter to be positive, every constructor of every sibling must
 pass and every later header domain must omit it. The live kernel calls
 these checked programs. It still supplies normalized heads, fresh variables,
 occurrence and conversion tests, and signature information. The independent
-certificate reader computes its own answer. Relating the full machine to
-these observations and interpreting all accepted declarations as semantic
-`Field` descriptions remain separate proof obligations.
+certificate reader computes its own answer. The term interpretation and
+the simulation at the observation boundary are described below.
 
 For the core syntax, `rules_inductive_ref.py` builds the reference to
 an unindexed family at its parameters under any number of binders.
@@ -1113,8 +1112,93 @@ examples inside the checker. `test_rules_extraction.py` translates the
 same groups to kernel declarations and compares outcomes and permissions.
 This correspondence covers the de Bruijn core at a selected universe
 instance. Comparing against the independent reader exercises the live
-implementation. A proof of equivalence for the full machine and a
-semantic interpretation of the resulting declarations remain separate.
+implementation.
+
+### Interpretation of accepted families
+
+`rules_instance.py` locates a particular constructor in an approved
+history. The position of each family survives extension by newer groups
+and by local binders. Supplying actual parameters and dependent fields
+gives a typed result that reduces to the declared member at its indices.
+
+`rules_field_model.py` gives a term model. In a valid extension of that
+signature, take a constructor symbol at its declared type. The proof
+derives the type of the full application. Its construction tree is
+indexed by type and realizing term. A dependent field uses the actual
+realizations of its predecessors. A function gives a position at each
+typed argument. An earlier family is visited at the specialized type
+of the field, so nested and mutual cases use one positive family over
+the history. In particular an arbitrary open term of data type does
+not automatically supply a construction tree.
+
+The checked introduction, case analysis, reconstruction and dependent
+induction laws use `rules_positive.Declared`. In `rules_field_example.py`
+the checker calculates the tag of a successor and uses induction to
+calculate its depth. Both equal one by reflexivity.
+
+### What the machine simulation assumes
+
+`rules_locations.py` proves the conversion between local levels, named
+signature slots and de Bruijn indices, including fresh extension of
+captured environments. A traversal of the corresponding addresses gives
+the substitution-based occurrence test. The comparison assumes an
+injective signature map, the same declarations, arities and slot order,
+and evaluation and quotation giving normal reducts in the shared core.
+It also assumes primitive conversion agrees with core conversion and
+earlier permissions agree on entry to nested slots.
+
+`rules_simulation.py` handles flattening a chain of products, nested
+slots, repeated header checks and reordering constructors by owner.
+`rules_correspondence.simulation` uses a two-way correspondence of
+those primitive observations. It concludes equality of the full
+acceptance decision and each permission bit. The proofs do not
+verify the implementation of the external Python evaluator. Tests
+capture its actual callbacks and check the same examples through
+the separate certificate reader.
+
+### Computing sufficient limits after formation
+
+Use `pcc.proof.inspection.inspect_raw(formation_fuel, previous, group)`
+for raw input. Its only numeric argument bounds formation. It replays
+the prefix from scratch, newest group first in the input list. An
+unavailable prefix or failed formation returns `Nothing()`. Both
+positive and negative decisions return `Just(budget)`. An already
+approved state and a typed declaration can go directly to
+`inspection.inspect_formed(previous, state, group, typed)`.
+
+```python
+from pcc.proof.inspection import inspect_raw
+from pcc.proof.prelude import Nil, Yes
+from pcc.proof.rules_extraction_examples import ROLL
+
+b = inspect_raw(1, Nil(), ROLL).value
+assert (b.depth, b.fuel) == (1, 0)
+assert isinstance(b.value.decision, Yes)
+```
+
+- `rules_run_total.py` stabilizes the actual reduction certificate at
+  every sufficient limit. `rules_open_depth.py` proves that opening a
+  higher-order argument at fresh variables preserves its inspection cost
+  and that entry into an occupied slot strictly decreases the cost.
+- `rules_kind_prefix.py` recovers all formal parameter binders of older
+  families from the approved signature. `rules_typed_reading.py` uses
+  the least type of each application prefix to construct a finite tree
+  of typed requests for each field.
+- `rules_schedule.py` computes the number of requests on the chosen path
+  and the maximum number of developments per request.
+  `rules_plan_progress.py` proves accessibility of this tree and progress
+  given the tower at the requested finite height. The host constructs
+  towers with `ground` and `taller`. The checked `advance` function selects
+  the next subtree.
+- `rules_typed_group.py` covers every member, constructor and parameter.
+  Its `inspect` uses the computed bounds. Every pair of larger limits
+  gives the same judgment. `rules_budget_example.py` computes the example
+  above in the proof language itself.
+
+The original raw search and the typed evaluator have different depth
+units. Use the computed budgets with `rules_typed_group.inspect` and the
+same state and formation evidence. These limits do not bound Python
+recursion, wall time, or the initial attempt to infer raw types.
 
 ### A second kernel: equality as a path
 
