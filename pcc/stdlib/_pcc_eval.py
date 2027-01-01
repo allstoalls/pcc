@@ -2469,6 +2469,21 @@ def _needs_globals(name):
         "pass the namespaces")
 
 
+def _module_that_calls(name):
+    """The globals of the compiled module whose body calls eval or exec as a
+    value, ``getattr(builtins, "exec")(source)``. A compiled function does not
+    have its local names."""
+    frame = sys._getframe(0)
+    while frame is not None and frame.f_globals is globals():
+        frame = frame.f_back
+    if frame is None or frame.f_code.co_name != "<module>":
+        _needs_globals(name)
+    names = frame.f_globals
+    if "__builtins__" not in names:
+        names["__builtins__"] = _builtins()
+    return names
+
+
 def _is_closed(code):
     """Whether an expression can run without namespaces: it names nothing and
     calls nothing that could look at its caller."""
@@ -2509,6 +2524,8 @@ def _evaluate_arguments(name, values, inherited=0, frame=None):
             global_names = frame.global_names
             if local_names is None:
                 local_names = _snapshot(frame)
+        elif name == "exec":
+            global_names = _module_that_calls(name)
     if type(global_names) is not dict or (local_names is not None and type(local_names) is not dict):
         _check_namespaces(name, global_names, local_names)
     if type(global_names) is dict:
@@ -2533,7 +2550,7 @@ def _evaluate_arguments(name, values, inherited=0, frame=None):
         else:
             cells = [_variable(cell) for cell in closure]
         if global_names is None:
-            _needs_globals(name)
+            global_names = _module_that_calls(name)
     else:
         if closure is not None:
             raise TypeError("closure can only be used when source is a code object")
@@ -2544,9 +2561,7 @@ def _evaluate_arguments(name, values, inherited=0, frame=None):
         code = _compiled(source, _FILENAME, name, inherited,
                          module=module if isinstance(module, str) else None)
         if global_names is None:
-            if not _is_closed(code):
-                _needs_globals("eval")
-            global_names = {}
+            global_names = {} if _is_closed(code) else _module_that_calls(name)
     result = eval_code(code, global_names, local_names, cells)
     return result if name == "eval" else None
 

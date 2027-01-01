@@ -6474,6 +6474,30 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "python.builtins.exec-as-a-value",
+      "title": "exec and eval as values in a module body",
+      "chapter_ids": [
+        "library.builtins"
+      ],
+      "scope": "exec and eval that a module body reaches as values (getattr(builtins, 'exec')) use the namespace of that module when no globals are given. In a function they answer NotImplementedError, since a compiled function does not have its local names.",
+      "tests": [
+        "tests/python/test_native_eval_exec.py::test_native_module_body_calls_exec_as_a_value"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:3975505d5dd3a6eff74dbf7756e59a22552ef679f49e97eac2d0e5b678b3bd43",
+        "sources": [
+          {
+            "path": "pcc/stdlib/_pcc_eval.py",
+            "sha256": "49eaa0d06bc408413f605f3bb6ef67b887b23e413768896b712e45ee1a6fdded"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {
