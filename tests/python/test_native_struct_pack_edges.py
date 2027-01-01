@@ -16,6 +16,7 @@ import sys
 import pytest
 
 from pcc.frontends.python.pipeline import compile_python
+from struct_record_model import Runtime
 
 
 _FORMATS = ("b", "B", "h", "H", "i", "I", "l", "L", "q", "Q", "?")
@@ -123,77 +124,50 @@ def test_native_integer_pack_boundaries_match_cpython_under_every_collector(tmp_
 
 
 
-class _NativeBytes:
-    """Host model of _py_bytes_new plus truncating little-endian stores."""
-
-    def __init__(self, monkeypatch, module):
-        self.created = []
-        monkeypatch.setattr(module, "_py_bytes_new", self.new)
-        monkeypatch.setattr(module, "null", lambda: None)
-        monkeypatch.setattr(module, "abi_constant", lambda name: 24)
-        monkeypatch.setattr(module, "store_i8", lambda obj, at, v: self.store(obj, at, v, 1))
-        monkeypatch.setattr(module, "store_i32", lambda obj, at, v: self.store(obj, at, v, 4))
-        monkeypatch.setattr(module, "store_i64", lambda obj, at, v: self.store(obj, at, v, 8))
-
-    def new(self, data, size):
-        assert data is None and size > 0
-        payload = bytearray(b"\xa5" * (24 + size))  # not zero-filled
-        self.created.append(payload)
-        return payload
-
-    def store(self, obj, at, value, width):
-        assert type(value) is int and -2**63 <= value < 2**63, value
-        assert 24 <= at and at + width <= len(obj)
-        obj[at:at + width] = (value & ((1 << (width * 8)) - 1)).to_bytes(width, "little")
+_RECORD_FORMATS = ("<QIIIHHBBHI", "<BBHHhiI", "@bq", "=hHiI", "<qQx2x", "<bB3xhH", "iqh", "<Q", "<b", ">QqIihHbB", "!3H2xq")
+_RECORD_VALUES = (0, 1, -1, 127, -128, 255, 256, -32768, 65535, 2**31, -2**31 - 1, 2**32 - 1, 2**62 - 1, 2**62, -2**62, -2**62 - 1,
+                  2**63 - 1, 2**63, -2**63, -2**63 - 1, 2**64 - 1, 2**64, -2**64, 3**50, -3**50)
 
 
-_RECORD_FORMATS = ("<QIIIHHBBHI", "<BBHHhiI", "@bq", "=hHiI", "<qQx2x", "<bB3xhH", "iqh", "<Q", "<b")
-_RECORD_VALUES = (0, 1, -1, 127, -128, 255, 256, -32768, 65535, 2**31, -2**31 - 1, 2**32 - 1,
-                  2**63 - 1, 2**63, -2**63, 2**64 - 1, 2**64, 3**50, -3**50)
-
-
-def test_native_int_record_pack_matches_cpython(monkeypatch):
-    # The compiled provider writes each integer into one fresh bytes
-    # payload; the host model checks its bytes, pads and errors.
+def test_native_int_record_pack_matches_cpython():
+    # The runtime writes each integer into one fresh bytes payload; the model
+    # checks its bytes and pads, and that it leaves each error to the caller.
     pcc_struct = importlib.import_module("pcc.stdlib.struct")
-    model = _NativeBytes(monkeypatch, pcc_struct)
     for fmt in _RECORD_FORMATS:
         layout = pcc_struct.Struct(fmt)
-        shape = pcc_struct._int_record_shape(layout._plan, layout._byteorder, layout.size)
-        assert shape is not None, fmt
+        codes = pcc_struct._int_record_codes(layout._plan, layout._byteorder, layout.size)
+        assert codes is not None, fmt
         expected = cpython_struct.Struct(fmt)
+        model = Runtime()
         for value in _RECORD_VALUES:
             for slot in range(layout._value_count):
                 values = [slot + 3] * layout._value_count
                 values[slot] = value
                 try:
-                    want = ("ok", expected.pack(*values))
+                    want = expected.pack(*values)
                 except cpython_struct.error:
-                    want = ("error",)
-                before = len(model.created)
-                try:
-                    payload = pcc_struct._pack_native_int_record(shape, layout.size, values)
-                    got = ("ok", bytes(payload[24:]))
-                except pcc_struct.error:
-                    got = ("error",)
-                assert got == want, (fmt, values)
-                assert len(model.created) == before + 1
+                    want = None
+                assert model.pack(codes, layout.size, values) == want, (fmt, values)
+                if want is not None:
+                    assert model.unpack(codes, len(values), b"ab" + want + b"c", 2) == tuple(values) == expected.unpack(want)
 
 
-def test_native_int_record_declines_non_int_and_other_kinds(monkeypatch):
+def test_native_int_record_declines_non_int_and_other_kinds():
     pcc_struct = importlib.import_module("pcc.stdlib.struct")
-    model = _NativeBytes(monkeypatch, pcc_struct)
-    shape = pcc_struct._int_record_shape(pcc_struct.Struct("<HB")._plan, "little", 3)
+    model = Runtime()
+    codes = pcc_struct._int_record_codes(pcc_struct.Struct("<HB")._plan, "little", 3)
     # bool and float keep the plan walk's conversion and its errors.
-    assert pcc_struct._pack_native_int_record(shape, 3, (True, 1)) is None
-    assert pcc_struct._pack_native_int_record(shape, 3, (1, 2.0)) is None
-    assert model.created == []
-    for fmt in (">HB", "!I", "<8sH", "<?B", "<cB", "<dI"):
+    assert model.pack(codes, 3, (True, 1)) is None
+    assert model.pack(codes, 3, (1, 2.0)) is None
+    for fmt in ("<8sH", "<?B", "<cB", "<dI", "<2000000B"):
         layout = pcc_struct.Struct(fmt)
-        assert pcc_struct._int_record_shape(layout._plan, layout._byteorder, layout.size) is None, fmt
+        assert pcc_struct._int_record_codes(layout._plan, layout._byteorder, layout.size) is None, fmt
+    for fmt, wanted in ((">HB", [34, 33]), ("!I", [36]), ("<300xh", [255, 255, 128 + 46, 18])):
+        layout = pcc_struct.Struct(fmt)
+        assert list(pcc_struct._int_record_codes(layout._plan, layout._byteorder, layout.size)) == wanted, fmt
     # Fields that do not cover the whole record would leave payload bytes
     # unwritten.
-    assert pcc_struct._int_record_shape(pcc_struct.Struct("<HB")._plan, "little", 4) is None
-    assert pcc_struct._int_record_shape(pcc_struct.Struct("@BI")._plan, "little", 8) == [2, -3, 8]
+    assert pcc_struct._int_record_codes(pcc_struct.Struct("<HB")._plan, "little", 4) is None
+    assert list(pcc_struct._int_record_codes(pcc_struct.Struct("@BI")._plan, "little", 8)) == [1, 131, 4]
     # The CPython oracle never selects the native route.
     assert pcc_struct.Struct("<QI")._int_record is None

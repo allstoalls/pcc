@@ -5,22 +5,25 @@ import struct as cpython_struct
 import pytest
 
 from pcc.stdlib import struct as owned_struct
+from struct_record_model import Runtime
 
 
+# A byte for each field: its width, 16 for a sign, 32 for the big end first.
 @pytest.mark.parametrize("fmt, values, expected_shape", [
-    ("<2Q", (0, 2**64 - 1), (2, 0)),
-    ("<QQq", (2**64 - 1, 2**63, -(2**63)), (3, 4)),
-    ("<qQ2q", (-1, 2**64 - 1, 2**63 - 1, -7), (4, 13)),
-    ("<3q", (-2, 0, 11), (3, 7)),
-    (">QQq", (1, 2, -3), None),
-    ("<QxQ", (1, 2), None),
+    ("<2Q", (0, 2**64 - 1), [8, 8]),
+    ("<QQq", (2**64 - 1, 2**63, -(2**63)), [8, 8, 24]),
+    ("<qQ2q", (-1, 2**64 - 1, 2**63 - 1, -7), [24, 8, 24, 24]),
+    ("<3q", (-2, 0, 11), [24, 24, 24]),
+    (">QQq", (1, 2, -3), [40, 40, 56]),
+    ("<QxQ", (1, 2), [8, 129, 8]),
     ("<Qd", (1, 2.5), None),
-    ("<5Q", (1, 2, 3, 4, 5), None),
+    ("<5Q", (1, 2, 3, 4, 5), [8] * 5),
 ])
 def test_fixed_record_shape_and_reference(fmt, values, expected_shape):
     layout = owned_struct.Struct(fmt)
     reference = cpython_struct.Struct(fmt)
-    assert layout._qword_record == expected_shape
+    codes = owned_struct._int_record_codes(layout._plan, layout._byteorder, layout.size)
+    assert (None if codes is None else list(codes)) == expected_shape
     raw = reference.pack(*values)
     assert layout.unpack(raw) == reference.unpack(raw)
     for payload in (b"xx" + raw, bytearray(b"xx" + raw), memoryview(b"xx" + raw)):
@@ -100,12 +103,10 @@ def test_native_fixed_qword_records_match_cpython(tmp_path, pcc_runtime_archive,
 
 
 @pytest.mark.parametrize("raw,start,count", [(b"", 0, 2), (b"x" * 24, 1, 3), (b"x" * 32, -1, 4), (b"x" * 32, 0, 0)])
-def test_fixed_record_checks_actual_bounds_before_native_read(monkeypatch, raw, start, count):
-    def disallowed(*args):
-        pytest.fail("an invalid fixed record must not reach a native read")
-    monkeypatch.setattr(owned_struct, "load_i64", disallowed)
-    with pytest.raises(owned_struct.error):
-        owned_struct._unpack_native_qword_record(raw, start, count, 0)
+def test_fixed_record_checks_actual_bounds_before_native_read(raw, start, count):
+    # The model refuses a read outside of an object.
+    for fields in {count, count + 1}:
+        assert Runtime().unpack(b"\x08" * max(count, 2), fields, raw, start) is None
 
 
 @pytest.mark.parametrize("fmt,values", [("<2Q", (1, 2**64 - 1)), ("<QQq", (0, 2**63, -7)), ("<qQ2q", (-1, 0, 2, -3))])

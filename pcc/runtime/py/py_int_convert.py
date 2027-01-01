@@ -15,12 +15,14 @@ __pcc_runtime_port__ = True
 
 from pcc.extern import extern, c_abi_export, c_ptr, c_int64, c_void
 from pcc.runtime.py.py_abi_constants import (
+    C_POINTER_SIZE,
     PYBYTESOBJECT_BYTE_LEN_OFFSET,
     PYBYTESOBJECT_DATA_OFFSET,
     PYINTOBJECT_DIGITS_OFFSET,
     PYINTOBJECT_NDIGITS_OFFSET,
     PYINTOBJECT_SIGN_OFFSET,
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
+    PYTUPLEOBJECT_ITEMS_OFFSET,
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
@@ -39,6 +41,7 @@ from pcc.unsafe import (
     load_ptr,
     logical_shift_left_i64,
     logical_shift_right_i64,
+    memset,
     null,
     ptr_add,
     ptr_eq,
@@ -83,6 +86,8 @@ pcc_gc_retain_plan_finish = extern("pcc_gc_retain_plan_finish", (c_ptr,), c_void
 pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
+py_incref = extern("py_incref", (c_ptr,), c_void)
+py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_memoryview_bytes_data = extern("py_memoryview_bytes_data", (c_ptr,), c_ptr)
 py_memoryview_tobytes = extern("py_memoryview_tobytes", (c_ptr,), c_ptr)
 
@@ -678,3 +683,149 @@ def _int_from_bytes_leased_base(base, big: int, is_signed: int):
     else:
         store_i32(out, PYINTOBJECT_SIGN_OFFSET, 0)
     return py_bigint_to_pyobject(out)
+
+
+# A record of the struct module whose fields are all ints has a code of one
+# byte for each: the bytes of its width, 16 more for a signed field and 32
+# more for the big end first. A code from 128 on stands for as many unused
+# bytes as it has above that.
+
+
+def _reversed_word(word: int, width: int) -> int:
+    """The lowest ``width`` bytes of ``word`` in the other order."""
+    out: int = 0
+    while width > 0:
+        out = logical_shift_left_i64(out, 8) | (word & 255)
+        word = logical_shift_right_i64(word, 8)
+        width = width - 1
+    return out
+
+
+def _int_word_fits(value, width: int, signed: int, word_out) -> int:
+    """Store the bits of an exact int in ``word_out``; 0 if it is none or a
+    field of ``width`` bytes cannot have it."""
+    if is_tagged_int(value) != 0:
+        word: int = untag_int(value)
+        store_i64(word_out, 0, word)
+        if width == 8:
+            return 1 if signed != 0 or word >= 0 else 0
+        above: int = word >> (width * 8 - (1 if signed != 0 else 0))
+        return 1 if above == 0 or (above == -1 and signed != 0) else 0
+    if width != 8 or load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_INT or load_i32(value, PYINTOBJECT_NDIGITS_OFFSET) != 2:
+        return 0
+    # Two limbs, the least first: an int of fewer is a tagged one.
+    size: int = load_i64(value, PYINTOBJECT_DIGITS_OFFSET)
+    if load_i32(value, PYINTOBJECT_SIGN_OFFSET) > 0:
+        store_i64(word_out, 0, size)
+        return 1 if signed == 0 or size >= 0 else 0
+    store_i64(word_out, 0, 0 - size)
+    # Only the least of all has the top bit in its size.
+    return 1 if signed != 0 and (size >= 0 or logical_shift_left_i64(size, 1) == 0) else 0
+
+
+def _store_word(out, offset: int, word: int, width: int) -> None:
+    if width == 8:
+        store_i64(out, offset, word)
+    elif width == 4:
+        store_i32(out, offset, word)
+    else:
+        store_i8(out, offset, word & 255)
+        if width == 2:
+            store_i8(out, offset + 1, logical_shift_right_i64(word, 8) & 255)
+
+
+def _nothing():
+    none = global_load_ptr("py_None")
+    py_incref(none)
+    return none
+
+
+@c_abi_export("py_struct_pack_ints")
+def py_struct_pack_ints(codes, size: int, values):
+    """The bytes of a record of ``size`` bytes with these fields, or None when
+    a value is no exact int or does not fit: the caller has the error for it.
+    ``values`` is a tuple with an item for each field."""
+    out = py_bytes_new(null(), size)
+    if ptr_is_null(out) != 0:
+        return null()
+    word_out = stack_alloc(8)
+    offset: int = PYBYTESOBJECT_DATA_OFFSET
+    item: int = PYTUPLEOBJECT_ITEMS_OFFSET
+    at: int = PYBYTESOBJECT_DATA_OFFSET
+    end: int = at + load_i64(codes, PYBYTESOBJECT_BYTE_LEN_OFFSET)
+    while at < end:
+        code: int = load_i8(codes, at) & 255
+        at = at + 1
+        if code >= 128:
+            memset(ptr_add(out, offset), 0, code - 128)
+            offset = offset + code - 128
+            continue
+        width: int = code & 15
+        if _int_word_fits(load_ptr(values, item), width, code & 16, word_out) == 0:
+            py_decref(out)
+            return _nothing()
+        word: int = load_i64(word_out, 0)
+        _store_word(out, offset, word if (code & 32) == 0 else _reversed_word(word, width), width)
+        item = item + C_POINTER_SIZE
+        offset = offset + width
+    return out
+
+
+@c_abi_export("py_struct_unpack_ints")
+def py_struct_unpack_ints(codes, count: int, raw, start: int):
+    """The tuple of the ``count`` fields of a record in an exact bytes, whose
+    first byte is number ``start``, or None when it is not all there."""
+    out = py_tuple_new(count)
+    if ptr_is_null(out) != 0:
+        return null()
+    offset: int = PYBYTESOBJECT_DATA_OFFSET + start
+    last: int = PYBYTESOBJECT_DATA_OFFSET + load_i64(raw, PYBYTESOBJECT_BYTE_LEN_OFFSET)
+    left: int = count if start >= 0 else 0
+    item: int = PYTUPLEOBJECT_ITEMS_OFFSET
+    at: int = PYBYTESOBJECT_DATA_OFFSET
+    end: int = at + load_i64(codes, PYBYTESOBJECT_BYTE_LEN_OFFSET)
+    while at < end:
+        code: int = load_i8(codes, at) & 255
+        at = at + 1
+        if code >= 128:
+            offset = offset + code - 128
+            continue
+        width: int = code & 15
+        if left == 0 or offset + width > last:
+            left = -1
+            break
+        left = left - 1
+        word: int = 0
+        if width == 8:
+            word = load_i64(raw, offset)
+        elif width == 4:
+            word = load_i32(raw, offset) & 4294967295
+        elif width == 2:
+            word = (load_i8(raw, offset) & 255) | logical_shift_left_i64(load_i8(raw, offset + 1) & 255, 8)
+        else:
+            word = load_i8(raw, offset) & 255
+        if (code & 32) != 0:
+            word = _reversed_word(word, width)
+        if (code & 16) != 0 and width < 8 and logical_shift_right_i64(word, width * 8 - 1) != 0:
+            word = word - logical_shift_left_i64(1, width * 8)
+        number = _int_of_word(word) if (code & 16) == 0 and word < 0 else py_int_from_i64(word)
+        if ptr_is_null(number) != 0:
+            py_decref(out)
+            return null()
+        # Nobody else has the new tuple, and nothing tracks a tuple of ints.
+        store_ptr(out, item, number)
+        item = item + C_POINTER_SIZE
+        offset = offset + width
+    if left != 0 or offset > last:
+        py_decref(out)
+        return _nothing()
+    return out
+
+
+def _int_of_word(word: int):
+    """The int of an unsigned word whose top bit is set."""
+    number = py_bigint_alloc(2)
+    if ptr_is_null(number) == 0:
+        store_i32(number, PYINTOBJECT_SIGN_OFFSET, 1)
+        store_i64(number, PYINTOBJECT_DIGITS_OFFSET, word)
+    return number
