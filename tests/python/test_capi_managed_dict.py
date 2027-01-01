@@ -75,8 +75,26 @@ static PyMethodDef functions[] = {
 };
 static PyModuleDef module = {PyModuleDef_HEAD_INIT, "managed", NULL, 0, functions};
 PyMODINIT_FUNC PyInit_managed(void) {
+    if (!PyType_Type.tp_alloc || !PyType_Type.tp_free) {
+        return PyErr_Format(PyExc_RuntimeError, "metatype allocation slots missing at import");
+    }
+    PyHeapTypeObject *heap = (PyHeapTypeObject *)PyType_Type.tp_alloc(&PyType_Type, 0);
+    if (!heap) return NULL;
+    PyTypeObject *direct = &heap->ht_type;
+    heap->ht_name = PyUnicode_FromString("Direct");
+    if (!heap->ht_name) { Py_DECREF(direct); return NULL; }
+    heap->ht_qualname = Py_NewRef(heap->ht_name);
+    direct->tp_name = "managed.Direct";
+    direct->tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HEAPTYPE | Py_TPFLAGS_BASETYPE;
+    direct->tp_basicsize = sizeof(PyObject);
+    direct->tp_base = (PyTypeObject *)Py_NewRef((PyObject *)&PyBaseObject_Type);
+    if (PyType_Ready(direct) < 0) { Py_DECREF(direct); return NULL; }
     PyObject *m = PyModule_Create(&module);
-    if (!m) return NULL;
+    if (!m || PyModule_AddObject(m, "Direct", (PyObject *)direct) < 0) {
+        Py_DECREF(direct);
+        Py_XDECREF(m);
+        return NULL;
+    }
     PyObject *type = PyType_FromModuleAndSpec(m, &spec, NULL);
     if (!type || PyModule_AddObject(m, "Node", type) < 0) {
         Py_XDECREF(type);
@@ -88,6 +106,8 @@ PyMODINIT_FUNC PyInit_managed(void) {
 """
 
 PROGRAM = """import gc, managed
+assert type(managed.Direct) is type
+assert type(managed.Direct()) is managed.Direct
 assert managed.is_property(property(len)) and not managed.is_property(len)
 assert managed.dictionary(42) is None
 class Plain:

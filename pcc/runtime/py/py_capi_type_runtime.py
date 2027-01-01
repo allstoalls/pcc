@@ -2054,7 +2054,11 @@ def pcc_capi_type_type_ready() -> None:
     store_ptr(token, 160, function_addr("pcc_capi_type_setattro"))
     store_ptr(token, 192, function_addr("pcc_capi_type_traverse"))
     store_ptr(token, 200, function_addr("pcc_capi_type_clear"))
-    store_ptr(token, 320, function_addr("pcc_capi_type_new"))
+    # An extension can allocate a heap type directly from the metatype
+    # before it has called PyType_Ready on any type of its own. Metaclasses
+    # inherit these two slots just as they inherit type's constructor.
+    store_ptr(token, 312, function_addr("PyType_GenericAlloc"))
+    store_ptr(token, 328, function_addr("pcc_capi_type_default_free"))
     store_ptr(token, 336, function_addr("pcc_capi_type_tp_is_gc"))
     # A metatype inherits tp_traverse and tp_clear with this flag.
     store_i64(token, 176, load_i64(token, 176) | 0x4000)  # Py_TPFLAGS_HAVE_GC
@@ -2062,6 +2066,7 @@ def pcc_capi_type_type_ready() -> None:
     # attribute through type.__dictoffset__ finds it there.
     store_i64(token, 296, 272)  # tp_dictoffset
     pcc_capi_builtin_slots_ready()
+    store_ptr(token, 320, function_addr("pcc_capi_type_new"))
 
 
 pcc_capi_builtin_slots_ready = extern("pcc_capi_builtin_slots_ready", (), c_void)
