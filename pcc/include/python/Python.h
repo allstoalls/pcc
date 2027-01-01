@@ -877,6 +877,7 @@ void PyEval_RestoreThread(PyThreadState *tstate);
 PyObject *PyImport_Import(PyObject *name);
 PyObject *PyImport_GetModuleDict(void);
 PyObject *PyImport_GetModule(PyObject *name);
+PyObject *PyImport_ReloadModule(PyObject *module);
 PyObject *PyImport_AddModuleRef(const char *name);
 PyObject *PyImport_ImportModuleLevelObject(PyObject *name, PyObject *globals, PyObject *locals,
                                            PyObject *fromlist, int level);
@@ -890,6 +891,9 @@ PyObject *PyImport_ImportModuleLevel(const char *name, PyObject *globals, PyObje
 /* exception/eval helpers used by numpy core */
 void PyErr_NormalizeException(PyObject **exc, PyObject **val, PyObject **tb);
 PyObject *PyEval_GetBuiltins(void);
+PyObject *PyEval_GetFrameGlobals(void);
+PyObject *PyEval_GetFrameLocals(void);
+PyObject *PyEval_GetFrameBuiltins(void);
 void PyException_SetCause(PyObject *self, PyObject *cause);
 void PyException_SetContext(PyObject *self, PyObject *context);
 int PyExceptionClass_Check(PyObject *obj);
@@ -1047,6 +1051,7 @@ typedef struct PyBytesObject {
 typedef struct _frame PyFrameObject;
 #endif
 PyAPI_FUNC(PyCodeObject *) PyFrame_GetCode(PyFrameObject *frame);
+PyAPI_FUNC(PyObject *) PyCode_GetVarnames(PyCodeObject *code);
 PyAPI_FUNC(PyFrameObject *) PyFrame_GetBack(PyFrameObject *frame);
 PyAPI_FUNC(PyFrameObject *) PyThreadState_GetFrame(PyThreadState *tstate);
 PyAPI_FUNC(int) PyUnstable_Object_IsUniquelyReferenced(PyObject *obj);

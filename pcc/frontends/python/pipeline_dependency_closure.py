@@ -2510,10 +2510,14 @@ def _expand_native_extension_module_object_ports(
                 if "_contextvars" not in seen:
                     _admit_native_extension_stdlib_port("_contextvars", ordered_srcs, ordered_mods, seen)
                 continue
+            if module_name.lstrip("_") == "PyImport_ReloadModule":
+                if "importlib" not in seen:
+                    _admit_native_extension_stdlib_port("importlib", ordered_srcs, ordered_mods, seen)
+                continue
             # PyEval_GetBuiltins and PyImport_AddModule("builtins") give the
             # compiled builtins module, which the compiler otherwise lowers
             # by name.
-            if module_name in ("PyEval_GetBuiltins", "_PyEval_GetBuiltins", "builtins"):
+            if module_name == "builtins" or module_name.lstrip("_") in ("PyEval_GetBuiltins", "PyEval_GetFrameBuiltins"):
                 if "builtins" not in seen:
                     if module_name == "builtins":
                         if c_string_names is None:

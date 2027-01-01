@@ -6,7 +6,7 @@ py_compiled_module_runtime) and to PyUnicode_AsUTF8.
 
 Owned surface (stable C ABI names):
 
-  PyImport_ImportModule, PyImport_Import, PyImport_ImportModuleLevel,
+  PyImport_ImportModule, PyImport_ReloadModule, PyImport_Import, PyImport_ImportModuleLevel,
   PyImport_ImportModuleLevelObject, PyImport_GetModuleDict, PyImport_GetModule,
   PyImport_AddModuleRef, PyImport_AddModule, py_builtin_import
 
@@ -230,6 +230,27 @@ py_decref = extern("py_decref", (c_ptr,), c_void)
 PyMem_Malloc = extern("PyMem_Malloc", (c_int64,), c_ptr)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_obj_getattr_maybe = extern("py_obj_getattr_maybe", (c_ptr, c_ptr), c_ptr)
+PyObject_CallOneArg = extern("PyObject_CallOneArg", (c_ptr, c_ptr), c_ptr)
+
+
+@c_abi_typed_export("PyImport_ReloadModule", "ptr", ("ptr",))
+def PyImport_ReloadModule(module) -> c_ptr:
+    """Let importlib validate the module, find its loader and re-execute it.
+
+    Return its result directly. A loader can replace the sys.modules entry.
+    """
+    library = PyImport_ImportModule(cstr("importlib"))
+    if ptr_is_null(library):
+        return null()
+    reload_function = py_obj_getattr(library, cstr("reload"))
+    py_decref(library)
+    if ptr_is_null(reload_function):
+        return null()
+    result = PyObject_CallOneArg(reload_function, module)
+    py_decref(reload_function)
+    return result
+
+
 py_raise_module_not_found = extern("py_raise_module_not_found", (c_ptr, c_ptr), c_void)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
 py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)

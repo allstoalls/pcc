@@ -11,7 +11,8 @@ Owned surface (stable C ABI names):
   PyInterpreterState_Main, PyInterpreterState_Get, PyInterpreterState_GetID,
   PyInterpreterState_GetDict, PyThreadState_Get, PyThreadState_GetUnchecked,
   PyGILState_GetThisThreadState, PyThreadState_GetFrame,
-  PyFrame_GetBack, PyFrame_GetCode, PyDictProxy_New, PyBuffer_Release,
+  PyFrame_GetBack, PyFrame_GetCode, PyCode_GetVarnames, PyEval_GetFrameGlobals,
+  PyEval_GetFrameLocals, PyEval_GetFrameBuiltins, PyDictProxy_New, PyBuffer_Release,
   Py_CompileString, PyEval_EvalCode, PySys_GetObject
 
 Constants (inlined per the pcc-Python runtime-module contract):
@@ -238,7 +239,6 @@ def PyThreadState_GetFrame(tstate) -> c_ptr:
     an exception when this thread runs no Python code.
 
     It is the frame of sys._getframe(0), so each call builds a new object.
-    All threads share one PyThreadState, which stands for the calling thread.
     """
     if ptr_is_null(py_frame_top()):
         return null()
@@ -280,6 +280,61 @@ def PyFrame_GetBack(frame) -> c_ptr:
 def PyFrame_GetCode(frame) -> c_ptr:
     """NEW reference to the code object of the frame."""
     return _frame_attribute(frame, cstr("f_code"))
+
+
+@c_abi_typed_export("PyCode_GetVarnames", "ptr", ("ptr",))
+def PyCode_GetVarnames(code) -> c_ptr:
+    return _frame_attribute(code, cstr("co_varnames"))
+
+
+def _current_frame_namespace(name) -> c_ptr:
+    frame = PyThreadState_GetFrame(PyThreadState_Get())
+    if ptr_is_null(frame):
+        return null()
+    namespace = _frame_attribute(frame, name)
+    py_decref(frame)
+    return namespace
+
+
+@c_abi_typed_export("PyEval_GetFrameGlobals", "ptr", ())
+def PyEval_GetFrameGlobals() -> c_ptr:
+    return _current_frame_namespace(cstr("f_globals"))
+
+
+py_dict_check = extern("py_dict_check", (c_ptr,), c_int64)
+PyDict_Update = extern("PyDict_Update", (c_ptr, c_ptr), c_int32)
+PyEval_GetBuiltins = extern("PyEval_GetBuiltins", (), c_ptr)
+py_obj_getattr_maybe = extern("py_obj_getattr_maybe", (c_ptr, c_ptr), c_ptr)
+
+
+@c_abi_typed_export("PyEval_GetFrameLocals", "ptr", ())
+def PyEval_GetFrameLocals() -> c_ptr:
+    """Preserve a namespace dictionary. Snapshot an optimized frame's locals proxy."""
+    local = _current_frame_namespace(cstr("f_locals"))
+    if ptr_is_null(local) or py_dict_check(local) != 0:
+        return local
+    snapshot = py_dict_new()
+    if not ptr_is_null(snapshot) and PyDict_Update(snapshot, local) != 0:
+        py_decref(snapshot)
+        snapshot = null()
+    py_decref(local)
+    return snapshot
+
+
+@c_abi_typed_export("PyEval_GetFrameBuiltins", "ptr", ())
+def PyEval_GetFrameBuiltins() -> c_ptr:
+    """NEW reference to the caller's builtins, including an exec override."""
+    frame = PyThreadState_GetFrame(PyThreadState_Get())
+    if not ptr_is_null(frame):
+        value = py_obj_getattr_maybe(frame, cstr("f_builtins"))
+        py_decref(frame)
+        if not ptr_is_null(value) or not ptr_is_null(py_current_exception()):
+            return value
+    # Native frames have no override. PyEval_GetBuiltins returns a borrow.
+    builtins = PyEval_GetBuiltins()
+    if not ptr_is_null(builtins):
+        py_incref(builtins)
+    return builtins
 
 
 @c_abi_typed_export("PyDictProxy_New", "ptr", ("ptr",))
