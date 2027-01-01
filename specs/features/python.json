@@ -576,6 +576,21 @@
       "id": "compound.function-definitions",
       "title": "Compound statements: function definitions",
       "url": "https://docs.python.org/3.15/reference/compound_stmts.html#function-definitions"
+    },
+    {
+      "id": "library.builtins",
+      "title": "Standard library: builtins",
+      "url": "https://docs.python.org/3.15/library/builtins.html"
+    },
+    {
+      "id": "library.warnings",
+      "title": "Standard library: the warnings filter",
+      "url": "https://docs.python.org/3.15/library/warnings.html#the-warnings-filter"
+    },
+    {
+      "id": "builtins.dir",
+      "title": "Built-in functions: dir",
+      "url": "https://docs.python.org/3.15/library/functions.html#dir"
     }
   ],
   "features": [
@@ -5313,6 +5328,85 @@
           {
             "path": "tests/python/program_comparison.py",
             "sha256": "a3f0b35b2d1f64d608b61f3f447cfc5a1685f602ed702939cdf2da28b17ed7a5"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.modules.special-names",
+      "title": "Names of sys, builtins, os and typing by every import form",
+      "chapter_ids": [
+        "library.builtins",
+        "library.warnings"
+      ],
+      "scope": "An assignment to an attribute of sys reaches the whole program. The module builtins has every public name of CPython 3.15, and from builtins import works for each. import os.path works alone. A module that imports Generic, Protocol or TypeVar has them as attributes. PYTHONWARNINGS sets sys.warnoptions and the filters.",
+      "tests": [
+        "tests/python/test_module_name_programs.py::test_programs_print_what_cpython_prints",
+        "tests/python/test_module_name_programs.py::test_the_environment_sets_warning_options"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:b6d6c04f0c0231c43a8bbdad60db7daf0caf96f7b6fe682f9ff8f204af58b181",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/attr_load_lowering.py",
+            "sha256": "0f7dd2742f5bbe49121228cc7c936d1469a4afd452e7f2ad0e8852d7cf3f930f"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/import_lowering.py",
+            "sha256": "196161f1ae9f389b50280a99ee3ec434d8d57050300caa2801a30c4db35bcc89"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/module_global_lowering.py",
+            "sha256": "434cbd08058b8239ab597d9e00a8d1d4eec9c6ecfd65a3c2cfdb07ce6b716006"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_import_scan.py",
+            "sha256": "f3808a9c8f5366bdc719cfb51a9a341d87eb00224fac87514876979eebc1bcb9"
+          },
+          {
+            "path": "pcc/stdlib/_pcc_rare_exceptions.py",
+            "sha256": "8b0dab44b1696f7b2f6ceef1373dfc7fcd6385ed09cd3cc79c3b7993b61277b5"
+          },
+          {
+            "path": "pcc/stdlib/_py_warnings.py",
+            "sha256": "1bb9adda5e0e2392f2baed1517c273a701b444984f9a5ab86814d26ae6be1638"
+          },
+          {
+            "path": "pcc/stdlib/builtins.py",
+            "sha256": "83ababdf0d43fcc40bf7d3f35caed6dddd2b5fb2ab5b336af58de6992c16add1"
+          },
+          {
+            "path": "pcc/stdlib/sys.py",
+            "sha256": "2cff6090c8821766f05eab7212eb42ceb623c00b366bd9b6186715bef324891d"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.builtins.dir-of-a-scope",
+      "title": "dir() without an argument",
+      "chapter_ids": [
+        "builtins.dir"
+      ],
+      "scope": "The sorted names of the current scope in a module, class block, function or lambda. Generators and coroutines are not covered.",
+      "tests": [
+        "tests/python/test_namespace_value_sources.py::test_no_argument_dir_reads_the_locals_unless_the_name_is_bound",
+        "tests/python/test_module_name_programs.py::test_programs_print_what_cpython_prints"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:468acce350f17defd94b55e6778a9dbe1a3ba59aaa4e868fefbbcc0b20e60e3d",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/call_expression_lowering.py",
+            "sha256": "65f98923536f8d7c147a1008bee9d009634585281cdbfca6d4bc1b8da4f2ad5d"
           }
         ]
       },

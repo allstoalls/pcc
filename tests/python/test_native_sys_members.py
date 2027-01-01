@@ -96,7 +96,8 @@ def run(tmp_path, program, returncode=0):
     environment = {name: value for name, value in os.environ.items() if not name.startswith("PYTHON")}
     expected = subprocess.run(
         [sys.executable, str(source)], cwd=tmp_path, env=environment, capture_output=True, text=True, timeout=60)
-    result = subprocess.run([str(executable)], cwd=tmp_path, capture_output=True, text=True, timeout=60)
+    result = subprocess.run(
+        [str(executable)], cwd=tmp_path, env=environment, capture_output=True, text=True, timeout=60)
     assert expected.returncode == returncode, expected.stderr
     assert result.returncode == returncode, result.stderr
     assert result.stdout == expected.stdout

@@ -61,6 +61,19 @@ def _same_type_kind(a: Type, b: Type) -> bool:
     return type(a) is type(b)
 
 
+def _sys_variable_is_shared(host, name) -> bool:
+    """Whether some module of the program assigns ``sys.<name>``, so that all
+    of them read the variable of the linked sys module and not the value that
+    the runtime starts it with (pipeline_import_scan._sys_members_need_module
+    links the module)."""
+    if host.ast_module.name == "sys" or "sys" not in getattr(host, "_sibling_module_inits", ()):
+        return False
+    if name in SYS_ASSIGNABLE_STREAMS or name in SYS_ASSIGNABLE_LISTS:
+        return False  # The runtime keeps these itself.
+    info = (host._native_module_exports or {}).get("sys", {}).get(name)
+    return info is not None and bool(info.get("assigned_outside"))
+
+
 class AttrLoadLoweringMixin:
     def _native_namespace_projection(self, expr):
         """Resolve only compiler-native namespace provenance, never spelling."""
@@ -166,6 +179,8 @@ class AttrLoadLoweringMixin:
     def _native_sys_attribute_projection(self, name):
         """How the native value of ``sys.<name>`` is produced (the
         projections _emit_slot_call_namespace_value takes), or None."""
+        if _sys_variable_is_shared(self, name):
+            return ("module", "sys", name)
         if name == "version_info":
             if "sys" in getattr(self, "_sibling_module_inits", ()) and self.ast_module.name != "sys":
                 return ("module", "sys", name)
@@ -1240,6 +1255,8 @@ class AttrLoadLoweringMixin:
                 return dynamic_attr
             builtin_module = self._native_builtin_module_for_name(expr.obj.ident)
             if builtin_module is not None:
+                if builtin_module == "sys" and _sys_variable_is_shared(self, expr.name):
+                    return self._take_slot_call_root(self._emit_slot_call_attribute(expr, "sys.attribute"))
                 builtin_attr = self._emit_native_builtin_module_attr(
                     builtin_module,
                     expr.name,

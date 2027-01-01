@@ -142,6 +142,12 @@ def _maybe_declare_native_module_attr_store(host, target: Expr) -> None:
     host._native_module_attr_global(module_name, target.name)
 
 
+def _module_that_imports(module_name):
+    """The module that an import of MODULE_NAME runs: os holds the platform's
+    path module under the name os.path."""
+    return "os" if module_name == "os.path" else module_name
+
+
 def _predeclare_owned_builtin_import_globals(host, stmt, scope_names) -> bool:
     """Plan runtime builtin bindings before emitting consumers of the module."""
     module = host._resolve_relative_import(stmt)
@@ -418,7 +424,7 @@ class ModuleGlobalLoweringMixin:
                             continue
                         if uses_static_sys_import(self, module_name, alias):
                             continue
-                        if (module_name in getattr(self, "_sibling_module_inits", ())
+                        if (_module_that_imports(module_name) in getattr(self, "_sibling_module_inits", ())
                                 or self._resolve_pcc_native_extension_path(module_name) is not None):
                             name = alias or module_name.split(".", 1)[0]
                             slot = self._native_extension_module_global(name)
@@ -692,7 +698,7 @@ class ModuleGlobalLoweringMixin:
                         bound = as_name or mod_name.split(".", 1)[0]
                         if bound in global_names:
                             if (
-                                mod_name in getattr(self, "_sibling_module_inits", ())
+                                _module_that_imports(mod_name) in getattr(self, "_sibling_module_inits", ())
                                 or self._native_export_module_in_program(mod_name)
                                 or self._resolve_pcc_native_extension_path(mod_name) is not None
                             ):

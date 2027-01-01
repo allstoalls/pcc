@@ -1534,8 +1534,29 @@ def _name_end(source, start: int) -> int:
     return end
 
 
+def _is_stored(source, start: int, end: int) -> bool:
+    """Whether the attribute at ``source[start:end]`` is the target of a
+    statement. Text that only looks so counts too."""
+    after = end
+    while source[after:after + 1] in (" ", "\t"):
+        after += 1
+    if source[after:after + 1] == "=":
+        return source[after + 1:after + 2] != "="
+    for operator in ("+=", "-=", "*=", "/=", "//=", "%=", "@=", "&=", "|=", "^=", "**=", "<<=", ">>="):
+        if source.startswith(operator, after):
+            return True
+    before = source[source.rfind("\n", 0, start) + 1:start].strip()
+    if before == "" or before.endswith(",") and all(part.strip(" \t()[]*").replace(".", "").isidentifier()
+                                                    for part in before[:-1].split(",")):
+        # The first names of a sequence of targets, or an annotated one.
+        return source[after:after + 1] in (",", ":", ")", "]")
+    word = before.split()[-1]
+    return word in ("as", "del", "for")
+
+
 def _sys_members_need_module(source, alias) -> bool:
-    """Whether a ``sys.<name>`` in ``source`` reads what only the provider has."""
+    """Whether a ``sys.<name>`` in ``source`` is what only the provider has:
+    a value the runtime does not know, or a variable the program assigns."""
     start = source.find(alias + ".")
     while start >= 0:
         first = start + len(alias) + 1
@@ -1543,6 +1564,8 @@ def _sys_members_need_module(source, alias) -> bool:
         if end > first and (start == 0 or not (source[start - 1].isalnum() or source[start - 1] in "_.")):
             name = source[first:end]
             if name not in _NATIVE_SYS_NAMES:
+                return True
+            if name not in ("stdin", "stdout", "stderr", "path", "argv") and _is_stored(source, start, end):
                 return True
             member = source[end + 1:_name_end(source, end + 1)] if source[end:end + 1] == "." else ""
             if name == "implementation" and member not in ("name", "cache_tag"):

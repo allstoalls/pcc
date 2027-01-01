@@ -145,9 +145,11 @@ def _disable_bytecode(setting):
 if _native_sys.implementation.name == "pcc":
     pycache_prefix = _environment_value("PYTHONPYCACHEPREFIX", None) or None
     dont_write_bytecode = _disable_bytecode(_environment_value("PYTHONDONTWRITEBYTECODE", None))
+    warnoptions = [_option for _option in (_environment_value("PYTHONWARNINGS", None) or "").split(",") if _option]
 else:
     pycache_prefix = _native_sys.pycache_prefix
     dont_write_bytecode = _native_sys.dont_write_bytecode
+    warnoptions = _native_sys.warnoptions
 flags = _Flags((0, 0, 0, 0, int(dont_write_bytecode), 0, 0, 0, 0, 0, 0, 1, 0, False, 1, 0, False, 4300))
 float_info = _FloatInfo((
     1.7976931348623157e+308, 1024, 308, 2.2250738585072014e-308, -1021, -307, 15, 53, 2.220446049250313e-16, 2, 1,
@@ -166,7 +168,6 @@ copyright = (
     "Copyright (c) 1995-2001 Corporation for National Research Initiatives.\nAll Rights Reserved.\n\n"
     "Copyright (c) 1991-1995 Stichting Mathematisch Centrum, Amsterdam.\nAll Rights Reserved."
 )
-warnoptions = []
 _xoptions = {}
 # The names of CPython's standard library, whether or not a provider exists.
 stdlib_module_names = frozenset("""

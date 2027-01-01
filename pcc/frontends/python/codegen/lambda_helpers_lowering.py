@@ -88,6 +88,7 @@ _PY_BUILTINS_NS = (
     "FutureWarning",
     "GeneratorExit",
     "IOError",
+    "ImportCycleError",
     "ImportError",
     "ImportWarning",
     "IndentationError",

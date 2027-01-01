@@ -300,11 +300,8 @@ def test_shadowed_dir_uses_actual_callable(binding):
     assert "strict.nolib.stub" not in body
 
 
-def test_no_argument_dir_names_the_missing_frame_namespace():
-    from pcc.frontends.python.codegen.errors import L1CodegenError
-    with pytest.raises(L1CodegenError, match="frame-local namespace provider"):
-        _emit('def probe():\n    return dir()\n')
-    # The same syntax remains legal when the name has an actual local binding.
+def test_no_argument_dir_reads_the_locals_unless_the_name_is_bound():
+    assert "@py_obj_sorted_slots(" in _body(_emit('def probe():\n    value = 1\n    return dir()\n'))
     assert "strict.nolib.stub" not in _body(_emit('def probe(dir):\n    return dir()\n'))
 
 

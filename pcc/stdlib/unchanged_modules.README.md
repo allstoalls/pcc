@@ -15,6 +15,9 @@ that imports it.
 library, and `tarfile` then reports gzip as unavailable, as it does for a
 CPython that has no `zlib` module.
 
+`_py_warnings` is CPython's with one change: `_getcategory` has a table of the
+categories in `builtins`, a module that not every program holds.
+
 `_elementtree` is not ported, so `xml.etree.ElementTree` keeps its own Python
 classes, as in a CPython without that module. A program can see this in the
 texts of some errors, in `Element.keys()` and `items()`, which return views
@@ -35,7 +38,6 @@ in `TreeBuilder.close()`, which refuses a tree without an element.
 | `Lib/_opcode_metadata.py` | 10135 | `3a451ba73726b21e47424721df8fb42dc43b7e9cc29579cd60e36e9bc2157d7e` |
 | `Lib/_osx_support.py` | 22065 | `8ffcbc9e7f5edcd77c1f78505b41fb75aa9049156988bea7d442af8067b29417` |
 | `Lib/_py_abc.py` | 6426 | `1cb1d58564945345e5dd6c8efda3c30022c43c90d465a742d79f99ce35f691d8` |
-| `Lib/_py_warnings.py` | 32810 | `cee96b0b1d025884d88904b84f3c1982910693dcf84ef41920f7359435c86694` |
 | `Lib/_pydatetime.py` | 95835 | `cad9e300babb2be2d7afe38e43413db11d35194084bc064cce1b55a69b67b0bc` |
 | `Lib/_pydecimal.py` | 233146 | `917649061c5ca546fe06e5734f2f86412e44205b090a4df5e9aadf7b022cc46d` |
 | `Lib/_pyio.py` | 97276 | `4b82172a28d9c5c10e870308357077b3509c55eb5ddbffd0f2ae3e6165898290` |

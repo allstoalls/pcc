@@ -643,17 +643,18 @@ class CallExpressionLoweringMixin:
         self._note_owned_dynamic_call_value(phi)
         return phi
 
-    def _emit_class_block_namespace(self, expr, name):
-        """``locals()`` and ``vars()`` of a class block: the namespace itself.
-        ``dir()`` is its sorted names."""
-        if name == "dir":
-            dynamic = DynType(name="dyn")
-            namespace = Call(span=expr.span, ty=dynamic, func=Name(expr.span, dynamic, "locals"),
-                             args=(), builtin_callee=True)
-            return self._emit_expr(Call(
-                span=expr.span, ty=expr.ty, func=Name(expr.span, dynamic, "sorted"),
-                args=(namespace,), builtin_callee=True,
-            ))
+    def _emit_names_of_the_scope(self, expr):
+        """``dir()``: the sorted names of ``locals()``."""
+        dynamic = DynType(name="dyn")
+        namespace = Call(span=expr.span, ty=dynamic, func=Name(expr.span, dynamic, "locals"),
+                         args=(), builtin_callee=True)
+        return self._emit_expr(Call(
+            span=expr.span, ty=expr.ty, func=Name(expr.span, dynamic, "sorted"),
+            args=(namespace,), builtin_callee=True,
+        ))
+
+    def _emit_class_block_namespace(self, expr):
+        """``locals()`` and ``vars()`` of a class block: the namespace itself."""
         sink = self._slot_call_result_sink(expr)
         output = sink if sink is not None else self._new_slot_call_root("class.locals")
         self._slot_call_copy_source(output, active_namespace_root(self), False, expr.span)
@@ -1989,10 +1990,13 @@ class CallExpressionLoweringMixin:
             if len(expr.args) == 1:
                 return self._emit_owned_operand_runtime_call(expr, "py_builtin_sum1", 1)
             return self._emit_owned_operand_runtime_call(expr, "py_builtin_sum", 2)
-        if (name in ("locals", "vars", "dir") and not expr.args and not expr.kwargs
+        if (name == "dir" and not expr.args and not expr.kwargs
+                and (expr.builtin_callee or not self._iterator_builtin_is_shadowed(name))):
+            return self._emit_names_of_the_scope(expr)
+        if (name in ("locals", "vars") and not expr.args and not expr.kwargs
                 and active_namespace_root(self) is not None
                 and (expr.builtin_callee or not self._iterator_builtin_is_shadowed(name))):
-            return self._emit_class_block_namespace(expr, name)
+            return self._emit_class_block_namespace(expr)
         if (name in ("locals", "vars") and not expr.args and not expr.kwargs
                 and not module_locals_are_globals(self)):
             if not expr.builtin_callee and self._iterator_builtin_is_shadowed(name):
@@ -2367,12 +2371,6 @@ class CallExpressionLoweringMixin:
                 )
             return self._emit_owned_hasattr_call(expr)
         if name == "dir" and not self._iterator_builtin_is_shadowed(name):
-            if not expr.args and not expr.kwargs and active_namespace_root(self) is not None:
-                return self._emit_class_block_namespace(expr, name)
-            if not expr.args and not expr.kwargs:
-                raise L1CodegenError(
-                    "native dir() requires a frame-local namespace provider"
-                )
             if len(expr.args) != 1 or expr.kwargs:
                 raise L1CodegenError("native dir requires one positional argument")
             if self._expr_looks_cpython(expr.args[0]):

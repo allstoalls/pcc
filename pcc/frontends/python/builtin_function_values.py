@@ -441,6 +441,8 @@ SITE_BUILTIN_CALL_MODULES = {
 PYTHON_BUILTIN_CLASSES = {
     "BaseExceptionGroup": "_pcc_exception_groups",
     "ExceptionGroup": "_pcc_exception_groups",
+    "ImportCycleError": "_pcc_rare_exceptions",
+    "PythonFinalizationError": "_pcc_rare_exceptions",
     "_IncompleteInputError": "_pcc_incomplete",
     "frozendict": "_pcc_frozendict",
     "sentinel": "_pcc_sentinel",

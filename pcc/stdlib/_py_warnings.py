@@ -416,11 +416,23 @@ def _getaction(action):
     raise _wm._OptionError("invalid action: %r" % (action,))
 
 
+# The categories of the builtins module, which a program may lack.
+_BUILTIN_CATEGORIES = {
+    category.__name__: category
+    for category in (
+        Warning, UserWarning, DeprecationWarning, PendingDeprecationWarning, SyntaxWarning, RuntimeWarning,
+        FutureWarning, ImportWarning, UnicodeWarning, BytesWarning, ResourceWarning, EncodingWarning,
+    )
+}
+
+
 # Helper for _setoption()
 def _getcategory(category):
     if not category:
         return Warning
     if '.' not in category:
+        if category in _BUILTIN_CATEGORIES:
+            return _BUILTIN_CATEGORIES[category]
         import builtins as m
         klass = category
     else:

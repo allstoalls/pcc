@@ -384,6 +384,23 @@ def _emit_abc_import(host, span, local_name=None, names=(), published=()):
     )
 
 
+def _publish_typing_names(host, stmt) -> None:
+    """Make typing's Generic, Protocol and TypeVar attributes of the module
+    that imports them. Its own uses are resolved at compile time."""
+    members = []
+    published = []
+    for name, alias in stmt.names:
+        if name in ("Generic", "Protocol", "TypeVar") and not host._import_stores_compile_time_value(
+                "typing." + name, alias or name):
+            members.append((name, alias))
+            published.append(alias or name)
+    if members:
+        _emit_owned_import_roots(
+            host, "py_linked_module_import", (host._pooled_cstr_ptr("_typing", ".import.typing"),),
+            names=members, span=stmt.span, from_module="typing", published=published,
+        )
+
+
 def _emit_main_module_import(host, span, local_name=None, names=()):
     """Import the running program's own module, which is in sys.modules from
     the start and has no initializer to run."""
@@ -1447,6 +1464,9 @@ class ImportLoweringMixin:
         if _import_from_binds_nothing_at_runtime(stmt):
             if import_module == "typing":
                 self._register_typing_compile_time_aliases(stmt)
+                if self.current_func_def is None and not (
+                        self._freestanding_module or getattr(self, "_runtime_port_module", False)):
+                    _publish_typing_names(self, stmt)
             if import_module == "abc":
                 # A local import is an executing assignment. The names of a
                 # module-level one are compile-time aliases here and
@@ -1499,12 +1519,13 @@ class ImportLoweringMixin:
             for attr_name, as_name in stmt_names:
                 value = self._emit_native_builtin_callable_value("builtins." + attr_name)
                 if value is None:
-                    self._emit_builtin_exception_and_branch(
-                        "ImportError",
-                        "cannot import name " + repr(attr_name) + " from 'builtins'",
-                        stmt.span,
+                    # The module has the classes that are written in Python,
+                    # and knows which names there are.
+                    _emit_owned_import_roots(
+                        self, "py_linked_module_import", (self._pooled_cstr_ptr("builtins", ".import.builtins"),),
+                        names=((attr_name, as_name),), span=stmt.span, from_module="builtins",
                     )
-                    return
+                    continue
                 if not self._value_is_owned_object(value):
                     value = self._gc_retain(value)
                     self._note_owned_object_value(value)

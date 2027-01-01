@@ -21,7 +21,7 @@ _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "native"
 _UNCHANGED = (
     "__hello__", "__phello__/__init__", "__phello__/spam", "_aix_support", "_android_support",
     "_apple_support", "_ast_unparse", "_colorize", "_ios_support", "_markupbase", "_missing_stdlib_info",
-    "_opcode_metadata", "_osx_support", "_py_abc", "_py_warnings", "_pydatetime", "_pydecimal", "_pyio",
+    "_opcode_metadata", "_osx_support", "_py_abc", "_pydatetime", "_pydecimal", "_pyio",
     "_pylong", "_pyrepl/__init__", "_pyrepl/pager", "_sitebuiltins", "_strptime", "_threading_local",
     "_weakrefset", "abc", "antigravity", "argparse", "ast", "base64", "bdb", "bz2", "cProfile", "calendar",
     "cmd", "code", "codecs", "codeop", "colorsys", "compileall", "configparser", "difflib", "dis",

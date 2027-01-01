@@ -62,6 +62,9 @@ of a compiled dataclass shows a field's `default_factory` itself, not
 
 ## Namespaces and imports
 
+- `locals()`, `vars()` and `dir()` without arguments are not implemented in a
+  generator or a coroutine. In a comprehension they lack the comprehension's
+  own variables.
 - Compiled code does not see a name written through `globals()`, `vars()` or a
   module's `__dict__` where the compiler knew the name's value. The same holds
   for a method of another module that `setattr` replaces under a computed name.
@@ -70,8 +73,8 @@ of a compiled dataclass shows a field's `default_factory` itself, not
 - What a replaced `builtins.__import__` returns does not matter for a module
   that is linked.
 - `import *` does not bind every name that its module binds conditionally.
-- `sys.warnoptions` is always empty, and `sys._current_frames` has the calling
-  thread alone.
+- `sys.warnoptions` has what `PYTHONWARNINGS` says and nothing else: a compiled
+  program has no `-W`. `sys._current_frames` has the calling thread alone.
 - A builtin that the program replaces (`builtins.open = f`,
   `mock.patch("builtins.input")`) changes in the program's own modules, not in
   those of the standard library. The replacement must be visible in a text of

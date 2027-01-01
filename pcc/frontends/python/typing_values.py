@@ -20,7 +20,10 @@ Where a program uses the module ``typing`` itself (``getattr(typing, name)``,
 module object of pcc/stdlib/typing.py. The import scan then puts every owned
 module into the program.
 
-Generic, Protocol, TypeVar and TYPE_CHECKING have lowerings of their own, a
+Generic, Protocol, TypeVar and TYPE_CHECKING have lowerings of their own. The
+first three are fetched like the others when the module also defines a class or
+a function of the name (``else: class TypeVar: ...``), as typing_extensions
+does. A
 call ``cast(T, value)`` evaluates both operands and returns the second one,
 and ``@final`` puts ``__final__`` into the body of its class.
 
@@ -33,6 +36,7 @@ from __future__ import annotations
 
 from pcc.frontends.python.builtin_function_values import module_bound_names
 from pcc.frontends.python.class_body_statements import is_run_function
+from pcc.frontends.python.codegen.module_block_definitions import map_statement_blocks
 from pcc.frontends.python.pipeline_ast_wire import _py_ast_field_names, _py_ast_field_value, _py_ast_node_replace
 from pcc.frontends.python.type_parameter_names import typing_value
 from pcc.frontends.python.py_ast import (
@@ -145,10 +149,13 @@ _FUNCTION_MODULES = {
 # A call of one of these gets it as the argument ``_module``, for the object's
 # ``__module__``.
 _MADE_IN_MODULE = ("ParamSpec", "TypeAliasType", "TypeVar", "TypeVarTuple")
+# The names with lowerings of their own that are objects, and their module.
+_OWN_LOWERINGS = ("Generic", "Protocol", "TypeVar")
+_OWN_MODULE = "_typing"
 # The global that holds the module itself.
 _MODULE = "_pcc_typing_module"
 # What ``from typing import *`` binds.
-STAR_NAMES = frozenset(_PUBLIC_MODULES) | {"Generic", "Protocol", "TypeVar", _TYPE_CHECKING}
+STAR_NAMES = frozenset(_PUBLIC_MODULES) | frozenset(_OWN_LOWERINGS) | {_TYPE_CHECKING}
 
 
 class _Uses:
@@ -189,6 +196,15 @@ def _find_imports(node, uses) -> None:
         return
     if isinstance(node, (list, tuple)) or not isinstance(node, (Name, Attr, Call, Type)):
         _walk(node, uses, _find_imports)
+
+
+def _find_definitions(body, defined) -> None:
+    """Add the names of the class and def statements of a module."""
+    for statement in body:
+        if isinstance(statement, (ClassDef, FuncDef)):
+            defined.add(statement.name)
+        else:
+            map_statement_blocks(statement, lambda block: _find_definitions(block, defined) or block)
 
 
 def _bind_target(target, uses) -> None:
@@ -518,7 +534,7 @@ class _Rewrite:
         fetched: dict = {}
         for imported, alias in node.names:
             if (alias or imported) in self.fetched:
-                fetched.setdefault(VALUE_MODULES[imported], []).append((imported, alias))
+                fetched.setdefault(VALUE_MODULES.get(imported, _OWN_MODULE), []).append((imported, alias))
             else:
                 kept.append((imported, alias))
         if not fetched:
@@ -605,8 +621,14 @@ def lower_typing_values(module: Module) -> Module:
         _find_decorator_readers(module.body, uses)
     _find_uses(module.body, uses)
     rewrite = _Rewrite(uses, module.body)
-    for local, name in uses.names.items():
+    defined = set()
+    if any(name in _OWN_LOWERINGS and local in uses.bound for local, name in uses.names.items()):
+        _find_definitions(module.body, defined)
+    for local, name in tuple(uses.names.items()):
         if name not in VALUE_MODULES:
+            if name in _OWN_LOWERINGS and local in defined:
+                rewrite.fetched[local] = True
+                del uses.names[local]
             continue
         if local in uses.listed or local in uses.bound and local in uses.read:
             rewrite.fetched[local] = True

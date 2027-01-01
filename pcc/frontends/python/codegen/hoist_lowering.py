@@ -419,7 +419,7 @@ def _hoist_reads_name_at_statement(node, target):
     if isinstance(node, (tuple, list)):
         return any(_hoist_reads_name_at_statement(item, target) for item in node)
     if (target is None and isinstance(node, _Call) and isinstance(node.func, _Name)
-            and node.func.ident == "vars" and not node.args and not node.kwargs):
+            and node.func.ident in ("dir", "vars") and not node.args and not node.kwargs):
         return True
     if isinstance(node, _Name):
         return node.ident == ("locals" if target is None else target)

@@ -73,7 +73,7 @@ _NESTED_SCOPE_CALLS = (
     "_list_comp", "_dict_comp", "_set_comp", "_gen_comp", "_gen_clause",
     "__listcomp__", "__dictcomp__", "__setcomp__", "__genexpr__",
 )
-_FRAME_OBSERVERS = ("locals", "vars", "eval", "exec", "_getframe", "currentframe")
+_FRAME_OBSERVERS = ("dir", "locals", "vars", "eval", "exec", "_getframe", "currentframe")
 _SUSPENDING_CALLS = (
     "_yield", "_yield_from", "_await", "__yield__", "__yield_from__", "__await__",
 )
