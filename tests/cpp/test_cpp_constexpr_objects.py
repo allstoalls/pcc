@@ -17,6 +17,19 @@ LIBRARY = TRAPPING_LIBRARY + ''.join('.globl %s\n%s:\n  ud2\n' % (name, name) fo
     '_ZdlPvSt11align_val_t', '_ZnwmSt11align_val_t', 'free', 'malloc', 'strcpy', 'strlen'))
 
 PROGRAMS = (
+    ('shared-constexpr-reference', 42, r'''
+struct Entry { int n; };
+template<class T> struct Signature { static constexpr Entry entry{42}; };
+template<class T> const Entry *address() {
+    static constexpr const auto &value = Signature<T>::entry;
+    return &value;
+}
+int cpp_test_entry() {
+    if (address<int>() != &Signature<int>::entry) return 1;
+    if (address<int>() == address<char>()) return 2;
+    return address<char>()->n;
+}
+'''),
     ('constexpr-references', 158411579, r'''
 #include <utility>
 #include <cstddef>

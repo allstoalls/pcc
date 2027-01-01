@@ -138,7 +138,9 @@ def _constant(parser, owner, dtype, storage, *, for_init, constexpr, thread):
     """The declaration of an object that needs no code."""
     name, dtype = parser._declarator(dtype, allow_class_element=True)
     shared = getattr(owner, 'definition_linkage', None) == 'external_odr'
-    if shared:
+    # A constexpr reference denotes its statically checked referent
+    # directly. It has no storage for the linker to coalesce.
+    if shared and not (constexpr and isinstance(dtype, ReferenceType) and not thread):
         _check_shared(parser, owner, name, dtype, constexpr)
     if constexpr and array_type(dtype):
         from pcc.frontends.cpp.block_constexpr import array_object
