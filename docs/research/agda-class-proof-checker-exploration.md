@@ -1070,6 +1070,18 @@ certificate reader computes its own answer. Relating the full machine to
 these observations and interpreting all accepted declarations as semantic
 `Field` descriptions remain separate proof obligations.
 
+For the core syntax, `rules_inductive_ref.py` builds the reference to
+an unindexed family at its parameters under any number of binders.
+It uses the proved conversion test, including function eta.
+`rules_inductive.py` derives observations from normal forms and proves
+that the decision is independent of the chosen normalization.
+`rules_inductive_family.py` checks an arbitrary list of constructors
+against one header. Its result type is implicit in each constructor.
+Formation still takes fuel. After formation, the maximum of the computed
+field heights suffices for the positivity decision. This covers direct
+and functional recursion in a single family. The richer group, index and
+older-family cases above are proved on machine observations.
+
 ### A second kernel: equality as a path
 
 `pcc/proof/paths` is a separate theory in which a proof of `x == y` is a line
