@@ -255,7 +255,11 @@ def test_original_initializer_shape_calls_the_native_method_branch(expression):
     body = _function(_emit(_initializer(expression)), "user_binding_Emission___init__")
     assert "strict.nolib.stub" not in body
     assert re.search(r"\bcall [^\n]*@user_binding_Fragments_new_fragment\(", body)
-    assert not re.search(r"\bcall [^\n]*@py_obj_(?:load_method|call\w*)\(", body)
+    # Only self.close() is looked up by its name, for a subclass that the site
+    # does not know: self is not the instance of one class.
+    looked_up = re.findall(r"\bcall [^\n]*@py_obj_load_method\([^\n]*@\.pyattr\.(\w+)", body)
+    assert set(looked_up) <= {"close"}
+    assert len(re.findall(r"\bcall [^\n]*@py_obj_call\w*\(", body)) == len(looked_up)
     assert "@py_valuebox_get_field(" not in body
     assert not re.search(r"\bcall [^\n]*@pcc_gc_\w*lease_(?:acquire|release)\(", body)
 
