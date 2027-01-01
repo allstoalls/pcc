@@ -9,6 +9,9 @@ from pcc.frontends.python.symbol_names import module_symbol_suffix
 
 _VOID = ir.VoidType()
 
+# The names a module has before its first statement runs.
+MODULE_DESCRIPTION_NAMES = ("__doc__", "__file__", "__name__", "__package__", "__path__")
+
 
 class ModuleNameLoweringMixin:
     def _module_symbol_suffix(self, module_name: Optional[str] = None) -> str:

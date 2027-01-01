@@ -17,6 +17,7 @@ from pcc.frontends.python.pipeline_import_policy import (
     compile_time_export, native_builtin_import_from_owns, native_import_binds_value,
 )
 from pcc.frontends.python.codegen.layer1_support import _absolute_import_from_module, _import_from_binds_nothing_at_runtime, _split_scaffold_import
+from pcc.frontends.python.codegen.module_name_lowering import MODULE_DESCRIPTION_NAMES
 from pcc.frontends.python.py_ast import assignment_storage_annotation
 from pcc.frontends.python.symbol_names import identifier_symbol
 
@@ -539,6 +540,9 @@ class ModuleGlobalLoweringMixin:
         existing = self._module_globals.get(name)
         if existing is not None:
             return existing
+        if name in MODULE_DESCRIPTION_NAMES:
+            # The value it has before the module binds it can be of any type.
+            target_ty = DynType(name="dyn")
         if not (
             self._is_scalar(target_ty)
             or self._is_object(target_ty)

@@ -19,6 +19,7 @@ from pcc.driver.paths import CPYTHON_CORE_BUILTIN_MODULES
 from pcc.frontends.python.py_ast import Call, ExprStmt, Name, Stmt
 from pcc.frontends.python.codegen.code_descriptors import main_module_runs_by_name
 from pcc.frontends.python.codegen.generator_lowering import funcdef_has_source_yield
+from pcc.frontends.python.codegen.module_name_lowering import MODULE_DESCRIPTION_NAMES
 from pcc.frontends.python.codegen.process_threads import emit_foreign_access, emit_process_alone
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.native_os import (
@@ -205,6 +206,25 @@ class ModuleLifecycleLoweringMixin:
             value = self._emit_str_literal(docstring)
         self._publish_module_scope_import_binding("__doc__", value)
         self._gc_release(value)
+        for name in MODULE_DESCRIPTION_NAMES:
+            if name in self._module_globals:
+                self._emit_description_global(storage_module_name, name)
+
+    def _emit_description_global(self, module_name: str, name: str) -> None:
+        """Give the global ``name``, which the module's own code binds too, the
+        value the module starts with, if it has one."""
+        value = self._emit_module_attr_get(
+            module_name, name, self._pooled_cstr_ptr(module_name, ".pcc.main.module.name"),
+            self._attr_name_ptr(name), self._fresh("module.description"),
+        )
+        bound = self.current_function.append_basic_block(name=self._fresh("module.description.bound"))
+        done = self.current_function.append_basic_block(name=self._fresh("module.description.done"))
+        self.builder.cbranch(self.builder.icmp_signed("==", value, ir.Constant(_CSTR, None)), done, bound)
+        self.builder.position_at_end(bound)
+        slot, declared = self._module_globals[name]
+        self._store_module_global_root_value(slot, value, declared_ty=declared, value_is_owned=True)
+        self.builder.branch(done)
+        self.builder.position_at_end(done)
 
     def _emit_owned_stdlib_module_bindings(self) -> None:
         """Publish real owned API values in the compiled standard port object.

@@ -132,9 +132,75 @@ for category in (UserWarning, DeprecationWarning, RuntimeWarning, ResourceWarnin
     except Warning as error:
         print(type(error).__name__, error)
 '''
+DESCRIPTIONS = '''
+"""Doc."""
+import renamed
+import written
+print(__doc__, __name__)
+
+
+def extend():
+    global __doc__
+    __doc__ = (__doc__ + " More." if __doc__ is not None else None)
+
+
+def rename():
+    global __name__
+    __name__ = __name__ + "!"
+    return __name__
+
+
+extend()
+print(__doc__, globals()["__doc__"], rename(), __name__)
+print(renamed.seen, renamed.__name__, renamed.__package__, renamed.__doc__)
+print(written.__doc__, written.old)
+'''
+RENAMED = '''
+seen = []
+
+
+def change():
+    global __doc__, __name__, __package__
+    seen.append((__doc__, __name__, __package__))
+    __doc__ = "set"
+    __name__ = 5
+    seen.append(__name__ + 1)
+    __package__ = None
+
+
+change()
+seen.append((__doc__, __name__))
+'''
+WRITTEN = '''"""First."""
+old = __doc__
+__doc__ = old + " Second."
+'''
+# Builtin classes that are written in Python, bound again by a module, and
+# the subscripted classes of contextvars.
+CLASSES = '''
+import builtins
+import contextvars
+from typing import Optional
+
+A = contextvars.ContextVar[Optional[str]]("A", default=None)
+print(A.get(), A.name, type(A).__name__)
+print(contextvars.ContextVar[int], contextvars.Token[int])
+BaseExceptionGroup = BaseExceptionGroup
+ExceptionGroup = ExceptionGroup
+print(BaseExceptionGroup, ExceptionGroup, BaseExceptionGroup is builtins.BaseExceptionGroup)
+try:
+    raise ExceptionGroup("g", [ValueError(1), TypeError(2)])
+except* ValueError as group:
+    print(group.exceptions)
+except* TypeError as group:
+    print(group.exceptions)
+print([BaseExceptionGroup, ExceptionGroup][1]("m", [OSError(3)]).split(OSError))
+'''
 PROGRAMS = {
     "sys": {"main.py": SYS, "shown.py": SHOWN}, "os_path": {"main.py": OS_PATH},
     "typing": {"main.py": TYPING, "names.py": TYPING_NAMES}, "builtins": {"main.py": BUILTINS},
+    "descriptions": {"main.py": DESCRIPTIONS.lstrip(), "renamed.py": RENAMED, "written.py": WRITTEN},
+    "classes": {"main.py": CLASSES},
 }
 
 

@@ -6774,6 +6774,42 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "python.modules.rebound-description",
+      "title": "Names a module starts with, bound again by its code",
+      "chapter_ids": [
+        "executionmodel.resolution-of-names"
+      ],
+      "scope": "__doc__, __name__, __file__, __package__ and __path__ have their value before the module's first statement also where a function or the module binds them again, to any type. A module can bind a builtin class that is written in Python to its own name. ContextVar and Token are subscriptable. Limit: after del __doc__ a read raises NameError, where CPython finds the docstring of builtins. Evidence: native programs compared with CPython on host pcc0.",
+      "tests": [
+        "tests/python/test_module_name_programs.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:76dd30fdef7a0e4d9867a557aca546a85ca3724935ce4861aaa5d37aeaf0b784",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/module_global_lowering.py",
+            "sha256": "2fc29a4e885cf781d5c7120ebc19c085d5be56edc7735a17608611093bc0427f"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/module_lifecycle_lowering.py",
+            "sha256": "662ed5e3e9933187f69cea83688605b56c2b50ed5f2235ca9ea04bd1e800ef13"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/name_lowering.py",
+            "sha256": "052205f664598c65149444d8ca6e118082d3d8f8fd090e73317c4927c275f9c2"
+          },
+          {
+            "path": "pcc/stdlib/_contextvars.py",
+            "sha256": "134066386e0545618c598e1e530add45eb35ed52643378c055789e453eca52db"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {

@@ -10,16 +10,18 @@ from pcc.ir.compat import ir
 from pcc.frontends.python.builtin_function_values import (
     BUILTIN_HELPER_PREFIX,
     BUILTIN_VALUE_PREFIX,
+    PYTHON_BUILTIN_CLASSES,
     SITE_BUILTIN_NAMES,
     SYS_EXIT_VALUE,
     builtin_call_needs_wrapper,
     builtin_function_value_name_exists,
     builtin_function_value_names,
 )
-from pcc.frontends.python.py_ast import Call, DynType, IntType, Name, StrLit, StrType
+from pcc.frontends.python.py_ast import Attr, Call, DynType, IntType, Name, StrLit, StrType
 from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_EXC_TAG as _BUILTIN_EXC_TAG
 from pcc.frontends.python.codegen.builtin_exceptions import builtin_name_uses_module_lookup, is_builtin_name
 from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_CLASS_KINDS
+from pcc.frontends.python.codegen.module_name_lowering import MODULE_DESCRIPTION_NAMES
 from pcc.frontends.python.replaced_builtins import live_name
 from pcc.frontends.python.codegen.freestanding_abi_constants import (
     PY_TYPE_BOOL,
@@ -885,21 +887,30 @@ class NameLoweringMixin:
             return self._load_cpython_builtin(expr.ident)
         if (expr.ident in SITE_BUILTIN_NAMES
                 and self.functions.get(BUILTIN_HELPER_PREFIX + "site") is not None):
-            return self._emit_site_builtin_value(expr)
+            # ``exit`` or ``quit``: the Quitter object CPython's site module
+            # puts in builtins, read from _sitebuiltins by the injected helper.
+            return self._emit_builtin_from_python(expr, BUILTIN_HELPER_PREFIX + "site", expr.ident)
+        module_name = PYTHON_BUILTIN_CLASSES.get(expr.ident, "")
+        if module_name and module_name != self.ast_module.name and self._compiled_or_linked_module(module_name):
+            # The module binds the name (``ExceptionGroup = ExceptionGroup``),
+            # so it has no import of the class that it could read instead.
+            return self._emit_builtin_from_python(expr, "__import__", module_name, expr.ident)
         return None
 
-    def _emit_site_builtin_value(self, expr: Name) -> ir.Value:
-        """``exit`` or ``quit``: the Quitter object CPython's site module
-        puts in builtins, read from _sitebuiltins by the injected helper."""
+    def _emit_builtin_from_python(self, expr: Name, function: str, argument: str, attribute="") -> ir.Value:
+        """The builtin ``expr`` that Python code makes: ``function(argument)``,
+        or an ``attribute`` of that."""
         span = expr.span
         dyn = DynType(name="dyn")
         call = Call(
             span=span,
             ty=dyn,
-            func=Name(span=span, ty=dyn, ident=BUILTIN_HELPER_PREFIX + "site"),
-            args=(StrLit(span=span, ty=StrType(name="str"), value=expr.ident),),
+            func=Name(span=span, ty=dyn, ident=function),
+            args=(StrLit(span=span, ty=StrType(name="str"), value=argument),),
             kwargs=(),
         )
+        if attribute:
+            call = Attr(span=span, ty=dyn, obj=call, name=attribute)
         sink = self._slot_call_result_sink(expr)
         output = sink if sink is not None else self._new_slot_call_root("builtin.site")
         previous = self._current_try_err_block()
@@ -972,8 +983,7 @@ class NameLoweringMixin:
             # own module name so ``if __name__ == "__main__":`` blocks
             # stay dead in them (they are only entry-skipped via
             # _skip_program_main, not omitted from codegen).
-            if (expr.ident in ("__name__", "__file__", "__package__", "__path__")
-                    and expr.ident in self._module_globals):
+            if expr.ident in MODULE_DESCRIPTION_NAMES and expr.ident in self._module_globals:
                 # The module binds the name again (``__name__ = "datetime"``).
                 return self._emit_owned_module_name_lookup(expr, builtin_fallback=False)
             if expr.ident == "__name__":
@@ -1027,12 +1037,6 @@ class NameLoweringMixin:
                     expr,
                 )
             if expr.ident == "__doc__":
-                module_global = self._module_globals.get("__doc__")
-                if module_global is not None:
-                    return self.builder.load(
-                        module_global[0],
-                        name=self._fresh("__doc__"),
-                    )
                 imported = getattr(
                     self,
                     "_native_extension_module_env",

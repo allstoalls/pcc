@@ -4,6 +4,7 @@ A thread's current context is the one of the innermost ``Context.run()``. A
 thread outside every ``run()`` gets a context of its own the first time that
 it sets or copies something.
 """
+from _pcc_type_alias import GenericAlias
 from _thread import _forget_nothing, _LocalState, _thread_states, _weakref_new
 from pcc.extern import c_int64, c_obj, c_void, extern
 
@@ -86,6 +87,9 @@ class Token:
             return _TOKEN_MISSING
         return self._old_value
 
+    def __class_getitem__(cls, item, /):
+        return GenericAlias(cls, item)
+
     def __repr__(self):
         used = " used" if self._used else ""
         return f"<Token{used} var={self._var!r} at {id(self):#x}>"
@@ -104,6 +108,9 @@ class ContextVar:
         self._name = name
         self._default = default
         _changed(None)
+
+    def __class_getitem__(cls, item, /):
+        return GenericAlias(cls, item)
 
     @property
     def name(self):
