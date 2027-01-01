@@ -445,9 +445,15 @@ Entry points: `python -m pcc.proof check PATH...`,
 `python -m pcc.proof export CERTIFICATE PATH...` and
 `python -m pcc.proof.recheck CERTIFICATE`.
 
-The edition in `tests/proof/editions/church_turing` has eight modules so far:
+The edition in `tests/proof/editions/church_turing` has eleven modules so far:
 `LambdaDeBruijn`, `LambdaSubstitution`, `LambdaUntyped`, `LambdaParallel`,
-`LambdaWeakHead`, `LambdaStandardization`, `LambdaSize` and part of `Demo`.
+`LambdaWeakHead`, `LambdaStandardization`, `LambdaSize`, part of `Demo`, and
+since 2027-01-01 `LambdaNormalization` (a term with a normal form reaches it by
+developing often enough, and whether a term is normal is decided),
+`WeakHeadExamples` and `AbstractLob` (Loeb's theorem for any system with the
+derivability conditions and diagonal sentences; a consistent one does not prove
+its own consistency). What these three showed the checker to lack is in the
+[capability study](proof-capability-study.md#what-three-more-modules-of-the-edition-showed).
 The Agda edition has 75. It reaches the P2 exit: confluence, uniqueness of
 normal forms and standardization are checked, and the
 [proof map](../../tests/proof/editions/church_turing/PROOF_MAP.md) names the

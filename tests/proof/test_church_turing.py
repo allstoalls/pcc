@@ -24,6 +24,9 @@ MODULES = (
     "lambda_weak_head",
     "lambda_standardization",
     "lambda_size",
+    "lambda_normalization",
+    "weak_head_examples",
+    "abstract_lob",
     "demo",
 )
 
@@ -67,6 +70,9 @@ def test_every_module_is_checked(session):
         "lambda_weak_head": 47,
         "lambda_standardization": 25,
         "lambda_size": 14,
+        "lambda_normalization": 27,
+        "weak_head_examples": 12,
+        "abstract_lob": 19,
         "demo": 25,
     }
     assert session.kernel.idle
@@ -232,6 +238,78 @@ def test_a_wrong_numeral_size_is_rejected(tmp_path):
         "def size_church(n: Nat) -> Eq[size(church(n)), 3 * n + 2]:",
     )
     _check_rejects(path, "is required")
+
+
+def test_development_finds_the_normal_form(running):
+    """The theorem of Gross and Knuth as the program it is."""
+    found, examples, sizes = running["lambda_normalization"], running["weak_head_examples"], running["lambda_size"]
+    terms, prelude = running["lambda_de_bruijn"], importlib.import_module("pcc.proof.prelude")
+    assert isinstance(found.is_normal(examples.IDENTITY), prelude.Yes)
+    assert isinstance(found.is_normal(examples.ERASING_TERM), prelude.No)
+    assert found.normal_form_at(0, examples.ERASING_TERM) == prelude.Nothing()
+    assert found.normal_form_at(1, examples.ERASING_TERM) == prelude.Just(examples.IDENTITY)
+    # Developing the loop gives the loop again, and it is never taken for normal.
+    assert found.develop_iter(6, examples.OMEGA) == examples.OMEGA
+    assert all(found.normal_form_at(count, examples.OMEGA) == prelude.Nothing() for count in range(6))
+    # Two to the power two, with Church numerals: some number of developments ends in four.
+    power = terms.App(sizes.church(2), sizes.church(2))
+    answers = [found.normal_form_at(count, power) for count in range(8)]
+    first = next(index for index, answer in enumerate(answers) if answer != prelude.Nothing())
+    assert 0 < first and answers[first:] == [prelude.Just(sizes.church(4))] * (8 - first)
+
+
+def test_a_wrong_normal_form_is_rejected(tmp_path):
+    path = _tampered(
+        tmp_path,
+        "lambda_normalization",
+        "def normal_form_at_sound(n: Nat, m: Term, v: Term, e: Eq[normal_form_at(n, m), Just(v)]) -> And[Steps[m, v], Normal(v)]:",
+        "def normal_form_at_sound(n: Nat, m: Term, v: Term, e: Eq[normal_form_at(n, m), Just(v)]) -> And[Steps[m, v], Normal(m)]:",
+    )
+    _check_rejects(path, "is required")
+
+
+def test_a_redex_is_not_normal(tmp_path):
+    path = _tampered(
+        tmp_path,
+        "lambda_normalization",
+        "        case App(Lam(b), a):\n            return No(lambda nf: nf(Pair(subst1(b, a), Beta())))",
+        "        case App(Lam(b), a):\n            return Yes(lambda p: no_step_from_var(0, p))",
+    )
+    _check_rejects(path, "is required")
+
+
+def test_the_loop_has_no_normal_form(tmp_path):
+    path = _tampered(
+        tmp_path,
+        "weak_head_examples",
+        "def erasing_term_normalizes() -> Steps[ERASING_TERM, IDENTITY]:",
+        "def erasing_term_normalizes() -> Steps[OMEGA, IDENTITY]:",
+    )
+    _check_rejects(path, "is required")
+
+
+def test_loeb_runs_as_a_program(running):
+    """In the system whose sentences are types, a proof is a value: the theorem returns it."""
+    lob = running["abstract_lob"]
+    assert lob.lob(lob.TRUE_BOX, int, lambda provable: 42) == 42
+    assert lob.lob_internal(lob.TRUE_BOX, int)(None) == importlib.import_module("pcc.proof.prelude").Tt()
+
+
+def test_loeb_needs_the_sentence_to_follow_from_its_provability(tmp_path):
+    path = _tampered(
+        tmp_path,
+        "abstract_lob",
+        "T: ProvabilitySystem[Sen, Thm], b: Sen, h: Thm(T.imp(T.box(b))(b))) -> Thm(b):",
+        "T: ProvabilitySystem[Sen, Thm], b: Sen, h: Thm(T.imp(T.box(b))(T.box(b)))) -> Thm(b):",
+    )
+    _check_rejects(path, "is required")
+
+
+def test_the_example_system_is_one_universe_up(session):
+    """Its sentences are the types, so a record fixed at the lowest universe would not hold it."""
+    type_ = session.kernel.sig.type_of("church_turing.abstract_lob.TRUE_BOX")
+    family = type_.fn.fn
+    assert (family.name, family.levels) == ("church_turing.abstract_lob.ProvabilitySystem", (1, 0))
 
 
 def test_the_proof_map_covers_the_meta_theory(session):

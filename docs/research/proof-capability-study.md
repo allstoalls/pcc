@@ -217,6 +217,34 @@ opt-in the default. Not implemented yet.
 Today neither holds: the range proof for raw integers asks the kernel only
 when `PCC_PYTHON_BOUNDED_INT_CERTIFICATE` is set.
 
+## What three more modules of the edition showed
+
+On 2027-01-01 `LambdaNormalization`, `WeakHeadExamples` and `AbstractLob` of the
+Agda edition were written in the Python edition (58 declarations). Two went
+through as they stand in Agda, apart from the known idioms: a derivation does
+not store its terms, and a refutation that needs a `match` is a function with a
+name, six of them in `lambda_normalization`. A recursion on a part that the
+pattern names only piece by piece, `App(g, b)` under `App(App(g, b), a)`, is
+accepted as written.
+
+`AbstractLob` showed three things:
+
+| Observed | Effect | What the port does |
+| --- | --- | --- |
+| A universe level that no argument fixes becomes zero, and nothing is reported | The record had its sentences as a field, `Sen: Type[s]`, as in Agda. Every theorem declared `s` and `t` and was accepted, and was then a theorem about the lowest universe only. The first sign was the example whose sentences are the types: `Type1` where `Type` is required | The sentences and the theorems are parameters of the record, so its levels are those of its arguments |
+| A family has no place for its levels | `ProvabilitySystem[s, t]` is refused: the family takes no arguments | The same |
+| A module with a parameter has no counterpart | The fourteen declarations of `For`, which Agda opens once for a system, each take the system and its four type parameters | Written out |
+
+The first is the one that matters for what a statement means: a declaration
+may name a level that nothing in it determines, and the statement that is
+checked is then narrower than the one that is read. Wanted: refuse a declared
+level that is left undetermined, or report the statement with the levels it
+was given.
+
+Not tried: fields with implicit arguments (`mp` is used with its two sentences
+written out), and any module of the edition outside the lambda calculus and
+this one.
+
 ## Not checked
 
 - No other system was run. Claims about their size and speed were read, not

@@ -1,15 +1,18 @@
 # Proof map
 
-Each Agda symbol of the lambda meta-theory and the checked Python declaration
+Each Agda symbol of the modules below and the checked Python declaration
 that corresponds to it, for ChurchTuring revision `7aaed61`. `f.g` is the
 helper `g` in the `where` block of `f`. The test suite checks that every
 Python name below is a checked declaration and that no declaration of these
 modules is missing from this file.
 
-Statements differ in two ways. Arguments that Agda leaves implicit are
+Statements differ in three ways. Arguments that Agda leaves implicit are
 ordinary parameters wherever the proof computes with them. The Agda edition
 proves `whnIn-after-β` and `whnIn-after-β*` by mutual recursion; one Python
-function covers both, because the checker has no mutual recursion.
+function covers both, because the checker has no mutual recursion. The record
+of `AbstractLob` has its sentences and theorems as parameters where Agda has
+them as fields, and the declarations of its module `For`, which Agda opens for
+one system, each take the system.
 
 
 ## LambdaDeBruijn: `lambda_de_bruijn`
@@ -190,3 +193,72 @@ Python only: `cong_app_function`, `no_step_from_variable`, `no_step_from_abstrac
 | `eval-from-whnf-reduct` | `eval_from_whnf_reduct` |
 | `eval-from-normal-reduct` | `eval_from_normal_reduct` |
 | `loop-no-normal-form` | `loop_no_normal_form` |
+
+## LambdaNormalization: `lambda_normalization`
+
+| Agda | Python |
+| --- | --- |
+| `normal-reduction-identity` | `normal_reduction_identity` |
+| `normal-parallel-identity` | `normal_parallel_identity` |
+| `development-monotone` | `development_monotone` |
+| `developIter` | `develop_iter` |
+| `iterate-monotone` | `iterate_monotone` |
+| `development-reduces` | `development_reduces` |
+| `normal-development-fixed` | `normal_development_fixed` |
+| `iterate-reduces` | `iterate_reduces` |
+| `parallel-normalization` | `parallel_normalization` |
+| `development-normalizes` | `development_normalizes` |
+| `normal-lam` | `normal_lam` |
+| `normal-lam-body` | `normal_lam_body` |
+| `normal-app-function` | `normal_app_function` |
+| `normal-app-argument` | `normal_app_argument` |
+| `normal-neutral-app` | `normal_neutral_app` |
+| `normal?` | `is_normal` |
+| `normalFormAt` | `normal_form_at` |
+| `normalFormAt-sound` | `normal_form_at_sound` |
+| `normalFormAt-success` | `normal_form_at_success` |
+| `normalFormAt-reject` | `normal_form_at_reject` |
+| `normalFormAt-complete` | `normal_form_at_complete` |
+
+Python only: `no_step_from_var`, `lam_steps`, `lam_body_steps`, `app_function_steps`, `app_argument_steps`, `neutral_app_steps`.
+
+## WeakHeadExamples: `weak_head_examples`
+
+| Agda | Python |
+| --- | --- |
+| `identity` | `IDENTITY` |
+| `selfApp` | `SELF_APP` |
+| `omega` | `OMEGA` |
+| `omega-no-normal-form` | `omega_no_normal_form` |
+| `lambda-omega-terminates-at-head` | `lambda_omega_terminates_at_head` |
+| `lambda-omega-not-normal` | `lambda_omega_not_normal` |
+| `erasingTerm` | `ERASING_TERM` |
+| `erasingTerm-normalizes` | `erasing_term_normalizes` |
+| `identity-normal` | `identity_normal` |
+| `erasingTerm-head-terminates` | `erasing_term_head_terminates` |
+
+Python only: `omega_pass`, `identity_steps`.
+
+## AbstractLob: `abstract_lob`
+
+| Agda | Python |
+| --- | --- |
+| `ProvabilitySystem` | `ProvabilitySystem` |
+| `For.Consistent` | `Consistent` |
+| `For.con` | `con` |
+| `For.imp-self` | `imp_self` |
+| `For.weaken` | `weaken` |
+| `For.mp-under` | `mp_under` |
+| `For.trans` | `imp_trans` |
+| `For.box-mp` | `box_mp` |
+| `For.box-mono` | `box_mono` |
+| `For.box-diag-imp-box` | `box_diag_imp_box` |
+| `For.lob` | `lob` |
+| `For.compose-internal` | `compose_internal` |
+| `For.lob-internal` | `lob_internal` |
+| `For.not-thm-con` | `not_thm_con` |
+| `For.not-thm-reflection` | `not_thm_reflection` |
+| `trueBox` | `TRUE_BOX` |
+| `trueBox-consistent` | `true_box_consistent` |
+
+Python only: `System`, `true_box_keeps_silent`.
