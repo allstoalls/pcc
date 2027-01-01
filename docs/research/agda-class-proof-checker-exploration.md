@@ -742,6 +742,27 @@ symbols that has a type: each reduces to the kind of value its type asks for.
 The core has no data types, so there is no statement here about numbers or other
 data reducing to constructors.
 
+### The same rules in Lean, for every universe
+
+The proofs above hold for each number of universes and no proof in pcc covers all
+of them: the reading of `n + 1` universes lives one universe above the reading of
+`n`. Lean's propositions have no such levels, so there one proof does.
+`church-turing` at `96de98e` has it:
+
+- `Start/MLTTPTSCumulative.lean` states these rules, a constructor for each of
+  `At`, `Typed`, `Valid` and `Fits`, and proves that a term typed in a valid
+  context, and its type, have normal forms (`MLTT.Cumulative.typed_wn`). The
+  reading of types and the order of the lemmas are those of `rules_normal.py`.
+- Without the rule that a universe fits a higher one, the rules are the pure type
+  system `mlttPTS` of that repository (`typed_alike_iff`), which it proves
+  normalizing in every order of reduction (`Start/MLTTPTSNormal.lean`) and
+  consistent (`MLTT.mlttPTS_consistent`, `Start/MLTTPTS.lean`).
+
+What this gives pcc: the hypothesis of `typing_decided` and `checking_decided`,
+that every typed term halts, is a theorem. What it does not give: pcc cannot use a
+Lean theorem, so `decide` still takes its halting proof as an argument. That the
+Lean rules are these rules is by reading the two side by side; no tool checks it.
+
 ### Why recursion ends, proved and run
 
 `pcc/proof/terminate.py` holds the kernel's test on recursive calls. The kernel
