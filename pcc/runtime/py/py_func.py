@@ -3084,7 +3084,8 @@ def py_instance_bind_method(method, receiver, name):
     an object or the address of a C function, and ``name`` is static."""
     if ptr_is_null(method) != 0 or ptr_is_null(receiver) != 0:
         return null()
-    if pcc_gc_pointer_is_managed(method) != 0:
+    # A small int is an object without an address of its own.
+    if is_tagged_int(method) != 0 or pcc_gc_pointer_is_managed(method) != 0:
         return pcc_bind_object(method, receiver, name)
     bound = _new_method(function_addr("pcc_bound_address_entry"), null(), receiver, name)
     if ptr_is_null(bound) == 0:
