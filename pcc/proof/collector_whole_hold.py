@@ -10,12 +10,12 @@ from pcc.proof.arithmetic import band_left, nat_eq_refl, nat_eq_true, zero_add
 from pcc.proof.collection import Edge, First, Later, Member
 from pcc.proof.collector_batch import Whole, held_flag, length, turned
 from pcc.proof.collector_disposal_source import collect_flag, collect_hold, collect_select_loop2
-from pcc.proof.collector_ground import Ground, Kept, Parted, Site, touched
+from pcc.proof.collector_ground import Ground, Kept, Parted, Site, touched, node_is_node
 from pcc.proof.collector_hold import Answered, Answers, armed, asked, held, over, raised
 from pcc.proof.collector_quiet_disposal import quiet_items
 from pcc.proof.collector_selection_hold import flag_hold_source, selection_held
 from pcc.proof.collector_recheck import Judged, finalizer_ran
-from pcc.proof.collector_refinement import Indexed, Layout, and_false, node_low, look, step
+from pcc.proof.collector_refinement import Indexed, Layout, and_false, node_low, look, step, true_is_false
 from pcc.proof.collector_select import Picked, picked, size
 from pcc.proof.collector_selection import among, keeps, picked_are, tests
 from pcc.proof.collector_source import recompute_reachability
@@ -62,12 +62,15 @@ def line_owner(w: World,k: Layout,m: Memory,refs: Fn[Nat,List[Nat]],total: Fn[Na
                     return line_owner(w,k,m,refs,total,next,rest,more,q,trans(sym(listed_rest),here))
 
 
-def low_apart(a: Nat,limit: Nat,b: Nat,low: Eq[a<limit,True],high: Eq[limit<=b,True]) -> Eq[a==b,False]:
-    match look(a==b):
+def node_array_apart(w:World,k:Layout,index:Indexed[w,k],u:Nat,array:Nat,known:Eq[k.tracked(u),True],
+        nonnode:Eq[k.is_node(array),False])->Eq[k.node(u)==array,False]:
+    match look(k.node(u)==array):
         case Inr(apart):
             return apart
         case Inl(same):
-            return absurd(linear(low,high,nat_eq_true(a,b,same)))
+            named:Eq[k.is_node(array),True]=trans(sym(cong(k.is_node,nat_eq_true(k.node(u),array,same))),
+                node_is_node(index,u,known))
+            return absurd(true_is_false(k.is_node(array),named,nonnode))
 
 
 def picked_owner(w: World,k: Layout,m: Memory,refs: Fn[Nat,List[Nat]],total: Fn[Nat,Nat],p: Ptr,
@@ -78,14 +81,14 @@ def picked_owner(w: World,k: Layout,m: Memory,refs: Fn[Nat,List[Nat]],total: Fn[
         array: Nat,base: Nat,select_fuel: Nat,
         chosen: Picked[k,verdict.after,array,base,0,picked(tests(Whole()),verdict.g,total,items),
             collect_select_loop2(select_fuel,w,verdict.after,At(array,base),nonneg(0),p)],
-        top: Eq[k.limit,m.next],high: Eq[k.limit<=array,True],q: Nat,
+        top: Eq[k.limit,m.next],nonnode: Eq[k.is_node(array),False],q: Nat,
         member: Member[q,picked(tests(Whole()),verdict.g,total,items)]) -> And[
         Eq[k.tracked(q),True],Eq[chosen.after.heap(k.node(q))(0),Link(At(q,0))]]:
     match line_owner(w,k,m,refs,total,p,items,line,q,picked_member(verdict.g,total,items,q,member)):
         case Both(known,owner):
             low=node_low(k,index,q,known)
             within: Eq[k.node(q)<m.next,True]=linear(low,top)
-            apart=low_apart(k.node(q),k.limit,array,low,high)
+            apart=node_array_apart(w,k,index,q,array,known,nonnode)
             return Both(known,trans(chosen.elsewhere(k.node(q))(0)(apart),
                 trans(verdict.kept_(k.node(q))(0)(within)(and_false(k.is_node(k.node(q)))),owner)))
 
@@ -115,7 +118,7 @@ def selected_held(w: World,k: Layout,m: Memory,refs: Fn[Nat,List[Nat]],total: Fn
         array: Nat,base: Nat,select_fuel: Nat,spare: Nat,
         chosen: Picked[k,verdict.after,array,base,0,picked(tests(Whole()),verdict.g,total,items),
             collect_select_loop2(select_fuel,w,verdict.after,At(array,base),nonneg(0),p)],
-        top: Eq[k.limit,m.next],high: Eq[k.limit<=array,True],thing: Fn[Nat,Bool],
+        top: Eq[k.limit,m.next],nonnode: Eq[k.is_node(array),False],thing: Fn[Nat,Bool],
         apart: Parted[row_ground(w,k,thing,chosen.after)],
         desk: Pi[Nat,lambda o:Eq[touched(row_ground(w,k,thing,chosen.after),array,o),False]],
         kept: Kept[row_ground(w,k,thing,chosen.after),verdict.g,total,chosen.after]) -> Answered[
@@ -131,9 +134,9 @@ def selected_held(w: World,k: Layout,m: Memory,refs: Fn[Nat,List[Nat]],total: Fn
     exact: Eq[0+size(us),length(quiet_items(us))]=trans(zero_add(size(us)),same_size(us))
     match selection_held(s,verdict.g,total,array,base,us,spare,chosen.row,
         lambda q:lambda member:picked_owner(w,k,m,refs,total,p,items,line,index,edges,flags,roots,fuel,verdict,
-            array,base,select_fuel,chosen,top,high,q,member).left,
+            array,base,select_fuel,chosen,top,nonnode,q,member).left,
         lambda q:lambda member:picked_owner(w,k,m,refs,total,p,items,line,index,edges,flags,roots,fuel,verdict,
-            array,base,select_fuel,chosen,top,high,q,member).right,
+            array,base,select_fuel,chosen,top,nonnode,q,member).right,
         apart,desk,kept):
         case Answers(end,held_end,kept_):
             first: Eq[collect_select_loop2(select_fuel,w,verdict.after,At(array,base),nonneg(0),p),
