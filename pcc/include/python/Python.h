@@ -789,6 +789,14 @@ PyObject *PyUnicode_AsLatin1String(PyObject *unicode);
 PyObject *PyContextVar_New(const char *name, PyObject *def);
 PyObject *PyModuleDef_Init(PyModuleDef *def);
 double PyOS_string_to_double(const char *s, char **endptr, PyObject *overflow_exc);
+#define Py_DTSF_SIGN 0x01
+#define Py_DTSF_ADD_DOT_0 0x02
+#define Py_DTSF_ALT 0x04
+#define Py_DTSF_NO_NEG_0 0x08
+#define Py_DTST_FINITE 0
+#define Py_DTST_INFINITE 1
+#define Py_DTST_NAN 2
+char *PyOS_double_to_string(double value, char code, int precision, int flags, int *type);
 unsigned long PyType_GetFlags(PyTypeObject *type);
 /* CPython's non-limited object.h defines this inline; there is no symbol. */
 static inline int PyType_HasFeature(PyTypeObject *type, unsigned long feature) {

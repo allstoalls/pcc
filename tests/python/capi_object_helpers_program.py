@@ -84,6 +84,14 @@ for text in (b"\xff\xfea\0", b"\xfe\xff\0a", b"", b"\xff", b"a\0\xff"):
 show("bom kept", c.decode, b"\xff\xfea\0", None, -1)
 show("replaced", c.decode, b"a\0\x00\xdcb\0", "replace", -1)
 show("refused", c.decode, b"\xff\xfea\0\x00\xdc", "strict", 0)
+assert c.format_double(100.0, ord("f"), 0, 2) == ("100.0", 0)
+assert c.format_double(-0.001, ord("f"), 2, 8) == ("0.00", 0)
+assert c.format_double(1.5, ord("G"), 4, 5) == ("+1.500", 0)
+assert c.format_double(0.125, ord("e"), 2, 1) == ("+1.25e-01", 0)
+assert c.format_double(0.1, ord("r"), 0, 0) == ("0.1", 0)
+assert c.format_double(float("-inf"), ord("F"), 1, 0) == ("-INF", 1)
+assert c.format_double(float("nan"), ord("g"), 2, 0) == ("nan", 2)
+assert c.format_double(0.5, ord("f"), 500, 0) == ("0.5" + "0" * 499, 0)
 little = b"\xff\xfe\0\0"
 big = b"\0\0\xfe\xff"
 assert c.decode32(b"", None, 0) == ("", 0)

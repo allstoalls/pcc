@@ -1418,6 +1418,7 @@ def test_format_runtime_is_owned_by_pcc_python(
     owners = _defined_symbol_owners(pcc_runtime_archive)
     expected_owner = {"py_format_runtime.o"}
     for symbol in (
+        "PyOS_double_to_string",
         "pcc_float_round_fixed_f64",
         "py_bytes_mod",
         "py_complex_abs",
