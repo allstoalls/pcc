@@ -83,6 +83,8 @@ class NamespaceMemory(DictMemory):
             # check and take out.
             '_class_check_declared_qualname': lambda namespace: 0,
             '_class_drop_plain_qualname': lambda cls: None,
+            # Nor one of the methods that type.__new__ would wrap.
+            '_class_new_implicit_method': lambda cls, name, of_class: 0,
         })
         for file, prefixes, names in (
             ('py_protocol_runtime.py', (), {'py_dict_storage_slots'}),
