@@ -134,6 +134,8 @@ Preserve Rust lexical rules, scopes, typing, moves, references, traits, macro_ru
 
 Compile original core/alloc and later std with owned intrinsics/lang items and platform operations. Add owned procedural-macro compilation/execution later. Do not label a no_std integer function as core/alloc support.
 
+`pcc/frontends/rust/program/` does this for `arm64-apple-darwin`. It reads core, alloc and std from the sources of `target.LIBRARY_VERSION`, compiles macro crates and build scripts for the host, and makes programs and extension modules of Python with pcc's back end and linker (`builds.Session`). It has no borrow checker, does not certify its input and is no part of the CLI; the frontend behind `pcc FILE.rs` keeps its admission rules. Open: shipping or pinning the library's sources, other targets, async functions, 128-bit atomics, the borrow checker. Ledger rows `rust.program.*` name the tests.
+
 Rust-owned Box/Vec/Rc memory uses ordinary allocation and language Drop rules. GC interop needs rooted handles, scoped borrows, pinning for exposed raw pointers, write barriers, native/managed thread transitions and explicit finalizer/Drop behavior. Document cross-runtime cycles; test the collector and multithreading.
 
 Use rustc run-pass/UI subsets and unmodified crate projects. Keep arithmetic profile and panic strategy explicit. Research such as Flow Typing can suggest analysis invariants and counterexamples; it is not a replacement for Rust semantics or borrow checking.

@@ -57,7 +57,9 @@ missing from this page, or when an entry here no longer exists.
     evaluation.
   - `pcc/frontends/cpp/`: owned C++ frontend; [C++ frontend](cpp-frontend.md).
   - `pcc/frontends/python/`: the Python frontend and compile pipeline.
-  - `pcc/frontends/rust/`: Rust scalar/aggregate frontend.
+  - `pcc/frontends/rust/`: Rust scalar/aggregate frontend with certified
+    borrow rules; `program/`: whole crates with Rust's own library, macros and
+    Cargo packages, without a borrow checker.
   - `pcc/frontends/java/`: Java source frontend and the frozen bytecode
     experiment.
   - `pcc/frontends/go/`: typed Go frontend.

@@ -94,6 +94,12 @@ GraalVM-specific interface.
 - `pyo3-ffi` is the low-level Python FFI layer. An orjson-oriented acceptance result
   using it must not be reported as full PyO3 support, including the high-level API,
   macros, and broader ecosystem.
+- A Rust crate that describes Python's C interface itself (`links = "python"`) was
+  written against CPython's layouts. pcc's objects begin otherwise, so its whole-crate
+  frontend takes sizes, offsets and macros from pcc's own `Python.h`
+  (`pcc/frontends/rust/program/interfaces.py`). Code that repeats those layouts
+  elsewhere, as orjson does for speed, needs a change under `cfg(pcc)`, and a result
+  with such a change has to say so.
 
 ## Independent acceptance gates
 

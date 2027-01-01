@@ -4396,6 +4396,437 @@
           }
         ]
       }
+    },
+    {
+      "id": "rust.program.language",
+      "title": "Whole crates: names, traits, inference, patterns, closures and destructors",
+      "chapter_ids": [
+        "rust.ref.3.1",
+        "rust.ref.6.11",
+        "rust.ref.6.12",
+        "rust.ref.6.14",
+        "rust.ref.8.2.12",
+        "rust.ref.8.2.16",
+        "rust.ref.9",
+        "rust.ref.10.1.16",
+        "rust.ref.10.9",
+        "rust.ref.11"
+      ],
+      "scope": "pcc/frontends/rust/program compiles a crate by itself: token trees, macro_rules!, name resolution, trait selection, type inference, a control-flow form with explicit drops, instances, layouts and PCC's IR. The tests give the crate its own language items, so no sources of Rust's library take part, and run trait objects with provided methods, generic functions, closures, match with bindings, ranges and guards, and the order of destructors in the test process. Every function of the crate that is built is checked, called or not; a type error, an unknown name, a missing implementation and a missing language item are errors. The frontend has no borrow checker: it compiles what rustc accepts and does not find out whether rustc would accept it (builds.UNCHECKED). Only arm64-apple-darwin; builds.Session is a library entry, not part of the CLI, and pcc1 has no such entry. Not done: async functions, 128-bit atomics, inline assembly in constants.",
+      "tests": [
+        "tests/rust/test_rust_program_language.py::test_language_features_run",
+        "tests/rust/test_rust_program_language.py::test_wrong_functions_are_refused_also_if_nothing_calls_them",
+        "tests/rust/test_rust_program_language.py::test_a_missing_language_item_is_an_error"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:aa4d66aff014ba1f588a12f4b4df943403a472efbf277f0db8c36a66b2d59029",
+        "sources": [
+          {
+            "path": "pcc/frontends/rust/program/allocation.py",
+            "sha256": "873ec814da5fd1d0db435cdfb66956536ec5abd6f41ce6bdf69e2fab8e3ce311"
+          },
+          {
+            "path": "pcc/frontends/rust/program/assembly.py",
+            "sha256": "07503f824aa7be20e4dfe8483815ac98e06834f5217a30bfd649372a82df6592"
+          },
+          {
+            "path": "pcc/frontends/rust/program/bodies.py",
+            "sha256": "95c0537ff5e8b9cbce5dfdeb6c66fd26ef7b725f4111c1240a0281be010e4c9f"
+          },
+          {
+            "path": "pcc/frontends/rust/program/calling.py",
+            "sha256": "1f2b19f5a9532db1996cb5d3c5ffb1315444072bf7baaccb4f8428cafd05b838"
+          },
+          {
+            "path": "pcc/frontends/rust/program/captures.py",
+            "sha256": "fb4fe5fc01210f359a4e40f47b287da5270096a77c5308ff754714cf45457c95"
+          },
+          {
+            "path": "pcc/frontends/rust/program/codegen.py",
+            "sha256": "9e0c1b6df70ad720e1fd41f884155e1b41309199e69c3b4759ca4dd2f88b5e76"
+          },
+          {
+            "path": "pcc/frontends/rust/program/derives.py",
+            "sha256": "49ac8789d8154d3602edbe8e60069c428d7e2af127c13306a129a4d5ff0db600"
+          },
+          {
+            "path": "pcc/frontends/rust/program/drops.py",
+            "sha256": "eaf7bbad43e267056d2324c9d802af28d471a3c0d068d249827dd0205165e24a"
+          },
+          {
+            "path": "pcc/frontends/rust/program/evaluation.py",
+            "sha256": "d30252b7680917e8c5a718070d28c9779cd8cbba42097991557e2033b049e21d"
+          },
+          {
+            "path": "pcc/frontends/rust/program/expansion.py",
+            "sha256": "9873526a0b7f2b3432f37eacd91e19776b22a8fe6cd375c2df959beba3a48862"
+          },
+          {
+            "path": "pcc/frontends/rust/program/inference.py",
+            "sha256": "c2e8d76851ac7e21e56e3aa5f64c694c13cc2837b7b41f3e1839f794f7b860ad"
+          },
+          {
+            "path": "pcc/frontends/rust/program/instances.py",
+            "sha256": "f089a1ea97c76db8f79cc020dd187e871db73275e820f42f4eb05dd79d0ecf81"
+          },
+          {
+            "path": "pcc/frontends/rust/program/interfaces.py",
+            "sha256": "a5611a84b022705a4cf6f33c9bba9734f8d788d4f7690d3f1961917dd7ca7d53"
+          },
+          {
+            "path": "pcc/frontends/rust/program/intrinsics.py",
+            "sha256": "af7041d6ffcff5815458ba9625f7b0881a3fafc115c2d69c46f979e45506e092"
+          },
+          {
+            "path": "pcc/frontends/rust/program/items.py",
+            "sha256": "781a3ed258243d146960d75b182344184bb93168fae4ce1b2064bb15173a8fea"
+          },
+          {
+            "path": "pcc/frontends/rust/program/layout.py",
+            "sha256": "676eb0c17f4257af5ea11408bc0b48c4497398c60009bfd9f898a7854e6ff20e"
+          },
+          {
+            "path": "pcc/frontends/rust/program/lowering.py",
+            "sha256": "fc0beadb2da2f0f239a647dfb12aa9e2c7d60c78cb7a572604b80ee8c9ff2691"
+          },
+          {
+            "path": "pcc/frontends/rust/program/machine.py",
+            "sha256": "1453842c43fab7f4aa0d2ed8206c580458d78ad973ee1689377ae218f1ad4c60"
+          },
+          {
+            "path": "pcc/frontends/rust/program/macros.py",
+            "sha256": "c2f4086d7af6d23b13aaf95abad50059d8b1483a2e461d1ce3a03896fad49d5b"
+          },
+          {
+            "path": "pcc/frontends/rust/program/matching.py",
+            "sha256": "13ad30ef532c1b3ad1990ae673272079bd46621b4f4a36b6325a11b8833e5354"
+          },
+          {
+            "path": "pcc/frontends/rust/program/methods.py",
+            "sha256": "0910e2a9d1b9d382070e00b7bc9f1e197a26f2a99317d5734f426caf6e36521b"
+          },
+          {
+            "path": "pcc/frontends/rust/program/mir.py",
+            "sha256": "0d7573f56f4657accd5b1d200b8c07a90933c3dac601e0e506d1ae3e69d9acdc"
+          },
+          {
+            "path": "pcc/frontends/rust/program/names.py",
+            "sha256": "62f380f0f126da8a4afc5db78fc66f77ac7178775df07a89643ba334e940557a"
+          },
+          {
+            "path": "pcc/frontends/rust/program/numbers.py",
+            "sha256": "900dc1f4801ab63291b3b8b22634c405f7f882a3491de118bd03ca37eb580d7c"
+          },
+          {
+            "path": "pcc/frontends/rust/program/parser.py",
+            "sha256": "2ba916705ee12f7157736b1259610b6420a6630fe8eb7a66c44bfbfa9f3737fb"
+          },
+          {
+            "path": "pcc/frontends/rust/program/patterns.py",
+            "sha256": "7e68455d0eb6b20c0da183937b8fee40721a99351248bb307710734e41bc0b4f"
+          },
+          {
+            "path": "pcc/frontends/rust/program/syntax.py",
+            "sha256": "a00717cffbcae78d1fef8a7310f79d9c9e55fcecd7429705985ab46b7cd9cf4d"
+          },
+          {
+            "path": "pcc/frontends/rust/program/target.py",
+            "sha256": "0c540236926f8f6c28dc9a26a5b31a62060e2c9890152cbe6103deaf48c719d8"
+          },
+          {
+            "path": "pcc/frontends/rust/program/tokens.py",
+            "sha256": "3eb97a37fa8caa8fd73236eb1984419cb2bc2500b36c35264e30f42a33c6bac0"
+          },
+          {
+            "path": "pcc/frontends/rust/program/traits.py",
+            "sha256": "9e21cb3e680767221529a30c34e6acac6bf493f6d31a5f3dddda5fe2b6c672e9"
+          },
+          {
+            "path": "pcc/frontends/rust/program/types.py",
+            "sha256": "0b0a4e2e9383becccec7970e5b186f7dd932ed9e5e812563991ec05e804521b3"
+          },
+          {
+            "path": "pcc/frontends/rust/program/vectors.py",
+            "sha256": "46440f0082d81d3324f8c3f04ac959465f12045c4658996389f2a2c08c354847"
+          }
+        ]
+      }
+    },
+    {
+      "id": "rust.program.library",
+      "title": "Programs with Rust's own library from its sources, and panics that unwind",
+      "chapter_ids": [
+        "rust.ref.10.9",
+        "rust.ref.14",
+        "rust.ref.20"
+      ],
+      "scope": "builds.Session reads core, alloc and std from the sources of target.LIBRARY_VERSION (the component rust-src) and compiles what a program reaches of them, with pcc's back end and linker and the functions of C from pcc's runtime. Three programs cover hash and tree maps, formatting of numbers and text, threads, channels, locks, thread locals, lazy statics and process::exit, and panics that run destructors, are caught, poison a lock, come from a destructor or end main with 101, and files, directories, symbolic links and a child process with pipes. The same files go through rustc of that version as a labelled reference with the same output and status. The sources are not shipped with pcc: PCC_RUST_LIBRARY and PCC_RUST_CRATES or an installed toolchain have them, and the tests are left out without them. The frontend has no borrow checker: it compiles what rustc accepts and does not find out whether rustc would accept it (builds.UNCHECKED). Only arm64-apple-darwin; builds.Session is a library entry, not part of the CLI, and pcc1 has no such entry.",
+      "tests": [
+        "tests/rust/test_rust_program_library.py::test_programs_with_the_library_run",
+        "tests/rust/test_rust_program_library.py::test_rustc_reference_agrees"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:9e2c0cfd94f4466f7303500c4fe3ef7020637eb4b1c2edc34da67af1704bebcb",
+        "sources": [
+          {
+            "path": "pcc/frontends/rust/program/__init__.py",
+            "sha256": "f81898fc8cdd7033f6bc6f0b87f3c604962dd99b7e09e612b70713edbe2a2c04"
+          },
+          {
+            "path": "pcc/frontends/rust/program/allocation.py",
+            "sha256": "873ec814da5fd1d0db435cdfb66956536ec5abd6f41ce6bdf69e2fab8e3ce311"
+          },
+          {
+            "path": "pcc/frontends/rust/program/assembly.py",
+            "sha256": "07503f824aa7be20e4dfe8483815ac98e06834f5217a30bfd649372a82df6592"
+          },
+          {
+            "path": "pcc/frontends/rust/program/bodies.py",
+            "sha256": "95c0537ff5e8b9cbce5dfdeb6c66fd26ef7b725f4111c1240a0281be010e4c9f"
+          },
+          {
+            "path": "pcc/frontends/rust/program/builds.py",
+            "sha256": "4f840c28316a944f3d05d618dee14dcb81dabd6d52a31ebe57c69e303f46670a"
+          },
+          {
+            "path": "pcc/frontends/rust/program/calling.py",
+            "sha256": "1f2b19f5a9532db1996cb5d3c5ffb1315444072bf7baaccb4f8428cafd05b838"
+          },
+          {
+            "path": "pcc/frontends/rust/program/captures.py",
+            "sha256": "fb4fe5fc01210f359a4e40f47b287da5270096a77c5308ff754714cf45457c95"
+          },
+          {
+            "path": "pcc/frontends/rust/program/codegen.py",
+            "sha256": "9e0c1b6df70ad720e1fd41f884155e1b41309199e69c3b4759ca4dd2f88b5e76"
+          },
+          {
+            "path": "pcc/frontends/rust/program/derives.py",
+            "sha256": "49ac8789d8154d3602edbe8e60069c428d7e2af127c13306a129a4d5ff0db600"
+          },
+          {
+            "path": "pcc/frontends/rust/program/drops.py",
+            "sha256": "eaf7bbad43e267056d2324c9d802af28d471a3c0d068d249827dd0205165e24a"
+          },
+          {
+            "path": "pcc/frontends/rust/program/evaluation.py",
+            "sha256": "d30252b7680917e8c5a718070d28c9779cd8cbba42097991557e2033b049e21d"
+          },
+          {
+            "path": "pcc/frontends/rust/program/expansion.py",
+            "sha256": "9873526a0b7f2b3432f37eacd91e19776b22a8fe6cd375c2df959beba3a48862"
+          },
+          {
+            "path": "pcc/frontends/rust/program/foreign.py",
+            "sha256": "b0d2c345b7cc171c8eaa52328d2c7f419fc95a38149b05025409a47179ac946a"
+          },
+          {
+            "path": "pcc/frontends/rust/program/inference.py",
+            "sha256": "c2e8d76851ac7e21e56e3aa5f64c694c13cc2837b7b41f3e1839f794f7b860ad"
+          },
+          {
+            "path": "pcc/frontends/rust/program/instances.py",
+            "sha256": "f089a1ea97c76db8f79cc020dd187e871db73275e820f42f4eb05dd79d0ecf81"
+          },
+          {
+            "path": "pcc/frontends/rust/program/interfaces.py",
+            "sha256": "a5611a84b022705a4cf6f33c9bba9734f8d788d4f7690d3f1961917dd7ca7d53"
+          },
+          {
+            "path": "pcc/frontends/rust/program/intrinsics.py",
+            "sha256": "af7041d6ffcff5815458ba9625f7b0881a3fafc115c2d69c46f979e45506e092"
+          },
+          {
+            "path": "pcc/frontends/rust/program/items.py",
+            "sha256": "781a3ed258243d146960d75b182344184bb93168fae4ce1b2064bb15173a8fea"
+          },
+          {
+            "path": "pcc/frontends/rust/program/layout.py",
+            "sha256": "676eb0c17f4257af5ea11408bc0b48c4497398c60009bfd9f898a7854e6ff20e"
+          },
+          {
+            "path": "pcc/frontends/rust/program/lowering.py",
+            "sha256": "fc0beadb2da2f0f239a647dfb12aa9e2c7d60c78cb7a572604b80ee8c9ff2691"
+          },
+          {
+            "path": "pcc/frontends/rust/program/machine.py",
+            "sha256": "1453842c43fab7f4aa0d2ed8206c580458d78ad973ee1689377ae218f1ad4c60"
+          },
+          {
+            "path": "pcc/frontends/rust/program/macros.py",
+            "sha256": "c2f4086d7af6d23b13aaf95abad50059d8b1483a2e461d1ce3a03896fad49d5b"
+          },
+          {
+            "path": "pcc/frontends/rust/program/matching.py",
+            "sha256": "13ad30ef532c1b3ad1990ae673272079bd46621b4f4a36b6325a11b8833e5354"
+          },
+          {
+            "path": "pcc/frontends/rust/program/methods.py",
+            "sha256": "0910e2a9d1b9d382070e00b7bc9f1e197a26f2a99317d5734f426caf6e36521b"
+          },
+          {
+            "path": "pcc/frontends/rust/program/mir.py",
+            "sha256": "0d7573f56f4657accd5b1d200b8c07a90933c3dac601e0e506d1ae3e69d9acdc"
+          },
+          {
+            "path": "pcc/frontends/rust/program/names.py",
+            "sha256": "62f380f0f126da8a4afc5db78fc66f77ac7178775df07a89643ba334e940557a"
+          },
+          {
+            "path": "pcc/frontends/rust/program/numbers.py",
+            "sha256": "900dc1f4801ab63291b3b8b22634c405f7f882a3491de118bd03ca37eb580d7c"
+          },
+          {
+            "path": "pcc/frontends/rust/program/packages.py",
+            "sha256": "0dd3fbfd1db57b88867d5932acc98e930c84449c9b7dfb16f5dc2fc161853ed6"
+          },
+          {
+            "path": "pcc/frontends/rust/program/parser.py",
+            "sha256": "2ba916705ee12f7157736b1259610b6420a6630fe8eb7a66c44bfbfa9f3737fb"
+          },
+          {
+            "path": "pcc/frontends/rust/program/patterns.py",
+            "sha256": "7e68455d0eb6b20c0da183937b8fee40721a99351248bb307710734e41bc0b4f"
+          },
+          {
+            "path": "pcc/frontends/rust/program/procedural.py",
+            "sha256": "ca2c1fc94de9fb5f18caa7cd1b6f3cf8a24ad617e7f1e3fc4d3102bf32a55842"
+          },
+          {
+            "path": "pcc/frontends/rust/program/scripts.py",
+            "sha256": "e7ff1d4dfc98cc1d3f4fbd90d58e01dedd658b07fbbdc43490486941a184ac3b"
+          },
+          {
+            "path": "pcc/frontends/rust/program/syntax.py",
+            "sha256": "a00717cffbcae78d1fef8a7310f79d9c9e55fcecd7429705985ab46b7cd9cf4d"
+          },
+          {
+            "path": "pcc/frontends/rust/program/target.py",
+            "sha256": "0c540236926f8f6c28dc9a26a5b31a62060e2c9890152cbe6103deaf48c719d8"
+          },
+          {
+            "path": "pcc/frontends/rust/program/tokens.py",
+            "sha256": "3eb97a37fa8caa8fd73236eb1984419cb2bc2500b36c35264e30f42a33c6bac0"
+          },
+          {
+            "path": "pcc/frontends/rust/program/traits.py",
+            "sha256": "9e21cb3e680767221529a30c34e6acac6bf493f6d31a5f3dddda5fe2b6c672e9"
+          },
+          {
+            "path": "pcc/frontends/rust/program/types.py",
+            "sha256": "0b0a4e2e9383becccec7970e5b186f7dd932ed9e5e812563991ec05e804521b3"
+          },
+          {
+            "path": "pcc/frontends/rust/program/unwinding.py",
+            "sha256": "a0073ab57bc55d4e979a9737a74591f1f2578500a863dc120c09b43d0be60a8b"
+          },
+          {
+            "path": "pcc/frontends/rust/program/vectors.py",
+            "sha256": "46440f0082d81d3324f8c3f04ac959465f12045c4658996389f2a2c08c354847"
+          }
+        ]
+      }
+    },
+    {
+      "id": "rust.program.packages",
+      "title": "Cargo packages with build scripts, procedural macros and C",
+      "chapter_ids": [
+        "rust.ref.3.2",
+        "rust.ref.4",
+        "rust.ref.5",
+        "rust.ref.6.2",
+        "rust.ref.15"
+      ],
+      "scope": "builds.Session.package_program reads manifests (path dependencies, features, conditions on the target, workspaces) and the lock file, compiles build scripts and macro crates for the host and runs them, and links the program. Test: a package with a module tree, a dependency whose build script writes source, sets a cfg and compiles and archives C through the CC and AR that it is given, and a derive and an attribute macro. Cargo runs the same package as a labelled reference. C goes through pcc's own C frontend and archive writer (foreign). Packages come from directories like Cargo's registry; nothing is downloaded, and where the locked version is missing a compatible newer one is taken. The frontend has no borrow checker: it compiles what rustc accepts and does not find out whether rustc would accept it (builds.UNCHECKED). Only arm64-apple-darwin; builds.Session is a library entry, not part of the CLI, and pcc1 has no such entry.",
+      "tests": [
+        "tests/rust/test_rust_program_packages.py::test_package_with_build_script_macros_and_c",
+        "tests/rust/test_rust_program_packages.py::test_cargo_reference_agrees"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:3d2e8b2be7b420cba70b6752ee1d704ffa89fc74503355735a7fc93a7741e28b",
+        "sources": [
+          {
+            "path": "pcc/frontends/rust/program/builds.py",
+            "sha256": "4f840c28316a944f3d05d618dee14dcb81dabd6d52a31ebe57c69e303f46670a"
+          },
+          {
+            "path": "pcc/frontends/rust/program/expansion.py",
+            "sha256": "9873526a0b7f2b3432f37eacd91e19776b22a8fe6cd375c2df959beba3a48862"
+          },
+          {
+            "path": "pcc/frontends/rust/program/foreign.py",
+            "sha256": "b0d2c345b7cc171c8eaa52328d2c7f419fc95a38149b05025409a47179ac946a"
+          },
+          {
+            "path": "pcc/frontends/rust/program/macros.py",
+            "sha256": "c2f4086d7af6d23b13aaf95abad50059d8b1483a2e461d1ce3a03896fad49d5b"
+          },
+          {
+            "path": "pcc/frontends/rust/program/packages.py",
+            "sha256": "0dd3fbfd1db57b88867d5932acc98e930c84449c9b7dfb16f5dc2fc161853ed6"
+          },
+          {
+            "path": "pcc/frontends/rust/program/procedural.py",
+            "sha256": "ca2c1fc94de9fb5f18caa7cd1b6f3cf8a24ad617e7f1e3fc4d3102bf32a55842"
+          },
+          {
+            "path": "pcc/frontends/rust/program/scripts.py",
+            "sha256": "e7ff1d4dfc98cc1d3f4fbd90d58e01dedd658b07fbbdc43490486941a184ac3b"
+          }
+        ]
+      }
+    },
+    {
+      "id": "rust.program.python-interface",
+      "title": "Extension modules in Rust against pcc's Python.h",
+      "chapter_ids": [
+        "rust.ref.6.13",
+        "rust.ref.10.3",
+        "rust.ref.15",
+        "rust.ref.19"
+      ],
+      "scope": "A crate with links = \"python\" describes CPython's C interface. The struct layouts come from pcc's Python.h instead, by field name or, where both have as many fields, by place; a macro or an inline function of the header becomes a C function; reference counts and types of objects go through the library. A field that the header does not have is an error. The test makes a class with PyMemberDef members in Rust, loads it from a program that pcc compiled, and sees a counted reference given up. cfg(pcc) is set for every crate. CPython's own stable binary interface is not claimed, and no upstream package is part of this row. The frontend has no borrow checker: it compiles what rustc accepts and does not find out whether rustc would accept it (builds.UNCHECKED). Only arm64-apple-darwin; builds.Session is a library entry, not part of the CLI, and pcc1 has no such entry.",
+      "tests": [
+        "tests/rust/test_rust_program_packages.py::test_extension_module_takes_layouts_from_the_header",
+        "tests/rust/test_rust_program_packages.py::test_fields_that_the_header_lacks_are_refused"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:ad3d04528eb1b48e861d08f7027a0eee9994820b360359ff1ee505ee9f1978aa",
+        "sources": [
+          {
+            "path": "pcc/frontends/rust/program/builds.py",
+            "sha256": "4f840c28316a944f3d05d618dee14dcb81dabd6d52a31ebe57c69e303f46670a"
+          },
+          {
+            "path": "pcc/frontends/rust/program/codegen.py",
+            "sha256": "9e0c1b6df70ad720e1fd41f884155e1b41309199e69c3b4759ca4dd2f88b5e76"
+          },
+          {
+            "path": "pcc/frontends/rust/program/interfaces.py",
+            "sha256": "a5611a84b022705a4cf6f33c9bba9734f8d788d4f7690d3f1961917dd7ca7d53"
+          },
+          {
+            "path": "pcc/frontends/rust/program/layout.py",
+            "sha256": "676eb0c17f4257af5ea11408bc0b48c4497398c60009bfd9f898a7854e6ff20e"
+          },
+          {
+            "path": "pcc/frontends/rust/program/machine.py",
+            "sha256": "1453842c43fab7f4aa0d2ed8206c580458d78ad973ee1689377ae218f1ad4c60"
+          }
+        ]
+      }
     }
   ],
   "diagnostics": {
