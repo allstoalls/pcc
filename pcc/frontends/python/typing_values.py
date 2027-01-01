@@ -208,6 +208,49 @@ def _find_definitions(body, defined) -> None:
             map_statement_blocks(statement, lambda block: _find_definitions(block, defined) or block)
 
 
+def _without_typing(body) -> list:
+    """The statements of one scope without the imports of typing."""
+    result = []
+    for statement in body:
+        if isinstance(statement, Import):
+            names = tuple(binding for binding in statement.names if binding[0] != "typing")
+            if names:
+                result.append(Import(statement.span, names))
+        elif isinstance(statement, (FuncDef, ClassDef)):
+            result.append(statement)
+        else:
+            result.append(map_statement_blocks(statement, _without_typing))
+    return result
+
+
+def _find_shared_modules(body, parameters, found) -> None:
+    """Add the names that a scope binds to typing and to something else."""
+    imported = set()
+    outside = set()  # names that belong to a scope around this one
+    inner = []
+
+    def look(node, _uses) -> None:
+        if isinstance(node, Import):
+            for module, alias in node.names:
+                if module == "typing":
+                    imported.add(alias or module)
+        elif isinstance(node, (Global, Nonlocal)):
+            outside.update(node.names)
+        elif isinstance(node, (FuncDef, ClassDef)):
+            inner.append(node)
+        elif isinstance(node, (list, tuple)) or not isinstance(node, (Name, Attr, Call, Type)):
+            _walk(node, None, look)
+
+    look(body, None)
+    if imported:
+        others = module_bound_names(_without_typing(body))
+        others.update(parameters, outside)
+        found |= imported & others
+    for definition in inner:
+        names = [arg.name for arg in definition.args] if isinstance(definition, FuncDef) else ()
+        _find_shared_modules(definition.body, names, found)
+
+
 def _bind_target(target, uses) -> None:
     if isinstance(target, Name):
         uses.bound.add(target.ident)
@@ -354,6 +397,9 @@ class _Rewrite:
         self.fetched = {}  # local names that their import fetches
         self.imports = {}  # owned module -> its (name, alias) pairs
         self.reads_module = False
+        # Names that something else binds in the same scope: at run time they
+        # hold what was bound last, so an import of typing has to bind them.
+        self.shared_modules = set()
         # The names that the code of a class body binds, while the node is in a class body that runs as a function: a
         # name there can come from the namespace of the class, and the lowerings of typing do not know it.
         self.class_code = None
@@ -385,8 +431,8 @@ class _Rewrite:
         changed = False
         result = []
         for item in items:
-            if isinstance(item, ImportFrom):
-                statements = self.import_from(item)
+            if isinstance(item, (Import, ImportFrom)):
+                statements = self.import_from(item) if isinstance(item, ImportFrom) else self.import_modules(item)
                 if len(statements) != 1 or statements[0] is not item:
                     changed = True
                 result.extend(statements)
@@ -526,6 +572,18 @@ class _Rewrite:
             return name == "TypeAlias" and owner in self.uses.modules
         return self.uses.names.get(name) == "TypeAlias"
 
+    def import_modules(self, node) -> list:
+        """The statements that ``import typing`` under a shared name becomes.
+
+        The import itself stays: it tells the compiler what the name can mean."""
+        result = []
+        for binding in node.names:
+            result.append(Import(node.span, (binding,)))
+            local = binding[1] or binding[0]
+            if binding[0] == "typing" and local in self.shared_modules:
+                result.append(_bind_module(local, node.span))
+        return result if len(result) > len(node.names) else [node]
+
     def import_from(self, node) -> list:
         """The statements that ``node`` becomes: what stays with typing, and
         an import from each owned module that has a fetched name."""
@@ -546,6 +604,12 @@ class _Rewrite:
         for owner in sorted(fetched):
             result.append(ImportFrom(node.span, owner, tuple(fetched[owner])))
         return result
+
+
+def _bind_module(local: str, span):
+    """``local`` bound to the module typing, which its import leaves to the compiler."""
+    return Assign(span, (Name(span, _DYN, local),), Call(
+        span, _DYN, Name(span, _DYN, "__import__"), (StrLit(span, StrType(name="str"), "typing"),), ()))
 
 
 def _is_name(node, _uses) -> bool:
@@ -635,8 +699,10 @@ def lower_typing_values(module: Module) -> Module:
             rewrite.fetched[local] = True
         elif local in uses.read:
             rewrite.values[local] = typing_value(name)
-    for local in uses.bound:
-        uses.modules.discard(local)
+    shared = uses.modules & uses.bound
+    if shared:
+        _find_shared_modules(module.body, (), rewrite.shared_modules)
+        uses.modules -= shared
     body = rewrite.nodes(module.body)
     if body is module.body:
         return module
@@ -645,9 +711,7 @@ def lower_typing_values(module: Module) -> Module:
     imports = []
     span = module.body[0].span
     if rewrite.reads_module:
-        # The import statement leaves the module to the compiler.
-        imports.append(Assign(span, (Name(span, _DYN, _MODULE),), Call(
-            span, _DYN, Name(span, _DYN, "__import__"), (StrLit(span, StrType(name="str"), "typing"),), ())))
+        imports.append(_bind_module(_MODULE, span))
     for owner in sorted(rewrite.imports):
         pairs = []
         for name, local in rewrite.imports[owner]:
