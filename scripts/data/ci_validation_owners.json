@@ -523,6 +523,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_assignment_operands.py::test_programs_run_natively_with_owned_compile_assemble_and_link[bind-assignment-prvalue]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_assignment_operands.py::test_programs_run_natively_with_owned_compile_assemble_and_link[braced-lists]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -11185,6 +11192,13 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_rvalue_references.py::test_programs_run_natively_with_owned_compile_assemble_and_link[copy-constructor-takes-an-xvalue]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_rvalue_references.py::test_programs_run_natively_with_owned_compile_assemble_and_link[derived-xvalue-and-local-result]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },

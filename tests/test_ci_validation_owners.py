@@ -28,7 +28,7 @@ CPP_DARWIN_FEATURES = {
     "allocator_traits": 2, "anonymous_structures": 2, "anonymous_union_defaults": 2, "arm_neon_header": 2,
     "array_and_swap_traits": 4, "array_argument_lists": 5, "array_members": 3, "array_references": 4,
     "array_results": 4, "array_types_in_template_headers": 0, "asm_statements": 4, "assignment_functions": 5,
-    "assignment_lvalues": 5, "assignment_operands": 10, "assignment_order": 6, "atomic_header": 11,
+    "assignment_lvalues": 5, "assignment_operands": 11, "assignment_order": 6, "atomic_header": 11,
     "awaited_classes": 2, "base_class_chains": 1, "base_tail_padding": 1, "bit_fields": 11, "bit_header": 2,
     "bitset_header": 6, "block_alignment": 4, "block_function_declarations": 1, "block_thread_local": 6,
     "block_types": 34, "bound_reference_members": 3, "braced_default_arguments": 5, "braced_lists": 23,
@@ -89,7 +89,7 @@ CPP_DARWIN_FEATURES = {
     "qualified_template_types": 3, "random_header": 6, "range_loops": 13, "ranges_header": 4, "ratio_header": 1,
     "raw_strings": 4, "record_alignment": 1, "ref_qualifiers": 2, "reference_casts": 1, "reference_members": 17,
     "regex_header": 11, "restricted_pointers": 1, "result_paths": 2, "retained_class_templates": 11,
-    "returned_lists_and_function_names": 7, "rvalue_references": 34, "same_object_initialization": 18,
+    "returned_lists_and_function_names": 7, "rvalue_references": 35, "same_object_initialization": 18,
     "scalar_list_initialization": 1, "shared_definitions": 2, "sign_traits": 1, "signature_expressions": 11,
     "signature_symbols": 0, "smart_pointers": 3, "source_positions": 1, "specialization_bodies": 7,
     "specialization_bound_templates": 6, "specialization_order": 0, "specialized_special_members": 1,
@@ -470,8 +470,8 @@ def test_mixed_module_partition_preserves_raw_gate_metadata():
     native = [entry for entry in cpp_rows if entry in grouped_native or entry in vararg_native
               or entry in sdk_native or entry in library_native]
     reference = [entry for entry in cpp_rows if entry["groups"] == ["cpp-darwin-native"]]
-    assert len(grouped_native) == 1700 and len(vararg_native) == 15 and len(sdk_native) == 1
-    assert len(native) == 1753 and all(entry["lane"] == "ordinary" for entry in native)
+    assert len(grouped_native) == 1702 and len(vararg_native) == 15 and len(sdk_native) == 1
+    assert len(native) == 1755 and all(entry["lane"] == "ordinary" for entry in native)
     assert sum(entry["lane"] == "ordinary" for entry in reference) == 666
     assert sum(entry["lane"] == "reference" for entry in reference) == 20
     # These independently reviewed external syntax-only functions add one
