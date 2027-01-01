@@ -6908,6 +6908,35 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "python.classes.class-getitem-bases",
+      "title": "Subscripted bases that a __class_getitem__ answers",
+      "chapter_ids": [
+        "datamodel.class-creation",
+        "compound.class-definitions"
+      ],
+      "scope": "A base Base[int] is what the subscription returns when Base or one of its bases defines __class_getitem__. The hook is found through a base that is itself such a subscription and through an import whose value only the running program knows, such as a package's module __getattr__. Other generic bases keep their static class. Evidence: two native programs compared with CPython on host pcc0.",
+      "tests": [
+        "tests/python/test_class_getitem_bases.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:2926833263b11fbc82d58be95c81ced41c7b8e0e5c7e59bb2e39f4de5b2ff55f",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/class_gen.py",
+            "sha256": "3854d1d36a7d2baf1b7a69a76fecb4e185b5b77cf187849fcb511285310b56c6"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_closed_world.py",
+            "sha256": "9fd3748ba510811c16eb30bbf06b666b3d9fc040d67c17b2b77092f590d93169"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {

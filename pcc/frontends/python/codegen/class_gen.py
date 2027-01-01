@@ -2670,8 +2670,11 @@ class ClassLowering:
         "custom" when it or a base of the program defines __class_getitem__,
         "" when nothing in its bases provides subscription, else "generic":
         a typing generic base, a builtin generic container, or a base only
-        known elsewhere (an import or a run-time value).
+        known elsewhere. An imported run-time value may define the hook, so
+        it counts as "custom".
         """
+        from pcc.frontends.python.pipeline_closed_world import base_is_run_time_value
+
         if ident in seen:
             return ""
         seen.add(ident)
@@ -2695,6 +2698,16 @@ class ClassLowering:
                 # typing's Generic and Protocol: the run-time
                 # __class_getitem__ checks the type parameters.
                 base_kind = "generic"
+            elif _is_ast_node(base, Subscript):
+                # What a hook returned for Base[int] inherits the hook.
+                if self._subscript_is_a_value(base) and (
+                        not _is_ast_node(base.obj, Name) or base.obj.ident not in self.classes
+                        or self._class_subscription_kind(base.obj.ident, seen) == "custom"):
+                    base_kind = "custom"
+            elif (_is_ast_node(base, Name) or _is_ast_node(base, Attr)) and base_is_run_time_value(
+                    self.parent._native_module_exports or {}, self._base_import_qualified(base)):
+                # Only the running program knows whether it has a hook.
+                base_kind = "custom"
             elif _is_ast_node(base, Name) or _is_ast_node(base, Attr):
                 if self._base_is_owned_module_name(base):
                     # Bare typing/abc/enum markers: Protocol, ABC, Enum.

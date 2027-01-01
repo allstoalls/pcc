@@ -774,9 +774,9 @@ def test_inherited_metaclass_selects_the_namespace_route(tmp_path):
     verify_ir_bundle(text, target=host_target_triple())
     for name, count in (("lib", 1), ("bridge", 1), ("main", 4)):
         unit = text.split("; ---- module: " + name + " ----")[1].split("; ---- module:")[0]
-        calls = re.findall(r"call [^\n]*@py_(metaclass_for_bases|metaclass_prepare|obj_subscript|metaclass_call)\(", unit)
+        calls = re.findall(r"call [^\n]*@py_(metaclass_for_bases|metaclass_prepare|class_namespace_find|metaclass_call)\(", unit)
         # Every body reads __name__ for its __module__, and then seed.
-        expected = ["metaclass_for_bases", "metaclass_prepare", "obj_subscript", "obj_subscript", "metaclass_call"] * count
+        expected = ["metaclass_for_bases", "metaclass_prepare", "class_namespace_find", "class_namespace_find", "metaclass_call"] * count
         if name == "main":
             expected.pop(3)  # Kid's body is just pass.
         assert calls == expected
@@ -828,7 +828,7 @@ def test_prepared_class_checks_its_mapping_before_borrowing_an_outer_parameter(t
     reference = subprocess.check_output([sys.executable, str(tmp_path / "main.py")], timeout=15)
     assert reference.split() == [b"(17,", b"31,", b"17)"]
     unit = _ir(tmp_path, names).split("; ---- module: main ----")[1].split("; ---- module:")[0]
-    assert len(re.findall(r"call [^\n]*@py_obj_subscript\(", unit)) >= 2
+    assert len(re.findall(r"call [^\n]*@py_class_namespace_find\(", unit)) >= 2
 
 
 @pytest.mark.integration

@@ -379,6 +379,8 @@ def _flatten_closed_world_class_export_fields(native_exports) -> None:
             if resolved_base is None:
                 if base_is_run_time_value(native_exports, base_origins.get(base_name, base_name)):
                     runtime_layout = True
+                    # Nobody knows here whether it has a __class_getitem__.
+                    custom_subscription = True
                 continue
             _base_module, base_info = resolved_base
             base_init = resolve(base_info)
