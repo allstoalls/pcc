@@ -24,17 +24,17 @@ from dataclasses import dataclass
 from pcc.proof.collection import Edge, Member, inside, or_right
 from pcc.proof.candidate_revalidation import positive, residual, retain
 from pcc.proof.collector_batch import Entries, Recheck, at, flags_after, held_flag, length, turned
-from pcc.proof.collector_clear import Lists, Tagged, cut, frees
+from pcc.proof.collector_clear import Lists, Tagged, cut, frees, head_false, rest_false
 from pcc.proof.collector_dispose import Deal, Ready, Readies, Retired, after, before, disposes, disposes_batch, doomed, fuel_of, nothing, run_of
 from pcc.proof.collector_free import Room
-from pcc.proof.collector_ground import Kept, Parted, node_is_node, touched
+from pcc.proof.collector_ground import Ground, Site, Kept, Keeps, Parted, Apart, node_is_node, touched
 from pcc.proof.collector_hold import Goes, Spread, Went, held, over, rearmed, rearms_batch
 from pcc.proof.collector_disposal_source import collect_rearm
 from pcc.proof.collector_plan import Plan
 from pcc.proof.collector_progress import room, seen
 from pcc.proof.collector_recheck import Judged, finalizer_ran, recheck_marks, setting
 from pcc.proof.collector_source import recheck_batch
-from pcc.proof.collector_refinement import Clear, Indexed, Reads, Scratched, chosen, look, step
+from pcc.proof.collector_refinement import Clear, Indexed, Reads, Scratched, chosen, look, step, both_false, true_is_false
 from pcc.proof.collector_runtime import Rooted, Roots, effort, is_root
 from pcc.proof.collector_safety import Marked, Marks
 from pcc.proof.collector_select import unmarked
@@ -44,8 +44,8 @@ from pcc.proof.arithmetic import nat_eq_true, zero_add
 from pcc.proof.heap_safety import Sound
 from pcc.proof.late_weakref import Late, WeakCells, late_frame, late_program
 from pcc.proof.late_weakref_source import late_scan
-from pcc.proof.memory import At, Bits, Cell, Done, Flags, Memory, Out, State, bind
-from pcc.proof.prelude import Cons, Eq, Inl, Inr, Just, List, Maybe, Nil, Nothing, Refl, Tt, Unit, cong, monus, subst, sym, trans
+from pcc.proof.memory import At, Bits, Cell, Count, Done, Flags, Memory, Out, State, bind
+from pcc.proof.prelude import Cons, Eq, Inl, Inr, Just, List, Maybe, Nil, Nothing, Refl, Tt, Unit, absurd, cong, monus, subst, sym, trans
 from pcc.proof.runtime import Bool, Data, Fn, Int, Nat, Pi, impossible, nonneg, rewrite, suc
 
 
@@ -259,14 +259,41 @@ def transport_marks(d: Deal, held: Fn[Nat,Bool],g: Fn[Nat,Flags],good: Marked[
                     spreads(u)(v)(e)(a)(b)(trans(same(u)(a),lit))))
 
 
+def rearm_site(d: Deal,base: Memory) -> Ground:
+    """This phase preserves its current memory; no slot is required already cleared."""
+    return Site(d.j.s.w,d.j.s.k,d.j.s.thing,lambda b:lambda o:False,base)
+
+
+def rearm_apart(d: Deal,base: Memory,apart: Parted[d.j.s]) -> Parted[rearm_site(d,base)]:
+    match apart:
+        case Apart(index,things,nodes,_,_):
+            return Apart(index,things,nodes,lambda b:lambda o:lambda no:absurd(true_is_false(False,no,Refl())),
+                lambda b:lambda o:lambda no:absurd(true_is_false(False,no,Refl())))
+
+
+def rearm_desk(d: Deal,base: Memory,o: Nat,untouched: Eq[touched(d.j.s,d.j.desk,o),False]) -> Eq[touched(rearm_site(d,base),d.j.desk,o),False]:
+    a=d.j.s.k.is_node(d.j.desk) and o==16
+    b=d.j.s.thing(d.j.desk) and o==0
+    c=d.j.s.spot(d.j.desk)(o)
+    return both_false(a,b or False,head_false(a,b or c,untouched),
+        both_false(b,False,head_false(b,c,rest_false(a,b or c,untouched)),Refl()))
+
+
+def rearm_initial_memory(d: Deal,m: Memory,g: Fn[Nat,Flags],
+        states:Pi[Nat,lambda v:Fn[Eq[d.j.s.k.tracked(v),True],Eq[m.heap(d.j.s.k.node(v))(16),State(g(v))]]],
+        counted:Pi[Nat,lambda v:Fn[Eq[d.j.s.thing(v),True],Eq[m.heap(v)(0),Count(nonneg(d.counts(v)))]]]) -> Kept[rearm_site(d,m),g,d.counts,m]:
+    return Keeps(states,counted,lambda b:lambda o:lambda _:Refl(),lambda _:Refl(),
+        Refl(),lambda b:lambda o:lambda no:absurd(true_is_false(False,no,Refl())))
+
+
 def actual_rearm(d: Deal, g: Fn[Nat,Flags], m: Memory, apart: Parted[d.j.s],
         desk: Pi[Nat,lambda o:Eq[touched(d.j.s,d.j.desk,o),False]],
-        cells: Spread[d.j.s,d.j.desk,d.j.start,0,d.items],
-        kept: Kept[d.j.s,g,d.counts,m]) -> Went[
-        d.j.s,over(lambda f:rearmed(f),g,d.items),d.counts,
+        cells: Spread[rearm_site(d,m),d.j.desk,d.j.start,0,d.items],
+        kept: Kept[rearm_site(d,m),g,d.counts,m]) -> Went[
+        rearm_site(d,m),over(lambda f:rearmed(f),g,d.items),d.counts,
         collect_rearm(fuel_of(d),d.j.s.w,m,nonneg(length(d.items)),At(d.j.desk,d.j.start))]:
-    match rearms_batch(d.j.s,g,d.counts,m,d.j.desk,d.j.start,0,length(d.items),
-        d.items,d.spare,apart,desk,cells,kept,sym(zero_add(length(d.items)))):
+    match rearms_batch(rearm_site(d,m),g,d.counts,m,d.j.desk,d.j.start,0,length(d.items),
+        d.items,d.spare,rearm_apart(d,m,apart),lambda o:rearm_desk(d,m,o,desk(o)),cells,kept,sym(zero_add(length(d.items)))):
         case Goes(next,ended,kept_):
             return Goes(next,step(ended,Refl()),kept_)
 
@@ -282,8 +309,8 @@ def flag_word(a: Flags,b: Flags,same: Eq[State(a),State(b)]) -> Eq[a,b]:
             return Refl()
 
 
-def marks_from_late_frame(d: Deal,g: Fn[Nat,Flags],m: Memory,
-        prior: Kept[d.j.s,g,d.counts,m],prep: Prepared[d],
+def marks_from_late_frame(d: Deal,base: Memory,g: Fn[Nat,Flags],m: Memory,
+        prior: Kept[rearm_site(d,base),g,d.counts,m],prep: Prepared[d],
         frame: Pi[Nat,lambda v:Fn[Eq[d.j.s.k.tracked(v),True],
             Eq[d.m.heap(d.j.s.k.node(v))(16),m.heap(d.j.s.k.node(v))(16)]]],
         tracked: Pi[Nat,lambda v:Fn[Eq[listed(v,d.items),True],Eq[d.j.s.k.tracked(v),True]]],
@@ -305,7 +332,7 @@ def rechecked_disposal(d: Deal, fuel: Nat, initial: Memory, held: Fn[Nat,Bool], 
         verdict: Judged[
             d.j.s.k,initial,lambda v:listed(v,d.items),graph(d.refs,d.items,d.others),
             d.counts,held,d.rooted,d.finalized,base,actual_recheck(d,fuel,initial)],
-        rearm: Went[d.j.s,over(lambda f:rearmed(f),verdict.g,d.items),d.counts,
+        rearm: Went[rearm_site(d,verdict.after),over(lambda f:rearmed(f),verdict.g,d.items),d.counts,
             collect_rearm(fuel_of(d),d.j.s.w,verdict.after,nonneg(length(d.items)),At(d.j.desk,d.j.start))],
         rows: list[Nat],hit: Fn[Nat,Bool],aux: Fn[Memory,Out[Unit]],
         late: Late[d.j.s.k,rearm.after,late_program(rearm.after,rows,hit,aux)],
@@ -319,7 +346,7 @@ def rechecked_disposal(d: Deal, fuel: Nat, initial: Memory, held: Fn[Nat,Bool], 
         lambda v:lambda live:trans(cong(lambda m:node_word(m,d.j.s.k.node(v)),sym(same_memory)),
             late.nodes(d.j.s.k.node(v))(16)(node_is_node(prep.index,v,live))))
     marks=transport_marks(d,held,verdict.g,verdict.done,lambda v:lambda here:sym(trans(
-        marks_from_late_frame(d,over(lambda f:rearmed(f),verdict.g,d.items),rearm.after,rearm.kept,
+        marks_from_late_frame(d,verdict.after,over(lambda f:rearmed(f),verdict.g,d.items),rearm.after,rearm.kept,
             prep,late_frame_,tracked,v,here),rearm_roster(verdict.g,d.items,v))))
     result=disposes_batch(d,complete_ready(d,prep,rebase_hold(d,held,marks)))
     through_rearm: Eq[rearm_then_late(d,verdict.after,lambda next:late_program(next,rows,hit,aux)),Done(d.m,Tt())]=trans(
@@ -333,16 +360,16 @@ def rechecked_disposal(d: Deal, fuel: Nat, initial: Memory, held: Fn[Nat,Bool], 
     return subst(lambda o:Retired[d.j,d.g,d.items,after(d),o],sym(ending),result)
 
 def rearm_result(d: Deal,g: Fn[Nat,Flags],m: Memory,prep: Prepared[d],
-        cells: Spread[d.j.s,d.j.desk,d.j.start,0,d.items],
-        kept: Kept[d.j.s,g,d.counts,m]) -> Memory:
+        cells: Spread[rearm_site(d,m),d.j.desk,d.j.start,0,d.items],
+        kept: Kept[rearm_site(d,m),g,d.counts,m]) -> Memory:
     return actual_rearm(d,g,m,prep.apart,prep.desk,cells,kept).after
 
 
 def after_callbacks(d: Deal,fuel: Nat,initial: Memory,held: Fn[Nat,Bool],base: Fn[Nat,Flags],
         verdict: Judged[d.j.s.k,initial,lambda v:listed(v,d.items),graph(d.refs,d.items,d.others),
             d.counts,held,d.rooted,d.finalized,base,actual_recheck(d,fuel,initial)],
-        prep: Prepared[d],cells: Spread[d.j.s,d.j.desk,d.j.start,0,d.items],
-        kept: Kept[d.j.s,verdict.g,d.counts,verdict.after],
+        prep: Prepared[d],cells: Spread[rearm_site(d,verdict.after),d.j.desk,d.j.start,0,d.items],
+        kept: Kept[rearm_site(d,verdict.after),verdict.g,d.counts,verdict.after],
         rows: list[Nat],hit: Fn[Nat,Bool],weak: WeakCells[d.j.s.k,rows],
         aux: Fn[Memory,Out[Unit]],
         auxiliary_ends: Eq[aux(late_scan(rearm_result(d,verdict.g,verdict.after,prep,cells,kept),rows,hit)),Done(d.m,Tt())],
@@ -402,8 +429,8 @@ def source_recheck(d: Deal,initial: Memory,flags: Fn[Nat,Flags],own: Fn[Nat,Flag
 
 def after_source_rearm(d: Deal,initial: Memory,flags: Fn[Nat,Flags],own: Fn[Nat,Flags],roots: Roots,
         left: Fn[Nat,Int],every: List[Nat],snapshot: RecheckInput[d,initial,flags,own,roots,left,every],
-        prep: Prepared[d],cells: Spread[d.j.s,d.j.desk,d.j.start,0,d.items],
-        kept: Kept[d.j.s,source_recheck(d,initial,flags,own,roots,left,every,snapshot).g,d.counts,
+        prep: Prepared[d],cells: Spread[rearm_site(d,source_recheck(d,initial,flags,own,roots,left,every,snapshot).after),d.j.desk,d.j.start,0,d.items],
+        kept: Kept[rearm_site(d,source_recheck(d,initial,flags,own,roots,left,every,snapshot).after),source_recheck(d,initial,flags,own,roots,left,every,snapshot).g,d.counts,
             source_recheck(d,initial,flags,own,roots,left,every,snapshot).after]) -> Memory:
     verdict=source_recheck(d,initial,flags,own,roots,left,every,snapshot)
     return rearm_result(d,verdict.g,verdict.after,prep,cells,kept)
@@ -411,8 +438,8 @@ def after_source_rearm(d: Deal,initial: Memory,flags: Fn[Nat,Flags],own: Fn[Nat,
 
 def collect_rechecked(d: Deal,initial: Memory,flags: Fn[Nat,Flags],own: Fn[Nat,Flags],roots: Roots,
         left: Fn[Nat,Int],every: List[Nat],snapshot: RecheckInput[d,initial,flags,own,roots,left,every],
-        prep: Prepared[d],cells: Spread[d.j.s,d.j.desk,d.j.start,0,d.items],
-        kept: Kept[d.j.s,source_recheck(d,initial,flags,own,roots,left,every,snapshot).g,d.counts,
+        prep: Prepared[d],cells: Spread[rearm_site(d,source_recheck(d,initial,flags,own,roots,left,every,snapshot).after),d.j.desk,d.j.start,0,d.items],
+        kept: Kept[rearm_site(d,source_recheck(d,initial,flags,own,roots,left,every,snapshot).after),source_recheck(d,initial,flags,own,roots,left,every,snapshot).g,d.counts,
             source_recheck(d,initial,flags,own,roots,left,every,snapshot).after],
         rows: list[Nat],hit: Fn[Nat,Bool],weak: WeakCells[d.j.s.k,rows],aux: Fn[Memory,Out[Unit]],
         auxiliary_ends: Eq[aux(late_scan(

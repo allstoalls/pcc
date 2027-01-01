@@ -1,4 +1,5 @@
 """The source-bound recheck/rearm/late-clear/disposal bridge."""
+import ast
 from pathlib import Path
 import subprocess
 import sys
@@ -8,6 +9,7 @@ import pytest
 from pcc.proof import extract, extract_collector_finalization_schedule as schedule
 from pcc.proof import extract_late_weakref as late
 from pcc.proof.session import CheckError, Session
+from pcc.proof.extract_primary_side_index import function
 
 PROOF = Path(late.__file__).parent
 
@@ -20,6 +22,15 @@ def test_current_collection_sources():
         ("late_weakref_source.py", late.translate()),
     ):
         assert (PROOF / name).read_text() == generated
+
+
+def test_rearm_uses_current_preclear_image():
+    tree=ast.parse((Path(extract.RUNTIME)/"freestanding_gc_cycle_collector.py").read_text())
+    body=ast.unparse(function(tree,"_collect"))
+    recheck=body.index("_recheck_batch(unreachable, count)")
+    assert recheck<body.index("| _COLLECTOR_WEAK_CANDIDATE",recheck)<body.index("pcc_gc_cycle_clear_referents(obj)")
+    proof=ast.parse((PROOF/"collector_end_to_end.py").read_text())
+    assert "lambda b: lambda o: False" in ast.unparse(function(proof,"rearm_site"))
 
 
 @pytest.mark.parametrize("old,new", [
