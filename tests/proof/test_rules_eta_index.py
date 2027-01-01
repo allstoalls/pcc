@@ -16,10 +16,12 @@ from pcc.proof.prelude import And, Dec, Empty, List, Nil
 from pcc.proof.rules_consistent import Within
 from pcc.proof.rules_eta import expand
 from pcc.proof.rules_eta_index import (
-    CONSTANT, CONTEXT, FAMILY, FUN, IndexAgreement, endpoints, expanded_index, indices, old_fitting_fails, replacement_computes,
+    CONSTANT, CONTEXT, FAMILY, FUN, IndexAgreement, apply_at_expansion, beta_fitting_fails, endpoints,
+    expanded_fits, expanded_index, indices, replacement_computes,
     replacement_typed, transport,
 )
 from pcc.proof.rules_fits import Fits
+from pcc.proof.rules_reduction import Alike
 from pcc.proof.rules_normal import Halts, Means, NfNum, Stuck, Tower, ValidWithin
 from pcc.proof.rules_terms import App, Lam, Num, Prod, Sort, Term, Var, put_in
 from pcc.proof.rules_typing import Typed, Valid
@@ -48,8 +50,19 @@ def both_are_types() -> And[
     return endpoints(FUN, 0, expanded_index())
 
 
-def yet_they_do_not_fit(e: Fits[App(Var(1), expand(Num(), Var(0))), App(Var(1), Var(0))]) -> Empty:
-    return old_fitting_fails(1, 0, Num(), NfNum(), e)
+def beta_alone_does_not_suffice(e: Alike[App(Var(1), expand(Num(), Var(0))), App(Var(1), Var(0))]) -> Empty:
+    return beta_fitting_fails(1, 0, Num(), NfNum(), e)
+
+
+def now_they_fit() -> Fits[App(Var(1), expand(Num(), Var(0))), App(Var(1), Var(0))]:
+    return expanded_fits(Var(1), Num(), Var(0))
+
+
+def apply_to_the_original_argument(
+    ctx: List[Term], valid: Valid[ctx], q: Term, a: Term, f: Term, g: Term, m: Term, b: Term,
+    dg: Typed[ctx, g, Prod(App(q, f), b)], dm: Typed[ctx, m, App(q, expand(a, f))],
+) -> Typed[ctx, App(g, m), put_in(b, m)]:
+    return apply_at_expansion(ctx, valid, q, a, f, g, m, b, dg, dm)
 
 
 def legal_replacement() -> Typed[Nil(), CONSTANT, FAMILY]:

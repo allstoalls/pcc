@@ -2,7 +2,7 @@
 
 One complete development can be reached from any parallel reduct by
 another parallel step. On normal forms the Boolean comparison recognizes
-exactly Fits. The decision supplies the runs to normal forms. Combining
+exactly Fits after shortening. The decision supplies the runs to normal forms. Combining
 their lengths gives a sufficient budget for the very same least type.
 A negative decision rules out a quick answer at every budget.
 """
@@ -12,19 +12,22 @@ from pcc.proof.prelude import (
 )
 from pcc.proof.rules_check import Least, find_fits, in_universe, settle, settles
 from pcc.proof.rules_decide import (
+    AsProds, AsSame, AsSorts, fits_as, shorten_fits,
     Answer, AsFunction, AsMotive, AsType, Checked, Checks, Declined, Has, HasNone, IsFunctionType,
     IsMotive, IsMotiveForm, IsType, Norm, Untyped, app_answer, as_function,
-    as_motive, as_type, checked, decide, find_place, fits_decided, in_universes, lam_answer, motive_form, num_form, one_normal, prod_answer,
-    prod_normal, rec_answer, rec_checked, sort_form, succ_answer,
+    as_motive, as_type, checked, decide, find_place, fits_decided, in_universes, lam_answer, motive_form, num_form, prod_answer,
+    rec_answer, rec_checked, sort_form, succ_answer,
 )
 from pcc.proof.rules_decide_total import bound, total
-from pcc.proof.rules_fits import Fits, Follow, Grow, Same, Small, alike_fits, fits_alike, larger, one_less, small_left, small_right, small_same, small_then
+from pcc.proof.rules_fits import Fits, Small, prod_fits, sort_fits, alike_fits, fits_alike, larger, one_less, small_left, small_right, small_same, small_then
 from pcc.proof.rules_normal import Halts, NfNum, NfProd, NfSort, Normal, Tower, normal_par, normal_pars
 from pcc.proof.rules_quick import (
     answer_if, app_kind, bands, does_fit, does_fit_is, fits_in, from_just, function_parts, is_num, lam_kind, level_in, motive_in,
-    motive_level, nat_same, parts_in, place, prod_kind, rec_kind, shifted, sort_level, sound, succ_kind, term_same, type_of,
+    motive_level, nat_same, parts_in, place, prod_kind, rec_kind, shifted, short_fits, sort_level, sound, succ_kind, term_same, type_of,
 )
 from pcc.proof.rules_reduction import Go, Par, Pars, Stay, alike_reduct, alike_turn, develop, target, triangle
+from pcc.proof.rules_short import short
+from pcc.proof.rules_short_normal import Canonical, canonical, canonical_eq, canonical_parts
 from pcc.proof.rules_terms import App, Lam, Num, Prod, Rec, Sort, Succ, Term, Var, Zero, put_in, step_type
 from pcc.proof.rules_typing import At, Here, More, OfNum, OfZero, There, Typed, Valid, motive_at, step_typed, type_sort
 from pcc.proof.runtime import Bool, Fn, Level, Nat, Pi, Type, impossible, suc
@@ -94,35 +97,49 @@ def same_term_self(t: Term) -> Eq[term_same(t, t), True]:
             return bands(same_term_self(p), bands(same_term_self(z), bands(same_term_self(s), same_term_self(n))))
 
 
-def fits_self(t: Term) -> Eq[does_fit(t, t), True]:
+def short_self(t: Term) -> Eq[short_fits(t, t), True]:
     match t:
         case Sort(i):
             return trans(cong(lambda k: nat_same(k, i), small_same(i)), same_nat_self(i))
         case Prod(a, b):
-            return bands(same_term_self(a), fits_self(b))
+            return bands(same_term_self(a), short_self(b))
         case _:
             return same_term_self(t)
 
 
-def normal_fits_yes(k: Term, j: Term, hk: Normal[k], hj: Normal[j], fits: Fits[k, j]) -> Eq[does_fit(k, j), True]:
-    match fits:
-        case Same(alike):
-            match one_normal(k, j, hk, hj, alike):
-                case Refl():
-                    return fits_self(k)
-        case Grow(i, m, left, right, small):
-            match normal_pars(k, hk, left), normal_pars(j, hj, right):
-                case (Refl(), Refl()):
-                    return trans(cong(lambda x: nat_same(x, m), small), same_nat_self(m))
-        case Follow(a, b, c, d, left, right, domain, result):
-            match normal_pars(k, hk, left), normal_pars(j, hj, right):
-                case (Refl(), Refl()):
-                    match prod_normal(a, b, hk), prod_normal(c, d, hj):
-                        case (Both(ha, hb), Both(hc, hd)):
+def fits_self(t: Term) -> Eq[does_fit(t, t), True]:
+    return short_self(short(t))
+
+
+def canonical_fits_yes(k: Term, j: Term, hk: Canonical[k], hj: Canonical[j], fits: Fits[k, j]) -> Eq[short_fits(k, j), True]:
+    match fits_as(k, j, hk, hj, fits):
+        case AsSame(Refl()):
+            return short_self(k)
+        case AsSorts(left, right):
+            match k, j:
+                case (Sort(i), Sort(m)):
+                    return trans(cong(lambda x: nat_same(x, m), sort_fits(i, m, fits)), same_nat_self(m))
+                case (Sort(_), _):
+                    return impossible(right)
+                case (_, _):
+                    return impossible(left)
+        case AsProds(left, right):
+            match k, j:
+                case (Prod(a, b), Prod(c, d)):
+                    match canonical_parts(a, b, hk), canonical_parts(c, d, hj), prod_fits(a, b, c, d, fits):
+                        case (Both(ha, hb), Both(hc, hd), Both(domain, result)):
                             return bands(
-                                trans(cong(lambda x: term_same(a, x), sym(one_normal(a, c, ha, hc, domain))), same_term_self(a)),
-                                normal_fits_yes(b, d, hb, hd, result),
+                                trans(cong(lambda x: term_same(a, x), sym(canonical_eq(a, c, ha, hc, domain))), same_term_self(a)),
+                                canonical_fits_yes(b, d, hb, hd, result),
                             )
+                case (Prod(_, _), _):
+                    return impossible(right)
+                case (_, _):
+                    return impossible(left)
+
+
+def normal_fits_yes(k: Term, j: Term, hk: Normal[k], hj: Normal[j], fits: Fits[k, j]) -> Eq[does_fit(k, j), True]:
+    return canonical_fits_yes(short(k), short(j), canonical(k, hk), canonical(j, hj), shorten_fits(k, j, fits))
 
 
 def yes_fits(k: Term, j: Term, yes: Eq[does_fit(k, j), True]) -> Fits[k, j]:

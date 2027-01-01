@@ -21,13 +21,13 @@ from pcc.proof.rules_check import num_type, sort_type, succ_type, zero_type
 from pcc.proof.rules_consistent import height
 from pcc.proof.rules_falsity import AppPart, IsAt, IsSort, app_parts, finished, no_finished_proof, prod_type, var_place
 from pcc.proof.rules_fits import (
-    Fits, Small, below_sort, larger, num_fits_no_prod, num_fits_no_sort, prod_fits_no_num, sort_fits_no_num, sort_fits_no_prod,
+    Small, larger, prod_fits_no_sort, num_fits_no_prod, num_fits_no_sort, prod_fits_no_num, sort_fits_no_num, sort_fits_no_prod,
 )
 from pcc.proof.rules_normal import (
     Halts, NeApp, NeRec, Neutral, NeVar, NfLam, NfNeutral, NfNum, NfProd, NfSort, NfSucc, NfZero, Normal, Tower, first_part,
     halts_so_high, valid_height,
 )
-from pcc.proof.rules_reduction import Pars, no_parts, prod_stays
+from pcc.proof.rules_reduction import Pars
 from pcc.proof.rules_terms import App, Lam, Num, Prod, Rec, Sort, Succ, Term, Var, Zero
 from pcc.proof.rules_typing import Empty_, LamPart, RecPart, Typed, lam_parts, rec_parts, succ_part, typed_pars
 from pcc.proof.runtime import Bool, Data, Fn, Level, Nat, Type, impossible, suc
@@ -310,12 +310,6 @@ class ToFunctionType[t: Term](ClosedType[t]):
 @dataclass(frozen=True)
 class ToNumbers[t: Term](ClosedType[t]):
     run: Pars[t, Num()]
-
-
-def prod_fits_no_sort(a: Term, b: Term, n: Nat, e: Fits[Prod(a, b), Sort(n)]) -> Empty:
-    match below_sort(Prod(a, b), n, e):
-        case Pair(m, Both(run, _)):
-            return no_parts(m, a, b, prod_stays(a, b, run))
 
 
 def lam_no_type(x: Term, y: Term, n: Nat, d: Typed[Nil(), Lam(x, y), Sort(n)]) -> Empty:

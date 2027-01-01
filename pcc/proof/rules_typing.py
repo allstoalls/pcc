@@ -10,7 +10,8 @@ number and a result for it to a result for its successor.
 from __future__ import annotations
 from dataclasses import dataclass
 from pcc.proof.prelude import Both, Cons, Eq, Exists, List, Nil, Pair, Refl, cong, sym, trans
-from pcc.proof.rules_fits import Fits, Same, fits_alike, fits_rename, fits_subst, fits_then, larger, prod_fits, small_same
+from pcc.proof.rules_extensional import turn
+from pcc.proof.rules_fits import Equivalent, Fits, Same, fits_alike, fits_rename, fits_subst, fits_then, larger, prod_fits, small_same
 from pcc.proof.rules_reduction import (
     Alike, Go, Par, ParApp, ParBeta, ParLam, ParNum, ParProd, ParRec, ParRecSucc, ParRecZero, Pars, ParSort, ParSucc, ParVar, ParZero, Stay,
     alike_reduct, alike_rename, alike_same, alike_turn, par_put_in, par_same, par_step_type, target,
@@ -523,7 +524,7 @@ def contracted(
             match prod_fits(d0, result, domain, codomain, fits):
                 case Both(same_domain, result_fits):
                     return Convert(
-                        put_in(result, a1), n, typed_put_in(ctx, d0, b1, result, a1, db, Convert(domain, i, da, Same(alike_turn(same_domain)), dd)),
+                        put_in(result, a1), n, typed_put_in(ctx, d0, b1, result, a1, db, Convert(domain, i, da, Equivalent(turn(same_domain)), dd)),
                         fits_alike(
                             put_in(result, a1), put_in(codomain, a1), put_in(codomain, a),
                             fits_subst(lambda x: first(a1, x), result, codomain, result_fits),

@@ -14,11 +14,12 @@ from __future__ import annotations
 from pcc.proof.prelude import And, Both, Cons, Eq, Exists, Just, List, Maybe, Nil, Nothing, Pair, Refl, band, cong, trans
 from pcc.proof.rules_check import (
     Found, Function, IsFunction, Motive, Universe, apply_to, as_function, as_motive, as_universe, close_lam, close_prod, close_rec, close_succ,
-    find_fits, fits_equal, has_type, infer, lookup, read_function, read_motive, read_number, read_universe, same_nat, same_term, settle,
+    find_fits, find_short, fits_equal, has_type, infer, lookup, read_function, read_motive, read_number, read_universe, same_nat, same_term, settle,
     settled_fits, settles,
 )
 from pcc.proof.rules_fits import Fits, larger
 from pcc.proof.rules_reduction import Pars
+from pcc.proof.rules_short import short
 from pcc.proof.rules_terms import App, Lam, Num, Prod, Rec, Sort, Succ, Term, Var, Zero, put_in, shift, step_type
 from pcc.proof.rules_typing import At, More, OfNum, OfZero, Typed, Valid, motive_at, step_typed, type_sort
 from pcc.proof.runtime import Bool, Level, Nat, Type, impossible, suc
@@ -63,15 +64,19 @@ def term_same(t: Term, u: Term) -> Bool:
             return False
 
 
-def does_fit(t: Term, u: Term) -> Bool:
-    """Whether one reduced type fits another: ``find_fits`` without the proof."""
+def short_fits(t: Term, u: Term) -> Bool:
+    """Compare two shortened types without constructing a fitting proof."""
     match t, u:
         case (Sort(n), Sort(m)):
             return nat_same(larger(n, m), m)
         case (Prod(a, b), Prod(c, d)):
-            return band(term_same(a, c), does_fit(b, d))
+            return band(term_same(a, c), short_fits(b, d))
         case (_, _):
             return term_same(t, u)
+
+
+def does_fit(t: Term, u: Term) -> Bool:
+    return short_fits(short(t), short(u))
 
 
 # -- the steps of the search, on types alone ---------------------------------
@@ -397,7 +402,7 @@ def fits_equal_is(t: Term, u: Term, same: Maybe[Eq[t, u]]) -> Eq[is_just(fits_eq
             return Refl()
 
 
-def does_fit_is(t: Term, u: Term) -> Eq[is_just(find_fits(t, u)), does_fit(t, u)]:
+def short_fits_is(t: Term, u: Term) -> Eq[is_just(find_short(t, u)), short_fits(t, u)]:
     match t, u:
         case (Sort(n), Sort(m)):
             e = nat_same_is(larger(n, m), m)
@@ -408,14 +413,23 @@ def does_fit_is(t: Term, u: Term) -> Eq[is_just(find_fits(t, u)), does_fit(t, u)
                     return e
         case (Prod(a, b), Prod(c, d)):
             left = term_same_is(a, c)
-            right = does_fit_is(b, d)
-            match same_term(a, c), find_fits(b, d):
+            right = short_fits_is(b, d)
+            match same_term(a, c), find_short(b, d):
                 case (Just(_), Just(_)):
                     return bands(left, right)
                 case (_, _):
                     return bands(left, right)
         case (_, _):
             return trans(fits_equal_is(t, u, same_term(t, u)), term_same_is(t, u))
+
+
+def does_fit_is(t: Term, u: Term) -> Eq[is_just(find_fits(t, u)), does_fit(t, u)]:
+    e = short_fits_is(short(t), short(u))
+    match find_short(short(t), short(u)):
+        case Just(_):
+            return e
+        case Nothing():
+            return e
 
 
 def settled_fits_is(

@@ -13,7 +13,7 @@ from pcc.proof.rules_fits import small_same
 from pcc.proof.rules_quick import type_of
 from pcc.proof.rules_typing import Empty_
 from pcc.proof.session import CheckError, Session
-from tests.proof.test_rules import A, L, N, R, S, Su, V, Z
+from tests.proof.test_rules import A, L, N, P, R, S, Su, V, Z, Pair
 from tests.proof.test_rules_decide_total import tower_at
 from tests.proof.test_rules_quick import member
 
@@ -120,3 +120,22 @@ def test_a_small_budget_can_miss_a_type():
     term = member(2)
     assert type_of(2, Nil(), term) == Nothing()
     assert isinstance(type_of(8, Nil(), term), Just)
+
+
+@pytest.mark.parametrize("index, accepted", [(L(V(2), A(V(1), V(0))), True), (L(V(2), V(0)), False)])
+def test_eta_in_the_decision_and_the_quick_answer(index, accepted):
+    pair = Pair(S(0), P(P(V(0), V(1)), S(0)), P(V(1), V(2)), A(V(1), index), P(A(V(2), V(1)), V(4)))
+    ctx, term = pair.model, A(V(0), V(1))
+    n = bound(pair.valid, term)
+    tower = tower_at(n)
+    answer = decide(in_universes(n, None, tower), ctx, term, pair.valid)
+    result = quick.tower_complete(n, None, tower, ctx, term, pair.valid, small_same(n))
+    if accepted:
+        assert isinstance(answer, Has) and answer.type_ == V(4)
+        assert type_of(result.witness, ctx, term) == Just(V(4))
+        assert result.proof(result.witness)(small_same(result.witness)) == Refl()
+    else:
+        assert isinstance(answer, HasNone)
+        for fuel in (0, 2, 8):
+            assert type_of(fuel, ctx, term) == Nothing()
+            assert result(fuel) == Refl()

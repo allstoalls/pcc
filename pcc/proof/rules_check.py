@@ -7,14 +7,19 @@ its others, so there is a best answer. The search is bounded by
 """
 from __future__ import annotations
 from dataclasses import dataclass
-from pcc.proof.prelude import Both, Cons, Eq, Exists, Just, List, Maybe, Nil, Nothing, Pair, Refl, cong
+from pcc.proof.prelude import And, Both, Cons, Eq, Exists, Just, List, Maybe, Nil, Nothing, Pair, Refl, cong
+from pcc.proof.rules_erasure import Ext, beta, erase
+from pcc.proof.rules_eta_lift import reaches_product, reaches_sort
+from pcc.proof.rules_extensional import same, turn
 from pcc.proof.rules_fits import (
+    Equivalent, ext_fits, fits_ext,
     Fits, Follow, Grow, IsBelow, Same, Small, alike_fits, below_prod, below_sort, fits_alike, fits_subst, fits_then, larger, prod_fits, small_larger,
     sort_fits,
 )
 from pcc.proof.rules_reduction import (
     Go, Pars, Stay, alike_equal, alike_reduct, alike_same, alike_turn, develop, par_same, triangle,
 )
+from pcc.proof.rules_short import short, shorter
 from pcc.proof.rules_terms import (
     App, Lam, Num, Prod, Rec, Sort, Succ, Term, Var, Zero, first, put_in, same_app, same_lam, same_prod, same_rec, shift, step_type,
 )
@@ -122,6 +127,14 @@ def universe_least(ctx: List[Term], t: Term, p: Term, i: Nat, n: Nat, r: Pars[p,
     return sort_fits(i, n, alike_fits(Sort(i), p, Sort(n), alike_turn(alike_reduct(p, r)), least(Sort(n))(d)))
 
 
+def grow(n: Nat, m: Nat, h: Small[n, m]) -> Fits[Sort(n), Sort(m)]:
+    return Grow(n, m, same(Sort(n)), same(Sort(m)), h)
+
+
+def follow(a: Term, b: Term, c: Term, d: Term, h: Ext[a, c], e: Fits[b, d]) -> Fits[Prod(a, b), Prod(c, d)]:
+    return Follow(a, b, c, d, same(erase(Prod(a, b))), same(erase(Prod(c, d))), h, e)
+
+
 def prod_least(
     ctx: List[Term], a: Term, b: Term, i: Nat, j: Nat, left: Pi[Nat, lambda n: Fn[Typed[ctx, a, Sort(n)], Small[i, n]]],
     right: Pi[Nat, lambda n: Fn[Typed[Cons(a, ctx), b, Sort(n)], Small[j, n]]], c: Term, d: Typed[ctx, Prod(a, b), c],
@@ -130,7 +143,7 @@ def prod_least(
         case OfProd(i1, j1, da, db, e):
             return fits_then(
                 Sort(larger(i, j)), Sort(larger(i1, j1)), c,
-                Grow(larger(i, j), larger(i1, j1), Stay(), Stay(), small_larger(i, j, i1, j1, left(i1)(da), right(j1)(db))),
+                grow(larger(i, j), larger(i1, j1), small_larger(i, j, i1, j1, left(i1)(da), right(j1)(db))),
                 is_type(Sort(larger(i1, j1)), c, e),
             )
         case Convert(old, _, d1, fits, _):
@@ -140,7 +153,7 @@ def prod_least(
 def lam_least(ctx: List[Term], a: Term, b: Term, r: Term, least: Least[Cons(a, ctx), b, r], c: Term, d: Typed[ctx, Lam(a, b), c]) -> Fits[Prod(a, r), c]:
     match lam_parts(ctx, a, b, c, d):
         case LamPart(r1, _, _, _, _, db, fits):
-            return fits_then(Prod(a, r), Prod(a, r1), c, Follow(a, r, a, r1, Stay(), Stay(), alike_same(a), least(r1)(db)), fits)
+            return fits_then(Prod(a, r), Prod(a, r1), c, follow(a, r, a, r1, same(erase(a)), least(r1)(db)), fits)
 
 
 def app_least(
@@ -171,6 +184,39 @@ def argument(
                     return Convert(c, i, dm, fits, da)
 
 
+def expose_sort(
+    ctx: List[Term], valid: Valid[ctx], t: Term, p: Term, dp: Typed[ctx, t, p], n: Nat, fits: Fits[p, Sort(n)],
+) -> Exists[Nat, lambda m: And[Pars[p, Sort(m)], Small[m, n]]]:
+    match type_sort(ctx, t, p, valid, dp), below_sort(p, n, fits):
+        case (Pair(i, d), Pair(m, Both(e, small))):
+            return Pair(m, Both(reaches_sort(ctx, valid, p, i, d, m, e), small))
+
+
+class ProductBelow[p: Term, a: Term, b: Term](Data):
+    pass
+
+
+@dataclass(frozen=True)
+class Exposed[p: Term, a: Term, b: Term](ProductBelow[p, a, b]):
+    domain: Term
+    result: Term
+    by: Pars[p, Prod(domain, result)]
+    equal: Ext[domain, a]
+    fits: Fits[result, b]
+
+
+def expose_prod(
+    ctx: List[Term], valid: Valid[ctx], t: Term, p: Term, dp: Typed[ctx, t, p], a: Term, b: Term, fits: Fits[p, Prod(a, b)],
+) -> ProductBelow[p, a, b]:
+    match type_sort(ctx, t, p, valid, dp), below_prod(p, a, b, fits):
+        case (Pair(i, d), IsBelow(c, r, e, _, _)):
+            match reaches_product(ctx, valid, p, i, d, c, r, e):
+                case Pair(x, Pair(y, by)):
+                    match prod_fits(x, y, a, b, alike_fits(Prod(x, y), p, Prod(a, b), alike_turn(alike_reduct(p, by)), fits)):
+                        case Both(equal, result):
+                            return Exposed(x, y, by, equal, result)
+
+
 def least_type(ctx: List[Term], t: Term, c: Term, valid: Valid[ctx], d: Typed[ctx, t, c]) -> HasLeast[ctx, t]:
     """Every typed term has a type that fits all of its types."""
     match t, d:
@@ -183,7 +229,9 @@ def least_type(ctx: List[Term], t: Term, c: Term, valid: Valid[ctx], d: Typed[ct
         case (Prod(a, b), OfProd(i, j, da, db, _)):
             match least_type(ctx, a, Sort(i), valid, da), least_type(Cons(a, ctx), b, Sort(j), More(i, valid, da), db):
                 case (IsLeast(p, dp, left), IsLeast(q, dq, right)):
-                    match below_sort(p, i, left(Sort(i))(da)), below_sort(q, j, right(Sort(j))(db)):
+                    match expose_sort(ctx, valid, a, p, dp, i, left(Sort(i))(da)), expose_sort(
+                        Cons(a, ctx), More(i, valid, da), b, q, dq, j, right(Sort(j))(db)
+                    ):
                         case (Pair(i1, Both(r, _)), Pair(j1, Both(s, _))):
                             return IsLeast(
                                 Sort(larger(i1, j1)), OfProd(
@@ -202,11 +250,11 @@ def least_type(ctx: List[Term], t: Term, c: Term, valid: Valid[ctx], d: Typed[ct
         case (App(f, m), OfApp(a, b, df, dm, _)):
             match least_type(ctx, f, Prod(a, b), valid, df):
                 case IsLeast(p, dp, least):
-                    match below_prod(p, a, b, least(Prod(a, b))(df)):
-                        case IsBelow(a1, b1, r, domain, _):
+                    match expose_prod(ctx, valid, f, p, dp, a, b, least(Prod(a, b))(df)):
+                        case Exposed(a1, b1, r, domain, _):
                             return IsLeast(put_in(b1, m), OfApp(
                                 a1, b1, as_function_type(ctx, f, p, a1, b1, valid, dp, r),
-                                argument(ctx, f, m, a1, b1, a, valid, as_function_type(ctx, f, p, a1, b1, valid, dp, r), dm, Same(alike_turn(domain))),
+                                argument(ctx, f, m, a1, b1, a, valid, as_function_type(ctx, f, p, a1, b1, valid, dp, r), dm, Equivalent(turn(domain))),
                                 Refl(),
                             ), lambda k: lambda dk: app_least(ctx, f, m, p, a1, b1, r, least, k, dk))
         case (Num(), OfNum()):
@@ -319,23 +367,35 @@ def fits_equal(t: Term, u: Term, same: Maybe[Eq[t, u]]) -> Maybe[Fits[t, u]]:
             return Nothing()
 
 
-def find_fits(t: Term, u: Term) -> Maybe[Fits[t, u]]:
-    """Whether one reduced type fits another."""
+def find_short(t: Term, u: Term) -> Maybe[Fits[t, u]]:
+    """Compare already shortened types, recursively checking result cumulativity."""
     match t, u:
         case (Sort(n), Sort(m)):
             match same_small_nat(n, m):
                 case Just(small):
-                    return Just(Grow(n, m, Stay(), Stay(), small))
+                    return Just(grow(n, m, small))
                 case Nothing():
                     return Nothing()
         case (Prod(a, b), Prod(c, d)):
-            match same_term(a, c), find_fits(b, d):
+            match same_term(a, c), find_short(b, d):
                 case (Just(e), Just(fits)):
-                    return Just(Follow(a, b, c, d, Stay(), Stay(), alike_equal(a, c, e), fits))
+                    return Just(follow(a, b, c, d, beta(a, c, alike_equal(a, c, e)), fits))
                 case (_, _):
                     return Nothing()
         case (_, _):
             return fits_equal(t, u, same_term(t, u))
+
+
+def unshorten(t: Term, u: Term, fits: Fits[short(t), short(u)]) -> Fits[t, u]:
+    return ext_fits(t, short(t), u, shorter(t), fits_ext(short(t), short(u), u, fits, turn(shorter(u))))
+
+
+def find_fits(t: Term, u: Term) -> Maybe[Fits[t, u]]:
+    match find_short(short(t), short(u)):
+        case Just(fits):
+            return Just(unshorten(t, u, fits))
+        case Nothing():
+            return Nothing()
 
 
 def settled_fits(t: Term, u: Term, k: Term, j: Term, left: Pars[t, k], right: Pars[u, j], found: Maybe[Fits[k, j]]) -> Maybe[Fits[t, u]]:

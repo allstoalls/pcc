@@ -3,20 +3,23 @@
 The decision compares the indices of a given family at its domain.
 Both applications are types. While the head stays neutral they denote
 the same collection of terms. A substitution can remove that premise.
-No constructor is added to Fits here.
+The expansion now fits by conversion, while beta alone still cannot do it.
 """
 from __future__ import annotations
 from pcc.proof.prelude import And, Both, Cons, Dec, Empty, Eq, List, Nil, No, Pair, Refl, Yes
+from pcc.proof.rules_check import argument
 from pcc.proof.rules_consistent import Within, second_part
-from pcc.proof.rules_decide import not_alike
+from pcc.proof.rules_decide import one_normal
+from pcc.proof.rules_erasure import contract, erase, ext_argument
+from pcc.proof.rules_extensional import along
 from pcc.proof.rules_eta import expand
 from pcc.proof.rules_eta_results import AtType, decide_at_type, eta_at_type
-from pcc.proof.rules_fits import Fits
+from pcc.proof.rules_fits import Equivalent, Fits
 from pcc.proof.rules_normal import (
     Halts, Means, MeansNeutral, NeApp, NeVar, NfLam, NfNeutral, NfNum, NfProd, Normal, Stuck, Tower, ValidWithin, neutral_in,
     neutral_is_no_num, same_meaning, stuck_app, stuck_terms, stuck_var,
 )
-from pcc.proof.rules_reduction import ParBeta, ParNum, Stay, par_same, alike_reduct, alike_same, alike_then, alike_turn
+from pcc.proof.rules_reduction import Alike, ParBeta, ParNum, Stay, par_same, alike_reduct, alike_same, alike_then, alike_turn
 from pcc.proof.rules_terms import App, Lam, Num, Prod, Sort, Term, Var, put_in
 from pcc.proof.rules_typing import Empty_, Here, More, OfApp, OfLam, OfNum, OfProd, OfSort, OfVar, There, Typed, Valid, one_alike
 from pcc.proof.runtime import Fn, Level, Nat, Type, impossible
@@ -93,14 +96,29 @@ def distinct_indices(q: Nat, x: Nat, a: Term, e: Eq[App(Var(q), expand(a, Var(x)
     return impossible(e)
 
 
-def old_fitting_fails(q: Nat, x: Nat, a: Term, normal: Normal[a], fits: Fits[App(Var(q), expand(a, Var(x))), App(Var(q), Var(x))]) -> Empty:
-    """Raw fitting at these two normal applications would force their literal equality."""
-    return not_alike(
+def beta_fitting_fails(
+    q: Nat, x: Nat, a: Term, normal: Normal[a], e: Alike[App(Var(q), expand(a, Var(x))), App(Var(q), Var(x))],
+) -> Empty:
+    """The former equality check on these normal applications still fails."""
+    return distinct_indices(q, x, a, one_normal(
         App(Var(q), expand(a, Var(x))), App(Var(q), Var(x)),
         NfNeutral(NeApp(NeVar(), NfLam(normal, NfNeutral(NeApp(NeVar(), NfNeutral(NeVar())))))),
-        NfNeutral(NeApp(NeVar(), NfNeutral(NeVar()))),
-        lambda e: distinct_indices(q, x, a, e), lambda left: lambda right: left, lambda left: lambda right: left, fits,
-    )
+        NfNeutral(NeApp(NeVar(), NfNeutral(NeVar()))), e,
+    ))
+
+
+def expanded_fits(q: Term, a: Term, f: Term) -> Fits[App(q, expand(a, f)), App(q, f)]:
+    return Equivalent(ext_argument(q, expand(a, f), f, along(erase(f), contract(f))))
+
+
+def apply_at_expansion(
+    ctx: List[Term], valid: Valid[ctx], q: Term, a: Term, f: Term, g: Term, m: Term, b: Term,
+    dg: Typed[ctx, g, Prod(App(q, f), b)], dm: Typed[ctx, m, App(q, expand(a, f))],
+) -> Typed[ctx, App(g, m), put_in(b, m)]:
+    """Convert the argument, retaining the original dependent result."""
+    return OfApp(App(q, f), b, dg, argument(
+        ctx, g, m, App(q, f), b, App(q, expand(a, f)), valid, dg, dm, expanded_fits(q, a, f)
+    ), Refl())
 
 
 CONSTANT: Term = Lam(FUN, Num())

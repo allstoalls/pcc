@@ -27,7 +27,8 @@ The induction along ``decide`` is separate.
 from __future__ import annotations
 from pcc.proof.prelude import And, Both, Cons, Eq, List, Pair, Refl, Tt, Unit, sym, trans
 from pcc.proof.rules_consistent import Less, Within, second_part
-from pcc.proof.rules_fits import Same, larger, prod_fits, small_then
+from pcc.proof.rules_extensional import turn
+from pcc.proof.rules_fits import Equivalent, Same, larger, prod_fits, small_then
 from pcc.proof.rules_normal import Tower, ValidWithin, belongs, filled_up, in_universe, up
 from pcc.proof.rules_reduction import (
     Alike, Go, Par, ParApp, ParBeta, ParLam, ParNum, ParProd, ParRec, ParRecSucc, ParRecZero, Pars, ParSort, ParSucc, ParVar, ParZero, Stay,
@@ -429,7 +430,7 @@ def contracted_within(
             match prod_fits(d0, result, domain, codomain, fits):
                 case Both(same, _):
                     return Both(put_in_within(
-                        h, ctx, d0, b, result, a1, db, Convert(domain, i, da, Same(alike_turn(same)), dd), body, Both(two, dom)
+                        h, ctx, d0, b, result, a1, db, Convert(domain, i, da, Equivalent(turn(same)), dd), body, Both(two, dom)
                     ), one)
 
 

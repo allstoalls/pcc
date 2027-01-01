@@ -20,7 +20,8 @@ from pcc.proof.prelude import List
 from pcc.proof.rules_consistent import Within
 from pcc.proof.rules_erasure import Ext
 from pcc.proof.rules_eta_index import IndexAgreement
-from pcc.proof.rules_eta_transport import applications, ext_meaning, transport
+from pcc.proof.rules_eta_transport import applications, transport
+from pcc.proof.rules_normal import ext_meaning
 from pcc.proof.rules_normal import Belongs, Filled, Means, Tower
 from pcc.proof.rules_terms import App, Sort, Subst, Term, subst
 from pcc.proof.rules_typing import Typed
@@ -54,7 +55,7 @@ def test_the_claims_hold():
 
 
 def test_unrelated_readings_are_refused():
-    text = Path(transport.__file__).read_text()
+    text = Path(model.__file__).read_text()
     old = "e: Ext[a, a1], r: Means"
     assert text.count(old) == 1
     with pytest.raises(CheckError):

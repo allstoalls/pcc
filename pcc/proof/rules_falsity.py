@@ -12,14 +12,16 @@ variable alone.
 """
 from __future__ import annotations
 from dataclasses import dataclass
-from pcc.proof.prelude import Both, Cons, Empty, Eq, Inl, Inr, List, Nil, Or, Refl, absurd
+from pcc.proof.prelude import Both, Cons, Empty, Eq, Inl, Inr, List, Nil, Or, Refl, Tt, absurd
 from pcc.proof.rules_check import is_type, num_type, sort_type, succ_type, var_type, zero_type
+from pcc.proof.rules_erasure import Ext, blocked_num, blocked_prod, blocked_sort, ext_rename
+from pcc.proof.rules_extensional import turn
 from pcc.proof.rules_fits import (
-    Fits, Follow, Grow, Same, above_num, alike_fits, fits_then, larger, num_fits_no_prod, prod_fits, prod_fits_no_num, sort_fits_no_num,
+    Equivalent, Fits, Follow, Grow, Same, above_num, ext_fits, fits_then, larger, num_fits_no_prod, prod_fits, prod_fits_no_num, sort_fits_no_num,
     sort_fits_no_prod,
 )
 from pcc.proof.rules_reduction import (
-    Alike, Go, Meet, Pars, Parts, ParVar, Stay, alike_rename, alike_turn, num_stays, prod_stays, sort_stays,
+    Alike, Go, Meet, Pars, Parts, ParVar, Stay, num_stays, prod_stays, sort_stays,
 )
 from pcc.proof.rules_terms import App, Lam, Num, Prod, Rec, Sort, Succ, Term, Var, Zero, shift
 from pcc.proof.rules_typing import At, Convert, Here, LamPart, OfApp, OfProd, OfVar, RecPart, There, Typed, lam_parts, rec_parts
@@ -122,20 +124,24 @@ def sort_fits_no_var(n: Nat, x: Nat, e: Fits[Sort(n), Var(x)]) -> Empty:
     match e:
         case Same(alike):
             return sort_is_no_var(n, x, alike)
+        case Equivalent(equal):
+            return blocked_sort(Var(x), n, Tt(), turn(equal))
         case Grow(_, m, _, right, _):
-            return sort_no_var(m, x, var_stays(x, right))
+            return blocked_sort(Var(x), m, Tt(), right)
         case Follow(_, _, p, q, _, right, _, _):
-            return prod_no_var(p, q, x, var_stays(x, right))
+            return blocked_prod(Var(x), p, q, Tt(), right)
 
 
 def prod_fits_no_var(a: Term, b: Term, x: Nat, e: Fits[Prod(a, b), Var(x)]) -> Empty:
     match e:
         case Same(alike):
             return prod_is_no_var(a, b, x, alike)
+        case Equivalent(equal):
+            return blocked_prod(Var(x), a, b, Tt(), turn(equal))
         case Grow(_, m, _, right, _):
-            return sort_no_var(m, x, var_stays(x, right))
+            return blocked_sort(Var(x), m, Tt(), right)
         case Follow(_, _, p, q, _, right, _, _):
-            return prod_no_var(p, q, x, var_stays(x, right))
+            return blocked_prod(Var(x), p, q, Tt(), right)
 
 
 def num_no_var(x: Nat, e: Eq[Num(), Var(x)]) -> Empty:
@@ -151,7 +157,7 @@ def num_is_no_var(x: Nat, e: Alike[Num(), Var(x)]) -> Empty:
 
 
 def num_fits_no_var(x: Nat, e: Fits[Num(), Var(x)]) -> Empty:
-    return num_no_var(x, var_stays(x, above_num(Var(x), e)))
+    return blocked_num(Var(x), Tt(), above_num(Var(x), e))
 
 
 class AppParts[ctx: List[Term], f: Term, m: Term](Data):
@@ -355,16 +361,16 @@ def none_applied(t: Term, a: Term, b: Term, d: Typed[Nil(), t, Prod(a, b)], done
 # -- with one type as the only variable, only the variable is stuck -----------
 
 
-def the_variable(k: Term, small: Alike[k, Sort(0)], x: Nat, c: Term, d: Typed[Cons(k, Nil()), Var(x), c]) -> Fits[Sort(0), c]:
+def the_variable(k: Term, small: Ext[k, Sort(0)], x: Nat, c: Term, d: Typed[Cons(k, Nil()), Var(x), c]) -> Fits[Sort(0), c]:
     match x, var_place(Cons(k, Nil()), x, c, d):
         case (0, IsAt(_, _)):
-            return alike_fits(Sort(0), shift(k), c, alike_turn(alike_rename(suc, k, Sort(0), small)), var_type(Cons(k, Nil()), 0, shift(k), Here(Refl()), c, d))
+            return ext_fits(Sort(0), shift(k), c, turn(ext_rename(suc, k, Sort(0), small)), var_type(Cons(k, Nil()), 0, shift(k), Here(Refl()), c, d))
         case (_, IsAt(_, There(_, at, _))):
             return impossible(at)
 
 
 def one_stuck(
-    k: Term, small: Alike[k, Sort(0)], t: Term, c: Term, d: Typed[Cons(k, Nil()), t, c], done: Eq[finished(t), True], stuck: Eq[is_stuck(t), True],
+    k: Term, small: Ext[k, Sort(0)], t: Term, c: Term, d: Typed[Cons(k, Nil()), t, c], done: Eq[finished(t), True], stuck: Eq[is_stuck(t), True],
 ) -> Fits[Sort(0), c]:
     """What is stuck is the variable, whose type is the first universe."""
     match t:
@@ -405,7 +411,7 @@ def one_stuck(
 
 
 def one_applied(
-    k: Term, small: Alike[k, Sort(0)], t: Term, a: Term, b: Term, d: Typed[Cons(k, Nil()), t, Prod(a, b)], done: Eq[finished(t), True],
+    k: Term, small: Ext[k, Sort(0)], t: Term, a: Term, b: Term, d: Typed[Cons(k, Nil()), t, Prod(a, b)], done: Eq[finished(t), True],
     plain: Eq[is_lam(t), False],
 ) -> Empty:
     match whether(is_stuck(t)):
@@ -416,7 +422,7 @@ def one_applied(
 
 
 def none_of_it(
-    k: Term, small: Alike[k, Sort(0)], t: Term, c: Term, is_: Fits[c, Var(0)], d: Typed[Cons(k, Nil()), t, c], done: Eq[finished(t), True],
+    k: Term, small: Ext[k, Sort(0)], t: Term, c: Term, is_: Fits[c, Var(0)], d: Typed[Cons(k, Nil()), t, c], done: Eq[finished(t), True],
 ) -> Empty:
     """Nothing finished is a member of an unknown type."""
     match t:

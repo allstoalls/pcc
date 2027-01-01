@@ -20,6 +20,8 @@ CLAIMS = '''
 from pcc.proof.prelude import And, Both, Cons, Empty, Eq, Exists, List, Nil, Pair, Refl
 from pcc.proof.rules_check import IsLeast, least_type, rec_type, zero_type
 from pcc.proof.rules_falsity import finished, no_finished_proof
+from pcc.proof.rules_erasure import Ext
+from pcc.proof.rules_eta_lift import reaches_num
 from pcc.proof.rules_fits import Fits, Small, above_num, prod_fits, sort_fits, sort_fits_no_prod
 from pcc.proof.rules_reduction import Alike, Pars, confluence, prod_alike, rec_at_succ, rec_at_zero, sort_is_no_prod
 from pcc.proof.rules_terms import App, Num, Prod, Rec, Sort, Succ, Term, Var, Zero, put_in, shift, step_type
@@ -57,7 +59,7 @@ def universes_only_grow(n: Nat, m: Nat, e: Fits[Sort(n), Sort(m)]) -> Small[n, m
     return sort_fits(n, m, e)
 
 
-def domains_stay(a: Term, b: Term, c: Term, d: Term, e: Fits[Prod(a, b), Prod(c, d)]) -> And[Alike[a, c], Fits[b, d]]:
+def domains_stay(a: Term, b: Term, c: Term, d: Term, e: Fits[Prod(a, b), Prod(c, d)]) -> And[Ext[a, c], Fits[b, d]]:
     return prod_fits(a, b, c, d, e)
 
 
@@ -77,12 +79,18 @@ def no_proof_of_falsity(t: Term, d: Typed[Nil(), t, Prod(Sort(0), Var(0))], done
     return no_finished_proof(t, d, done)
 
 
-def numbers_fit_numbers_only(c: Term, e: Fits[Num(), c]) -> Pars[c, Num()]:
+def only_equivalent(c: Term, e: Fits[Num(), c]) -> Ext[c, Num()]:
     return above_num(c, e)
 
 
-def zero_is_a_number_only(ctx: List[Term], c: Term, d: Typed[ctx, Zero(), c]) -> Pars[c, Num()]:
-    return above_num(c, zero_type(ctx, c, d))
+def numbers_fit_numbers_only(ctx: List[Term], valid: Valid[ctx], c: Term, i: Nat, dc: Typed[ctx, c, Sort(i)], e: Fits[Num(), c]) -> Pars[c, Num()]:
+    return reaches_num(ctx, valid, c, i, dc, above_num(c, e))
+
+
+def zero_is_a_number_only(ctx: List[Term], valid: Valid[ctx], c: Term, d: Typed[ctx, Zero(), c]) -> Pars[c, Num()]:
+    match type_sort(ctx, Zero(), c, valid, d):
+        case Pair(i, dc):
+            return numbers_fit_numbers_only(ctx, valid, c, i, dc, zero_type(ctx, c, d))
 
 
 def a_recursion_starts(p: Term, z: Term, s: Term, t: Term, e: Alike[t, Zero()]) -> Alike[Rec(p, z, s, t), z]:
@@ -142,7 +150,7 @@ MUTANTS = {
         "rules_fits", "    small: Small[n, m]\n\n", "    small: Small[m, n]\n\n",
     ),
     "a function takes the members of a larger universe": (
-        "rules_fits", "    domain: Alike[p, p1]\n    result: Fits[q, q1]", "    domain: Fits[p, p1]\n    result: Fits[q, q1]",
+        "rules_fits", "    domain: Ext[p, p1]\n    result: Fits[q, q1]", "    domain: Fits[p, p1]\n    result: Fits[q, q1]",
     ),
     "a contraction forgets the argument": (
         "rules_reduction", "(Par[App(Lam(d, b), a), put_in(b1, a1)])", "(Par[App(Lam(d, b), a), b1])",
@@ -393,13 +401,18 @@ def test_the_kernel_agrees_on_numbers(name):
     assert accepted > 20
 
 
-def test_only_the_kernel_equates_a_function_with_its_expansion():
-    """The proved rules leave out this one: ``f`` and ``x -> f(x)`` are equal to the kernel."""
+def test_the_kernel_and_proved_rules_equate_a_function_with_its_expansion():
+    """Apply g to q without inserting a cast or rewriting either index."""
     # B : Sort 0, Q : (B -> B) -> Sort 0, f : B -> B, q : Q (x -> f x), g : Q f -> B
     expanded = L(V(2), A(V(1), V(0)))
     pair = Pair(S(0), P(P(V(0), V(1)), S(0)), P(V(1), V(2)), A(V(1), expanded), P(A(V(2), V(1)), V(4)))
-    assert pair.proved_type(A(V(0), V(1))) is None
-    assert pair.kernel_type(A(V(0), V(1))) == V(4)
+    assert pair.proved_type(A(V(0), V(1))) == pair.kernel_type(A(V(0), V(1))) == V(4)
+
+
+def test_an_identity_index_cannot_replace_an_arbitrary_function():
+    identity = L(V(2), V(0))
+    pair = Pair(S(0), P(P(V(0), V(1)), S(0)), P(V(1), V(2)), A(V(1), identity), P(A(V(2), V(1)), V(4)))
+    assert pair.proved_type(A(V(0), V(1))) is pair.kernel_type(A(V(0), V(1))) is None
 
 
 def test_the_machine_reduces_as_the_proved_rules():

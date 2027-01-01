@@ -25,17 +25,23 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pcc.proof.prelude import And, Both, Cons, Dec, Empty, Eq, Exists, List, No, Pair, Refl, Tt, Unit, Yes, absurd, cong, sym, trans
 from pcc.proof.rules_consistent import (
-    Less, Within, alike_app, beta_back, between, give, give_body, give_shifted, height, holds_nothing, left_top, less_apart, less_equal,
+    Less, Within, alike_app, beta_back, give, give_body, give_shifted, height, holds_nothing, left_top, less_apart, less_equal,
     less_larger, less_more, member_of, none_less, not_top, right_top, second_part, within_height, within_more,
 )
+from pcc.proof.rules_erasure import (
+    Blocked, Ext, across, apart_num_prod, apart_num_sort, apart_sort_prod, beta, blocked_num, blocked_prod, blocked_sort, erase,
+    ext_products, ext_sorts, ext_subst,
+)
+from pcc.proof.rules_extensional import same, through, turn
 from pcc.proof.rules_fits import (
-    Fits, Follow, Grow, Same, Small, alike_fits, fits_alike, fits_subst, larger, small_left, small_right, small_same, small_then,
+    Equivalent, ext_fits, fits_ext,
+    Fits, Follow, Grow, Same, Small, fits_subst, larger, small_left, small_right, small_same, small_then,
 )
 from pcc.proof.rules_reduction import (
     Alike, Go, Meet, Par, ParApp, ParBeta, ParLam, ParNum, ParProd, ParRec, ParRecSucc, ParRecZero, Pars, ParSort, ParSucc, ParVar, ParZero,
     Part, Parts, Stay, alike_arg, alike_equal, alike_reduct, alike_same, alike_subst, alike_then, alike_turn, confluence, num_is_no_prod,
     num_is_no_sort, num_stays, par_same, pars_rec_motive, pars_rec_number, pars_rec_step, pars_rec_zero, pars_succ, pars_then, prod_alike,
-    prod_stays, rec_at_succ, rec_at_zero, sort_alike, sort_is_no_prod, sort_stays,
+    prod_stays, rec_at_succ, rec_at_zero, sort_is_no_prod, sort_stays,
 )
 from pcc.proof.rules_terms import (
     App, Lam, Num, Prod, Rec, Rename, Sort, Subst, Succ, Term, Var, Zero, ext, exts, first, ids, put_in, rename, rename_put_in, same_app,
@@ -616,50 +622,67 @@ def means_alike[u: Level](n: Nat, low: Fn[Nat, Term, Type[u]], a: Term, a1: Term
 # -- a type is read in one way -----------------------------------------------
 
 
-def same_meaning[u: Level](
-    n: Nat, low: Fn[Nat, Term, Type[u]], a: Term, a1: Term, P: Fn[Term, Type[u]], Q: Fn[Term, Type[u]], e: Alike[a, a1], r: Means[n, low, a, P],
+def blocked(t: Term, h: Neutral[t]) -> Blocked(erase(t)):
+    match t, h:
+        case (_, NeVar()):
+            return Tt()
+        case (App(f, _), NeApp(fn, _)):
+            return blocked(f, fn)
+        case (Rec(_, _, _, k), NeRec(_, _, _, number)):
+            return blocked(k, number)
+
+
+def ext_meaning[u: Level](
+    n: Nat, low: Fn[Nat, Term, Type[u]], a: Term, a1: Term, P: Fn[Term, Type[u]], Q: Fn[Term, Type[u]], e: Ext[a, a1], r: Means[n, low, a, P],
     s: Means[n, low, a1, Q], t: Term, m: P(t),
 ) -> Q(t):
     match r, s:
         case (MeansNeutral(_, _, _, there, _), MeansNeutral(_, _, _, _, back)):
             return back(t)(there(t)(m))
         case (MeansNeutral(k, neutral, is1, _, _), MeansSort(i, _, is2, _, _)):
-            return absurd(neutral_is_no_sort(k, i, neutral, between(a, a1, k, Sort(i), is1, e, is2)))
+            return absurd(blocked_sort(k, i, blocked(k, neutral), across(a, a1, k, Sort(i), is1, e, is2)))
         case (MeansNeutral(k, neutral, is1, _, _), MeansProd(d, b, _, _, is2, _, _, _, _)):
-            return absurd(neutral_is_no_prod(k, d, b, neutral, between(a, a1, k, Prod(d, b), is1, e, is2)))
+            return absurd(blocked_prod(k, d, b, blocked(k, neutral), across(a, a1, k, Prod(d, b), is1, e, is2)))
         case (MeansSort(i, _, is1, _, _), MeansNeutral(k, neutral, is2, _, _)):
-            return absurd(neutral_is_no_sort(k, i, neutral, alike_turn(between(a, a1, Sort(i), k, is1, e, is2))))
+            return absurd(blocked_sort(k, i, blocked(k, neutral), turn(across(a, a1, Sort(i), k, is1, e, is2))))
         case (MeansSort(i, _, is1, there, _), MeansSort(j, _, is2, _, back)):
-            return back(t)(member_of(low, i, j, t, sort_alike(i, j, between(a, a1, Sort(i), Sort(j), is1, e, is2)), there(t)(m)))
+            return back(t)(member_of(low, i, j, t, ext_sorts(i, j, across(a, a1, Sort(i), Sort(j), is1, e, is2)), there(t)(m)))
         case (MeansSort(i, _, is1, _, _), MeansProd(d, b, _, _, is2, _, _, _, _)):
-            return absurd(sort_is_no_prod(i, d, b, between(a, a1, Sort(i), Prod(d, b), is1, e, is2)))
+            return absurd(apart_sort_prod(i, d, b, across(a, a1, Sort(i), Prod(d, b), is1, e, is2)))
         case (MeansProd(d, b, _, _, is1, _, _, _, _), MeansNeutral(k, neutral, is2, _, _)):
-            return absurd(neutral_is_no_prod(k, d, b, neutral, alike_turn(between(a, a1, Prod(d, b), k, is1, e, is2))))
+            return absurd(blocked_prod(k, d, b, blocked(k, neutral), turn(across(a, a1, Prod(d, b), k, is1, e, is2))))
         case (MeansProd(d, b, _, _, is1, _, _, _, _), MeansSort(i, _, is2, _, _)):
-            return absurd(sort_is_no_prod(i, d, b, alike_turn(between(a, a1, Prod(d, b), Sort(i), is1, e, is2))))
+            return absurd(apart_sort_prod(i, d, b, turn(across(a, a1, Prod(d, b), Sort(i), is1, e, is2))))
         case (MeansProd(d, b, D, B, is1, domain, result, there, _), MeansProd(d1, b1, D1, B1, is2, domain1, result1, _, back)):
-            match prod_alike(d, b, d1, b1, between(a, a1, Prod(d, b), Prod(d1, b1), is1, e, is2)):
+            match ext_products(d, b, d1, b1, across(a, a1, Prod(d, b), Prod(d1, b1), is1, e, is2)):
                 case Both(same_d, same_b):
-                    return back(t)(Both(first_part(there(t)(m)), lambda x: lambda h: same_meaning(
-                        n, low, put_in(b, x), put_in(b1, x), B(x)(same_meaning(n, low, d1, d, D1, D, alike_turn(same_d), domain1, domain, x, h)),
-                        B1(x)(h), alike_subst(lambda y: first(x, y), b, b1, same_b),
-                        result(x)(same_meaning(n, low, d1, d, D1, D, alike_turn(same_d), domain1, domain, x, h)), result1(x)(h), App(t, x),
-                        second_part(there(t)(m))(x)(same_meaning(n, low, d1, d, D1, D, alike_turn(same_d), domain1, domain, x, h)),
+                    return back(t)(Both(first_part(there(t)(m)), lambda x: lambda h: ext_meaning(
+                        n, low, put_in(b, x), put_in(b1, x), B(x)(ext_meaning(n, low, d1, d, D1, D, turn(same_d), domain1, domain, x, h)),
+                        B1(x)(h), ext_subst(lambda y: first(x, y), b, b1, same_b),
+                        result(x)(ext_meaning(n, low, d1, d, D1, D, turn(same_d), domain1, domain, x, h)), result1(x)(h), App(t, x),
+                        second_part(there(t)(m))(x)(ext_meaning(n, low, d1, d, D1, D, turn(same_d), domain1, domain, x, h)),
                     )))
         case (MeansNeutral(k, neutral, is1, _, _), MeansNum(is2, _, _)):
-            return absurd(neutral_is_no_num(k, neutral, between(a, a1, k, Num(), is1, e, is2)))
+            return absurd(blocked_num(k, blocked(k, neutral), across(a, a1, k, Num(), is1, e, is2)))
         case (MeansSort(i, _, is1, _, _), MeansNum(is2, _, _)):
-            return absurd(num_is_no_sort(i, alike_turn(between(a, a1, Sort(i), Num(), is1, e, is2))))
+            return absurd(apart_num_sort(i, turn(across(a, a1, Sort(i), Num(), is1, e, is2))))
         case (MeansProd(d, b, _, _, is1, _, _, _, _), MeansNum(is2, _, _)):
-            return absurd(num_is_no_prod(d, b, alike_turn(between(a, a1, Prod(d, b), Num(), is1, e, is2))))
+            return absurd(apart_num_prod(d, b, turn(across(a, a1, Prod(d, b), Num(), is1, e, is2))))
         case (MeansNum(is1, _, _), MeansNeutral(k, neutral, is2, _, _)):
-            return absurd(neutral_is_no_num(k, neutral, alike_turn(between(a, a1, Num(), k, is1, e, is2))))
+            return absurd(blocked_num(k, blocked(k, neutral), turn(across(a, a1, Num(), k, is1, e, is2))))
         case (MeansNum(is1, _, _), MeansSort(i, _, is2, _, _)):
-            return absurd(num_is_no_sort(i, between(a, a1, Num(), Sort(i), is1, e, is2)))
+            return absurd(apart_num_sort(i, across(a, a1, Num(), Sort(i), is1, e, is2)))
         case (MeansNum(is1, _, _), MeansProd(d, b, _, _, is2, _, _, _, _)):
-            return absurd(num_is_no_prod(d, b, between(a, a1, Num(), Prod(d, b), is1, e, is2)))
+            return absurd(apart_num_prod(d, b, across(a, a1, Num(), Prod(d, b), is1, e, is2)))
         case (MeansNum(_, there, _), MeansNum(_, _, back)):
             return back(t)(there(t)(m))
+
+
+def same_meaning[u: Level](
+    n: Nat, low: Fn[Nat, Term, Type[u]], a: Term, a1: Term, P: Fn[Term, Type[u]], Q: Fn[Term, Type[u]], e: Alike[a, a1], r: Means[n, low, a, P],
+    s: Means[n, low, a1, Q], t: Term, m: P(t),
+) -> Q(t):
+    return ext_meaning(n, low, a, a1, P, Q, beta(a, a1, e), r, s, t, m)
 
 
 # -- what is asked of the smaller universes ----------------------------------
@@ -771,18 +794,18 @@ def sort_means_same[u: Level](
             return IsSortMeans(less, there, back)
 
 
-def sort_means[u: Level](n: Nat, low: Fn[Nat, Term, Type[u]], a: Term, P: Fn[Term, Type[u]], j: Nat, e: Alike[a, Sort(j)], r: Means[n, low, a, P]) -> SortMeans[
+def sort_means[u: Level](n: Nat, low: Fn[Nat, Term, Type[u]], a: Term, P: Fn[Term, Type[u]], j: Nat, e: Ext[a, Sort(j)], r: Means[n, low, a, P]) -> SortMeans[
     n, low, j, P
 ]:
     match r:
         case MeansNeutral(k, neutral, is_, _, _):
-            return absurd(neutral_is_no_sort(k, j, neutral, alike_then(a, alike_turn(is_), e)))
+            return absurd(blocked_sort(k, j, blocked(k, neutral), through(erase(a), turn(beta(a, k, is_)), e)))
         case MeansSort(i, less, is_, there, back):
-            return sort_means_same(n, low, i, j, P, sort_alike(i, j, alike_then(a, alike_turn(is_), e)), less, there, back)
+            return sort_means_same(n, low, i, j, P, ext_sorts(i, j, through(erase(a), turn(beta(a, Sort(i), is_)), e)), less, there, back)
         case MeansProd(d, b, _, _, is_, _, _, _, _):
-            return absurd(sort_is_no_prod(j, d, b, alike_then(a, alike_turn(e), is_)))
+            return absurd(apart_sort_prod(j, d, b, through(erase(a), turn(e), beta(a, Prod(d, b), is_))))
         case MeansNum(is_, _, _):
-            return absurd(num_is_no_sort(j, alike_then(a, alike_turn(is_), e)))
+            return absurd(apart_num_sort(j, through(erase(a), turn(beta(a, Num(), is_)), e)))
 
 
 def fits_into[u: Level](
@@ -793,39 +816,41 @@ def fits_into[u: Level](
     match e, r, s:
         case (Same(alike), _, _):
             return same_meaning(n, low, a, c, P, Q, alike, r, s, t, m)
+        case (Equivalent(equal), _, _):
+            return ext_meaning(n, low, a, c, P, Q, equal, r, s, t, m)
         case (Grow(i, j, left, right, small), _, _):
-            match sort_means(n, low, a, P, i, alike_reduct(a, left), r), sort_means(n, low, c, Q, j, alike_reduct(c, right), s):
+            match sort_means(n, low, a, P, i, left, r), sort_means(n, low, c, Q, j, right, s):
                 case (IsSortMeans(_, there, _), IsSortMeans(less, _, back)):
                     return back(t)(tower.grows(i)(j)(small)(less)(t)(there(t)(m)))
         case (Follow(p, q, _, _, left, _, _, _), MeansNeutral(k, neutral, is_, _, _), _):
-            return absurd(neutral_is_no_prod(k, p, q, neutral, alike_then(a, alike_turn(is_), alike_reduct(a, left))))
+            return absurd(blocked_prod(k, p, q, blocked(k, neutral), through(erase(a), turn(beta(a, k, is_)), left)))
         case (Follow(p, q, _, _, left, _, _, _), MeansSort(i, _, is_, _, _), _):
-            return absurd(sort_is_no_prod(i, p, q, alike_then(a, alike_turn(is_), alike_reduct(a, left))))
+            return absurd(apart_sort_prod(i, p, q, through(erase(a), turn(beta(a, Sort(i), is_)), left)))
         case (Follow(p, q, _, _, left, _, _, _), MeansNum(is_, _, _), _):
-            return absurd(num_is_no_prod(p, q, alike_then(a, alike_turn(is_), alike_reduct(a, left))))
+            return absurd(apart_num_prod(p, q, through(erase(a), turn(beta(a, Num(), is_)), left)))
         case (Follow(_, _, p1, q1, _, right, _, _), MeansProd(_, _, _, _, _, _, _, _, _), MeansNeutral(k, neutral, is_, _, _)):
-            return absurd(neutral_is_no_prod(k, p1, q1, neutral, alike_then(c, alike_turn(is_), alike_reduct(c, right))))
+            return absurd(blocked_prod(k, p1, q1, blocked(k, neutral), through(erase(c), turn(beta(c, k, is_)), right)))
         case (Follow(_, _, p1, q1, _, right, _, _), MeansProd(_, _, _, _, _, _, _, _, _), MeansSort(i, _, is_, _, _)):
-            return absurd(sort_is_no_prod(i, p1, q1, alike_then(c, alike_turn(is_), alike_reduct(c, right))))
+            return absurd(apart_sort_prod(i, p1, q1, through(erase(c), turn(beta(c, Sort(i), is_)), right)))
         case (Follow(_, _, p1, q1, _, right, _, _), MeansProd(_, _, _, _, _, _, _, _, _), MeansNum(is_, _, _)):
-            return absurd(num_is_no_prod(p1, q1, alike_then(c, alike_turn(is_), alike_reduct(c, right))))
+            return absurd(apart_num_prod(p1, q1, through(erase(c), turn(beta(c, Num(), is_)), right)))
         case (
             Follow(p, q, p1, q1, left, right, same_d, more), MeansProd(d, b, D, B, is1, domain, result, there, _),
             MeansProd(d1, b1, D1, B1, is2, domain1, result1, _, back),
         ):
             match (
-                prod_alike(d, b, p, q, alike_then(a, alike_turn(is1), alike_reduct(a, left))),
-                prod_alike(p1, q1, d1, b1, alike_then(c, alike_turn(alike_reduct(c, right)), is2)),
+                ext_products(d, b, p, q, through(erase(a), turn(beta(a, Prod(d, b), is1)), left)),
+                ext_products(p1, q1, d1, b1, through(erase(c), turn(right), beta(c, Prod(d1, b1), is2))),
             ):
                 case (Both(one_d, one_b), Both(two_d, two_b)):
                     return back(t)(Both(first_part(there(t)(m)), lambda x: lambda h: fits_into(
-                        n, low, tower, put_in(b, x), put_in(b1, x), B(x)(same_meaning(
-                            n, low, d1, d, D1, D, alike_turn(alike_then(p, one_d, alike_then(p1, same_d, two_d))), domain1, domain, x, h
-                        )), B1(x)(h), fits_subst(lambda y: first(x, y), b, b1, alike_fits(b, q, b1, one_b, fits_alike(q, q1, b1, more, two_b))),
-                        result(x)(same_meaning(
-                            n, low, d1, d, D1, D, alike_turn(alike_then(p, one_d, alike_then(p1, same_d, two_d))), domain1, domain, x, h
-                        )), result1(x)(h), App(t, x), second_part(there(t)(m))(x)(same_meaning(
-                            n, low, d1, d, D1, D, alike_turn(alike_then(p, one_d, alike_then(p1, same_d, two_d))), domain1, domain, x, h
+                        n, low, tower, put_in(b, x), put_in(b1, x), B(x)(ext_meaning(
+                            n, low, d1, d, D1, D, turn(through(erase(p), one_d, through(erase(p1), same_d, two_d))), domain1, domain, x, h
+                        )), B1(x)(h), fits_subst(lambda y: first(x, y), b, b1, ext_fits(b, q, b1, one_b, fits_ext(q, q1, b1, more, two_b))),
+                        result(x)(ext_meaning(
+                            n, low, d1, d, D1, D, turn(through(erase(p), one_d, through(erase(p1), same_d, two_d))), domain1, domain, x, h
+                        )), result1(x)(h), App(t, x), second_part(there(t)(m))(x)(ext_meaning(
+                            n, low, d1, d, D1, D, turn(through(erase(p), one_d, through(erase(p1), same_d, two_d))), domain1, domain, x, h
                         )),
                     )))
 
@@ -867,7 +892,7 @@ type InUniverse[u: Level, n: Nat, low: Fn[Nat, Term, Type[u]], i: Nat, t: Term] 
 def in_universe[u: Level](n: Nat, low: Fn[Nat, Term, Type[u]], i: Nat, t: Term, m: Belongs[n, low, Sort(i), t]) -> InUniverse[n, low, i, t]:
     match m:
         case Pair(P, Both(r, h)):
-            match sort_means(n, low, Sort(i), P, i, alike_same(Sort(i)), r):
+            match sort_means(n, low, Sort(i), P, i, same(Sort(i)), r):
                 case IsSortMeans(less, there, _):
                     return Both(less, there(t)(h))
 

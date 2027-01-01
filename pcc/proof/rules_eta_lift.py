@@ -13,10 +13,10 @@ from pcc.proof.rules_extensional import (
     EApp, EBase, EBeta, EEta, ELam, ENum, EProd, ERec, ESort, ESucc, EUnfold, EVar, EZero, Next, Path, Step, Stop,
     fresh_body, rename_step,
 )
-from pcc.proof.rules_fits import below_sort, prod_fits_no_num
+from pcc.proof.rules_fits import prod_fits_no_sort, prod_fits_no_num
 from pcc.proof.rules_reduction import (
     Go, ParApp, ParBeta, ParLam, ParProd, ParRecSucc, ParRecZero, Pars, Stay, par_same, pars_arg, pars_rec_motive, pars_rec_number,
-    pars_rec_step, pars_rec_zero, pars_succ, pars_then, prod_stays, no_parts,
+    pars_rec_step, pars_rec_zero, pars_succ, pars_then,
 )
 from pcc.proof.rules_terms import (
     App, Lam, Num, Prod, Rec, Rename, Sort, Subst, Succ, Term, Var, Zero, ext, exts, first, put_in, rename, rename_shift, shift,
@@ -317,9 +317,7 @@ def not_number(ctx0: List[Term], a: Term, b: Term, d: Typed[ctx0, Lam(a, b), Num
 def not_type(ctx: List[Term], a: Term, b: Term, i: Nat, d: Typed[ctx, Lam(a, b), Sort(i)]) -> Empty:
     match lam_parts(ctx, a, b, Sort(i), d):
         case LamPart(c, _, _, _, _, _, fits):
-            match below_sort(Prod(a, c), i, fits):
-                case Pair(j, Both(run, _)):
-                    return no_parts(j, a, c, prod_stays(a, c, run))
+            return prod_fits_no_sort(a, c, i, fits)
 
 
 def lift_step(

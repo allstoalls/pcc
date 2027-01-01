@@ -531,7 +531,7 @@ successor and recursion over a number, as data of the system, and prove:
 - Two reductions of one term can be joined (`confluence`). A universe never
   equals a function type, and equal function types have equal parts.
 - A universe fits only one that is at least as large. If one function type fits
-  another, the domains have a common reduct and the results fit
+  another, the domains agree up to conversion and the results fit
   (`sort_fits`, `prod_fits`).
 - Replacing a variable by a term of its type keeps types (`typed_put_in`), and
   so does reduction (`typed_pars`).
@@ -541,9 +541,9 @@ successor and recursion over a number, as data of the system, and prove:
 - `infer` returns a type together with its derivation, so its answers are
   correct by construction.
 - A closed term without a redex is no proof of falsity (`no_finished_proof`).
-- The type of numbers is a member of the first universe and fits only what
-  reduces to it (`above_num`, `below_num`). Each statement above holds with
-  numbers in the terms.
+- The type of numbers is a member of the first universe. It fits only its
+  conversion class (`above_num`, `below_num`). A well-formed type in that
+  class reduces to the type of numbers (`reaches_num`).
 - A recursion over a number has the type that its motive gives for the number
   (`rec_type`), and the result may be a term or a type. Over zero it reduces to
   its first case, and over a successor to its step applied to the number before
@@ -562,9 +562,8 @@ machine ends in the numeral that the proved reduction ends in.
 
 What is not covered:
 
-- The kernel also equates a function with its expansion `x -> f(x)` and a
-  record with its constructor applied to its fields. The conversion used by
-  the decision leaves both out. A test shows the difference for functions.
+- The kernel equates a record with its constructor applied to its fields.
+  Records are outside these core rules.
 - Numbers are the one data type of these rules, with one recursion. The rules
   leave out inductive families in general, case trees, level parameters and
   numerals written as literals. What is proved about them stands in the next
@@ -590,15 +589,36 @@ leading product. Both work within the tower of the supplied derivations.
 The second comparison handles functions returning functions and types
 that compute to products.
 
-`rules_eta_index.py` checks the indices of a neutral family `Q`. It proves
-that `Q f` and `Q (lambda x: f(x))` are types in the example and that the
-old fitting rule cannot relate them. While the head remains neutral the
-model reads both types as the terms that reduce to a neutral term. A typed
-substitution can turn the head into a constant function and the application
-into a number type. The missing step is transport through such substitutions
-for general families. These comparisons have not changed `Fits` or `Typed`.
-The application in `test_only_the_kernel_equates_a_function_with_its_expansion`
-still separates inference from the running kernel.
+`rules_eta_index.py` checks the indices of a neutral family `Q`.
+The applications `Q f` and `Q (lambda x: f(x))` can be distinct beta
+normal forms. A substitution may replace the family by a function that
+computes on the index. In `rules_eta_transport.py`, `applications` proves
+that comparison survives such a substitution and `transport` carries
+membership to the other type, including when the head starts computing.
+
+`Fits` uses this comparison at types and product domains. It allows
+universe growth only along results. The implementation separates
+comparison from ordinary computation.
+
+- `rules_extensional.py` proves confluence of parallel beta, eta and
+  number computation on comparison terms. `rules_erasure.py` fixes
+  lambda labels to a single annotation, preserves product domains and
+  embeds ordinary computation. `Ext` requires a common reduct of those
+  comparison copies. The typing rule for a lambda still checks its domain.
+- `rules_eta_lift.py` recovers ordinary computation followed by shortening
+  for a typed input. A type cannot compute to a lambda. The original
+  annotated type therefore exposes an actual universe, product or number
+  head when the comparison requires one.
+- `rules_short.py` removes a final application to the bound variable
+  only if the function is independent of that variable. On normal terms
+  `rules_short_normal.py` proves stability and uniqueness of the result.
+  This gives both directions of the equality decision.
+
+In the regression, `q` has type `Q (lambda x: f(x))` and `g` expects
+`Q f`. The derivation `apply_at_expansion` retains the dependent result
+of applying `g` to the original `q`. The running kernel, `infer`, `decide`
+and quick inference accept the application. All four reject replacing
+the expansion by the identity function when `f` is a free variable.
 
 ### A condition inside a function can be used in its proof
 
@@ -751,8 +771,8 @@ without a bound on the work:
 
 - Whether two terms that halt have a common reduct (`alike_decided`): exactly
   when their normal forms are the same term.
-- Whether one type that halts fits another (`fits_decided`): read off the shape
-  of the normal forms.
+- Whether one type that halts fits another (`fits_decided`), by comparing
+  the eta-short copies of the normal forms.
 - Which least type a term has, or that it has none (`decide`), and whether it has
   a given type (`check`). Where `infer` answers `Nothing`, `decide` returns a
   function from any typing of the term to a contradiction.
