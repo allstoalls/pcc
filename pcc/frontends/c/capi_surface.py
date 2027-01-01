@@ -134,6 +134,7 @@ _DEFAULT_SYMBOLS = (
     CApiSymbol("PyLong_FromSsize_t", "longobject.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyLong_FromSize_t", "longobject.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyLong_FromDouble", "longobject.h", CApiPriority.RUNTIME_CORE, True),
+    CApiSymbol("PyLong_AS_LONG", "longobject.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyLong_AsLongLong", "longobject.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyLong_AsDouble", "longobject.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyLong_AsInt", "longobject.h", CApiPriority.RUNTIME_CORE, True),

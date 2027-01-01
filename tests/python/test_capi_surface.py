@@ -810,6 +810,7 @@ def test_capi_report_is_json_ready():
         "PyLong_FromUInt64",
         "PyLong_FromVoidPtr",
         "PyLong_FromDouble",
+        "PyLong_AS_LONG",
         "PyLong_AsLongAndOverflow",
         "PyLong_AsUnsignedLong",
         "PyLong_AsUnsignedLongLong",

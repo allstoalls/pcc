@@ -1435,6 +1435,7 @@ PyObject *PyLong_FromSsize_t(Py_ssize_t value);
 PyObject *PyLong_FromSize_t(size_t value);
 PyObject *PyLong_FromDouble(double value);
 long PyLong_AsLong(PyObject *obj);
+#define PyLong_AS_LONG(obj) PyLong_AsLong((PyObject *)(obj))
 int PyLong_AsInt(PyObject *obj);
 int PyLong_AsInt32(PyObject *obj, int32_t *pvalue);
 int PyLong_AsInt64(PyObject *obj, int64_t *pvalue);
