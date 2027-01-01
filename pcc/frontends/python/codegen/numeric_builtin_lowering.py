@@ -312,7 +312,7 @@ class NumericBuiltinLoweringMixin:
                     _I64,
                     name=self._fresh("int.from_bool"),
                 )
-            return v
+            return self._exact_int_of_int_value(expr, v)
         if isinstance(arg_ty, FloatType):
             v = self._emit_expr(arg)
             return self._emit_float_to_i64_lane(v, expr)
@@ -933,29 +933,11 @@ class NumericBuiltinLoweringMixin:
         if isinstance(a_ty, (DynType, IntType)):
             return self._emit_abs_runtime(expr)
         if isinstance(a_ty, BoolType):
-            # bool is always 0/1, so the i64 path is exact. (NOTE: ``abs(bool)``
-            # is an ``int`` in CPython and ``print(abs(True))`` hits a separate
-            # pre-existing bool-print typing bug — tracked separately, not
-            # widened here to keep this fix scoped to the bignum truncation.)
-            v = self._emit_expr_as_i64(a_expr)
-            zero = ir.Constant(_I64, 0)
-            neg = self.builder.icmp_signed(
-                "<",
-                v,
-                zero,
-                name=self._fresh("abs.neg"),
-            )
-            negated = self.builder.sub(
-                zero,
-                v,
-                name=self._fresh("abs.negate"),
-            )
-            return self.builder.select(
-                neg,
-                negated,
-                v,
-                name=self._fresh("abs"),
-            )
+            # 0 or 1, as an int. A bool in an object takes the runtime's way.
+            value = self._emit_expr(a_expr)
+            if self._ir_type_matches(value.type, _I1):
+                return self.builder.zext(value, _I64, name=self._fresh("abs.b2i"))
+            return self._emit_object_unary("py_obj_abs", expr, a_expr, value)
         if isinstance(a_ty, FloatType):
             # Clear the sign bit, as CPython does: -0.0 and a negative NaN
             # compare false against zero, so compare-and-negate kept their

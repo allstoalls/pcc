@@ -3912,6 +3912,25 @@ def _classmethod_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     return pcc_descriptor_new(PY_TYPE_CLASSMETHOD, args)
 
 
+def _bool_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    """``bool.__new__(cls, x=False)``, where ``cls`` is bool: nothing derives from it."""
+    cls = py_tuple_get(args, 0)
+    positional = py_tuple_get(args, 1)
+    keywords = py_tuple_get(args, 2)
+    result = null()
+    if ptr_is_null(cls) == 0 and ptr_is_null(positional) == 0 and ptr_is_null(keywords) == 0:
+        if not _ptr_is_class(cls):
+            _new_receiver_error(cstr("bool"), cls, 0)
+        elif py_builtin_type_class_tag(cls) != PY_TYPE_BOOL:
+            _new_receiver_error(cstr("bool"), cls, 1)
+        else:
+            result = py_obj_call(cls, positional, keywords)
+    py_decref(keywords)
+    py_decref(positional)
+    py_decref(cls)
+    return result
+
+
 def _frozenset_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     """``frozenset.__new__(cls, iterable=())``: the frozen set itself, or a
     new ``cls`` instance that holds it."""
@@ -4082,12 +4101,12 @@ def _exception_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
 @c_abi_export("pcc_class_has_cached_new")
 def _has_cached_new(owner) -> int:
     """Whether ``owner`` is a builtin class whose ``__new__`` is made when
-    something first asks for it: object, type, str, dict, list, set, frozenset,
+    something first asks for it: object, type, bool, str, dict, list, set, frozenset,
     property, staticmethod, classmethod and the exceptions."""
     if ptr_eq(owner, global_load_ptr("py_object_root_cache")) != 0:
         return 1
     tag: int = py_builtin_type_class_tag(owner)
-    if tag == PY_TYPE_STR or tag == PY_TYPE_CLASS:
+    if tag == PY_TYPE_STR or tag == PY_TYPE_CLASS or tag == PY_TYPE_BOOL:
         return 1
     if tag == PY_TYPE_DICT or tag == PY_TYPE_LIST or tag == PY_TYPE_SET or tag == _FROZENSET_CLASS_TAG:
         return 1
@@ -4115,6 +4134,8 @@ def _object_new_cache_fill(root, result_slot) -> None:
                     function = py_func_new_bound(_exception_new_entry, captures, cstr("__new__"), null())
                 elif tag == PY_TYPE_STR:
                     function = py_func_new_bound(_str_new_entry, captures, cstr("__new__"), null())
+                elif tag == PY_TYPE_BOOL:
+                    function = py_func_new_bound(_bool_new_entry, captures, cstr("__new__"), null())
                 elif tag == PY_TYPE_CLASS:
                     function = py_func_new_bound(_type_new_entry, captures, cstr("__new__"), null())
                 elif tag == PY_TYPE_DICT:
@@ -7656,6 +7677,7 @@ def _module_getattr(module, name):
     return pcc_gc_take_slot(output)
 
 
+@c_abi_export("pcc_class_new_unsafe_error")
 def _new_unsafe_error(owner, cls, other) -> c_ptr:
     """CPython's error for ``owner.__new__(cls)`` when only the allocator of
     ``other`` can make a ``cls``."""

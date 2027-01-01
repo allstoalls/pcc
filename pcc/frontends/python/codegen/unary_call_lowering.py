@@ -206,6 +206,11 @@ class UnaryCallLoweringMixin:
             # ``_bits_to_float64`` produced 0.0 for every negative double.
             return self._emit_dynamic_unary(expr, operand)
         if expr.op == "+":
+            if isinstance(operand.type, ir.PointerType) and isinstance(ty, (IntType, BoolType)):
+                # The object can be a bool, of which + makes an int.
+                return self._emit_dynamic_unary(expr, operand)
+            if isinstance(ty, BoolType):
+                return self.builder.zext(operand, _I64, name=self._fresh("pos.b2i"))
             return operand
         if expr.op == "-":
             if isinstance(ty, ComplexType):
@@ -317,9 +322,13 @@ class UnaryCallLoweringMixin:
             "-": "py_obj_neg",
             "~": "py_obj_invert",
         }[expr.op]
+        return self._emit_object_unary(runtime_name, expr, expr.operand, operand)
+
+    def _emit_object_unary(self, runtime_name: str, expr: Expr, source: Expr, operand: ir.Value) -> ir.Value:
+        """The runtime's answer for the object ``operand``, the value of ``source``; a new reference."""
         operand_owned = (
             operand not in self._cpy_values
-            and self._pcc_pointer_source_is_owned(expr.operand)
+            and self._pcc_pointer_source_is_owned(source)
         )
         operand_pinned = operand not in self._cpy_values
         operand_cleanup = ()
@@ -854,7 +863,7 @@ class UnaryCallLoweringMixin:
         if attr.name == "__new__":
             if (
                 builtin_name in (
-                    "object", "str", "int", "float", "complex", "tuple", "bytes", "bytearray",
+                    "object", "str", "bool", "int", "float", "complex", "tuple", "bytes", "bytearray",
                     "dict", "list", "set", "frozenset",
                 )
                 or builtin_exc_tag_or_missing(builtin_name) >= 0

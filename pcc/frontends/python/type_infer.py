@@ -2517,7 +2517,7 @@ def _infer_expr(ctx: _InferCtx, scope: _Scope, expr: Expr) -> Expr:
                         func=callee,
                         args=new_args,
                         kwargs=new_kwargs,
-                        ty=new_args[0].ty,
+                        ty=TYPE_INT if isinstance(new_args[0].ty, BoolType) else new_args[0].ty,
                     )
             if bname in ("repr",):
                 return replace(

@@ -914,8 +914,8 @@ class AttrLoadLoweringMixin:
             # for a descriptor it does not own.
             builtin_name = expr.obj.ident
             if builtin_name in (
-                "str", "complex", "tuple", "bytes", "bytearray", "dict", "list", "set",
-                "frozenset", "type", "object",
+                "str", "bool", "int", "float", "complex", "tuple", "bytes", "bytearray", "dict", "list",
+                "set", "frozenset", "type", "object",
             ):
                 # The type itself answers with its allocator.
                 return self._take_slot_call_root(
