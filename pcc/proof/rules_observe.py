@@ -13,7 +13,7 @@ from pcc.proof.prelude import (
     And, Both, Cons, Dec, Eq, Exists, Inl, Inr, Just, List, Maybe, Nil, Nothing, Or, Pair, Refl, monus,
 )
 from pcc.proof.rules_check import lookup
-from pcc.proof.rules_mutual import Headers, at, count
+from pcc.proof.rules_mutual import Header, Headers, at, count
 from pcc.proof.rules_normal import Normal
 from pcc.proof.rules_record import Terms, item, scope
 from pcc.proof.rules_record_declaration import apply
@@ -79,17 +79,26 @@ def earlier(lib: Library, i: Nat) -> Role:
             return earlier(rest, i - 1)
 
 
-def role(f: Frame, x: Nat) -> Role:
-    match x < f.depth + f.params:
-        case True:
+def resolve(entry: Maybe[Header], lib: Library, old: Nat) -> Role:
+    match entry:
+        case Just(h):
+            return Sibling(width(h.indices))
+        case Nothing():
+            return earlier(lib, old)
+
+
+def locate(n: Nat, hs: Headers, lib: Library, x: Nat) -> Role:
+    match n, x:
+        case (0, _):
+            return resolve(at(hs, x), lib, monus(x, count(hs)))
+        case (_, 0):
             return Local()
-        case False:
-            i = monus(x, f.depth + f.params)
-            match at(f.headers, i):
-                case Just(h):
-                    return Sibling(width(h.indices))
-                case Nothing():
-                    return earlier(f.library, monus(i, count(f.headers)))
+        case (_, _):
+            return locate(n - 1, hs, lib, x - 1)
+
+
+def role(f: Frame, x: Nat) -> Role:
+    return locate(f.depth + f.params, f.headers, f.library, x)
 
 
 def domains(k: Term) -> Terms:
