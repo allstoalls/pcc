@@ -30,6 +30,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_NONE,
     PYSTROBJECT_BYTE_LEN_OFFSET,
     PYTUPLEOBJECT_ITEMS_OFFSET,
+    PYTUPLEOBJECT_LEN_OFFSET,
     C_POINTER_SIZE,
     PYCLASSMETHOD_FUNC_OFFSET,
     PYCLASSMETHOD_NAME_HASH_OFFSET,
@@ -113,6 +114,7 @@ from pcc.unsafe import (
     global_store_ptr,
     int_to_ptr,
     is_tagged_int,
+    untag_int,
     load_i32,
     load_i64,
     load_i8,
@@ -280,6 +282,7 @@ pcc_attribute_error_context = extern("pcc_attribute_error_context", (c_ptr, c_pt
 pcc_func_call_one = extern("pcc_func_call_one", (c_ptr, c_ptr, c_ptr), c_ptr)
 pcc_func_call_two = extern("pcc_func_call_two", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 pcc_obj_getattr_by_record = extern("pcc_obj_getattr_by_record", (c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_attribute_error_context = extern("pcc_attribute_error_context", (c_ptr, c_ptr), c_void)
 pcc_obj_load_method_by_record = extern("pcc_obj_load_method_by_record", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 pcc_obj_method_has_native_entry_by_record = extern(
     "pcc_obj_method_has_native_entry_by_record", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64
@@ -1650,7 +1653,7 @@ def _property_read_at(o, name, site):
         py_decref(o)
         if load_i64(handled, 0) != 0:
             return result
-    return pcc_obj_getattr_by_record(o, name, site)
+    return _descriptor_read_at(o, name, site)
 
 
 def _property_store_at(o, name, value, site) -> int:
@@ -1670,6 +1673,66 @@ def _property_store_at(o, name, value, site) -> int:
             py_decref(result)
             return 0
     return pcc_obj_setattr_by_record(o, name, value, site)
+
+
+# collections._tuplegetter, the descriptor of a field of a namedtuple.
+define_global_ptr_null("pcc_tuple_getter_class")
+
+
+@c_abi_export("py_class_note_tuple_getter")
+def py_class_note_tuple_getter(cls) -> None:
+    """The first field of an instance of `cls` is a number, and its
+    ``__get__`` gives the item with this number of the tuple that it is
+    asked for."""
+    py_incref(cls)
+    global_store_ptr("pcc_tuple_getter_class", cls)
+
+
+def _tuple_item_alone(o, getter):
+    """A new reference to the item of the tuple `o`, an instance of a subclass,
+    that a tuple getter names; NULL when its ``__get__`` has to say what is
+    wrong, and then nothing has happened."""
+    items = py_tuple_payload(o)
+    number = load_ptr(getter, PYINSTANCEOBJECT_FIELDS_OFFSET)
+    if ptr_is_null(items) != 0 or is_tagged_int(number) == 0:
+        return null()
+    index: int = untag_int(number)
+    if index < 0 or index >= load_i64(items, PYTUPLEOBJECT_LEN_OFFSET):
+        return null()
+    item = load_ptr(items, PYTUPLEOBJECT_ITEMS_OFFSET + index * C_POINTER_SIZE)
+    return item if is_tagged_int(item) != 0 or pcc_gc_retain_alone(item) != 0 else null()
+
+
+def _is_tuple_getter(descriptor) -> int:
+    tag: int = load_i32(descriptor, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag != PY_TYPE_INSTANCE and (tag < PY_TYPE_USER_CLASS_START or tag >= PY_TYPE_CEXT_TAG_BASE):
+        return 0
+    return ptr_eq(load_ptr(descriptor, PYINSTANCEOBJECT_CLS_OFFSET), global_load_ptr("pcc_tuple_getter_class"))
+
+
+def _descriptor_read_at(o, name, site):
+    """`o.name` where the site has a data descriptor of the class: what
+    `_instance_getattr_default_body` gives for the record, after all that a
+    lookup asks before it. pcc/proof/descriptor_read.py."""
+    if _is_tuple_getter(load_ptr(site, 16)) != 0:
+        item = _tuple_item_alone(o, load_ptr(site, 16))
+        if ptr_is_null(item) == 0:
+            return item
+    cls = load_ptr(site, 0)
+    descriptor = _attr_res_hold(site)
+    if ptr_is_null(descriptor) != 0:
+        return pcc_obj_getattr_by_record(o, name, site)
+    value = _descriptor_call_get(descriptor, o, cls)
+    py_decref(descriptor)
+    if ptr_is_null(value) == 0:
+        return value
+    if py_err_occurred() == 0:
+        # It only answers for stores: the lookup goes on without it.
+        return pcc_obj_getattr_by_record(o, name, site)
+    result = _descriptor_read_failed(o, cls, name, null(), null())
+    if ptr_is_null(result) != 0:
+        pcc_attribute_error_context(o, name)
+    return result
 
 
 @c_abi_export("py_obj_getattr_at")
