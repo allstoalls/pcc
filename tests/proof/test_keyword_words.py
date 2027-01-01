@@ -23,10 +23,12 @@ REFUSE = '''    index = given
             pcc_gc_store_root(word, null())
         index = index + 1
 '''
-PLAIN = '''    index = given
-    while index < arity:
-        store_ptr(frame, (_VECTOR_FRAME_ARGS_SLOT + index) * C_POINTER_SIZE, _tuple_borrow_known(defaults, index))
-        index = index + 1
+PLAIN = '''    index: int = arity
+    while index > given:
+        index = index - 1
+        kind = _tuple_borrow_known(kinds, index)
+        default = _tuple_borrow_known(defaults, index)
+        store_ptr(frame, (_VECTOR_FRAME_ARGS_SLOT + index) * C_POINTER_SIZE, default)
 '''
 MAKE = '''    index: int = given
     while index < arity:
@@ -75,9 +77,8 @@ def test_the_theorems_check():
     (REFUSE, REFUSE.replace('_SLOT + index)', '_SLOT + (index + 1))')),
     (REFUSE, REFUSE.replace('(1, index)', '(1, 0)')),
     (REFUSE, REFUSE.replace('index = index + 1', 'index = index + 2')),
-    (PLAIN, PLAIN.replace('index = given', 'index = given + 1')),
     (PLAIN, PLAIN.replace('_SLOT + index)', '_SLOT + (index + 1))')),
-    (PLAIN, PLAIN.replace('index = index + 1', 'index = index + 2')),
+    (PLAIN, PLAIN.replace('_SLOT + index)', '_SLOT + given)')),
 ])
 def test_a_wrong_release_has_no_proof(old, new):
     generated = extract.translate(altered(old, new))
@@ -91,11 +92,20 @@ def test_a_wrong_release_has_no_proof(old, new):
 
 @pytest.mark.parametrize('old,new', [
     (REFUSE, ''),
-    (PLAIN, ''),
+    (PLAIN, PLAIN.replace('index) * C_POINTER_SIZE, default)', 'index) * C_POINTER_SIZE, kind)')),
+    (PLAIN, PLAIN.replace('int = arity', 'int = arity - 1')),
+    (PLAIN, PLAIN.replace('index > given', 'index > given + 1')),
+    (PLAIN, PLAIN.replace('index = index - 1', 'index = index - 2')),
     (PLAIN, PLAIN.replace('(defaults, index)', '(defaults, given)')),
-    ('                or ptr_eq(_tuple_borrow_known(has_defaults, index), marked) == 0\n', ''),
-    ('                or ptr_is_null(_tuple_borrow_known(defaults, index)) != 0):', '                ):'),
-    ('if given < arity and named == 0 and count == 0:', 'if given < arity and count == 0:'),
+    (' or ptr_is_null(default) != 0\n                or ptr_eq(_tuple_borrow_known(has_defaults, index), marked) == 0):', ' or ptr_is_null(default) != 0):'),
+    (' or ptr_is_null(default) != 0\n', '\n'),
+    # The caller would find what a declined call had written.
+    ("""            while index < arity:
+                store_ptr(frame, (_VECTOR_FRAME_ARGS_SLOT + index) * C_POINTER_SIZE, null())
+                index = index + 1
+            return 0
+""", '            return 0\n'),
+    ('if given < arity and named == 0 and count == 0 and only_rest == 0:', 'if given < arity and count == 0 and only_rest == 0:'),
     ('if filled == 0 and (given < arity or named != 0 or count > 0):', 'if given < arity or named != 0 or count > 0:'),
     (FILLED, FILLED.replace('owned | ', '')),
     (FILLED, FILLED.replace(OWNED, 'pass')),
@@ -107,7 +117,7 @@ def test_a_wrong_release_has_no_proof(old, new):
     ('        if py_err_occurred() == 0:\n            return owned\n', '        return owned\n'),
     ('            if default_kind != 0:\n                store_ptr', '            if default_kind == 1:\n                store_ptr'),
     ('if default_kind == 2:\n                factories', 'if default_kind != 0:\n                factories'),
-    ('        return py_list_new(0)\n    if ptr_eq(factory', '        return py_dict_new()\n    if ptr_eq(factory'),
+    ('        return py_list_new(0)\n    if (ptr_eq(factory', '        return py_dict_new()\n    if (ptr_eq(factory'),
     ('_vector_rest_tuple(rest))\n            owns = 1', '_vector_rest_tuple(rest))'),
     ('kwargs, words, count))\n            owns = 1', 'kwargs, words, count))'),
     ('_tuple_borrow_known(names, index)))\n                owns = 1', '_tuple_borrow_known(names, index)))'),

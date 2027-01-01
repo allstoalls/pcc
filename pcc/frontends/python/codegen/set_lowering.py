@@ -125,11 +125,17 @@ class SetLoweringMixin:
             is_set = None
             method_root = None
             has_self = None
+            done = None
+            operand_count = len(roots)
+            # With such arguments the call of another object's method shares
+            # nothing with the set's.
+            standing = dynamic and not keywords and self._method_call_stands(positional, receiver_root)
             if dynamic:
-                method_root = self._new_slot_call_root("set.call.generic.method")
-                roots.append(method_root)
-                self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-                self._cpy_operand_cleanup_block = self._try_err_block
+                if not standing:
+                    method_root = self._new_slot_call_root("set.call.generic.method")
+                    roots.append(method_root)
+                    self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                    self._cpy_operand_cleanup_block = self._try_err_block
                 tag = self._slot_call_runtime_call(
                     "py_obj_type_tag", (receiver_root,), span=expr.span,
                 )
@@ -149,6 +155,17 @@ class SetLoweringMixin:
                 set_exit = self.builder.block
                 self.builder.cbranch(is_set, ready, lookup)
                 self.builder.position_at_end(lookup)
+            if standing:
+                label = "method." + attr.name
+                made = self._emit_standing_method_call(
+                    self.builder.load(receiver_root, name=self._fresh(label + ".receiver")),
+                    self._attr_name_ptr(attr.name), positional, attr.span, expr.span, label,
+                )
+                self._publish_slot_call_owned(result_root, made, label=label)
+                done = self.current_function.append_basic_block(self._fresh("set.call.done"))
+                self.builder.branch(done)
+                self.builder.position_at_end(ready)
+            elif dynamic:
                 # Python resolves the method before evaluating any argument.
                 # A class merely sharing a set method's name stays generic.
                 # A positional call loads a plain class function with the
@@ -196,8 +213,7 @@ class SetLoweringMixin:
             roots.append(kwargs_root)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            done = None
-            if dynamic:
+            if dynamic and not standing:
                 native = self.current_function.append_basic_block(self._fresh("set.call.native"))
                 generic = self._append_unlikely_block("set.call.generic")
                 done = self.current_function.append_basic_block(self._fresh("set.call.done"))
@@ -229,6 +245,9 @@ class SetLoweringMixin:
             self._slot_call_note_published(result_root)
             self._emit_post_call_err_check(expr.span)
             self._slot_call_check_status(status, "set method call", expr.span)
+            if standing:
+                self._release_slot_call_roots(tuple(roots[operand_count:]))
+                del roots[operand_count:]
             if done is not None:
                 self.builder.branch(done)
                 self.builder.position_at_end(done)

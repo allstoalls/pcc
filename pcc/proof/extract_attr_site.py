@@ -60,10 +60,13 @@ return pcc_dict_value_at_place(own, load_ptr(site, _SITE_OWN_KEY), (load_i32(sit
 ''',
     "py_obj_getattr_at": '''
 if _site_knows(o, site) != 0:
-    if load_i32(site, 12) == _ATTR_RES_FIELD:
+    kind: int = load_i32(site, 12)
+    if kind == _ATTR_RES_FIELD:
         field = load_ptr(o, PYINSTANCEOBJECT_FIELDS_OFFSET + load_i64(site, 16) * C_POINTER_SIZE)
         if is_tagged_int(field) != 0 or (ptr_is_null(field) == 0 and pcc_gc_retain_alone(field) != 0):
             return field
+    elif kind == _ATTR_RES_DATA_DESCRIPTOR:
+        return _property_read_at(o, name, site)
     elif load_i32(site, 36) >= 64:
         value = _own_value_at_place(o, site)
         if ptr_is_null(value) == 0:
@@ -88,7 +91,137 @@ if _site_knows(o, site) != 0:
         if ptr_is_null(value) == 0:
             {own_write}
             return value
+    elif load_i32(site, 12) == _ATTR_RES_CLASS_ATTR:
+        receiver = stack_alloc(C_POINTER_SIZE)
+        function = pcc_class_wrapped_method_alone(o, name, site, receiver)
+        if ptr_is_null(function) == 0:
+            {wrapped_write}
+            if ptr_is_null(load_ptr(receiver, 0)) == 0:
+                return _classmethod_bind(load_ptr(site, 16), load_ptr(receiver, 0))
+            py_incref(function)
+            return function
 return pcc_obj_load_method_by_record(o, name, out_self, site)
+''',
+    "_wrapped_function_at": '''
+value = load_ptr(site, 16)
+if is_tagged_int(value) != 0 or load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) != wrapper:
+    return null()
+function = load_ptr(value, offset)
+if ptr_is_null(function) != 0 or is_tagged_int(function) != 0 or load_i32(function, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC:
+    return null()
+return function
+''',
+    "pcc_class_wrapped_method_alone": '''
+if _site_knows(o, site) == 0 or load_i32(site, 12) != _ATTR_RES_CLASS_ATTR or _nothing_own(o, name, site) == 0:
+    return null()
+function = _wrapped_function_at(site, PY_TYPE_CLASSMETHOD, PYCLASSMETHODOBJECT_FUNC_OFFSET)
+if ptr_is_null(function) == 0:
+    store_ptr(receiver_out, 0, load_ptr(o, PYINSTANCEOBJECT_CLS_OFFSET))
+    return function
+store_ptr(receiver_out, 0, null())
+return _wrapped_function_at(site, PY_TYPE_STATICMETHOD, PYSTATICMETHODOBJECT_FUNC_OFFSET)
+''',
+    "_property_function_at": '''
+descriptor = load_ptr(site, 16)
+if load_i32(descriptor, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_PROPERTY:
+    return null()
+function = load_ptr(descriptor, offset)
+if ptr_is_null(function) != 0 or is_tagged_int(function) != 0 or load_i32(function, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC:
+    return null()
+return function
+''',
+    "_property_read_at": '''
+getter = _property_function_at(site, PYPROPERTYOBJECT_FGET_OFFSET)
+if ptr_is_null(getter) == 0:
+    handled = stack_alloc(8)
+    py_incref(o)
+    result = pcc_func_call_one(getter, o, handled)
+    if ptr_is_null(result) != 0 and load_i64(handled, 0) != 0:
+        result = _descriptor_read_failed(o, load_ptr(o, PYINSTANCEOBJECT_CLS_OFFSET), name, null(), null())
+        if ptr_is_null(result) != 0:
+            pcc_attribute_error_context(o, name)
+    py_decref(o)
+    if load_i64(handled, 0) != 0:
+        return result
+return pcc_obj_getattr_by_record(o, name, site)
+''',
+    "_property_store_at": '''
+setter = _property_function_at(site, PYPROPERTYOBJECT_FSET_OFFSET)
+if ptr_is_null(setter) == 0:
+    handled = stack_alloc(8)
+    py_incref(o)
+    py_incref(value)
+    result = pcc_func_call_two(setter, o, value, handled)
+    py_decref(value)
+    py_decref(o)
+    if load_i64(handled, 0) != 0:
+        if ptr_is_null(result) != 0:
+            return -1
+        py_decref(result)
+        return 0
+return pcc_obj_setattr_by_record(o, name, value, site)
+''',
+    "_descriptor_call_get": '''
+if _is_extension_value(descriptor):
+    return _extension_descriptor_get(descriptor, obj, owner)
+if ptr_is_null(descriptor) == 0:
+    if is_tagged_int(descriptor) == 0:
+        if load_i32(descriptor, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_CLASSMETHOD:
+            return _classmethod_bind(descriptor, owner)
+        if load_i32(descriptor, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STATICMETHOD:
+            func = pcc_gc_load_ptr(descriptor, ptr_add(descriptor, PYSTATICMETHODOBJECT_FUNC_OFFSET))
+            py_incref(func)
+            return func
+        if load_i32(descriptor, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_PROPERTY:
+            fget = pcc_gc_load_ptr(descriptor, ptr_add(descriptor, PYPROPERTYOBJECT_FGET_OFFSET))
+            if ptr_eq(obj, global_load_ptr('py_None')) != 0:
+                py_incref(descriptor)
+                return descriptor
+            if ptr_is_null(fget) != 0:
+                _property_raise_missing(descriptor, obj, cstr(' object has no getter'))
+                return null()
+            return _descriptor_function_call(fget, 1, obj, null(), null(), cstr('property __get__'))
+method = _descriptor_method(descriptor, cstr('__get__'), _SPECIAL_GET)
+if ptr_is_null(method) != 0:
+    return pcc_slot_descriptor_access(descriptor, obj, null(), 0)
+return _descriptor_function_call(method, 3, descriptor, obj, owner, cstr('descriptor __get__'))
+''',
+    "_descriptor_call_set": '''
+if _is_extension_value(descriptor):
+    return pcc_capi_value_descr_set(descriptor, obj, value)
+if ptr_is_null(descriptor) == 0:
+    if is_tagged_int(descriptor) == 0:
+        if load_i32(descriptor, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_PROPERTY:
+            fset = pcc_gc_load_ptr(descriptor, ptr_add(descriptor, PYPROPERTYOBJECT_FSET_OFFSET))
+            if ptr_is_null(fset) != 0:
+                _property_raise_missing(descriptor, obj, cstr(' object has no setter'))
+                return -1
+            out = _descriptor_function_call(fset, 2, obj, value, null(), cstr('property __set__'))
+            if ptr_is_null(out) != 0:
+                return -1
+            py_decref(out)
+            return 0
+method = _descriptor_method(descriptor, cstr('__set__'), _SPECIAL_SET)
+if ptr_is_null(method) != 0:
+    return _slot_descriptor_store(descriptor, obj, value, cstr('__set__'))
+out = _descriptor_function_call(method, 3, descriptor, obj, value, cstr('descriptor __set__'))
+if ptr_is_null(out) != 0:
+    return -1
+py_decref(out)
+return 0
+''',
+    "_classmethod_bind": '''
+if ptr_is_null(descriptor) != 0 or ptr_is_null(cls) != 0:
+    return null()
+if is_tagged_int(descriptor) != 0 or load_i32(descriptor, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_CLASSMETHOD:
+    return descriptor
+func = pcc_gc_load_ptr(descriptor, ptr_add(descriptor, PYCLASSMETHODOBJECT_FUNC_OFFSET))
+if ptr_is_null(func) != 0:
+    return null()
+name = null()
+if _ptr_can_have_header(func) and load_i32(func, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC:
+    name = load_ptr(func, 72)
+return py_instance_bind_method(func, cls, name)
 ''',
 }
 #: Of the compiler: a call to an entry with a constant name gets bytes that no other call has.
@@ -111,7 +244,7 @@ KNOWN = {
     "ptr_eq(load_ptr(site, 0), load_ptr(o, PYINSTANCEOBJECT_CLS_OFFSET))": "same_class", "load_i32(site, 8) == _class_attr_cache_epoch()": "same_epoch",
 }
 #: Whether the instance has nothing of its own for the name: no dict, or for a method no such key in it.
-NO_DICT = {"ptr_is_null(_instance_dict_of(o, load_ptr(site, 0)))": "bare"}
+NO_DICT = {"ptr_is_null(_instance_dict_of(o, load_ptr(site, 0)))": "bare", "load_i32(site, 12) != _ATTR_RES_FIELD": "(not field)"}
 NOTHING_OWN = {"_nothing_own(o, name, site)": "bare"}
 #: Of py_dict.py: 1 only where the probe found a free place for the name, and so no key that is equal.
 LACKS_NAME = '''
@@ -123,7 +256,7 @@ if _dict_probe_fast0(d, text, 3, h, insert_slot, length) != -1:
 return 1 if load_i64(insert_slot, 0) >= 0 else 0
 '''
 TAG = "tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)"
-QUESTIONS = ("address", "plain", "below", "beyond", "same_class", "same_epoch", "method", "same_code", "free", "bare")
+QUESTIONS = ("address", "plain", "below", "beyond", "same_class", "same_epoch", "field", "method", "same_code", "free", "bare")
 
 
 def calls(tree, name):
@@ -171,15 +304,16 @@ def nobody_else(root, functions):
 
 
 def _receiver_writes(body):
-    """Read the two successful returns, including an omitted receiver store."""
+    """Read the three successful returns, including an omitted receiver store."""
     effects = (("store_ptr(out_self, 0, o)", "True"),
                ("store_ptr(out_self, 0, null())", "False"), ("", "previous"))
     template = TEXTS["py_obj_load_method_at"]
     actual = lines(body)
     for method_write, bound in effects:
         for own_write, own in effects:
-            if actual == texts(template.format(method_write=method_write, own_write=own_write)):
-                return bound, own
+            for wrapped_write, wrapped in effects:
+                if actual == texts(template.format(method_write=method_write, own_write=own_write, wrapped_write=wrapped_write)):
+                    return bound, own, wrapped
     raise Unsupported("py_obj_load_method_at")
 
 
@@ -188,7 +322,7 @@ def translate(root=RUNTIME, package=PACKAGE):
     functions, numbers = functions_in(module), numbers_in(module_of(root, CONSTANTS), module)
     for name, wanted in TEXTS.items():
         if name == "py_obj_load_method_at":
-            bound_receiver, own_receiver = _receiver_writes(functions[name].body)
+            bound_receiver, own_receiver, wrapped_receiver = _receiver_writes(functions[name].body)
         elif lines(functions[name].body) != texts(wanted):
             raise Unsupported(name)
     if lines(functions_in(module_of(root, DICTS))["pcc_dict_lacks_name"].body) != texts(LACKS_NAME):
@@ -200,10 +334,12 @@ def translate(root=RUNTIME, package=PACKAGE):
     })
     store = Ways(functions, {
         **KNOWN, **NO_DICT, "pcc_gc_store_alone(ptr_add(o, PYINSTANCEOBJECT_FIELDS_OFFSET + load_i64(site, 16) * C_POINTER_SIZE), value)": (True, "Put()"),
-    }, {}, quiet=(TAG,), into=("_site_knows",), stops={"return pcc_obj_setattr_by_record(o, name, value, site)": ("declined", None)})
+    }, {}, quiet=(TAG,), into=("_site_knows",), stops={
+        "return pcc_obj_setattr_by_record(o, name, value, site)": ("declined", None), "return _property_store_at(o, name, value, site)": ("declined", None),
+    })
     text = MODEL.format(
         own=one_name_and_one_use(package), head=head_is_read(functions, numbers), only=nobody_else(root, functions),
-        bound_receiver=bound_receiver, own_receiver=own_receiver,
+        bound_receiver=bound_receiver, own_receiver=own_receiver, wrapped_receiver=wrapped_receiver,
     )
     text += written("entry_at", "``py_obj_method_has_native_entry_at``, up to where the record decides.", entry.write(
         "py_obj_method_has_native_entry_at", {"1": "True", "'declined'": "False"}), QUESTIONS)
@@ -224,11 +360,13 @@ instance has no dict, or, for a method, a lookup in it finds nothing of that nam
 """
 from __future__ import annotations
 
-from pcc.proof.attr_load_source import Answer, Field, FieldValue, Function, Kind, Method, OtherKind, OwnValue, Undecided
+from dataclasses import dataclass
+
+from pcc.proof.attr_load_source import Answer, ClassValue, Field, FieldValue, Function, Kind, Method, OtherKind, OwnValue, Undecided
 from pcc.proof.lone_field_source import Event
 from pcc.proof.lone_store_source import Event as Stored, Put
 from pcc.proof.prelude import And, Both
-from pcc.proof.runtime import Bool
+from pcc.proof.runtime import Bool, Data
 
 
 def kept(same_class: Bool, same_epoch: Bool) -> Bool:
@@ -266,9 +404,101 @@ def own_at(known: Bool, noted: Bool, there: Bool) -> Answer:
     return (OwnValue() if there else Undecided()) if known and noted else Undecided()
 
 
-def receiver_after_hit(previous: Bool, class_method: Bool) -> Bool:
-    """Whether out_self is set after either successful return in py_obj_load_method_at."""
-    return {bound_receiver} if class_method else {own_receiver}
+def receiver_after_hit(previous: Bool, class_method: Bool, wrapped: Bool) -> Bool:
+    """Whether out_self is set after each successful return in py_obj_load_method_at. ``wrapped``: by a classmethod or a
+    staticmethod, whose callable has its first argument already or takes none."""
+    return {wrapped_receiver} if wrapped else ({bound_receiver} if class_method else {own_receiver})
+
+
+class Wrapper(Data):
+    """What the class has for the name."""
+
+
+@dataclass(frozen=True)
+class OfClass(Wrapper):
+    """A classmethod."""
+
+
+@dataclass(frozen=True)
+class OfNobody(Wrapper):
+    """A staticmethod."""
+
+
+@dataclass(frozen=True)
+class OfGetter(Wrapper):
+    """A property."""
+
+
+@dataclass(frozen=True)
+class AnotherValue(Wrapper):
+    pass
+
+
+class Callee(Data):
+    """Which function is called, and what comes before the arguments."""
+
+
+@dataclass(frozen=True)
+class WithClass(Callee):
+    """The one in the wrapper, with the class of the instance."""
+
+
+@dataclass(frozen=True)
+class Unbound(Callee):
+    """The one in the wrapper, with nothing."""
+
+
+@dataclass(frozen=True)
+class WithInstance(Callee):
+    """The getter or the setter of the property, with the instance and for a store the value."""
+
+
+@dataclass(frozen=True)
+class ByLookup(Callee):
+    """What the lookup from the record says; nothing has happened."""
+
+
+def wrapped_at(known: Bool, kind: Kind, bare: Bool, wrapper: Wrapper, function: Bool) -> Callee:
+    """``pcc_class_wrapped_method_alone``, for a method that is called. ``function``: the wrapper has a function of the program."""
+    if known and bare:
+        match kind:
+            case ClassValue(_):
+                match wrapper:
+                    case OfClass():
+                        return WithClass() if function else ByLookup()
+                    case OfNobody():
+                        return Unbound() if function else ByLookup()
+                    case _:
+                        return ByLookup()
+            case _:
+                return ByLookup()
+    return ByLookup()
+
+
+def property_at(known: Bool, described: Bool, wrapper: Wrapper, function: Bool, takes: Bool) -> Callee:
+    """``py_obj_getattr_at`` and ``py_obj_setattr_at`` with ``_property_read_at`` and ``_property_store_at``. ``described``:
+    the record has a data descriptor; ``takes``: the function was called with these values and no others."""
+    if known and described:
+        match wrapper:
+            case OfGetter():
+                return WithInstance() if function and takes else ByLookup()
+            case _:
+                return ByLookup()
+    return ByLookup()
+
+
+def descriptor_calls(wrapper: Wrapper, there: Bool) -> Callee:
+    """``_descriptor_call_get`` and ``_descriptor_call_set``, which the lookup asks for what the class has. ``there``: the
+    wrapper has something to call."""
+    match wrapper:
+        case OfClass():
+            return WithClass() if there else ByLookup()
+        case OfNobody():
+            return Unbound() if there else ByLookup()
+        case OfGetter():
+            return WithInstance() if there else ByLookup()
+        case AnotherValue():
+            return ByLookup()
 
 
 def method_at(known: Bool, kind: Kind, bare: Bool, counted: Bool) -> Answer:

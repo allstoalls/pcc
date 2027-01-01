@@ -13,7 +13,9 @@ entries of the runtime that a program calls there read or store a field, take a
 method or compare its code themselves. ``own_answers``: they also take a name of
 the instance's own dict from the entry that had it the last time, if it still
 does. ``dict_place.py``: a lookup in the dict then finds the same value. They then do what the lookup from the
-record does. ``attr_site_source.py`` has them, translated, and what the
+record does. ``wrapped_answers`` and ``property_answers``: they call the function
+of a classmethod, a staticmethod or a property themselves, with what the
+descriptor would hand it. ``attr_site_source.py`` has them, translated, and what the
 translator checks of the rest: ``as_modelled``.
 """
 from __future__ import annotations
@@ -24,8 +26,9 @@ from pcc.proof.arithmetic import band_left, band_right, nat_eq_true
 from pcc.proof.attr_load import decided
 from pcc.proof.attr_load_source import Absent, ClassValue, Field, Has, Kind, Lacks, Method, ModuleAbsent, OtherKind, Own, from_record
 from pcc.proof.attr_site_source import (
-    a_call_has_its_own_bytes, asks_own, entry_at, field_at, kept, method_at, nobody_else_writes,
-    own_at, receiver_after_hit, store_at, the_head_has_what_a_lookup_reads,
+    AnotherValue, ByLookup, Callee, OfClass, OfGetter, OfNobody, Unbound, WithClass, WithInstance, Wrapper,
+    a_call_has_its_own_bytes, asks_own, descriptor_calls, entry_at, field_at, kept, method_at, nobody_else_writes,
+    own_at, property_at, receiver_after_hit, store_at, the_head_has_what_a_lookup_reads, wrapped_at,
 )
 from pcc.proof.lone_field_source import Event, entry_alone
 from pcc.proof.lone_store_source import Event as Stored, set_named_alone
@@ -302,13 +305,79 @@ def method_answers(known: Bool, kind: Kind, bound: Bool, bare: Bool, counted: Bo
             return not_both(False, yes, Refl())
 
 
-def receiver_follows_callable(previous: Bool, class_method: Bool) -> Eq[receiver_after_hit(previous, class_method), class_method]:
+def receiver_follows_callable(previous: Bool, class_method: Bool) -> Eq[receiver_after_hit(previous, class_method, False), class_method]:
     """A cached instance callable clears the slot even after a bound call."""
     match class_method:
         case True:
             return Refl()
         case False:
             return Refl()
+
+
+def wrapped_has_no_receiver(previous: Bool, class_method: Bool) -> Eq[receiver_after_hit(previous, class_method, True), False]:
+    """The instance is no argument of a classmethod or a staticmethod."""
+    return Refl()
+
+
+def calls(callee: Callee) -> Bool:
+    match callee:
+        case ByLookup():
+            return False
+        case _:
+            return True
+
+
+def wrapped_answers(
+    known: Bool, kind: Kind, bare: Bool, wrapper: Wrapper, function: Bool, yes: Eq[calls(wrapped_at(known, kind, bare, wrapper, function)), True],
+) -> And[Eq[wrapped_at(known, kind, bare, wrapper, function), descriptor_calls(wrapper, True)], And[Eq[known, True], Eq[bare, True]]]:
+    """A method in a wrapper: the record of now has it, the instance has nothing of that name, and the function gets
+    the class or nothing, as from the descriptor."""
+    match known, bare, kind:
+        case (True, True, ClassValue(_)):
+            match wrapper, function:
+                case (OfClass(), True):
+                    return Both(Refl(), Both(Refl(), Refl()))
+                case (OfNobody(), True):
+                    return Both(Refl(), Both(Refl(), Refl()))
+                case (OfClass(), False):
+                    return not_both(False, yes, Refl())
+                case (OfNobody(), False):
+                    return not_both(False, yes, Refl())
+                case (OfGetter(), _):
+                    return not_both(False, yes, Refl())
+                case (AnotherValue(), _):
+                    return not_both(False, yes, Refl())
+        case (True, True, _):
+            return not_both(False, yes, Refl())
+        case (True, False, _):
+            return not_both(False, yes, Refl())
+        case (False, _, _):
+            return not_both(False, yes, Refl())
+
+
+def property_answers(
+    known: Bool, described: Bool, wrapper: Wrapper, function: Bool, takes: Bool,
+    yes: Eq[calls(property_at(known, described, wrapper, function, takes)), True],
+) -> And[Eq[property_at(known, described, wrapper, function, takes), descriptor_calls(wrapper, True)], And[Eq[known, True], Eq[described, True]]]:
+    """A property: the record of now says that the class has a data descriptor there, which comes before the
+    instance's own, and its function gets the instance."""
+    match known, described, wrapper, function, takes:
+        case (True, True, OfGetter(), True, True):
+            return Both(Refl(), Both(Refl(), Refl()))
+        case (True, True, OfGetter(), False, _):
+            return not_both(False, yes, Refl())
+        case (True, True, OfGetter(), True, False):
+            return not_both(False, yes, Refl())
+        case (True, True, OfClass(), _, _):
+            return not_both(False, yes, Refl())
+        case (True, True, OfNobody(), _, _):
+            return not_both(False, yes, Refl())
+        case (True, True, AnotherValue(), _, _):
+            return not_both(False, yes, Refl())
+        case (True, False, _, _, _):
+            return not_both(False, yes, Refl())
+        case (False, _, _, _, _):
+            return not_both(False, yes, Refl())
 
 
 def own_of_kind(
@@ -402,32 +471,35 @@ def entry_answers(
 
 
 def store_of_instance(
-    same_class: Bool, same_epoch: Bool, bare: Bool, yes: Eq[yes_of(store_at(True, True, False, False, same_class, same_epoch, bare)), True],
-) -> Eq[store_at(True, True, False, False, same_class, same_epoch, bare), set_named_alone(True, True, True, False, True, True, False)]:
-    match same_class, same_epoch, bare:
-        case (True, True, True):
+    same_class: Bool, same_epoch: Bool, field: Bool, bare: Bool,
+    yes: Eq[yes_of(store_at(True, True, False, False, same_class, same_epoch, field, bare)), True],
+) -> Eq[store_at(True, True, False, False, same_class, same_epoch, field, bare), set_named_alone(True, True, True, False, True, True, True, False)]:
+    match same_class, same_epoch, field, bare:
+        case (True, True, True, True):
             return Refl()
-        case (False, _, _):
+        case (False, _, _, _):
             return not_both(False, yes, Refl())
-        case (True, False, _):
+        case (True, False, _, _):
             return not_both(False, yes, Refl())
-        case (True, True, False):
+        case (True, True, False, _):
+            return not_both(False, yes, Refl())
+        case (True, True, True, False):
             return not_both(False, yes, Refl())
 
 
 def store_answers(
-    address: Bool, plain: Bool, below: Bool, beyond: Bool, same_class: Bool, same_epoch: Bool, bare: Bool,
-    yes: Eq[yes_of(store_at(address, plain, below, beyond, same_class, same_epoch, bare)), True],
+    address: Bool, plain: Bool, below: Bool, beyond: Bool, same_class: Bool, same_epoch: Bool, field: Bool, bare: Bool,
+    yes: Eq[yes_of(store_at(address, plain, below, beyond, same_class, same_epoch, field, bare)), True],
 ) -> Eq[
-    store_at(address, plain, below, beyond, same_class, same_epoch, bare),
-    set_named_alone(address, plain, False if below else True, beyond, True, True, False),
+    store_at(address, plain, below, beyond, same_class, same_epoch, field, bare),
+    set_named_alone(address, plain, False if below else True, beyond, True, True, True, False),
 ]:
     """A store: the record of a field with the mark of a store was found, and no dict has the fields."""
     match address, plain, below, beyond:
         case (True, True, _, _):
-            return store_of_instance(same_class, same_epoch, bare, yes)
+            return store_of_instance(same_class, same_epoch, field, bare, yes)
         case (True, False, False, False):
-            return store_of_instance(same_class, same_epoch, bare, yes)
+            return store_of_instance(same_class, same_epoch, field, bare, yes)
         case (False, _, _, _):
             return not_both(False, yes, Refl())
         case (True, False, True, _):

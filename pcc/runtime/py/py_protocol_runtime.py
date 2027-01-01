@@ -94,11 +94,6 @@ from pcc.unsafe import (
 py_class_lookup = extern("py_class_lookup", (c_ptr, c_ptr), c_ptr)
 strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 py_obj_special_present = extern("py_obj_special_present", (c_ptr, c_ptr), c_int64)
-py_instances_lack_eq = extern("py_instances_lack_eq", (c_ptr, c_ptr), c_int64)
-py_instances_eq_function = extern("py_instances_eq_function", (c_ptr, c_ptr), c_int64)
-py_instances_compare_function = extern(
-    "py_instances_compare_function", (c_ptr, c_ptr, c_int64, c_ptr), c_ptr
-)
 py_instance_special_function = extern("py_instance_special_function", (c_ptr, c_int64, c_ptr), c_ptr)
 py_instance_truth_function = extern("py_instance_truth_function", (c_ptr, c_ptr), c_ptr)
 py_instance_len_part = extern("py_instance_len_part", (c_ptr,), c_ptr)
@@ -1061,15 +1056,6 @@ def py_user_contains_dispatch(obj, item, handled) -> int:
 
 @c_abi_export("py_user_eq_dispatch")
 def py_user_eq_dispatch(a, b) -> int:
-    if py_instances_lack_eq(a, b) != 0:
-        # Neither class selects an __eq__: the named protocol below would
-        # answer "no method" (-1) and the caller's identity rule decides.
-        return -1
-    # Two instances of one class whose __eq__ is a plain function: the same
-    # calls in the same order, through the function's vector entry.
-    direct: int = py_instances_eq_function(a, b)
-    if direct != -3:
-        return direct
     selected = stack_alloc(8)
     scalar = stack_alloc(8)
     # -1 where neither class selects a method, -2 where both returned
@@ -1097,20 +1083,6 @@ def py_user_order_dispatch(a, b, op: int) -> int:
         rname = cstr("__le__")
     selected = stack_alloc(8)
     scalar = stack_alloc(8)
-    # Two instances of one class whose method is a plain function: the same
-    # calls in the same order, through the functions' vector entries.
-    direct = py_instances_compare_function(a, b, op, selected)
-    answer: int = load_i64(selected, 0)
-    if answer >= 2:
-        return 0 - answer
-    if answer == 1:
-        if ptr_is_null(direct) != 0:
-            return 0
-        truth: int = py_obj_truthy(direct)
-        py_decref(direct)
-        if py_err_occurred() != 0 or truth == 0:
-            return 0
-        return 1
     # Mode 2 keeps rich-comparison priority and distinguishes exhaustion of
     # two selected methods from an absent builtin ordering descriptor.
     _named_binary(a, b, name, rname, 2, 2, scalar, selected)
@@ -1149,12 +1121,6 @@ def py_user_richcompare_dispatch(a, b, op: int, selected):
     elif op == 5:
         name = cstr("__ge__")
         rname = cstr("__le__")
-    if op == 2 and py_instances_lack_eq(a, b) != 0:
-        store_i64(selected, 0, 0)
-        return null()
-    direct = py_instances_compare_function(a, b, op, selected)
-    if load_i64(selected, 0) != 0:
-        return direct
     scalar = stack_alloc(8)
     return _named_binary(a, b, name, rname, 2, 0, scalar, selected)
 

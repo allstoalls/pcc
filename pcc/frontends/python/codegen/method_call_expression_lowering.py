@@ -724,6 +724,18 @@ class MethodCallExpressionLoweringMixin:
         evaluated, as the attribute load did; for a plain class function it
         returns the function and the receiver instead of a bound object.
         """
+        label = "method." + attr_name
+        if self._method_call_stands(args, obj_val):
+            held = obj_val if release_receiver else self._gc_retain(obj_val, name=self._fresh(label + ".receiver"))
+            result = self._emit_standing_method_call(
+                held, name_ptr, args, attribute_error_span or span, span, label, release=held,
+            )
+            self._note_owned_dynamic_call_value(result)
+            return result
+        if self._can_vector_loaded_method_call(args, obj_val):
+            return self._emit_rooted_method_call(
+                obj_val, attr_name, args, attribute_error_span, span, label, release_receiver,
+            )
         self_slot = self._alloca_in_entry(
             _PYOBJ, self._fresh(f"method.self.{attr_name}"), init_null=True
         )
@@ -757,6 +769,29 @@ class MethodCallExpressionLoweringMixin:
         self._note_owned_dynamic_call_value(result)
         return result
 
+    def _emit_rooted_method_call(self, obj_val, attr_name, args, attr_span, span, label, owned):
+        """_emit_loaded_method_call with the receiver and each argument in a
+        root of its own, so that the call needs no tuple of them."""
+        output = self._new_slot_call_root(label + ".result")
+        receiver = self._new_slot_call_root(label + ".receiver")
+        previous = self._current_try_err_block()
+        target = previous if previous is not None else self._ensure_fn_err_exit()
+        saved_cpy = self._cpy_operand_cleanup_block
+        try:
+            self._try_err_block = self._slot_call_cleanup_block((output, receiver), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            if not owned:
+                obj_val = self._gc_retain(obj_val, name=self._fresh(label + ".receiver.held"))
+            self._publish_slot_call_owned(receiver, obj_val, label=label + ".receiver")
+            added = self._emit_slot_generic_method_call(
+                receiver, attr_name, attr_span, args, (), output, (output, receiver), target, label, span,
+            )
+            self._release_slot_call_roots((receiver,) + added)
+        finally:
+            self._try_err_block = previous
+            self._cpy_operand_cleanup_block = saved_cpy
+        return self._take_slot_call_root(output)
+
     def _emit_slot_method_call(self, expr, label, receiver_slot=None):
         """``obj.name(args)`` whose result an expression consumes as an object.
 
@@ -781,27 +816,28 @@ class MethodCallExpressionLoweringMixin:
             return self._emit_slot_call_object(expr, label, loaded_positional_method=eligible)
         return self._emit_slot_loaded_method_call(expr, label, receiver_slot)
 
-    def _emit_method_call_at_once(self, expr, label, receiver, output) -> bool:
-        """``receiver.name(args)`` by one runtime call that finds the method
-        and enters it. Python finds the method before it evaluates an argument;
-        a constant and a private local that is bound are the same after that as
-        before (pcc/proof/method_call.py). Whether the call was emitted.
-        """
-        attr = expr.func
-        if (not self.builder._direct_indexed_no_text or len(expr.args) > 3 or attr.name in ("send", "find")
-                or not self._can_vector_loaded_method_call(expr.args, receiver)
-                or not all(_stands(self, argument) for argument in expr.args)):
-            return False
-        words = [self.builder.load(receiver, name=self._fresh(label + ".receiver.value")),
-                 self._attr_name_ptr(self._slot_attribute_runtime_name(attr))]
-        for argument in expr.args:
+    def _method_call_stands(self, arguments, receiver) -> bool:
+        """Whether one runtime call can find a method and enter it with these
+        arguments. Python finds the method before it evaluates an argument; a
+        constant and a private local that is bound are the same after that as
+        before (pcc/proof/method_call.py)."""
+        return (self.builder._direct_indexed_no_text and len(arguments) <= 3
+                and self._can_vector_loaded_method_call(arguments, receiver)
+                and all(_stands(self, argument) for argument in arguments))
+
+    def _emit_standing_method_call(self, receiver, name_ptr, arguments, attr_span, span, label, release=None):
+        """``receiver.name(arguments)`` with arguments for which
+        _method_call_stands: an owned result. The call gives back ``release``,
+        an object that the caller owns, also where it fails."""
+        words = [receiver, name_ptr]
+        for argument in arguments:
             word = emit_nonmoving_literal_operand(self, argument)
             if word is None:
                 word = self.builder.load(
                     self._slot_call_name_source(argument)[0], name=self._fresh(label + ".argument"))
             words.append(word)
         made = self.builder.call(
-            self.runtime["py_call_method_at_" + str(len(expr.args))], words + [ir.new_call_site(self.module)],
+            self.runtime["py_call_method_at_" + str(len(arguments))], words + [ir.new_call_site(self.module)],
             name=self._fresh(label + ".made"),
         )
         # NULL: the call raised. 2: the lookup did, which stands elsewhere in the line.
@@ -814,10 +850,26 @@ class MethodCallExpressionLoweringMixin:
         called = self.current_function.append_basic_block(self._fresh(label + ".called"))
         self.builder.cbranch(failed, raised, called)
         self.builder.position_at_end(raised)
-        self._emit_post_call_err_check(attr.span, error_status=self.builder.sub(ir.Constant(_I64, 1), answer))
-        self._emit_post_call_err_check(expr.span)
+        if release is not None:
+            self._gc_release(release)
+        self._emit_post_call_err_check(attr_span, error_status=self.builder.sub(ir.Constant(_I64, 1), answer))
+        self._emit_post_call_err_check(span)
         self.builder.unreachable()
         self.builder.position_at_end(called)
+        if release is not None:
+            self._gc_release(release)
+        return made
+
+    def _emit_method_call_at_once(self, expr, label, receiver, output) -> bool:
+        """``receiver.name(args)`` by one runtime call that finds the method
+        and enters it. Whether the call was emitted."""
+        attr = expr.func
+        if attr.name in ("send", "find") or not self._method_call_stands(expr.args, receiver):
+            return False
+        made = self._emit_standing_method_call(
+            self.builder.load(receiver, name=self._fresh(label + ".receiver.value")),
+            self._attr_name_ptr(self._slot_attribute_runtime_name(attr)), expr.args, attr.span, expr.span, label,
+        )
         self._publish_slot_call_owned(output, made, label=label)
         return True
 

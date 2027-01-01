@@ -5639,7 +5639,7 @@ def _builtin_arity_error(owner, maximum: int, given: int):
 
 
 def _bound_method_arity_error(operation: int, kind: int, minimum: int,
-                              maximum: int, given: int) -> int:
+                              maximum: int, given: int, frozen: int = 0) -> int:
     message = stack_alloc(160)
     at: int = 0
     if kind == 0 or kind == 1:
@@ -5650,7 +5650,7 @@ def _bound_method_arity_error(operation: int, kind: int, minimum: int,
         elif operation < 40:
             at = _cstr_append(message, at, cstr("list."))
         else:
-            at = _cstr_append(message, at, cstr("set."))
+            at = _cstr_append(message, at, cstr("frozenset.") if frozen != 0 else cstr("set."))
         at = _cstr_append(message, at, _bound_method_name(operation))
         if kind == 0:
             at = _cstr_append(message, at, cstr("() takes no arguments ("))
@@ -5698,7 +5698,13 @@ def _bound_method_body(slots, tokens) -> int:
     minimum: int = unsigned_div_i64(arity, 10) - kind * 10
     maximum: int = arity - unsigned_div_i64(arity, 10) * 10
     if nargs < minimum or nargs > maximum:
-        return _bound_method_arity_error(operation, kind, minimum, maximum, nargs)
+        receiver = py_tuple_get(captures, 0)
+        frozen: int = 0
+        if (is_tagged_int(receiver) == 0 and load_i32(receiver, 8) == PY_TYPE_SET
+                and py_set_is_frozen(receiver) != 0):
+            frozen = 1
+        py_decref(receiver)
+        return _bound_method_arity_error(operation, kind, minimum, maximum, nargs, frozen)
     store_ptr(slots, _BOUND_METHOD_RECEIVER * C_POINTER_SIZE, py_tuple_get(captures, 0))
     if _bound_method_adopt(slots, tokens, _BOUND_METHOD_RECEIVER) != 0:
         return -1

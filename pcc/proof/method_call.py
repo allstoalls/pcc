@@ -7,7 +7,11 @@ that is bound, the two orders read the same values, whatever the lookup does
 with everything else. ``same_steps``: the method is held, run with the same
 words and let go of, by one call as by two: where the site does not have the
 method, or its function has more to do than to take the words, the one call is
-the two (``pcc_call_method_by_words``).
+the two (``pcc_call_method_by_words``). ``same_words``: the function in a
+classmethod gets the class first and the one in a staticmethod nothing, as from
+the bound method that two calls make. ``same_frame``: a function whose last
+formals have plain defaults gets the arguments and then the defaults of the
+others, as from the binder.
 
 The answer is a word: an object, NULL when the call raised, or 2 when the
 lookup did. The compiled code looks at the word without its second bit.
@@ -22,8 +26,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from pcc.proof.prelude import Eq, Refl, band, cong, decided
-from pcc.proof.runtime import Bool, Data, Nat, linear, rewrite
+from pcc.proof.prelude import Eq, Refl, band, cong, decided, sym
+from pcc.proof.runtime import Bool, Data, Nat, impossible, linear, rewrite
+
+
+def never(one: list[Nat], other: list[Nat], wrong: Eq[1 <= 0, True]) -> Eq[one, other]:
+    return impossible(wrong)
 
 
 class Operand(Data):
@@ -158,6 +166,155 @@ def same_steps(knows: Bool, plain: Bool, method: Nat, words: list[Nat]) -> Eq[
             lambda yes: rewrite(known, rewrite(yes, Refl())),
             lambda no: rewrite(known, rewrite(no, Refl()))),
         lambda unknown: rewrite(unknown, Refl()))
+
+
+class Found(Data):
+    """What the class has, where the instance has nothing of the name."""
+
+
+@dataclass(frozen=True)
+class OfInstances(Found):
+    """A function."""
+
+
+@dataclass(frozen=True)
+class OfClass(Found):
+    """A classmethod."""
+
+
+@dataclass(frozen=True)
+class OfNobody(Found):
+    """A staticmethod."""
+
+
+class Loaded(Data):
+    """What ``py_obj_load_method_at`` gives."""
+
+
+@dataclass(frozen=True)
+class WithReceiver(Loaded):
+    """A function, and ``out_self``."""
+
+    receiver: Nat
+
+
+@dataclass(frozen=True)
+class BoundTo(Loaded):
+    """A bound method, and NULL in ``out_self``."""
+
+    receiver: Nat
+
+
+@dataclass(frozen=True)
+class Alone(Loaded):
+    """A function, and NULL in ``out_self``."""
+
+
+def loaded(found: Found, instance: Nat, cls: Nat) -> Loaded:
+    match found:
+        case OfInstances():
+            return WithReceiver(instance)
+        case OfClass():
+            return BoundTo(cls)
+        case OfNobody():
+            return Alone()
+
+
+def words_by_two(found: Found, instance: Nat, cls: Nat, given: list[Nat]) -> list[Nat]:
+    """A call of a bound method puts what it is bound to first."""
+    match loaded(found, instance, cls):
+        case WithReceiver(receiver):
+            return [receiver, *given]
+        case BoundTo(receiver):
+            return [receiver, *given]
+        case Alone():
+            return given
+
+
+def words_by_one(found: Found, instance: Nat, cls: Nat, given: list[Nat]) -> list[Nat]:
+    """``_call_method_otherwise`` writes the class over the instance, or takes the frame from the next word on."""
+    match found:
+        case OfInstances():
+            return [instance, *given]
+        case OfClass():
+            return [cls, *given]
+        case OfNobody():
+            return given
+
+
+def same_words(found: Found, instance: Nat, cls: Nat, given: list[Nat]) -> Eq[
+    words_by_one(found, instance, cls, given), words_by_two(found, instance, cls, given)
+]:
+    match found:
+        case OfInstances():
+            return Refl()
+        case OfClass():
+            return Refl()
+        case OfNobody():
+            return Refl()
+
+
+def count(words: list[Nat]) -> Nat:
+    match words:
+        case []:
+            return 0
+        case [_, *rest]:
+            return 1 + count(rest)
+
+
+def bound(given: list[Nat], defaults: list[Nat]) -> list[Nat]:
+    """The binder: each formal gets its argument, or its default. ``defaults`` has a word for each formal."""
+    match given, defaults:
+        case (_, []):
+            return []
+        case ([], [first, *rest]):
+            return [first, *bound([], rest)]
+        case ([word, *more], [_, *rest]):
+            return [word, *bound(more, rest)]
+
+
+def after(given: list[Nat], defaults: list[Nat]) -> list[Nat]:
+    """Those of the formals without an argument, which ``_vector_plain_defaults`` writes."""
+    match given, defaults:
+        case ([], _):
+            return defaults
+        case ([_, *_], []):
+            return []
+        case ([_, *more], [_, *rest]):
+            return after(more, rest)
+
+
+def joined(given: list[Nat], rest: list[Nat]) -> list[Nat]:
+    match given:
+        case []:
+            return rest
+        case [word, *more]:
+            return [word, *joined(more, rest)]
+
+
+def framed(given: list[Nat], defaults: list[Nat]) -> list[Nat]:
+    """``_call_with_defaults``."""
+    return joined(given, after(given, defaults))
+
+
+def all_defaults(defaults: list[Nat]) -> Eq[bound([], defaults), defaults]:
+    match defaults:
+        case []:
+            return Refl()
+        case [first, *rest]:
+            return cong(lambda tail: [first, *tail], all_defaults(rest))
+
+
+def same_frame(given: list[Nat], defaults: list[Nat], fits: Eq[count(given) <= count(defaults), True]) -> Eq[
+    framed(given, defaults), bound(given, defaults)
+]:
+    match given, defaults:
+        case ([], _):
+            return sym(all_defaults(defaults))
+        case ([word, *more], []):
+            return never(framed([word, *more], []), bound([word, *more], []), linear(fits))
+        case ([word, *more], [first, *rest]):
+            return cong(lambda tail: [word, *tail], same_frame(more, rest, linear(fits)))
 
 
 def looked_at(fours: Nat, second: Nat, first: Nat) -> Nat:

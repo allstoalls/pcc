@@ -22,8 +22,9 @@ field there, which only such an address can be; ``hooks``: some class has a hook
 a descriptor; ``asked``: this one may; ``moved``: a dict has the fields.
 
 Those of a name: ``found``: the record of the class and the name counts;
-``field``: it says that the name is a field; ``noted``: it has the mark of
-``note``; ``hook``: the class may have ``__setattr__``; ``hooked``: that decided;
+``field``: it says that the name is a field; ``described``: that the class has a
+data descriptor there; ``noted``: it has the mark of ``note``; ``hook``: the
+class may have ``__setattr__``; ``hooked``: that decided;
 ``stream``: ``sys`` has a stream of that name; ``builtin``: the owner is a slice, a
 range or another builtin object; ``exception``: a member of an exception.
 """
@@ -379,13 +380,19 @@ def assign(header: Bool, plain: Bool, of_a_class: Bool, negative: Bool, declared
     )
 
 
-def set_named_alone(header: Bool, plain: Bool, of_a_class: Bool, foreign: Bool, found: Bool, noted: Bool, moved: Bool) -> And[Bool, list[Event]]:
+def set_named_alone(header: Bool, plain: Bool, of_a_class: Bool, foreign: Bool, found: Bool, noted: Bool, field: Bool, moved: Bool) -> And[Bool, list[Event]]:
     """``pcc_obj_setattr_by_record`` up to where the ordinary way begins."""
     return (
         (
-            ((Both(False, []) if moved else Both(True, [Put()])) if found and noted else Both(False, [])) if plain
+            (((Both(False, []) if moved else Both(True, [Put()])) if field else Both(False, [])) if found and noted else Both(False, [])) if plain
             else (
-                (Both(False, []) if foreign else (Both(False, []) if moved else Both(True, [Put()])) if found and noted else Both(False, [])) if of_a_class
+                (
+                    Both(False, []) if foreign
+                    else (
+                        ((Both(False, []) if moved else Both(True, [Put()])) if field else Both(False, [])) if found and noted
+                        else Both(False, [])
+                    )
+                ) if of_a_class
                 else Both(False, [])
             )
         ) if header
@@ -393,7 +400,7 @@ def set_named_alone(header: Bool, plain: Bool, of_a_class: Bool, foreign: Bool, 
     )
 
 
-def set_named(header: Bool, plain: Bool, of_a_class: Bool, foreign: Bool, found: Bool, field: Bool, hook: Bool, hooked: Bool, stream: Bool, builtin: Bool, exception: Bool, moved: Bool) -> And[Bool, list[Event]]:
+def set_named(header: Bool, plain: Bool, of_a_class: Bool, foreign: Bool, found: Bool, field: Bool, described: Bool, hook: Bool, hooked: Bool, stream: Bool, builtin: Bool, exception: Bool, moved: Bool) -> And[Bool, list[Event]]:
     """``pcc_obj_setattr_by_record`` from there."""
     return (
         (
@@ -410,8 +417,11 @@ def set_named(header: Bool, plain: Bool, of_a_class: Bool, foreign: Bool, found:
                                     Both(False, [Note(), Other()]) if exception
                                     else (
                                         (
-                                            (Both(False, [Note(), Other()]) if moved else Both(True, [Note(), Put()])) if field
-                                            else Both(False, [Note(), Other()])
+                                            Both(False, [Note(), Other()]) if described
+                                            else (
+                                                (Both(False, [Note(), Other()]) if moved else Both(True, [Note(), Put()])) if field
+                                                else Both(False, [Note(), Other()])
+                                            )
                                         ) if found
                                         else Both(False, [Note(), Other()])
                                     )
@@ -427,8 +437,11 @@ def set_named(header: Bool, plain: Bool, of_a_class: Bool, foreign: Bool, found:
                                 Both(False, [Note(), Other()]) if exception
                                 else (
                                     (
-                                        (Both(False, [Note(), Other()]) if moved else Both(True, [Note(), Put()])) if field
-                                        else Both(False, [Note(), Other()])
+                                        Both(False, [Note(), Other()]) if described
+                                        else (
+                                            (Both(False, [Note(), Other()]) if moved else Both(True, [Note(), Put()])) if field
+                                            else Both(False, [Note(), Other()])
+                                        )
                                     ) if found
                                     else Both(False, [Note(), Other()])
                                 )
@@ -448,8 +461,11 @@ def set_named(header: Bool, plain: Bool, of_a_class: Bool, foreign: Bool, found:
                                         Both(False, [Note(), Other()]) if exception
                                         else (
                                             (
-                                                (Both(False, [Note(), Other()]) if moved else Both(True, [Note(), Put()])) if field
-                                                else Both(False, [Note(), Other()])
+                                                Both(False, [Note(), Other()]) if described
+                                                else (
+                                                    (Both(False, [Note(), Other()]) if moved else Both(True, [Note(), Put()])) if field
+                                                    else Both(False, [Note(), Other()])
+                                                )
                                             ) if found
                                             else Both(False, [Note(), Other()])
                                         )
@@ -465,8 +481,11 @@ def set_named(header: Bool, plain: Bool, of_a_class: Bool, foreign: Bool, found:
                                     Both(False, [Note(), Other()]) if exception
                                     else (
                                         (
-                                            (Both(False, [Note(), Other()]) if moved else Both(True, [Note(), Put()])) if field
-                                            else Both(False, [Note(), Other()])
+                                            Both(False, [Note(), Other()]) if described
+                                            else (
+                                                (Both(False, [Note(), Other()]) if moved else Both(True, [Note(), Put()])) if field
+                                                else Both(False, [Note(), Other()])
+                                            )
                                         ) if found
                                         else Both(False, [Note(), Other()])
                                     )
@@ -482,6 +501,12 @@ def set_named(header: Bool, plain: Bool, of_a_class: Bool, foreign: Bool, found:
     )
 
 
-def note(found: Bool, field: Bool, hook: Bool, exception: Bool) -> And[Bool, list[Event]]:
+def note(found: Bool, field: Bool, described: Bool, hook: Bool, exception: Bool) -> And[Bool, list[Event]]:
     """``pcc_class_attr_res_note_store``."""
-    return (Both(True, [] if hook else [] if exception else [Mark()]) if field else Both(True, [])) if found else Both(True, [])
+    return (
+        (
+            Both(True, [] if hook else [] if exception else [Mark()]) if field
+            else Both(True, [] if hook else [] if exception else [Mark()]) if described else Both(True, [])
+        ) if found
+        else Both(True, [])
+    )

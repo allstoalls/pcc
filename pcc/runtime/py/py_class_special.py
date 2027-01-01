@@ -56,6 +56,10 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_STATICMETHOD,
     PY_TYPE_STR,
     PY_TYPE_TUPLE,
+    PY_TYPE_INSTANCE,
+    PY_TYPE_CEXT_TAG_BASE,
+    PY_TYPE_USER_CLASS_START,
+    PY_TYPE_VALUEBOX,
 )
 from pcc.unsafe import (
     atomic_load_i64,
@@ -152,6 +156,7 @@ py_builtin_type_class_tag = extern("py_builtin_type_class_tag", (c_ptr,), c_int3
 pcc_capi_is_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,), c_int64)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_bool_from_bit = extern("py_bool_from_bit", (c_int32,), c_ptr)
+pcc_func_call_two = extern("pcc_func_call_two", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 pcc_mutex_lock = extern("pcc_mutex_lock", (c_ptr,), c_int64)
 pcc_mutex_unlock = extern("pcc_mutex_unlock", (c_ptr,), c_int64)
 py_list_len = extern("py_list_len", (c_ptr,), c_int64)
@@ -2096,6 +2101,19 @@ def _instance_builtin_part(o, cls):
     return part
 
 
+def _special_record(cls, which: int):
+    """The live record of one special name for the class at ``cls``, or NULL.
+    ``cls`` is only compared."""
+    table = global_load_ptr("py_attr_special_method_table")
+    if ptr_is_null(table) != 0:
+        return null()
+    entry = _special_method_entry(table, cls, which)
+    if (ptr_eq(load_ptr(entry, 0), cls) == 0 or load_i64(entry, 24) != which
+            or load_i32(entry, 8) != _class_attr_cache_epoch()):
+        return null()
+    return entry
+
+
 @c_abi_export("pcc_class_special_selection")
 def _class_special_selection(cls, which: int):
     """The live record of the method ``cls`` selects for one special name,
@@ -2104,12 +2122,9 @@ def _class_special_selection(cls, which: int):
 
     The epoch is read before the probe, so a namespace write during it
     retires the stored record."""
-    table = global_load_ptr("py_attr_special_method_table")
-    if ptr_is_null(table) == 0:
-        entry = _special_method_entry(table, cls, which)
-        if ptr_eq(load_ptr(entry, 0), cls) != 0 and load_i64(entry, 24) == which:
-            if load_i32(entry, 8) == _class_attr_cache_epoch():
-                return entry
+    entry = _special_record(cls, which)
+    if ptr_is_null(entry) == 0:
+        return entry
     epoch: int = _class_attr_cache_epoch()
     record = stack_alloc(2 * C_POINTER_SIZE)
     selection: int = _SELECTS_OTHER
@@ -2133,8 +2148,11 @@ def _class_special_selection(cls, which: int):
             kind = 1
             slot = null()
     builtin: int = 0
+    compares: int = 1 if which == _SPECIAL_EQ or (which >= _SPECIAL_COMPARE and which < _SPECIAL_COMPARE + 6) else 0
+    if compares != 0 and _class_shows_its_truth(cls) == 1:
+        plain = 1
     if (which == _SPECIAL_TRUTH or which == _SPECIAL_LEN or which == _SPECIAL_HASHING
-            or (which >= _SPECIAL_NUMBERS and plain == 0)):
+            or ((which >= _SPECIAL_NUMBERS or compares != 0) and plain == 0)):
         name = _special_method_name(which) if counts == 0 else cstr("__len__")
         builtin = _builtin_part_answers_locked(cls, name, slot)
     if kind == 0:
@@ -2165,6 +2183,7 @@ def _class_special_selection(cls, which: int):
         if kind == 0:
             shown: int = _class_shows_its_truth(cls)
             plain = _BUILTIN_PART if shown == 2 else shown
+    table = global_load_ptr("py_attr_special_method_table")
     if ptr_is_null(table) != 0:
         table = malloc(_SPECIAL_METHOD_ENTRIES * _SPECIAL_METHOD_ENTRY_SIZE)
         if ptr_is_null(table) != 0:
@@ -2190,35 +2209,6 @@ def _class_lacks_special(cls, which: int) -> int:
     if ptr_is_null(entry) != 0:
         return 0
     return 1 if load_i32(entry, 12) == _SELECTS_NOTHING else 0
-
-
-def _instance_class_lacks_eq(inst) -> int:
-    """1 when a native instance's class selects no ``__eq__``."""
-    cls = pcc_gc_load_ptr(inst, ptr_add(inst, PYINSTANCEOBJECT_CLS_OFFSET))
-    if ptr_is_null(cls) != 0:
-        return 0
-    entry = _class_special_selection(cls, _SPECIAL_EQ)
-    if ptr_is_null(entry) != 0:
-        return 0
-    if load_i32(entry, 12) == _SELECTS_NOTHING:
-        return 1
-    return 0
-
-
-@c_abi_export("py_instances_lack_eq")
-def py_instances_lack_eq(a, b) -> int:
-    """1 when ``a`` and ``b`` are native instances whose classes both select
-    no ``__eq__``.
-
-    The binary protocol then finds no method on either side (handled 0), and
-    the comparison falls to its caller's rule, as object.__eq__ returning
-    NotImplemented both ways leaves CPython's ``==`` to identity. Callers
-    skip the protocol's frames, leases and lookups for that answer."""
-    if not _special_native_instance(a) or not _special_native_instance(b):
-        return 0
-    if _instance_class_lacks_eq(a) == 0:
-        return 0
-    return _instance_class_lacks_eq(b)
 
 
 def _comparison_class(o):
@@ -2253,68 +2243,8 @@ def _object_ne_comes_first(a, b) -> int:
 
 
 def _eq_vector_call(function, self_obj, other, handled):
-    # One positional argument, read from a slot the vector frame copies.
-    other_slot = stack_alloc(C_POINTER_SIZE)
-    store_ptr(other_slot, 0, other)
-    sources = stack_alloc(C_POINTER_SIZE)
-    store_ptr(sources, 0, other_slot)
-    return py_func_try_vector_call_method_roots(function, self_obj, sources, 1, handled)
-
-
-@c_abi_export("py_instances_eq_function")
-def py_instances_eq_function(a, b) -> int:
-    """``a == b`` for two native instances of one class whose ``__eq__`` is a
-    plain function with a vector entry (Language Reference 3.3.1, rich
-    comparison): ``a.__eq__(b)``, then on NotImplemented the reflected
-    ``b.__eq__(a)``; with one class neither operand has priority. Returns the
-    result's truth (1 or 0, 0 with an exception set on failure), -2 when
-    both calls returned NotImplemented (identity decides), or -3, with
-    nothing called, when the named binary protocol must decide.
-
-    As the protocol does, the method is selected once and held across both
-    calls, and the callee runs with no pending exception."""
-    if py_err_occurred() != 0:
-        return -3
-    if not _special_native_instance(a) or not _special_native_instance(b):
-        return -3
-    cls = pcc_gc_load_ptr(a, ptr_add(a, PYINSTANCEOBJECT_CLS_OFFSET))
-    if ptr_is_null(cls) != 0:
-        return -3
-    if ptr_eq(cls, pcc_gc_load_ptr(b, ptr_add(b, PYINSTANCEOBJECT_CLS_OFFSET))) == 0:
-        return -3
-    entry = _class_special_selection(cls, _SPECIAL_EQ)
-    if ptr_is_null(entry) != 0:
-        return -3
-    if load_i32(entry, 12) != _SELECTS_FUNCTION:
-        return -3
-    function = _attr_res_hold(entry)
-    if ptr_is_null(function) != 0:
-        return -3
-    handled = stack_alloc(8)
-    store_i64(handled, 0, 0)
-    result = _eq_vector_call(function, a, b, handled)
-    if load_i64(handled, 0) == 0:
-        py_decref(function)
-        return -3
-    if ptr_is_null(result) == 0:
-        if ptr_eq(result, global_load_ptr("py_NotImplemented")) != 0:
-            py_decref(result)
-            result = _eq_vector_call(function, b, a, handled)
-            if ptr_is_null(result) == 0:
-                if ptr_eq(result, global_load_ptr("py_NotImplemented")) != 0:
-                    py_decref(result)
-                    py_decref(function)
-                    return -2
-    py_decref(function)
-    if ptr_is_null(result) != 0:
-        return 0
-    truth: int = py_obj_truthy(result)
-    py_decref(result)
-    if py_err_occurred() != 0:
-        return 0
-    if truth != 0:
-        return 1
-    return 0
+    """``function(self_obj, other)``, when a vector entry takes the two."""
+    return pcc_func_call_two(function, self_obj, other, handled)
 
 
 def _comparison_special(op: int) -> int:
@@ -2341,70 +2271,179 @@ def _compare_reflected_call(method, self_obj, other):
     return result
 
 
+# What compares for an operand: the sum of these, or 0 where only the general
+# comparison knows it.
+_COMPARES_BY_FUNCTION = 1  # a plain function that its class selects
+_COMPARES_AS_OBJECT = 2    # after that, or without one, only what ``object`` has
+_COMPARES_AS_VALUE = 4     # a builtin type, which declines an instance that keeps none of its values
+_COMPARES_AS_PART = 12     # that of the base of an instance
+
+
+def _comparison_side(value, op: int, function_out) -> int:
+    """What compares for ``value`` in ``value <op> other``. A plain function
+    goes to ``function_out``, a new reference."""
+    if is_tagged_int(value) != 0:
+        return _COMPARES_AS_VALUE
+    tag: int = load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag <= PY_TYPE_SET or tag == PY_TYPE_COMPLEX or tag == PY_TYPE_BYTES:
+        return _COMPARES_AS_VALUE
+    if (tag != PY_TYPE_INSTANCE and (tag < PY_TYPE_USER_CLASS_START or tag >= PY_TYPE_CEXT_TAG_BASE)) or tag == PY_TYPE_VALUEBOX:
+        return 0
+    cls = pcc_gc_load_ptr(value, ptr_add(value, PYINSTANCEOBJECT_CLS_OFFSET))
+    entry = _special_record(cls, _comparison_special(op))
+    if ptr_is_null(entry) != 0:
+        # An address that has a record is that of a class.
+        if not _ptr_is_instance(value):
+            return 0
+        entry = _class_special_selection(cls, _comparison_special(op))
+        if ptr_is_null(entry) != 0:
+            return 0
+    behind: int = load_i64(entry, 32)
+    if behind == _BUILTIN_PART:
+        return _COMPARES_AS_PART
+    if load_i32(entry, 12) == _SELECTS_NOTHING:
+        return _COMPARES_AS_OBJECT if behind == 1 else 0
+    if load_i32(entry, 12) != _SELECTS_FUNCTION:
+        return 0
+    function = _attr_res_hold(entry)
+    if ptr_is_null(function) != 0:
+        return 0
+    store_ptr(function_out, 0, function)
+    return _COMPARES_BY_FUNCTION + _COMPARES_AS_OBJECT if behind == 1 else _COMPARES_BY_FUNCTION
+
+
+def _instances_of_one_class(a, b) -> int:
+    """Whether ``b`` is an instance of the class of the instance ``a``."""
+    if is_tagged_int(b) != 0 or load_i32(a, PYOBJECTHEADER_TYPE_TAG_OFFSET) != load_i32(b, PYOBJECTHEADER_TYPE_TAG_OFFSET):
+        return 0
+    return ptr_eq(pcc_gc_load_ptr(a, ptr_add(a, PYINSTANCEOBJECT_CLS_OFFSET)),
+                  pcc_gc_load_ptr(b, ptr_add(b, PYINSTANCEOBJECT_CLS_OFFSET)))
+
+
+def _compare_by_functions(a, b, first, second, swapped: int, handled):
+    """The methods of py_instances_compare_function in their turn; either may
+    be NULL. ``swapped``: the operands are, for the class of the right one
+    comes first. 2 in ``handled`` says that both declined, 3 or 4 that one
+    did, and NULL stands for the other."""
+    if ptr_is_null(first) == 0:
+        result = _eq_vector_call(first, a, b, handled)
+        if load_i64(handled, 0) == 0 or ptr_is_null(result) != 0:
+            return result
+        if ptr_eq(result, global_load_ptr("py_NotImplemented")) == 0:
+            return result
+        py_decref(result)
+    if ptr_is_null(second) == 0:
+        store_i64(handled, 0, 1)
+        result = _compare_reflected_call(second, b, a)
+        if ptr_is_null(result) != 0 or ptr_eq(result, global_load_ptr("py_NotImplemented")) == 0:
+            return result
+        py_decref(result)
+    answer: int = 2
+    if ptr_is_null(second) != 0:
+        answer = 3 + swapped
+    elif ptr_is_null(first) != 0:
+        answer = 4 - swapped
+    store_i64(handled, 0, answer)
+    return null()
+
+
 @c_abi_export("py_instances_compare_function")
 def py_instances_compare_function(a, b, op: int, handled):
-    """``a <op> b`` (op 0..5 being < <= == != > >=) for two native instances
-    of one class whose method for it is a plain function with a vector entry
-    (Language Reference 3.3.1, rich comparison): ``a.method(b)``, then on
-    NotImplemented the reflected method of ``b``; with one class neither
-    operand has priority. Returns the method's own result with ``handled``
-    1, or NULL with an exception. NULL without one means that no method
-    decided: ``handled`` is 2 when both returned NotImplemented and 3 when
-    the class selects no reflected method, which leaves the comparison to a
-    builtin base; it is 0, with nothing called, when the named binary
-    protocol must decide.
+    """``a <op> b`` (op 0..5 being < <= == != > >=), where plain functions of
+    the program, ``object`` and the builtin types compare them (Language
+    Reference 3.3.1, rich comparison). One operand is an instance. The method's
+    own result with ``handled`` 1, or NULL with an exception.
 
-    As the protocol does, both methods are selected once, before the first
-    call, and the callee runs with no pending exception."""
+    ``a.method(b)`` first, then on NotImplemented the reflected method of
+    ``b``, which comes first where its class derives from that of ``a``.
+    NULL without an exception means that no method decided. ``handled`` is 2
+    when nothing is left but identity, for == and !=, or a TypeError. It is 3 or
+    4 when only the class of ``a`` or only that of ``b`` has a method, and the
+    other may have what it inherits from a builtin type, and 5 when neither has
+    one and the builtin types compare the values. It is 0, with nothing called,
+    when the general comparison must decide.
+
+    Both methods are selected once, before the first call, and the callee runs
+    with no pending exception. ``object.__ne__`` inverts what ``__eq__`` says.
+    pcc/proof/declined_compare.py."""
     store_i64(handled, 0, 0)
     if py_err_occurred() != 0:
         return null()
-    if not _special_native_instance(a) or not _special_native_instance(b):
+    functions = stack_alloc(2 * C_POINTER_SIZE)
+    store_ptr(functions, 0, null())
+    store_ptr(functions, C_POINTER_SIZE, null())
+    left: int = _comparison_side(a, op, functions)
+    if left == 0:
         return null()
-    cls = pcc_gc_load_ptr(a, ptr_add(a, PYINSTANCEOBJECT_CLS_OFFSET))
-    if ptr_is_null(cls) != 0:
+    first = load_ptr(functions, 0)
+    second = null()
+    right: int = 0
+    one_class: int = 0 if left == _COMPARES_AS_VALUE else _instances_of_one_class(a, b)
+    if one_class != 0 and (op == 2 or op == 3):
+        right = left
+        if ptr_is_null(first) == 0:
+            second = first
+            py_incref(second)
+    else:
+        # < and > reflect each other, as <= and >= do; == and != themselves.
+        right = _comparison_side(b, op if op == 2 or op == 3 else 6 - op if op == 1 or op == 5 else 4 - op,
+                                 ptr_add(functions, C_POINTER_SIZE))
+        second = load_ptr(functions, C_POINTER_SIZE)
+    if (left & right & _COMPARES_AS_VALUE) != 0:
+        store_i64(handled, 0, 5)
         return null()
-    if ptr_eq(cls, pcc_gc_load_ptr(b, ptr_add(b, PYINSTANCEOBJECT_CLS_OFFSET))) == 0:
+    known: int = 1
+    swapped: int = 0
+    if (left & _COMPARES_AS_VALUE) != 0:
+        # The builtin type comes first. It can know the value that an instance keeps.
+        known = 0 if op == 3 and left == _COMPARES_AS_PART else right & _COMPARES_AS_OBJECT
+    elif right == 0:
+        known = 0
+    elif op == 3 and ptr_is_null(first) != 0 and right != _COMPARES_AS_VALUE and left + right != 2 * _COMPARES_AS_OBJECT:
+        # object.__ne__ asks one __eq__, and a method or a builtin type comes in its turn.
+        known = 0
+    elif one_class == 0 and right != _COMPARES_AS_VALUE and right != _COMPARES_AS_OBJECT:
+        swapped = _instance_class_derives(b, a)
+        if right == _COMPARES_AS_PART and swapped != 0:
+            known = 0
+    if known != 0 and ptr_is_null(first) != 0 and ptr_is_null(second) != 0:
+        if op == 3:
+            return _object_differs(a, b, handled)
+        store_i64(handled, 0, 2)
         return null()
-    entry = _class_special_selection(cls, _comparison_special(op))
-    if ptr_is_null(entry) != 0:
-        return null()
-    if load_i32(entry, 12) != _SELECTS_FUNCTION:
-        return null()
-    function = load_ptr(entry, 16)
-    # < and > reflect each other, as <= and >= do; == and != themselves.
-    reflected_op: int = op
-    if op < 2:
-        reflected_op = op + 4
-    elif op > 3:
-        reflected_op = op - 4
-    entry = _class_special_selection(cls, _comparison_special(reflected_op))
-    if ptr_is_null(entry) != 0:
-        return null()
-    if load_i32(entry, 12) == _SELECTS_OTHER:
-        return null()
-    reflected = load_ptr(entry, 16)
-    py_incref(function)
-    if ptr_is_null(reflected) == 0:
-        py_incref(reflected)
-    result = _eq_vector_call(function, a, b, handled)
-    if ptr_is_null(result) == 0:
-        if ptr_eq(result, global_load_ptr("py_NotImplemented")) != 0:
-            py_decref(result)
-            result = null()
-            store_i64(handled, 0, 3)
-            if ptr_is_null(reflected) == 0:
-                store_i64(handled, 0, 1)
-                result = _compare_reflected_call(reflected, b, a)
-                if ptr_is_null(result) == 0:
-                    if ptr_eq(result, global_load_ptr("py_NotImplemented")) != 0:
-                        py_decref(result)
-                        result = null()
-                        store_i64(handled, 0, 2)
-    if ptr_is_null(reflected) == 0:
-        py_decref(reflected)
-    py_decref(function)
+    result = null()
+    if known != 0:
+        # The methods can drop every other reference to their operands.
+        py_incref(a)
+        py_incref(b)
+        if swapped != 0:
+            result = _compare_by_functions(b, a, second, first, 1, handled)
+        else:
+            result = _compare_by_functions(a, b, first, second, 0, handled)
+        py_decref(b)
+        py_decref(a)
+        if load_i64(handled, 0) >= 3 and ((left | right) & (_COMPARES_AS_OBJECT + _COMPARES_AS_VALUE)) == (
+                _COMPARES_AS_OBJECT + _COMPARES_AS_VALUE):
+            # The builtin type does not know the instance.
+            store_i64(handled, 0, 2)
+    if ptr_is_null(second) == 0:
+        py_decref(second)
+    if ptr_is_null(first) == 0:
+        py_decref(first)
     return result
+
+
+def _object_differs(a, b, handled):
+    """py_instances_compare_function for ``a != b`` where both have only what
+    ``object`` and the builtin types have: the truth of ``a == b``, inverted."""
+    result = py_instances_compare_function(a, b, 2, handled)
+    if ptr_is_null(result) != 0:
+        return null()
+    truth: int = py_obj_truthy(result)
+    py_decref(result)
+    if py_err_occurred() != 0:
+        return null()
+    return py_bool_from_bit(1 if truth == 0 else 0)
 
 
 def _call_selected_function(entry, o, values, count: int, handled):

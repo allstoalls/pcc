@@ -236,20 +236,20 @@ def right_and_noted(said: And[Bool, list[Event]], whole: And[Bool, list[Event]])
 
 
 def named_as_before(
-    header: Bool, plain: Bool, of_a_class: Bool, foreign: Bool, found: Bool, noted: Bool, field: Bool, hook: Bool, hooked: Bool,
-    stream: Bool, builtin: Bool, exception: Bool, moved: Bool,
+    header: Bool, plain: Bool, of_a_class: Bool, foreign: Bool, found: Bool, noted: Bool, field: Bool, described: Bool, hook: Bool, hooked: Bool,
+    stream: Bool, builtin: Bool, exception: Bool, moved: Bool, one_kind: Pi[Eq[field, True], lambda _: Eq[described, False]],
     one_type: Pi[Eq[plain, True], lambda _: Eq[foreign, False]],
     means: Pi[Eq[noted, True], lambda _: And[
-        And[Eq[field, True], Eq[hook, False]], And[Eq[stream, False], And[Eq[builtin, False], Eq[exception, False]]],
+        Eq[hook, False], And[Eq[stream, False], And[Eq[builtin, False], Eq[exception, False]]],
     ]],
 ) -> right_and_noted(
-    set_named_alone(header, plain, of_a_class, foreign, found, noted, moved),
-    set_named(header, plain, of_a_class, foreign, found, field, hook, hooked, stream, builtin, exception, moved),
+    set_named_alone(header, plain, of_a_class, foreign, found, noted, field, moved),
+    set_named(header, plain, of_a_class, foreign, found, field, described, hook, hooked, stream, builtin, exception, moved),
 ):
-    match header, found, noted, moved:
-        case (True, True, True, False):
-            match means(Refl()):
-                case Both(Both(Refl(), Refl()), Both(Refl(), Both(Refl(), Refl()))):
+    match header, found, noted, field, moved:
+        case (True, True, True, True, False):
+            match means(Refl()), one_kind(Refl()):
+                case (Both(Refl(), Both(Refl(), Both(Refl(), Refl()))), Refl()):
                     if plain:
                         match one_type(Refl()):
                             case Refl():
@@ -259,7 +259,7 @@ def named_as_before(
                             return Refl()
                         return Refl()
                     return Refl()
-        case (True, True, True, True):
+        case (True, True, True, True, True):
             match plain, of_a_class, foreign:
                 case (True, _, _):
                     return Refl()
@@ -269,7 +269,7 @@ def named_as_before(
                     return Refl()
                 case (False, False, _):
                     return Refl()
-        case (True, True, False, _):
+        case (True, True, True, False, _):
             match plain, of_a_class, foreign:
                 case (True, _, _):
                     return Refl()
@@ -279,7 +279,7 @@ def named_as_before(
                     return Refl()
                 case (False, False, _):
                     return Refl()
-        case (True, False, _, _):
+        case (True, True, False, _, _):
             match plain, of_a_class, foreign:
                 case (True, _, _):
                     return Refl()
@@ -289,16 +289,28 @@ def named_as_before(
                     return Refl()
                 case (False, False, _):
                     return Refl()
-        case (False, _, _, _):
+        case (True, False, _, _, _):
+            match plain, of_a_class, foreign:
+                case (True, _, _):
+                    return Refl()
+                case (False, True, True):
+                    return Refl()
+                case (False, True, False):
+                    return Refl()
+                case (False, False, _):
+                    return Refl()
+        case (False, _, _, _, _):
             return Refl()
 
 
-def marked(found: Bool, field: Bool, hook: Bool, exception: Bool, yes: Eq[note(found, field, hook, exception), Both(True, [Mark()])]) -> And[
-    Eq[field, True], And[Eq[hook, False], Eq[exception, False]]
-]:
-    """A record gets the mark only for a field that no hook and no member of an exception hides."""
-    match found, field, hook, exception:
-        case (True, True, False, False):
+def marked(
+    found: Bool, field: Bool, described: Bool, hook: Bool, exception: Bool, yes: Eq[note(found, field, described, hook, exception), Both(True, [Mark()])],
+) -> And[Eq[field or described, True], And[Eq[hook, False], Eq[exception, False]]]:
+    """A record gets the mark only for a field or a data descriptor that no hook and no member of an exception hides."""
+    match found, field, described, hook, exception:
+        case (True, True, _, False, False):
+            return Both(Refl(), Both(Refl(), Refl()))
+        case (True, False, True, False, False):
             return Both(Refl(), Both(Refl(), Refl()))
 
 
@@ -311,9 +323,9 @@ def looks(way: And[Bool, list[Event]]) -> Bool:
 
 
 def noted_after(
-    header: Bool, plain: Bool, of_a_class: Bool, foreign: Bool, found: Bool, field: Bool, hook: Bool, hooked: Bool,
+    header: Bool, plain: Bool, of_a_class: Bool, foreign: Bool, found: Bool, field: Bool, described: Bool, hook: Bool, hooked: Bool,
     stream: Bool, builtin: Bool, exception: Bool, moved: Bool, other: Eq[stream or builtin, True],
-) -> Eq[looks(set_named(header, plain, of_a_class, foreign, found, field, hook, hooked, stream, builtin, exception, moved)), False]:
+) -> Eq[looks(set_named(header, plain, of_a_class, foreign, found, field, described, hook, hooked, stream, builtin, exception, moved)), False]:
     """Where a stream or a builtin object answers for the name, nobody looks whether to mark it."""
     match header, foreign, stream, builtin:
         case (False, _, _, _):

@@ -130,6 +130,7 @@ py_runtime_error_if_unset = extern(
 pcc_gc_counts_alone = extern("pcc_gc_counts_alone", (), c_int64)
 pcc_gc_retain_alone = extern("pcc_gc_retain_alone", (c_ptr,), c_int64)
 pcc_class_method_alone = extern("pcc_class_method_alone", (c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_class_wrapped_method_alone = extern("pcc_class_wrapped_method_alone", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 pcc_call_method_by_words = extern("pcc_call_method_by_words", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_ptr)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
@@ -3265,18 +3266,20 @@ def _vector_plain_defaults(frame, captures, given: int, arity: int) -> int:
             or load_i64(defaults, PYTUPLEOBJECT_LEN_OFFSET) != arity):
         return 0
     marked = global_load_ptr("py_True")
-    index: int = given
-    while index < arity:
+    # From the last formal to the first, so that one loop reads each once: a
+    # caller looks at no word of a frame that this has declined.
+    index: int = arity
+    while index > given:
+        index = index - 1
         kind = _tuple_borrow_known(kinds, index)
-        if (ptr_eq(kind, int_to_ptr(7)) != 0 or ptr_eq(kind, int_to_ptr(9)) != 0
-                or ptr_eq(_tuple_borrow_known(has_defaults, index), marked) == 0
-                or ptr_is_null(_tuple_borrow_known(defaults, index)) != 0):
+        default = _tuple_borrow_known(defaults, index)
+        store_ptr(frame, (_VECTOR_FRAME_ARGS_SLOT + index) * C_POINTER_SIZE, default)
+        if (ptr_eq(kind, int_to_ptr(7)) != 0 or ptr_eq(kind, int_to_ptr(9)) != 0 or ptr_is_null(default) != 0
+                or ptr_eq(_tuple_borrow_known(has_defaults, index), marked) == 0):
+            while index < arity:
+                store_ptr(frame, (_VECTOR_FRAME_ARGS_SLOT + index) * C_POINTER_SIZE, null())
+                index = index + 1
             return 0
-        index = index + 1
-    index = given
-    while index < arity:
-        store_ptr(frame, (_VECTOR_FRAME_ARGS_SLOT + index) * C_POINTER_SIZE, _tuple_borrow_known(defaults, index))
-        index = index + 1
     return 1
 
 
@@ -3429,9 +3432,10 @@ def _enter_vector(entry, frame):
     return result
 
 
-def _plain_entry(method, given: int):
-    """The vector body of ``method`` where a call with ``given`` positional
-    arguments has nothing to do but give it their words; NULL elsewhere. These
+def _plain_entry(method, shape: int):
+    """The vector body of ``method`` whose descriptor has ``shape``: the number
+    of arguments, where a call with that many positional ones has nothing to do
+    but give it their words. NULL elsewhere. These
     are the questions of py_func_try_vector_call_method_roots, and whether the
     runtime takes the words of a frame that nobody registered."""
     if (ptr_is_null(method) != 0 or py_err_occurred() != 0
@@ -3441,7 +3445,7 @@ def _plain_entry(method, given: int):
     if (ptr_is_null(descriptor) != 0
             or (load_i32(method, PYOBJECTHEADER_FLAGS_OFFSET) & (
                 PY_FLAG_FUNC_TRANSPARENT_CALL | PY_FLAG_FUNC_AUTO_PARK | PY_FLAG_FUNC_CONTINUATION_FACTORY)) != 0
-            or load_i64(descriptor, _VECTOR_DESCRIPTOR_ARITY_OFFSET) != given
+            or load_i64(descriptor, _VECTOR_DESCRIPTOR_ARITY_OFFSET) != shape
             or ptr_is_null(load_ptr(method, 80)) == 0):
         return null()
     captures = load_ptr(method, 64)
@@ -3464,6 +3468,97 @@ def _call_plain(method, entry, frame):
     return result
 
 
+@c_abi_export("pcc_func_call_one")
+def pcc_func_call_one(function, first, handled):
+    """py_func_try_vector_call_method_roots for one word, which the caller
+    holds. The function is held here."""
+    frame = stack_alloc(2 * C_POINTER_SIZE)
+    store_ptr(frame, 1 * C_POINTER_SIZE, first)
+    entry = _plain_entry(function, 1)
+    if ptr_is_null(entry) == 0:
+        store_i64(handled, 0, 1)
+        return _call_plain(function, entry, frame)
+    py_incref(function)
+    result = py_func_try_vector_call_method_roots(function, first, null(), 0, handled)
+    py_decref(function)
+    return result
+
+
+@c_abi_export("pcc_func_call_two")
+def pcc_func_call_two(function, first, second, handled):
+    """pcc_func_call_one for two words."""
+    frame = stack_alloc(3 * C_POINTER_SIZE)
+    store_ptr(frame, 1 * C_POINTER_SIZE, first)
+    store_ptr(frame, 2 * C_POINTER_SIZE, second)
+    entry = _plain_entry(function, 2)
+    if ptr_is_null(entry) == 0:
+        store_i64(handled, 0, 1)
+        return _call_plain(function, entry, frame)
+    sources = stack_alloc(C_POINTER_SIZE)
+    store_ptr(sources, 0, ptr_add(frame, 2 * C_POINTER_SIZE))
+    py_incref(function)
+    result = py_func_try_vector_call_method_roots(function, first, sources, 1, handled)
+    py_decref(function)
+    return result
+
+
+def _call_with_defaults(method, words, given: int, handled):
+    """Call ``method`` with the ``given`` values after the first of ``words``
+    and the plain defaults of its other formals. 0 in ``handled``, with nothing
+    called, when it has ``*args`` or ``**kwargs``, or when a formal has no such
+    default."""
+    store_i64(handled, 0, 0)
+    descriptor = load_ptr(method, _FUNC_VECTOR_DESCRIPTOR_OFFSET)
+    if ptr_is_null(descriptor) != 0:
+        return null()
+    # As in _vector_call_bound: the formals, the keyword-only ones, the stars.
+    shape: int = load_i64(descriptor, _VECTOR_DESCRIPTOR_ARITY_OFFSET)
+    arity: int = shape & 255
+    if (shape >> 16) != 0 or arity > _VECTOR_FRAME_MAX_ARGS or given > arity - (shape >> 8):
+        return null()
+    entry = _plain_entry(method, shape)
+    if ptr_is_null(entry) != 0:
+        return null()
+    frame = stack_alloc(_VECTOR_FRAME_BYTES)
+    # The frame borrows the defaults, and the callee can give the function others.
+    captures = load_ptr(method, 64)
+    py_incref(captures)
+    result = null()
+    if _vector_plain_defaults(frame, captures, given, arity) != 0:
+        index: int = 1
+        while index <= given:
+            store_ptr(frame, index * C_POINTER_SIZE, load_ptr(words, index * C_POINTER_SIZE))
+            index = index + 1
+        store_i64(handled, 0, 1)
+        result = _call_plain(method, entry, frame)
+    py_decref(captures)
+    return result
+
+
+def _call_method_otherwise(o, name, method, frame, count: int, site):
+    """``o.name(...)`` with the ``count`` values that stand in ``frame`` from
+    its third word on, where ``method``, if pcc_class_method_alone had one, does
+    not take exactly these and ``o`` in the second word."""
+    given = ptr_add(frame, 2 * C_POINTER_SIZE)
+    total: int = count + 1
+    if ptr_is_null(method) != 0:
+        method = pcc_class_wrapped_method_alone(o, name, site, ptr_add(frame, C_POINTER_SIZE))
+        if ptr_is_null(method) == 0:
+            if ptr_is_null(load_ptr(frame, C_POINTER_SIZE)) != 0:
+                # A static method takes the frame that begins one word later.
+                total = count
+                frame = ptr_add(frame, C_POINTER_SIZE)
+            entry = _plain_entry(method, total)
+            if ptr_is_null(entry) == 0:
+                return _call_plain(method, entry, frame)
+    if ptr_is_null(method) == 0:
+        handled = stack_alloc(8)
+        result = _call_with_defaults(method, frame, total, handled)
+        if load_i64(handled, 0) != 0:
+            return result
+    return pcc_call_method_by_words(o, name, given if count > 0 else null(), count, site)
+
+
 @c_abi_export("py_call_method_at_0")
 def py_call_method_at_0(o, name, site):
     """``o.name()`` at a site: a NEW result, or NULL when the call raised and
@@ -3474,7 +3569,7 @@ def py_call_method_at_0(o, name, site):
     method = pcc_class_method_alone(o, name, site)
     entry = _plain_entry(method, 1)
     if ptr_is_null(entry) != 0:
-        return pcc_call_method_by_words(o, name, null(), 0, site)
+        return _call_method_otherwise(o, name, method, frame, 0, site)
     return _call_plain(method, entry, frame)
 
 
@@ -3487,7 +3582,7 @@ def py_call_method_at_1(o, name, first, site):
     method = pcc_class_method_alone(o, name, site)
     entry = _plain_entry(method, 2)
     if ptr_is_null(entry) != 0:
-        return pcc_call_method_by_words(o, name, ptr_add(frame, 2 * C_POINTER_SIZE), 1, site)
+        return _call_method_otherwise(o, name, method, frame, 1, site)
     return _call_plain(method, entry, frame)
 
 
@@ -3501,7 +3596,7 @@ def py_call_method_at_2(o, name, first, second, site):
     method = pcc_class_method_alone(o, name, site)
     entry = _plain_entry(method, 3)
     if ptr_is_null(entry) != 0:
-        return pcc_call_method_by_words(o, name, ptr_add(frame, 2 * C_POINTER_SIZE), 2, site)
+        return _call_method_otherwise(o, name, method, frame, 2, site)
     return _call_plain(method, entry, frame)
 
 
@@ -3516,7 +3611,7 @@ def py_call_method_at_3(o, name, first, second, third, site):
     method = pcc_class_method_alone(o, name, site)
     entry = _plain_entry(method, 4)
     if ptr_is_null(entry) != 0:
-        return pcc_call_method_by_words(o, name, ptr_add(frame, 2 * C_POINTER_SIZE), 3, site)
+        return _call_method_otherwise(o, name, method, frame, 3, site)
     return _call_plain(method, entry, frame)
 
 

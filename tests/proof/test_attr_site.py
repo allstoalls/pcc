@@ -53,14 +53,15 @@ def test_the_translation_is_that_of_the_source():
 #: The theorems as they are to be read, so a weaker one fails here.
 CLAIMS = '''
 from pcc.proof.attr_load import decided
-from pcc.proof.attr_load_source import Absent, Field, FieldValue, Function, Has, Kind, Lacks, Method, Own, OwnValue, from_record
+from pcc.proof.attr_load_source import Absent, ClassValue, Field, FieldValue, Function, Has, Kind, Lacks, Method, Own, OwnValue, from_record
 from pcc.proof.attr_site import (
-    At, Call, Change, Found, Kept, Move, Nothing, Record, Zeroes, answer, as_modelled, epoch_of, field_answers, method_answers, of_found, of_table,
-    own_answers, receiver_follows_callable, run, site_answers,
+    At, Call, Change, Found, Kept, Move, Nothing, Record, Zeroes, answer, as_modelled, calls, epoch_of, field_answers, method_answers, of_found, of_table,
+    own_answers, property_answers, receiver_follows_callable, run, site_answers, wrapped_answers, wrapped_has_no_receiver,
 )
 from pcc.proof.attr_site_source import (
-    a_call_has_its_own_bytes, asks_own, field_at, method_at, nobody_else_writes, own_at,
-    receiver_after_hit, the_head_has_what_a_lookup_reads,
+    OfClass, OfGetter, OfNobody, Unbound, WithClass, WithInstance, Wrapper,
+    a_call_has_its_own_bytes, asks_own, descriptor_calls, field_at, method_at, nobody_else_writes, own_at,
+    property_at, receiver_after_hit, the_head_has_what_a_lookup_reads, wrapped_at,
 )
 from pcc.proof.prelude import And, Both, Eq, Refl
 from pcc.proof.runtime import Bool, Fn, Nat
@@ -92,8 +93,30 @@ def a_name_of_the_dict(
     return own_answers(known, kind, noted, there, bound, counted, called, missing, asks, yes)
 
 
-def the_current_call(previous: Bool, bound: Bool) -> Eq[receiver_after_hit(previous, bound), bound]:
-    return receiver_follows_callable(previous, bound)
+def the_current_call(previous: Bool, bound: Bool) -> And[
+    Eq[receiver_after_hit(previous, bound, False), bound], Eq[receiver_after_hit(previous, bound, True), False]
+]:
+    return Both(receiver_follows_callable(previous, bound), wrapped_has_no_receiver(previous, bound))
+
+
+def a_wrapped_method(
+    known: Bool, kind: Kind, bare: Bool, wrapper: Wrapper, function: Bool, yes: Eq[calls(wrapped_at(known, kind, bare, wrapper, function)), True],
+) -> And[Eq[wrapped_at(known, kind, bare, wrapper, function), descriptor_calls(wrapper, True)], And[Eq[known, True], Eq[bare, True]]]:
+    return wrapped_answers(known, kind, bare, wrapper, function, yes)
+
+
+def a_property(
+    known: Bool, described: Bool, wrapper: Wrapper, function: Bool, takes: Bool,
+    yes: Eq[calls(property_at(known, described, wrapper, function, takes)), True],
+) -> And[Eq[property_at(known, described, wrapper, function, takes), descriptor_calls(wrapper, True)], And[Eq[known, True], Eq[described, True]]]:
+    return property_answers(known, described, wrapper, function, takes, yes)
+
+
+def they_are_called() -> And[
+    And[Eq[wrapped_at(True, ClassValue(False), True, OfClass(), True), WithClass()], Eq[wrapped_at(True, ClassValue(False), True, OfNobody(), True), Unbound()]],
+    Eq[property_at(True, True, OfGetter(), True, True), WithInstance()],
+]:
+    return Both(Both(Refl(), Refl()), Refl())
 
 
 def the_runtime() -> And[Eq[a_call_has_its_own_bytes(), True], And[Eq[the_head_has_what_a_lookup_reads(), True], Eq[nobody_else_writes(), True]]]:
@@ -122,11 +145,14 @@ def test_the_theorems_say_that_a_place_has_a_record_of_now():
     Session()._check_source("<claims>", "claims", CLAIMS)
 
 
-@pytest.mark.parametrize("store", ["store_ptr(out_self, 0, null())", "store_ptr(out_self, 0, o)"])
+@pytest.mark.parametrize("store", [
+    "store_ptr(out_self, 0, null())\n                return value", "store_ptr(out_self, 0, null())\n                if ptr_is_null(load_ptr(receiver", "store_ptr(out_self, 0, o)",
+])
 @pytest.mark.parametrize("wrong", ["", "other"])
 def test_checker_rejects_incorrect_receiver_on_a_cache_hit(tmp_path, store, wrong):
-    other = "o" if store.endswith("null())") else "null()"
-    change = f"store_ptr(out_self, 0, {other})" if wrong else ""
+    write, line, rest = store.partition("\n")
+    other = "o" if write.endswith("null())") else "null()"
+    change = (f"store_ptr(out_self, 0, {other})" if wrong else "") + line + rest
     root = runtime_with(tmp_path, CLASSES, "py_obj_load_method_at", store, change)
     source = extract_attr_site.translate(root)
     with pytest.raises(CheckError):
@@ -144,7 +170,7 @@ def test_checker_rejects_incorrect_receiver_on_a_cache_hit(tmp_path, store, wron
     # A word at the same offset of an object that is no instance.
     ("_site_knows", "tag >= PY_TYPE_CEXT_TAG_BASE", "tag < 0"),
     # The record of a method where a field is read, and a value without a reference of its own.
-    ("py_obj_getattr_at", "load_i32(site, 12) == _ATTR_RES_FIELD", "load_i32(site, 12) != _ATTR_RES_METHOD"),
+    ("py_obj_getattr_at", "kind == _ATTR_RES_FIELD", "kind != _ATTR_RES_METHOD"),
     ("py_obj_getattr_at", "pcc_gc_retain_alone(field) != 0", "tag != 0"),
     # The instance's own function of the name comes first.
     ("py_obj_load_method_at", "_nothing_own(o, name, site) != 0", "ptr_is_null(o) == 0"),
@@ -162,7 +188,17 @@ def test_checker_rejects_incorrect_receiver_on_a_cache_hit(tmp_path, store, wron
     ("py_obj_load_method_at", "elif load_i32(site, 36) >= 64:", "elif load_i32(site, 36) >= 8:"),
     ("_attr_res_note_asked", "    if pcc_gc_counts_alone() == 0:\n        return\n", "    _own_place_note(cls, name, cls)\n"),
     # A dict has the fields of the instance.
-    ("py_obj_setattr_at", " and ptr_is_null(_instance_dict_of(o, load_ptr(site, 0))) != 0", ""),
+    ("py_obj_setattr_at", "ptr_is_null(_instance_dict_of(o, load_ptr(site, 0))) != 0\n                and ", ""),
+    # What the record of a data descriptor has is no number of a field.
+    ("py_obj_setattr_at", "load_i32(site, 12) != _ATTR_RES_FIELD", "load_i32(site, 12) == _ATTR_RES_METHOD"),
+    # The value that a class has under the name is not always a property, and a getter need not be a function.
+    ("_property_function_at", "    if load_i32(descriptor, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_PROPERTY:\n        return null()\n", ""),
+    ("_property_function_at", "\n            or load_i32(function, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC", ""),
+    ("py_obj_getattr_at", "kind == _ATTR_RES_DATA_DESCRIPTOR", "kind == _ATTR_RES_CLASS_ATTR"),
+    # A classmethod of a class whose instance has the name, one that is none, and one that gets the instance.
+    ("pcc_class_wrapped_method_alone", " or _nothing_own(o, name, site) == 0", ""),
+    ("pcc_class_wrapped_method_alone", "load_ptr(o, PYINSTANCEOBJECT_CLS_OFFSET)", "o"),
+    ("_wrapped_function_at", " or load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) != wrapper", ""),
 ])
 def test_another_runtime_does_not_check(tmp_path, function, old, new):
     with pytest.raises((CheckError, Unsupported)):

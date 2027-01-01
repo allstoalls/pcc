@@ -32,7 +32,7 @@ from pcc.runtime.py.py_abi_constants import (
 from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_int64, c_void, c_double
 from pcc.runtime.py.py_abi_constants import PYCOMPLEXOBJECT_IMAG_OFFSET, PYCOMPLEXOBJECT_REAL_OFFSET
 from pcc.runtime.py.py_abi_constants import PY_OBJ_CMP_UNORDERED, C_POINTER_SIZE, DICTENTRY_KEY_OFFSET, DICTENTRY_SIZE, DICTENTRY_VALUE_OFFSET, PYBYTEARRAYOBJECT_BYTE_LEN_OFFSET, PYBYTEARRAYOBJECT_DATA_OFFSET, PYBYTESOBJECT_BYTE_LEN_OFFSET, PYBYTESOBJECT_DATA_OFFSET, PYDICTOBJECT_ENTRIES_OFFSET, PYDICTOBJECT_ENTRIES_USED_OFFSET, PYDICTOBJECT_ITEM_COUNT_OFFSET, PYFLOATOBJECT_VALUE_OFFSET, PYINTOBJECT_DIGITS_OFFSET, PYINTOBJECT_NDIGITS_OFFSET, PYINTOBJECT_SIGN_OFFSET, PYCLASSOBJECT_FIELD_NAMES_OFFSET, PYCLASSOBJECT_METACLASS_OFFSET, PYCLASSOBJECT_NAME_OFFSET, PYCLASSOBJECT_N_FIELDS_OFFSET, PYINSTANCEOBJECT_CLS_OFFSET, PYINSTANCEOBJECT_FIELDS_OFFSET, PYLISTOBJECT_ITEMS_OFFSET, PYOBJECTHEADER_TYPE_TAG_OFFSET, PYSTROBJECT_BYTE_LEN_OFFSET, PYSTROBJECT_DATA_OFFSET, PYSTROBJECT_HASH_OFFSET, PYTUPLEOBJECT_ITEMS_OFFSET, PYTUPLEOBJECT_LEN_OFFSET, PY_TYPE_BOOL, PY_TYPE_BYTEARRAY, PY_TYPE_BYTES, PY_TYPE_DICT, PY_TYPE_FLOAT, PY_TYPE_INT, PY_TYPE_LIST, PY_TYPE_MEMORYVIEW, PY_TYPE_NONE, PY_TYPE_SET, PY_TYPE_STR, PY_TYPE_TUPLE, PY_TYPE_VALUEBOX
-from pcc.runtime.py.py_abi_constants import PY_TYPE_CLASS, PY_TYPE_COMPLEX, PY_TYPE_FUNC, PY_TYPE_INSTANCE, PY_TYPE_USER_CLASS_START, PY_TYPE_WEAKREF, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_SET_FROZEN
+from pcc.runtime.py.py_abi_constants import PY_TYPE_CEXT_TAG_BASE, PY_TYPE_CLASS, PY_TYPE_COMPLEX, PY_TYPE_FUNC, PY_TYPE_INSTANCE, PY_TYPE_USER_CLASS_START, PY_TYPE_WEAKREF, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_SET_FROZEN
 from pcc.unsafe import (
     atomic_load_i32,
     cstr,
@@ -142,6 +142,9 @@ py_user_eq_dispatch = extern("py_user_eq_dispatch", (c_ptr, c_ptr),             
 py_weakref_hash = extern("py_weakref_hash", (c_ptr,), c_int64)
 py_weakref_eq = extern("py_weakref_eq", (c_ptr, c_ptr), c_int64)
 py_user_order_dispatch = extern("py_user_order_dispatch", (c_ptr, c_ptr, c_int64), c_int64)
+py_instances_compare_function = extern(
+    "py_instances_compare_function", (c_ptr, c_ptr, c_int64, c_ptr), c_ptr
+)
 py_user_richcompare_dispatch = extern(
     "py_user_richcompare_dispatch", (c_ptr, c_ptr, c_int64, c_ptr), c_ptr
 )
@@ -182,7 +185,7 @@ py_tuple_payload     = extern("py_tuple_payload",     (c_ptr,),                 
 py_number_payload    = extern("py_number_payload",    (c_ptr,),                    c_ptr)
 py_bytes_payload     = extern("py_bytes_payload",     (c_ptr,),                    c_ptr)
 py_bytearray_payload = extern("py_bytearray_payload", (c_ptr,),                    c_ptr)
-py_class_compare = extern("py_class_compare", (c_ptr, c_ptr, c_int64), c_int64)
+py_instance_kept_value = extern("py_instance_kept_value", (c_ptr,), c_ptr)
 py_list_payload      = extern("py_list_payload",      (c_ptr,),                    c_ptr)
 py_dict_payload      = extern("py_dict_payload",      (c_ptr,),                    c_ptr)
 py_set_payload       = extern("py_set_payload",       (c_ptr,),                    c_ptr)
@@ -669,6 +672,42 @@ def _class_has_methods(o, tag: int) -> int:
     return 0
 
 
+def _one_is_instance(ta: int, tb: int) -> int:
+    """Whether a class of the program may be that of one of the two."""
+    return 1 if ta == PY_TYPE_INSTANCE or tb == PY_TYPE_INSTANCE or ta >= PY_TYPE_USER_CLASS_START or tb >= PY_TYPE_USER_CLASS_START else 0
+
+
+def _functions_compare(a, b, op: int) -> int:
+    """``a <op> b`` (0..5) in a boolean context, where functions of the
+    program and ``object`` compare them: 1/0, 0 with an exception set, or
+    _ORDER_UNSUPPORTED, with nothing called, when they do not."""
+    selected = stack_alloc(8)
+    result = py_instances_compare_function(a, b, op, selected)
+    chosen: int = load_i64(selected, 0)
+    if chosen == 0:
+        return _ORDER_UNSUPPORTED
+    if chosen != 1:
+        return _compare_declined(a, b, op, chosen)
+    if ptr_is_null(result) != 0:
+        return 0
+    truth: int = py_obj_truthy(result)
+    py_decref(result)
+    return 1 if truth > 0 and py_err_occurred() == 0 else 0
+
+
+def _compare_declined(a, b, op: int, chosen: int) -> int:
+    """_compare_after_methods for what py_instances_compare_function said."""
+    if chosen != 5:
+        return _compare_after_methods(a, b, op, chosen)
+    # The methods of an item can drop every other reference to an operand.
+    py_incref(a)
+    py_incref(b)
+    answer: int = _compare_after_methods(a, b, op, 0)
+    py_decref(b)
+    py_decref(a)
+    return answer
+
+
 @c_abi_export("py_obj_abs")
 def py_obj_abs(o):
     if ptr_is_null(o) != 0:
@@ -729,10 +768,11 @@ def py_obj_ne_value(a, b) -> int:
     if ptr_is_null(a) == 0 and ptr_is_null(b) == 0:
         ta: int = _type_of(a)
         tb: int = _type_of(b)
+        if _one_is_instance(ta, tb) != 0:
+            differs: int = _functions_compare(a, b, 3)
+            if differs != _ORDER_UNSUPPORTED:
+                return differs
         if _class_has_methods(a, ta) != 0 or _class_has_methods(b, tb) != 0:
-            kept: int = py_class_compare(a, b, 3)
-            if kept != _ORDER_UNSUPPORTED:
-                return kept
             if (pcc_capi_is_cext_type_tag(ta) == 0
                     and pcc_capi_is_cext_type_tag(tb) == 0
                     and _slice_pair(a, b) == 0):
@@ -807,12 +847,12 @@ def _eq_value_asked(a, b) -> int:
 
     ta: int = _type_of(a)
     tb: int = _type_of(b)
-    if (ta == PY_TYPE_INSTANCE or ta >= PY_TYPE_USER_CLASS_START) and _slice_pair(a, b) != 0:
-        return _slice_compare_bit(a, b, 2)
-    if ta == PY_TYPE_INSTANCE or ta >= PY_TYPE_USER_CLASS_START or tb == PY_TYPE_INSTANCE or tb >= PY_TYPE_USER_CLASS_START:
-        kept: int = py_class_compare(a, b, 2)
-        if kept != _ORDER_UNSUPPORTED:
-            return kept
+    if _one_is_instance(ta, tb) != 0:
+        equal: int = _functions_compare(a, b, 2)
+        if equal != _ORDER_UNSUPPORTED:
+            return equal
+        if _slice_pair(a, b) != 0:
+            return _slice_compare_bit(a, b, 2)
     if ptr_eq(a, b) != 0:
         # A live weakref delegates even self-comparison to its referent.
         if (ta != PY_TYPE_FLOAT and ta != PY_TYPE_COMPLEX and ta != PY_TYPE_INSTANCE
@@ -1387,6 +1427,14 @@ def _sequence_order(a, b, op: int, is_list: int) -> int:
     return verdict
 
 
+def _is_compared_value(o) -> int:
+    """Whether ``o`` is an exact number, text, bytes or container."""
+    if ptr_is_null(o) != 0:
+        return 0
+    tag: int = _type_of(o)
+    return 1 if tag <= PY_TYPE_SET or (tag >= PY_TYPE_COMPLEX and tag <= PY_TYPE_BYTEARRAY) else 0
+
+
 def _order_payload(o):
     """What the comparison of a builtin type looks at for ``o``, borrowed:
     the value that an instance of a subclass holds, or ``o`` itself. NULL for
@@ -1396,6 +1444,9 @@ def _order_payload(o):
         return null()
     if tag != PY_TYPE_INSTANCE and tag < PY_TYPE_USER_CLASS_START:
         return o
+    if tag < PY_TYPE_CEXT_TAG_BASE:
+        kept = null() if tag == PY_TYPE_VALUEBOX else py_instance_kept_value(o)
+        return kept if _is_compared_value(kept) != 0 else null()
     payload = py_str_payload(o)
     if ptr_is_null(payload) != 0:
         payload = py_number_payload(o)
@@ -1567,6 +1618,10 @@ def _obj_order(a, b, op: int) -> int:
     applies the comparison raises TypeError instead of answering."""
     # The builtin data types have no methods written in Python.
     if ptr_is_null(a) == 0 and ptr_is_null(b) == 0 and (_type_of(a) >= PY_TYPE_CLASS or _type_of(b) >= PY_TYPE_CLASS):
+        if _one_is_instance(_type_of(a), _type_of(b)) != 0:
+            ordered: int = _functions_compare(a, b, op)
+            if ordered != _ORDER_UNSUPPORTED:
+                return ordered
         if (
             pcc_capi_is_cext_type_tag(_type_of(a)) != 0
             or pcc_capi_is_cext_type_tag(_type_of(b)) != 0
@@ -1576,9 +1631,6 @@ def _obj_order(a, b, op: int) -> int:
             return 0
         if _slice_pair(a, b) != 0:
             return _slice_compare_bit(a, b, op)
-        kept: int = py_class_compare(a, b, op)
-        if kept != _ORDER_UNSUPPORTED:
-            return kept
         user: int = _left_builtin_first(a, b, op)
         if user != _ORDER_UNSUPPORTED:
             return user
@@ -1680,14 +1732,21 @@ def py_obj_richcompare(a, b, op: int):
     if ptr_is_null(a) == 0 and ptr_is_null(b) == 0:
         ta: int = _type_of(a)
         tb: int = _type_of(b)
+        if _one_is_instance(ta, tb) != 0:
+            at_once = stack_alloc(8)
+            direct = py_instances_compare_function(a, b, op, at_once)
+            left_over: int = load_i64(at_once, 0)
+            if left_over == 1:
+                return direct
+            if left_over != 0:
+                verdict: int = _compare_declined(a, b, op, left_over)
+                return null() if py_err_occurred() != 0 else _owned_bool(verdict)
         if pcc_capi_is_cext_type_tag(ta) != 0 or pcc_capi_is_cext_type_tag(tb) != 0:
             return pcc_capi_cext_richcompare_object(a, b, op)
         if (ta == PY_TYPE_INSTANCE or ta >= PY_TYPE_USER_CLASS_START) and _slice_pair(a, b) != 0:
             return _slice_richcompare(a, b, op)
         if _class_has_methods(a, ta) != 0 or _class_has_methods(b, tb) != 0:
-            answer: int = py_class_compare(a, b, op)
-            if answer == _ORDER_UNSUPPORTED:
-                answer = _left_builtin_first(a, b, op)
+            answer: int = _left_builtin_first(a, b, op)
             asked: int = 0
             if op == 3 and answer == _ORDER_UNSUPPORTED:
                 asked = pcc_object_ne_comes_first(a, b)
@@ -1716,10 +1775,10 @@ def py_obj_richcompare(a, b, op: int):
         if op == 3:
             return _owned_bool(1 if equal == 0 else 0)
         return _owned_bool(equal)
-    verdict: int = _obj_order(a, b, op)
+    ordered: int = _obj_order(a, b, op)
     if py_err_occurred() != 0:
         return null()
-    return _owned_bool(verdict)
+    return _owned_bool(ordered)
 
 
 @c_abi_export("py_obj_compare_builtin_rooted")

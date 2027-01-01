@@ -1,20 +1,22 @@
 """Read how a comparison goes on where a class written in Python takes part.
 
 ``python -m pcc.proof.extract_declined_compare`` reads ``py_obj_richcompare``,
-``_compare_after_methods``, ``_payloads_compare`` and ``_left_builtin_first``
-of ``pcc/runtime/py/py_obj_ops_compare.py``, and ``_object_ne_comes_first`` and
-what ``_binary_special_body`` answers of ``py_class_special.py``, and
-``py_class_compare`` of ``py_class_operators.py``, and prints
+``_compare_declined``, ``_compare_after_methods``, ``_payloads_compare`` and
+``_left_builtin_first`` of ``pcc/runtime/py/py_obj_ops_compare.py``, and
+``py_instances_compare_function`` with its helpers, ``_object_ne_comes_first``
+and what ``_binary_special_body`` answers of ``py_class_special.py``, and prints
 ``pcc/proof/declined_compare_source.py``. A test repeats this.
 
 This translator is trusted. It checks that they are the ones below, word for
 word. The dispatch asks the methods in their order, and a builtin type compares
 with what ``_type_compares`` lists for it. ``_object_ne`` is the inverted answer
 of ``__eq__``, and ``py_obj_eq_value`` for two operands without a builtin base
-is what their ``__eq__`` methods and then identity answer. ``py_inherited_operands``
-finds the two builtin values only where no class of the program has a method
-for the comparison, and ``py_obj_eq_value`` and ``py_obj_lt`` ... of two such
-values are the comparisons of their types, the first of them 0 where none has one.
+is what their ``__eq__`` methods and then identity answer. The record of a class
+says which method it selects and, in its fifth word, whether the rest of its
+behaviour is that of ``object`` (1) or the comparison that of a builtin base.
+``_eq_vector_call`` and ``_compare_reflected_call`` return what the method does,
+and ``py_obj_eq_value`` and ``_builtin_order`` of two builtin values are the
+comparisons of their types, the first of them 0 where none has one.
 """
 from __future__ import annotations
 
@@ -25,7 +27,6 @@ import sys
 RUNTIME = Path(__file__).resolve().parents[1] / "runtime/py"
 SOURCE = RUNTIME / "py_obj_ops_compare.py"
 CHOICE = RUNTIME / "py_class_special.py"
-VALUES = RUNTIME / "py_class_operators.py"
 CHOSEN = """
 exhausted: int = 0
 if mode == 2 and load_i64(left_record, 0) != 0:
@@ -97,9 +98,7 @@ elif tag == PY_TYPE_BYTEARRAY or (tag == PY_TYPE_MEMORYVIEW and (op == 2 or op =
 return _ORDER_UNSUPPORTED
 """
 WHOLE = """
-answer: int = py_class_compare(a, b, op)
-if answer == _ORDER_UNSUPPORTED:
-    answer = _left_builtin_first(a, b, op)
+answer: int = _left_builtin_first(a, b, op)
 asked: int = 0
 if op == 3 and answer == _ORDER_UNSUPPORTED:
     asked = pcc_object_ne_comes_first(a, b)
@@ -122,39 +121,151 @@ if py_err_occurred() != 0:
     return null()
 return _owned_bool(answer)
 """
-DIRECT = """
-parts = stack_alloc(2 * C_POINTER_SIZE)
-if py_inherited_operands(a, b, _comparison_name(op), _comparison_reflection(op), 0, parts) == 0:
-    return _UNDECIDED
-left = load_ptr(parts, 0)
-right = load_ptr(parts, C_POINTER_SIZE)
-left_kind: int = _kind(left)
-right_kind: int = _kind(right)
-if left_kind == 0 or right_kind == 0 or (ptr_eq(left, a) != 0 and ptr_eq(right, b) != 0):
-    return _UNDECIDED
-if op != 2 and op != 3 and (left_kind | right_kind >= _COMPLEX):
-    if left_kind != right_kind or left_kind == _COMPLEX or left_kind > _SET:
-        return _UNDECIDED
-items: int = 1 if left_kind | right_kind >= _LIST else 0
-if items != 0:
+SIDE = """
+if is_tagged_int(value) != 0:
+    return _COMPARES_AS_VALUE
+tag: int = load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+if tag <= PY_TYPE_SET or tag == PY_TYPE_COMPLEX or tag == PY_TYPE_BYTES:
+    return _COMPARES_AS_VALUE
+if tag != PY_TYPE_INSTANCE and (tag < PY_TYPE_USER_CLASS_START or tag >= PY_TYPE_CEXT_TAG_BASE) or tag == PY_TYPE_VALUEBOX:
+    return 0
+cls = pcc_gc_load_ptr(value, ptr_add(value, PYINSTANCEOBJECT_CLS_OFFSET))
+entry = _special_record(cls, _comparison_special(op))
+if ptr_is_null(entry) != 0:
+    if not _ptr_is_instance(value):
+        return 0
+    entry = _class_special_selection(cls, _comparison_special(op))
+    if ptr_is_null(entry) != 0:
+        return 0
+behind: int = load_i64(entry, 32)
+if behind == _BUILTIN_PART:
+    return _COMPARES_AS_PART
+if load_i32(entry, 12) == _SELECTS_NOTHING:
+    return _COMPARES_AS_OBJECT if behind == 1 else 0
+if load_i32(entry, 12) != _SELECTS_FUNCTION:
+    return 0
+function = _attr_res_hold(entry)
+if ptr_is_null(function) != 0:
+    return 0
+store_ptr(function_out, 0, function)
+return _COMPARES_BY_FUNCTION + _COMPARES_AS_OBJECT if behind == 1 else _COMPARES_BY_FUNCTION
+"""
+ONE_CLASS = """
+if is_tagged_int(b) != 0 or load_i32(a, PYOBJECTHEADER_TYPE_TAG_OFFSET) != load_i32(b, PYOBJECTHEADER_TYPE_TAG_OFFSET):
+    return 0
+return ptr_eq(pcc_gc_load_ptr(a, ptr_add(a, PYINSTANCEOBJECT_CLS_OFFSET)), pcc_gc_load_ptr(b, ptr_add(b, PYINSTANCEOBJECT_CLS_OFFSET)))
+"""
+CALLS = """
+if ptr_is_null(first) == 0:
+    result = _eq_vector_call(first, a, b, handled)
+    if load_i64(handled, 0) == 0 or ptr_is_null(result) != 0:
+        return result
+    if ptr_eq(result, global_load_ptr('py_NotImplemented')) == 0:
+        return result
+    py_decref(result)
+if ptr_is_null(second) == 0:
+    store_i64(handled, 0, 1)
+    result = _compare_reflected_call(second, b, a)
+    if ptr_is_null(result) != 0 or ptr_eq(result, global_load_ptr('py_NotImplemented')) == 0:
+        return result
+    py_decref(result)
+answer: int = 2
+if ptr_is_null(second) != 0:
+    answer = 3 + swapped
+elif ptr_is_null(first) != 0:
+    answer = 4 - swapped
+store_i64(handled, 0, answer)
+return null()
+"""
+FUNCTIONS = """
+store_i64(handled, 0, 0)
+if py_err_occurred() != 0:
+    return null()
+functions = stack_alloc(2 * C_POINTER_SIZE)
+store_ptr(functions, 0, null())
+store_ptr(functions, C_POINTER_SIZE, null())
+left: int = _comparison_side(a, op, functions)
+if left == 0:
+    return null()
+first = load_ptr(functions, 0)
+second = null()
+right: int = 0
+one_class: int = 0 if left == _COMPARES_AS_VALUE else _instances_of_one_class(a, b)
+if one_class != 0 and (op == 2 or op == 3):
+    right = left
+    if ptr_is_null(first) == 0:
+        second = first
+        py_incref(second)
+else:
+    right = _comparison_side(b, op if op == 2 or op == 3 else 6 - op if op == 1 or op == 5 else 4 - op, ptr_add(functions, C_POINTER_SIZE))
+    second = load_ptr(functions, C_POINTER_SIZE)
+if left & right & _COMPARES_AS_VALUE != 0:
+    store_i64(handled, 0, 5)
+    return null()
+known: int = 1
+swapped: int = 0
+if left & _COMPARES_AS_VALUE != 0:
+    known = 0 if op == 3 and left == _COMPARES_AS_PART else right & _COMPARES_AS_OBJECT
+elif right == 0:
+    known = 0
+elif op == 3 and ptr_is_null(first) != 0 and (right != _COMPARES_AS_VALUE) and (left + right != 2 * _COMPARES_AS_OBJECT):
+    known = 0
+elif one_class == 0 and right != _COMPARES_AS_VALUE and (right != _COMPARES_AS_OBJECT):
+    swapped = _instance_class_derives(b, a)
+    if right == _COMPARES_AS_PART and swapped != 0:
+        known = 0
+if known != 0 and ptr_is_null(first) != 0 and (ptr_is_null(second) != 0):
+    if op == 3:
+        return _object_differs(a, b, handled)
+    store_i64(handled, 0, 2)
+    return null()
+result = null()
+if known != 0:
     py_incref(a)
     py_incref(b)
-if op == 2 or op == 3:
-    answer: int = py_obj_eq_value(left, right)
-    if op == 3 and py_err_occurred() == 0:
-        answer = 1 - answer
-elif op == 0:
-    answer = py_obj_lt(left, right)
-elif op == 1:
-    answer = py_obj_le(left, right)
-elif op == 4:
-    answer = py_obj_gt(left, right)
-else:
-    answer = py_obj_ge(left, right)
-if items != 0:
+    if swapped != 0:
+        result = _compare_by_functions(b, a, second, first, 1, handled)
+    else:
+        result = _compare_by_functions(a, b, first, second, 0, handled)
     py_decref(b)
     py_decref(a)
+    if load_i64(handled, 0) >= 3 and (left | right) & _COMPARES_AS_OBJECT + _COMPARES_AS_VALUE == _COMPARES_AS_OBJECT + _COMPARES_AS_VALUE:
+        store_i64(handled, 0, 2)
+if ptr_is_null(second) == 0:
+    py_decref(second)
+if ptr_is_null(first) == 0:
+    py_decref(first)
+return result
+"""
+OBJECT_DIFFERS = """
+result = py_instances_compare_function(a, b, 2, handled)
+if ptr_is_null(result) != 0:
+    return null()
+truth: int = py_obj_truthy(result)
+py_decref(result)
+if py_err_occurred() != 0:
+    return null()
+return py_bool_from_bit(1 if truth == 0 else 0)
+"""
+DECLINED = """
+if chosen != 5:
+    return _compare_after_methods(a, b, op, chosen)
+py_incref(a)
+py_incref(b)
+answer: int = _compare_after_methods(a, b, op, 0)
+py_decref(b)
+py_decref(a)
 return answer
+"""
+FIRST = """
+at_once = stack_alloc(8)
+direct = py_instances_compare_function(a, b, op, at_once)
+left_over: int = load_i64(at_once, 0)
+if left_over == 1:
+    return direct
+if left_over != 0:
+    verdict: int = _compare_declined(a, b, op, left_over)
+    return null() if py_err_occurred() != 0 else _owned_bool(verdict)
 """
 TURN = """
 left = _comparison_class(a)
@@ -187,20 +298,22 @@ def _body(tree: ast.Module, name: str) -> list[str]:
     return [ast.unparse(node) for node in function.body if not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant))]
 
 
-def translate(source: str | None = None, choice: str | None = None, values: str | None = None) -> str:
+def translate(source: str | None = None, choice: str | None = None) -> str:
     source = SOURCE.read_text(encoding="utf-8") if source is None else source
     choice = CHOICE.read_text(encoding="utf-8") if choice is None else choice
-    values = VALUES.read_text(encoding="utf-8") if values is None else values
     compares, chooses = ast.parse(source), ast.parse(choice)
     for tree, name, text in (
         (compares, "_compare_after_methods", AFTER), (compares, "_payloads_compare", PAYLOADS), (compares, "_left_builtin_first", LEFT),
-        (chooses, "_object_ne_comes_first", TURN), (ast.parse(values), "py_class_compare", DIRECT),
+        (compares, "_compare_declined", DECLINED), (chooses, "_object_ne_comes_first", TURN), (chooses, "_comparison_side", SIDE),
+        (chooses, "_instances_of_one_class", ONE_CLASS), (chooses, "_compare_by_functions", CALLS),
+        (chooses, "py_instances_compare_function", FUNCTIONS), (chooses, "_object_differs", OBJECT_DIFFERS),
     ):
         if _body(tree, name) != _said(text):
             raise Unsupported(name)
     whole, = [node for node in compares.body if isinstance(node, ast.FunctionDef) and node.name == "py_obj_richcompare"]
     methods, = [node for node in ast.walk(whole) if isinstance(node, ast.If) and "_class_has_methods" in ast.unparse(node.test)]
-    if [ast.unparse(node) for node in methods.body] != _said(WHOLE):
+    at_first, = [node for node in ast.walk(whole) if isinstance(node, ast.If) and "_one_is_instance" in ast.unparse(node.test)]
+    if [ast.unparse(node) for node in methods.body] != _said(WHOLE) or [ast.unparse(node) for node in at_first.body] != _said(FIRST):
         raise Unsupported("py_obj_richcompare")
     body, = [node for node in chooses.body if isinstance(node, ast.FunctionDef) and node.name == "_binary_special_body"]
     last = body.body[-2]
@@ -215,8 +328,8 @@ Written by ``python -m pcc.proof.extract_declined_compare``. Do not edit:
 change the runtime and write it again. An answer is ``Nothing`` where the
 comparison asked returns NotImplemented. ``right_first`` says that the class of
 the right operand derives from that of the left one, ``same`` that both are one
-object, and ``direct`` that no class of the program has a method for it: each
-operand is a value of a builtin type or an instance that keeps one.
+object, and ``direct`` that ``py_instances_compare_function`` knows what
+compares for each operand.
 """
 from __future__ import annotations
 
@@ -226,31 +339,56 @@ from pcc.proof.prelude import Just, Maybe, Nothing
 from pcc.proof.runtime import Bool, Data, Nat
 
 
+class Base(Data):
+    """What the class of a method has for the comparison behind it."""
+
+
+@dataclass(frozen=True)
+class ObjectOnly(Base):
+    """What ``object`` has: ``_COMPARES_AS_OBJECT``."""
+
+
+@dataclass(frozen=True)
+class Inherits(Base):
+    """Something else, which is not asked, with its answer."""
+
+    held: Maybe[Bool]
+
+
 class Side(Data):
     """What compares for an operand: the first of these that its class has."""
 
 
 @dataclass(frozen=True)
 class Method(Side):
-    """A method that the dispatch knows, with its answer, and that of a
-    builtin type further down, which is not asked."""
+    """A method of the program, with its answer."""
 
     said: Maybe[Bool]
-    base: Maybe[Bool]
+    base: Base
+
+
+@dataclass(frozen=True)
+class Kept(Side):
+    """The comparison of the builtin base of an instance, which the dispatch
+    knows as a method of its class: ``_COMPARES_AS_PART``."""
+
+    held: Maybe[Bool]
 
 
 @dataclass(frozen=True)
 class Builtin(Side):
-    """The comparison of a builtin type that the dispatch does not know."""
+    """The comparison of a builtin type that the dispatch does not know, which
+    is that of a value of this type."""
 
     held: Maybe[Bool]
 
 
 @dataclass(frozen=True)
 class Plain(Side):
-    """That of ``object``, with the answer of the ``__eq__`` of the class."""
+    """That of ``object``, with the answer of the ``__eq__`` of the class if
+    it has one."""
 
-    eq: Maybe[Bool]
+    eq: Maybe[Maybe[Bool]]
 
 
 class Operator(Data):
@@ -290,17 +428,29 @@ def said_by(side: Side) -> Maybe[Bool]:
     match side:
         case Method(said, _):
             return said
+        case Kept(held):
+            return held
         case Builtin(_):
             return Nothing()
         case Plain(_):
             return Nothing()
 
 
+def behind(base: Base) -> Maybe[Bool]:
+    match base:
+        case ObjectOnly():
+            return Nothing()
+        case Inherits(held):
+            return held
+
+
 def held_by(side: Side) -> Maybe[Bool]:
     """``_payloads_compare`` with the type of this operand."""
     match side:
         case Method(_, base):
-            return base
+            return behind(base)
+        case Kept(held):
+            return held
         case Builtin(held):
             return held
         case Plain(_):
@@ -312,20 +462,19 @@ def at_once(side: Side) -> Maybe[Bool]:
     match side:
         case Method(_, _):
             return Nothing()
+        case Kept(_):
+            return Nothing()
         case Builtin(held):
             return held
         case Plain(_):
             return Nothing()
 
 
-def type_says(side: Side) -> Maybe[Bool]:
-    """The comparison of the builtin type, where the class has no other."""
-    match side:
-        case Method(said, _):
-            return said
-        case Builtin(held):
-            return held
-        case Plain(_):
+def answer_of(eq: Maybe[Maybe[Bool]]) -> Maybe[Bool]:
+    match eq:
+        case Just(answer):
+            return answer
+        case Nothing():
             return Nothing()
 
 
@@ -333,15 +482,20 @@ def eq_of(side: Side) -> Maybe[Bool]:
     match side:
         case Method(_, _):
             return Nothing()
+        case Kept(_):
+            return Nothing()
         case Builtin(_):
             return Nothing()
         case Plain(eq):
-            return eq
+            return answer_of(eq)
 
 
 def selects(side: Side) -> Bool:
+    """Whether the dispatch finds a method."""
     match side:
         case Method(_, _):
+            return True
+        case Kept(_):
             return True
         case Builtin(_):
             return False
@@ -352,6 +506,8 @@ def selects(side: Side) -> Bool:
 def plain(side: Side) -> Bool:
     match side:
         case Method(_, _):
+            return False
+        case Kept(_):
             return False
         case Builtin(_):
             return False
@@ -433,7 +589,7 @@ def dispatched(a: Side, b: Side, op: Operator, right_first: Bool, same: Bool, as
 
 
 def by_methods(a: Side, b: Side, op: Operator, right_first: Bool, same: Bool) -> Answer:
-    """``py_obj_richcompare`` where ``py_class_compare`` does not decide."""
+    """``py_obj_richcompare`` where ``py_instances_compare_function`` leaves all to it."""
     match (Nothing() if right_first else at_once(a)):
         case Just(value):
             return Truth(value)
@@ -453,21 +609,191 @@ def by_methods(a: Side, b: Side, op: Operator, right_first: Bool, same: Bool) ->
                     return dispatched(a, b, op, right_first, same, False)
 
 
+class Found(Data):
+    """What ``py_instances_compare_function`` leaves."""
+
+
+@dataclass(frozen=True)
+class General(Found):
+    """Nothing was called, and the rest of ``py_obj_richcompare`` decides."""
+
+
+@dataclass(frozen=True)
+class Decided(Found):
+    value: Bool
+
+
+@dataclass(frozen=True)
+class Left(Found):
+    """Nobody decided, with the number in ``handled``."""
+
+    number: Nat
+
+
+def only_object(base: Base) -> Bool:
+    match base:
+        case ObjectOnly():
+            return True
+        case Inherits(_):
+            return False
+
+
+def as_object(side: Side) -> Bool:
+    """``_COMPARES_AS_OBJECT``."""
+    match side:
+        case Method(_, base):
+            return only_object(base)
+        case Kept(_):
+            return False
+        case Builtin(_):
+            return False
+        case Plain(_):
+            return True
+
+
+def by_function(side: Side) -> Bool:
+    """``_COMPARES_BY_FUNCTION``."""
+    match side:
+        case Method(_, _):
+            return True
+        case Kept(_):
+            return False
+        case Builtin(_):
+            return False
+        case Plain(_):
+            return False
+
+
+def function_says(side: Side) -> Maybe[Bool]:
+    match side:
+        case Method(said, _):
+            return said
+        case Kept(_):
+            return Nothing()
+        case Builtin(_):
+            return Nothing()
+        case Plain(_):
+            return Nothing()
+
+
+def as_value(side: Side) -> Bool:
+    """``_COMPARES_AS_VALUE``, a part of ``_COMPARES_AS_PART``."""
+    match side:
+        case Method(_, _):
+            return False
+        case Kept(_):
+            return True
+        case Builtin(_):
+            return True
+        case Plain(_):
+            return False
+
+
+def as_part(side: Side) -> Bool:
+    """``_COMPARES_AS_PART``."""
+    match side:
+        case Method(_, _):
+            return False
+        case Kept(_):
+            return True
+        case Builtin(_):
+            return False
+        case Plain(_):
+            return False
+
+
+def unequal(op: Operator) -> Bool:
+    match op:
+        case Equal():
+            return False
+        case Differs():
+            return True
+        case Order():
+            return False
+
+
+def turned(b: Side, right_first: Bool) -> Bool:
+    """``swapped``."""
+    return right_first and (by_function(b) or as_part(b))
+
+
+def known(a: Side, b: Side, op: Operator, right_first: Bool) -> Bool:
+    if as_value(a):
+        return not (unequal(op) and as_part(a)) and as_object(b)
+    if unequal(op) and (not by_function(a) and (not (as_value(b) and not as_part(b)) and not plain(b))):
+        return False
+    return not (turned(b, right_first) and as_part(b))
+
+
+def left_over(a: Side, b: Side, number: Nat) -> Nat:
+    """A builtin type does not know an instance that has only what ``object`` has."""
+    return 2 if (as_object(a) or as_object(b)) and (as_value(a) or as_value(b)) else number
+
+
+def by_calls(a: Side, b: Side, right_first: Bool) -> Found:
+    """``_compare_by_functions``, where a class has a method."""
+    match (first_of(function_says(b), function_says(a)) if turned(b, right_first) else first_of(function_says(a), function_says(b))):
+        case Just(value):
+            return Decided(value)
+        case Nothing():
+            return Left((2 if by_function(b) else left_over(a, b, 3)) if by_function(a) else left_over(a, b, 4))
+
+
+def functions_say(a: Side, b: Side, op: Operator, right_first: Bool) -> Found:
+    """``py_instances_compare_function``, but for ``!=`` without a method."""
+    if as_value(a) and as_value(b):
+        return Left(5)
+    if not known(a, b, op, right_first):
+        return General()
+    return by_calls(a, b, right_first) if by_function(a) or by_function(b) else Left(2)
+
+
+def for_equal(side: Side) -> Side:
+    """What compares for ``==`` where nothing but ``object`` or a builtin type does for ``!=``."""
+    match side:
+        case Method(_, _):
+            return side
+        case Kept(_):
+            return side
+        case Builtin(_):
+            return side
+        case Plain(eq):
+            match eq:
+                case Just(answer):
+                    return Method(answer, ObjectOnly())
+                case Nothing():
+                    return side
+
+
+def object_differs(a: Side, b: Side, right_first: Bool) -> Found:
+    """``_object_differs``."""
+    match functions_say(for_equal(a), for_equal(b), Equal(), right_first):
+        case General():
+            return General()
+        case Decided(value):
+            return Decided(not value)
+        case Left(number):
+            return Left(number)
+
+
+def at_first(a: Side, b: Side, op: Operator, right_first: Bool) -> Found:
+    """``py_instances_compare_function``."""
+    if unequal(op) and (not by_function(a) and (not by_function(b) and (not (as_value(a) and as_value(b)) and known(a, b, op, right_first)))):
+        return object_differs(a, b, right_first)
+    return functions_say(a, b, op, right_first)
+
+
 def compared(a: Side, b: Side, op: Operator, right_first: Bool, same: Bool, direct: Bool) -> Answer:
-    """``py_obj_richcompare``, which begins with ``py_class_compare``."""
+    """``py_obj_richcompare``."""
     if not direct:
         return by_methods(a, b, op, right_first, same)
-    match first_of(type_says(a), type_says(b)):
-        case Just(value):
+    match at_first(a, b, op, right_first):
+        case General():
+            return by_methods(a, b, op, right_first, same)
+        case Decided(value):
             return Truth(value)
-        case Nothing():
-            match op:
-                case Equal():
-                    return Truth(False)
-                case Differs():
-                    return Truth(True)
-                case Order():
-                    return by_methods(a, b, op, right_first, same)
+        case Left(number):
+            return after(a, b, op, right_first, same, 0 if number == 5 else number)
 '''
 
 

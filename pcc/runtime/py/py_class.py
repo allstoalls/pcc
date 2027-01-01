@@ -282,6 +282,9 @@ pcc_gc_pointer_is_managed = extern(
 pcc_gc_granule_is_object_start = extern("pcc_gc_granule_is_object_start", (c_ptr,), c_int64)
 pcc_gc_retain_alone = extern("pcc_gc_retain_alone", (c_ptr,), c_int64)
 pcc_gc_store_alone = extern("pcc_gc_store_alone", (c_ptr, c_ptr), c_int64)
+pcc_attribute_error_context = extern("pcc_attribute_error_context", (c_ptr, c_ptr), c_void)
+pcc_func_call_one = extern("pcc_func_call_one", (c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_func_call_two = extern("pcc_func_call_two", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 pcc_obj_getattr_by_record = extern("pcc_obj_getattr_by_record", (c_ptr, c_ptr, c_ptr), c_ptr)
 pcc_obj_load_method_by_record = extern("pcc_obj_load_method_by_record", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 pcc_obj_method_has_native_entry_by_record = extern(
@@ -2066,13 +2069,14 @@ def _attr_res_note_asked(cls, name, epoch: int) -> None:
 @c_abi_export("pcc_class_attr_res_note_store")
 def pcc_class_attr_res_note_store(cls, name) -> None:
     """The caller found that nothing of a builtin instance answers for a store
-    of `name` in an instance of `cls`. When the class has the field, no hook
-    and no exception member of that name, each store goes to the slot until
-    the epoch changes."""
+    of `name` in an instance of `cls`. When the class has the field or a data
+    descriptor, no hook and no exception member of that name, each store goes
+    to the slot or to the descriptor until the epoch changes."""
     if pcc_gc_counts_alone() == 0:
         return
     entry = _attr_res_find_any(cls, name)
-    if ptr_is_null(entry) != 0 or load_i32(entry, 12) != _ATTR_RES_FIELD:
+    if ptr_is_null(entry) != 0 or (
+            load_i32(entry, 12) != _ATTR_RES_FIELD and load_i32(entry, 12) != _ATTR_RES_DATA_DESCRIPTOR):
         return
     if _class_may_hook_stores(cls) == 0 and _instance_exc_member(cls, name) == 0:
         store_i32(entry, 36, load_i32(entry, 36) | 2)
@@ -2306,7 +2310,8 @@ def pcc_class_attr_store_alone(inst, name, value, site) -> int:
         return 0
     cls = load_ptr(inst, PYINSTANCEOBJECT_CLS_OFFSET)
     entry = _attr_res_at(cls, name, site, 2)
-    if ptr_is_null(entry) != 0 or ptr_is_null(_instance_fields_dict(inst, cls)) == 0:
+    if (ptr_is_null(entry) != 0 or load_i32(entry, 12) != _ATTR_RES_FIELD
+            or ptr_is_null(_instance_fields_dict(inst, cls)) == 0):
         return 0
     return pcc_gc_store_alone(ptr_add(inst, PYINSTANCEOBJECT_FIELDS_OFFSET + load_i64(entry, 16) * C_POINTER_SIZE), value)
 
@@ -2324,16 +2329,72 @@ def _site_knows(o, site) -> int:
     return 1 if load_i32(site, 8) == _class_attr_cache_epoch() else 0
 
 
+def _property_function_at(site, offset: int):
+    """The getter or the setter, by its offset in a property, of the data
+    descriptor that the site knows, BORROWED; NULL unless it is a property and
+    that a function."""
+    descriptor = load_ptr(site, 16)
+    if load_i32(descriptor, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_PROPERTY:
+        return null()
+    function = load_ptr(descriptor, offset)
+    if (ptr_is_null(function) != 0 or is_tagged_int(function) != 0
+            or load_i32(function, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC):
+        return null()
+    return function
+
+
+def _property_read_at(o, name, site):
+    """``o.name`` where the site knows a data descriptor: by the getter of a
+    property, when that takes its receiver and nothing else."""
+    getter = _property_function_at(site, PYPROPERTYOBJECT_FGET_OFFSET)
+    if ptr_is_null(getter) == 0:
+        handled = stack_alloc(8)
+        # The getter can drop the last name of ``o``.
+        py_incref(o)
+        result = pcc_func_call_one(getter, o, handled)
+        if ptr_is_null(result) != 0 and load_i64(handled, 0) != 0:
+            result = _descriptor_read_failed(o, load_ptr(o, PYINSTANCEOBJECT_CLS_OFFSET), name, null(), null())
+            if ptr_is_null(result) != 0:
+                pcc_attribute_error_context(o, name)
+        py_decref(o)
+        if load_i64(handled, 0) != 0:
+            return result
+    return pcc_obj_getattr_by_record(o, name, site)
+
+
+def _property_store_at(o, name, value, site) -> int:
+    """``o.name = value`` where the site knows a data descriptor, as in
+    _property_read_at."""
+    setter = _property_function_at(site, PYPROPERTYOBJECT_FSET_OFFSET)
+    if ptr_is_null(setter) == 0:
+        handled = stack_alloc(8)
+        py_incref(o)
+        py_incref(value)
+        result = pcc_func_call_two(setter, o, value, handled)
+        py_decref(value)
+        py_decref(o)
+        if load_i64(handled, 0) != 0:
+            if ptr_is_null(result) != 0:
+                return -1
+            py_decref(result)
+            return 0
+    return pcc_obj_setattr_by_record(o, name, value, site)
+
+
 @c_abi_export("py_obj_getattr_at")
 def py_obj_getattr_at(o, name, site):
     """py_obj_getattr where a compiled program names the attribute. A field of
     the class that the site knows, and a name of the instance's own dict in the
-    entry that it noted, take no lookup. pcc/proof/attr_site.py."""
+    entry that it noted, take no lookup, and neither does a property of the
+    class. pcc/proof/attr_site.py."""
     if _site_knows(o, site) != 0:
-        if load_i32(site, 12) == _ATTR_RES_FIELD:
+        kind: int = load_i32(site, 12)
+        if kind == _ATTR_RES_FIELD:
             field = load_ptr(o, PYINSTANCEOBJECT_FIELDS_OFFSET + load_i64(site, 16) * C_POINTER_SIZE)
             if is_tagged_int(field) != 0 or (ptr_is_null(field) == 0 and pcc_gc_retain_alone(field) != 0):
                 return field
+        elif kind == _ATTR_RES_DATA_DESCRIPTOR:
+            return _property_read_at(o, name, site)
         elif load_i32(site, 36) >= 64:
             value = _own_value_at_place(o, site)
             if ptr_is_null(value) == 0:
@@ -2351,6 +2412,21 @@ def _nothing_own(o, name, site) -> int:
     return pcc_dict_lacks_name(own, name, load_i32(site, 32), load_i64(site, 24))
 
 
+def _wrapped_function_at(site, wrapper: int, offset: int):
+    """The function in the classmethod or staticmethod, by its type and the
+    function's offset in it, that the site knows, BORROWED; NULL when the
+    class attribute there is another object, or wraps one. ``__init__`` can
+    give a wrapper another function, so the site does not keep that."""
+    value = load_ptr(site, 16)
+    if is_tagged_int(value) != 0 or load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) != wrapper:
+        return null()
+    function = load_ptr(value, offset)
+    if (ptr_is_null(function) != 0 or is_tagged_int(function) != 0
+            or load_i32(function, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC):
+        return null()
+    return function
+
+
 @c_abi_export("pcc_class_method_alone")
 def pcc_class_method_alone(o, name, site):
     """The method ``o.name`` that py_obj_load_method_at finds at the site,
@@ -2359,6 +2435,21 @@ def pcc_class_method_alone(o, name, site):
             and _nothing_own(o, name, site) != 0):
         return load_ptr(site, 16)
     return null()
+
+
+@c_abi_export("pcc_class_wrapped_method_alone")
+def pcc_class_wrapped_method_alone(o, name, site, receiver_out):
+    """pcc_class_method_alone for the function in a classmethod, with the class
+    of ``o`` in ``receiver_out``, or in a staticmethod, with NULL there."""
+    if (_site_knows(o, site) == 0 or load_i32(site, 12) != _ATTR_RES_CLASS_ATTR
+            or _nothing_own(o, name, site) == 0):
+        return null()
+    function = _wrapped_function_at(site, PY_TYPE_CLASSMETHOD, PYCLASSMETHODOBJECT_FUNC_OFFSET)
+    if ptr_is_null(function) == 0:
+        store_ptr(receiver_out, 0, load_ptr(o, PYINSTANCEOBJECT_CLS_OFFSET))
+        return function
+    store_ptr(receiver_out, 0, null())
+    return _wrapped_function_at(site, PY_TYPE_STATICMETHOD, PYSTATICMETHODOBJECT_FUNC_OFFSET)
 
 
 @c_abi_export("py_obj_load_method_at")
@@ -2379,6 +2470,16 @@ def py_obj_load_method_at(o, name, out_self, site):
                 # class method at the same site.
                 store_ptr(out_self, 0, null())
                 return value
+        elif load_i32(site, 12) == _ATTR_RES_CLASS_ATTR:
+            receiver = stack_alloc(C_POINTER_SIZE)
+            function = pcc_class_wrapped_method_alone(o, name, site, receiver)
+            if ptr_is_null(function) == 0:
+                # ``out_self`` can only say that ``o`` comes first.
+                store_ptr(out_self, 0, null())
+                if ptr_is_null(load_ptr(receiver, 0)) == 0:
+                    return _classmethod_bind(load_ptr(site, 16), load_ptr(receiver, 0))
+                py_incref(function)
+                return function
     return pcc_obj_load_method_by_record(o, name, out_self, site)
 
 
@@ -2395,10 +2496,16 @@ def py_obj_method_has_native_entry_at(o, name, entry, site) -> int:
 
 @c_abi_export("py_obj_setattr_at")
 def py_obj_setattr_at(o, name, value, site) -> int:
-    """py_obj_setattr at a site: a field of an instance with no dict of its own."""
-    if _site_knows(o, site) != 0 and ptr_is_null(_instance_dict_of(o, load_ptr(site, 0))) != 0:
-        # Only a store puts a record here, and it takes those of fields.
-        if pcc_gc_store_alone(ptr_add(o, PYINSTANCEOBJECT_FIELDS_OFFSET + load_i64(site, 16) * C_POINTER_SIZE), value) != 0:
+    """py_obj_setattr at a site: a field of an instance with no dict of its
+    own, or a property of the class."""
+    if _site_knows(o, site) != 0:
+        # Only a store puts a record here, and it takes those of fields and of
+        # data descriptors.
+        if load_i32(site, 12) != _ATTR_RES_FIELD:
+            return _property_store_at(o, name, value, site)
+        if (ptr_is_null(_instance_dict_of(o, load_ptr(site, 0))) != 0
+                and pcc_gc_store_alone(
+                    ptr_add(o, PYINSTANCEOBJECT_FIELDS_OFFSET + load_i64(site, 16) * C_POINTER_SIZE), value) != 0):
             return 0
     return pcc_obj_setattr_by_record(o, name, value, site)
 
@@ -3873,6 +3980,49 @@ def _descriptor_is_data(descriptor) -> bool:
     return pcc_slot_descriptor_kind(descriptor) >= 0
 
 
+def _descriptor_function_call(function, count: int, first, second, third, operation):
+    """``function`` called with the first ``count`` of three words, for the
+    protocol method that ``operation`` names: a NEW result, or NULL with an
+    exception."""
+    words = stack_alloc(3 * C_POINTER_SIZE)
+    store_ptr(words, 0, first)
+    store_ptr(words, C_POINTER_SIZE, second)
+    store_ptr(words, 2 * C_POINTER_SIZE, third)
+    index: int = 0
+    if (py_err_occurred() == 0 and is_tagged_int(function) == 0
+            and load_i32(function, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC):
+        # A function of the program takes the words as they are. It can drop
+        # the last name of each of them, and of itself.
+        handled = stack_alloc(8)
+        store_i64(handled, 0, 0)
+        sources = stack_alloc(2 * C_POINTER_SIZE)
+        store_ptr(sources, 0, ptr_add(words, C_POINTER_SIZE))
+        store_ptr(sources, C_POINTER_SIZE, ptr_add(words, 2 * C_POINTER_SIZE))
+        py_incref(function)
+        while index < count:
+            py_incref(load_ptr(words, index * C_POINTER_SIZE))
+            index = index + 1
+        out = py_func_try_vector_call_method_roots(function, first, sources if count > 1 else null(), count - 1, handled)
+        while index > 0:
+            index = index - 1
+            py_decref(load_ptr(words, index * C_POINTER_SIZE))
+        py_decref(function)
+        if load_i64(handled, 0) != 0:
+            return _class_require_result(
+                out, operation, cstr("class callback returned NULL without setting an exception"))
+    args = py_tuple_new(count)
+    if ptr_is_null(args) != 0:
+        return _class_require_result(
+            null(), cstr("py_tuple_new"), cstr("class callback argument tuple allocation failed"))
+    while index < count:
+        py_tuple_set_item(args, index, load_ptr(words, index * C_POINTER_SIZE))
+        index = index + 1
+    out = py_obj_call(function, args, global_load_ptr("py_None"))
+    _class_require_result(out, operation, cstr("class callback returned NULL without setting an exception"))
+    py_decref(args)
+    return out
+
+
 @c_abi_export("pcc_class_descriptor_call_get")
 def _descriptor_call_get(descriptor, obj, owner):
     if _is_extension_value(descriptor):
@@ -3898,62 +4048,11 @@ def _descriptor_call_get(descriptor, obj, owner):
                 if ptr_is_null(fget) != 0:
                     _property_raise_missing(descriptor, obj, cstr(" object has no getter"))
                     return null()
-                # A property calls its getter with exactly the receiver.
-                # Reuse the existing proven positional vector entry for an
-                # ordinary compiled function, retaining the live getter across
-                # arbitrary user code. A decline calls nothing and keeps the
-                # original generic callable/argument/exception path below.
-                if (py_err_occurred() == 0 and is_tagged_int(fget) == 0
-                        and load_i32(fget, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC):
-                    handled = stack_alloc(8)
-                    py_incref(fget)
-                    # The getter can rebind the name its receiver came from.
-                    py_incref(obj)
-                    vector_result = py_func_try_vector_call_method(fget, obj, null(), handled)
-                    py_decref(obj)
-                    py_decref(fget)
-                    if load_i64(handled, 0) != 0:
-                        return _class_require_result(
-                            vector_result, cstr("property __get__"),
-                            cstr("class callback returned NULL without setting an exception"),
-                        )
-                args = py_tuple_new(1)
-                if ptr_is_null(args) != 0:
-                    return _class_require_result(
-                        null(),
-                        cstr("py_tuple_new"),
-                        cstr("class callback argument tuple allocation failed"),
-                    )
-                py_tuple_set_item(args, 0, obj)
-                out = py_obj_call(fget, args, global_load_ptr("py_None"))
-                _class_require_result(
-                    out,
-                    cstr("property __get__"),
-                    cstr("class callback returned NULL without setting an exception"),
-                )
-                py_decref(args)
-                return out
+                return _descriptor_function_call(fget, 1, obj, null(), null(), cstr("property __get__"))
     method = _descriptor_method(descriptor, cstr("__get__"), _SPECIAL_GET)
     if ptr_is_null(method) != 0:
         return pcc_slot_descriptor_access(descriptor, obj, null(), 0)
-    args = py_tuple_new(3)
-    if ptr_is_null(args) != 0:
-        return _class_require_result(
-            null(),
-            cstr("py_tuple_new"),
-            cstr("class callback argument tuple allocation failed"),
-        )
-    py_tuple_set_item(args, 0, descriptor)
-    py_tuple_set_item(args, 1, obj)
-    py_tuple_set_item(args, 2, owner)
-    out = py_obj_call(method, args, global_load_ptr("py_None"))
-    _class_require_result(
-        out,
-        cstr("descriptor __get__"),
-        cstr("class callback returned NULL without setting an exception"),
-    )
-    py_decref(args)
-    return out
+    return _descriptor_function_call(method, 3, descriptor, obj, owner, cstr("descriptor __get__"))
 
 
 def _slot_descriptor_store(descriptor, obj, value, missing) -> int:
@@ -3983,23 +4082,7 @@ def _descriptor_call_set(descriptor, obj, value) -> int:
                 if ptr_is_null(fset) != 0:
                     _property_raise_missing(descriptor, obj, cstr(" object has no setter"))
                     return -1
-                args = py_tuple_new(2)
-                if ptr_is_null(args) != 0:
-                    _class_require_result(
-                        null(),
-                        cstr("py_tuple_new"),
-                        cstr("class callback argument tuple allocation failed"),
-                    )
-                    return -1
-                py_tuple_set_item(args, 0, obj)
-                py_tuple_set_item(args, 1, value)
-                out = py_obj_call(fset, args, global_load_ptr("py_None"))
-                _class_require_result(
-                    out,
-                    cstr("property __set__"),
-                    cstr("class callback returned NULL without setting an exception"),
-                )
-                py_decref(args)
+                out = _descriptor_function_call(fset, 2, obj, value, null(), cstr("property __set__"))
                 if ptr_is_null(out) != 0:
                     return -1
                 py_decref(out)
@@ -4007,24 +4090,7 @@ def _descriptor_call_set(descriptor, obj, value) -> int:
     method = _descriptor_method(descriptor, cstr("__set__"), _SPECIAL_SET)
     if ptr_is_null(method) != 0:
         return _slot_descriptor_store(descriptor, obj, value, cstr("__set__"))
-    args = py_tuple_new(3)
-    if ptr_is_null(args) != 0:
-        _class_require_result(
-            null(),
-            cstr("py_tuple_new"),
-            cstr("class callback argument tuple allocation failed"),
-        )
-        return -1
-    py_tuple_set_item(args, 0, descriptor)
-    py_tuple_set_item(args, 1, obj)
-    py_tuple_set_item(args, 2, value)
-    out = py_obj_call(method, args, global_load_ptr("py_None"))
-    _class_require_result(
-        out,
-        cstr("descriptor __set__"),
-        cstr("class callback returned NULL without setting an exception"),
-    )
-    py_decref(args)
+    out = _descriptor_function_call(method, 3, descriptor, obj, value, cstr("descriptor __set__"))
     if ptr_is_null(out) != 0:
         return -1
     py_decref(out)
@@ -4045,22 +4111,7 @@ def _descriptor_call_delete(descriptor, obj) -> int:
                 if ptr_is_null(fdel) != 0:
                     _property_raise_missing(descriptor, obj, cstr(" object has no deleter"))
                     return -1
-                args = py_tuple_new(1)
-                if ptr_is_null(args) != 0:
-                    _class_require_result(
-                        null(),
-                        cstr("py_tuple_new"),
-                        cstr("class callback argument tuple allocation failed"),
-                    )
-                    return -1
-                py_tuple_set_item(args, 0, obj)
-                out = py_obj_call(fdel, args, global_load_ptr("py_None"))
-                _class_require_result(
-                    out,
-                    cstr("property __delete__"),
-                    cstr("class callback returned NULL without setting an exception"),
-                )
-                py_decref(args)
+                out = _descriptor_function_call(fdel, 1, obj, null(), null(), cstr("property __delete__"))
                 if ptr_is_null(out) != 0:
                     return -1
                 py_decref(out)
@@ -4068,23 +4119,7 @@ def _descriptor_call_delete(descriptor, obj) -> int:
     method = _descriptor_method(descriptor, cstr("__delete__"), _SPECIAL_DELETE)
     if ptr_is_null(method) != 0:
         return _slot_descriptor_store(descriptor, obj, null(), cstr("__delete__"))
-    args = py_tuple_new(2)
-    if ptr_is_null(args) != 0:
-        _class_require_result(
-            null(),
-            cstr("py_tuple_new"),
-            cstr("class callback argument tuple allocation failed"),
-        )
-        return -1
-    py_tuple_set_item(args, 0, descriptor)
-    py_tuple_set_item(args, 1, obj)
-    out = py_obj_call(method, args, global_load_ptr("py_None"))
-    _class_require_result(
-        out,
-        cstr("descriptor __delete__"),
-        cstr("class callback returned NULL without setting an exception"),
-    )
-    py_decref(args)
+    out = _descriptor_function_call(method, 2, descriptor, obj, null(), cstr("descriptor __delete__"))
     if ptr_is_null(out) != 0:
         return -1
     py_decref(out)
@@ -7757,6 +7792,12 @@ def py_instance_setattr(inst, name, value) -> int:
     # A FIELD outcome proves no data descriptor shadows the field, so the
     # store goes straight to its slot, as the full walk below would decide.
     entry = _attr_res_find_any(cls, name)
+    if ptr_is_null(entry) == 0 and load_i32(entry, 12) == _ATTR_RES_DATA_DESCRIPTOR:
+        known = _attr_res_hold(entry)
+        if ptr_is_null(known) == 0:
+            stored: int = _descriptor_call_set(known, inst, value)
+            py_decref(known)
+            return stored
     if ptr_is_null(entry) == 0 and load_i32(entry, 12) == _ATTR_RES_FIELD:
         fields_dict = _instance_fields_dict(inst, cls)
         if ptr_is_null(fields_dict) == 0:
@@ -7778,6 +7819,9 @@ def py_instance_setattr(inst, name, value) -> int:
         # A property is a data descriptor whether or not it has a setter, and
         # an object with only __delete__ is one that refuses the store.
         if _descriptor_is_data(class_attr):
+            if _attr_res_method_cacheable() != 0 and _cstr_is_dunder_class(name) == 0:
+                # As the read path records it.
+                _attr_res_store(cls, name, _ATTR_RES_DATA_DESCRIPTOR, ptr_to_int(class_attr), outcome_epoch)
             rc: int = _descriptor_call_set(class_attr, inst, value)
             py_decref(class_attr)
             return rc

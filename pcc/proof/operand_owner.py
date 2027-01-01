@@ -10,7 +10,7 @@ contains an assignment expression for the name.
 The compiler takes a reference exactly when ``owns`` says so. Either the call
 then has its own, or nothing can rebind the name. After the call it gives that
 one reference back, so every other count is what the program made it. The
-property getter in py_class.py and the special methods that
+functions of a descriptor in py_class.py and the special methods that
 py_class_special.py calls directly always hold their operands:
 ``held_operand``.
 

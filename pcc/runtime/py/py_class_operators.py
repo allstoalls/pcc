@@ -1,6 +1,6 @@
-"""The binary operators and comparisons of a value whose class a program wrote.
+"""The binary operators of a value whose class a program wrote.
 
-Language Reference 3.3.1 and 3.3.8. An instance of a subclass of int, str,
+Language Reference 3.3.8. An instance of a subclass of int, str,
 list, ... keeps the builtin value. Where the classes of both operands leave an
 operator to their builtin bases, it acts on the two values: no method is looked
 up by its name, no argument is bound, and the result is the plain int, str,
@@ -39,13 +39,8 @@ py_inherited_operand = extern("py_inherited_operand", (c_ptr, c_ptr, c_int64), c
 py_inherited_operands = extern("py_inherited_operands", (c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_int64)
 py_instance_kept_value = extern("py_instance_kept_value", (c_ptr,), c_ptr)
 py_int_to_i64 = extern("py_int_to_i64", (c_ptr, c_ptr), c_int64)
-py_obj_eq_value = extern("py_obj_eq_value", (c_ptr, c_ptr), c_int64)
-py_obj_ge = extern("py_obj_ge", (c_ptr, c_ptr), c_int64)
-py_obj_gt = extern("py_obj_gt", (c_ptr, c_ptr), c_int64)
 py_obj_index = extern("py_obj_index", (c_ptr,), c_ptr)
 py_obj_has_index = extern("py_obj_has_index", (c_ptr,), c_int64)
-py_obj_le = extern("py_obj_le", (c_ptr, c_ptr), c_int64)
-py_obj_lt = extern("py_obj_lt", (c_ptr, c_ptr), c_int64)
 py_obj_mul = extern("py_obj_mul", (c_ptr, c_ptr), c_ptr)
 py_obj_set_slice = extern("py_obj_set_slice", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 py_raise_binary_type_error = extern("py_raise_binary_type_error", (c_ptr, c_ptr, c_ptr), c_ptr)
@@ -84,7 +79,6 @@ _SET = 128  # a frozenset too
 _DICT = 256
 _NONE = 512
 
-_UNDECIDED = -2  # The methods decide.
 _EXC_OVERFLOW_ERROR = 15
 
 
@@ -517,68 +511,3 @@ def py_text_format(a, template, b):
     py_decref(b)
     py_decref(a)
     return result
-
-
-def _comparison_name(op: int):
-    if op == 0:
-        return cstr("__lt__")
-    if op == 1:
-        return cstr("__le__")
-    if op == 2:
-        return cstr("__eq__")
-    if op == 3:
-        return cstr("__ne__")
-    return cstr("__gt__") if op == 4 else cstr("__ge__")
-
-
-def _comparison_reflection(op: int):
-    if op == 0:
-        return cstr("__gt__")
-    if op == 1:
-        return cstr("__ge__")
-    if op == 2:
-        return cstr("__eq__")
-    if op == 3:
-        return cstr("__ne__")
-    return cstr("__lt__") if op == 4 else cstr("__le__")
-
-
-@c_abi_export("py_class_compare")
-def py_class_compare(a, b, op: int) -> int:
-    """``a <op> b`` (0 to 5: < <= == != > >=) where the classes of both
-    operands leave the methods to builtin bases: 1 or 0, and 0 with an
-    exception. -2, with nothing called, when the methods decide or the
-    builtin types do not order the two values."""
-    parts = stack_alloc(2 * C_POINTER_SIZE)
-    if py_inherited_operands(a, b, _comparison_name(op), _comparison_reflection(op), 0, parts) == 0:
-        return _UNDECIDED
-    left = load_ptr(parts, 0)
-    right = load_ptr(parts, C_POINTER_SIZE)
-    left_kind: int = _kind(left)
-    right_kind: int = _kind(right)
-    if left_kind == 0 or right_kind == 0 or (ptr_eq(left, a) != 0 and ptr_eq(right, b) != 0):
-        return _UNDECIDED
-    if op != 2 and op != 3 and (left_kind | right_kind) >= _COMPLEX:
-        if left_kind != right_kind or left_kind == _COMPLEX or left_kind > _SET:
-            return _UNDECIDED
-    # The methods of an item can drop every other reference to an operand.
-    items: int = 1 if (left_kind | right_kind) >= _LIST else 0
-    if items != 0:
-        py_incref(a)
-        py_incref(b)
-    if op == 2 or op == 3:
-        answer: int = py_obj_eq_value(left, right)
-        if op == 3 and py_err_occurred() == 0:
-            answer = 1 - answer
-    elif op == 0:
-        answer = py_obj_lt(left, right)
-    elif op == 1:
-        answer = py_obj_le(left, right)
-    elif op == 4:
-        answer = py_obj_gt(left, right)
-    else:
-        answer = py_obj_ge(left, right)
-    if items != 0:
-        py_decref(b)
-        py_decref(a)
-    return answer

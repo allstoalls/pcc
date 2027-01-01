@@ -115,20 +115,23 @@ def release(body, test, position):
 
 
 def written(body):
-    """Where the loop that writes the plain defaults starts, how it steps and
-    which word it writes. The loop before it asks about the same formals."""
-    asking, start, step = loop(body, 'index < arity', 0)
-    require((start, step) == ('given', 'index + 1'), 'formals asked about')
-    node, start, step = loop(body, 'index < arity', 1)
-    require(len(node.body) == 2 and isinstance(node.body[0], ast.Expr), 'plain default store')
-    call = node.body[0].value
-    require(isinstance(call, ast.Call) and ast.unparse(call.func) == 'store_ptr' and len(call.args) == 3
-            and ast.unparse(call.args[0]) == 'frame'
-            and ast.unparse(call.args[2]) == '_tuple_borrow_known(defaults, index)', 'plain default')
+    """Which word the loop that writes the plain defaults writes. It goes from
+    the last formal down to ``given``, and the digest has the questions that it
+    asks of each. Where one has no such default, the words are empty again."""
+    at, = [place for place, node in enumerate(body) if isinstance(node, ast.While)] or [0]
+    node = body[at]
+    require(at > 0 and ast.unparse(body[at - 1]) == 'index: int = arity' and ast.unparse(node.test) == 'index > given'
+            and [ast.unparse(line) for line in node.body[:1] + node.body[2:3]] == [
+                'index = index - 1', 'default = _tuple_borrow_known(defaults, index)'], 'formals from the last one')
+    store = node.body[3]
+    require(isinstance(store, ast.Expr) and isinstance(store.value, ast.Call), 'plain default store')
+    call = store.value
+    require(ast.unparse(call.func) == 'store_ptr' and len(call.args) == 3 and ast.unparse(call.args[0]) == 'frame'
+            and ast.unparse(call.args[2]) == 'default', 'plain default')
     offset = call.args[1]
     require(isinstance(offset, ast.BinOp) and isinstance(offset.op, ast.Mult) and isinstance(offset.left, ast.BinOp)
             and ast.unparse(offset.left.left) == '_VECTOR_FRAME_ARGS_SLOT', 'plain default word')
-    return start, step, taken(offset.left, 'right')
+    return taken(offset.left, 'right')
 
 
 def making(body):
@@ -186,7 +189,7 @@ LOCKS = {
     '_vector_finish_owned': 'b1eacf05d3712aeb1351dd75a0b83617df031279651e744b6742e1418a39d307',
     '_vector_rest_tuple': '9e88a8b447ec66a14281fe15b673365cb4966cbc0c4d5709069dea5b8efb7268',
     '_vector_rest_mapping': 'd123c1de0d5a1a5f77c4dda80187f567a68b49b3eda69fd90718d8fd61630a1e',
-    '_vector_plain_defaults': 'ed1fa475e56bd90b556788e62fc94c445d6848e673c1d9dae290bd979741b01a',
+    '_vector_plain_defaults': 'd69e162da2f0056d90282522c69b5f8b58e122fb62573e0ac073d6b26e8135a1',
     '_factory_product': '0c7ee27c0a8cae249759e1e26e2c5ad5d69222ddb51e2811db4926905ba7157c',
     '_vector_make_factories': '9baf22fa2e39851580b3133ed35804f278e6a616fcb642bfad3e400d64b86538',
     '_vector_bind_rest': 'b226d12f715b585c3ba451fb4edeed10b205748ba7fd1f07d19c7d4269fee0d1',
@@ -212,16 +215,13 @@ def {name}_from(given: Nat) -> Nat:
 '''
 
 WRITTEN = '''
-def written(index: Nat, words: Nat) -> list[Nat]:
+def written(given: Nat, words: Nat) -> list[Nat]:
+    """``words`` formals are left, and the last of them comes first."""
     match words:
         case 0:
             return []
         case _:
-            return [{word}, *written({step}, words - 1)]
-
-
-def written_from(given: Nat) -> Nat:
-    return {start}
+            return [{word}, *written(given, words - 1)]
 '''
 
 MADE = '''
@@ -278,8 +278,7 @@ def translate(text=None):
     for name in ('refused', 'finished'):
         start, step, held, released = terms[name]
         out.append(WALK.format(name=name, start=start, step=step, held=held, word=released))
-    start, step, position = terms['written']
-    out.append(WRITTEN.format(start=start, step=step, word=position))
+    out.append(WRITTEN.format(word=terms['written'].replace('index', '(given + (words - 1))')))
     start, step, asked, position = terms['made']
     out.append(MADE.format(start=start, step=step, asked=asked, bit=position))
     out.append(f'\ndef finished_words() -> Nat:\n    return {terms["words"]}\n')

@@ -55,16 +55,13 @@ def finished_from(given: Nat) -> Nat:
     return 0
 
 
-def written(index: Nat, words: Nat) -> list[Nat]:
+def written(given: Nat, words: Nat) -> list[Nat]:
+    """``words`` formals are left, and the last of them comes first."""
     match words:
         case 0:
             return []
         case _:
-            return [index, *written(index + 1, words - 1)]
-
-
-def written_from(given: Nat) -> Nat:
-    return given
+            return [(given + (words - 1)), *written(given, words - 1)]
 
 
 def made(factory: Fn[Nat, Bool], owned: list[Nat], index: Nat, words: Nat) -> list[Nat]:

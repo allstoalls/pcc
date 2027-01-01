@@ -17,7 +17,7 @@ WALRUS = 'stmt_misc_lowering.py'
 ARGUMENT = 'unary_call_lowering.py'
 RECEIVER = 'call_object_lowering.py'
 SPECIAL = extract.SPECIAL
-FILES = {name for name, _ in extract.FUNCTIONS} | {extract.GETTER}
+FILES = {name for name, _ in extract.FUNCTIONS}
 
 
 def altered(file, old, new):
@@ -86,7 +86,7 @@ def test_the_projection_reads_the_decisions(file, old, new, term, value):
     (SPECIAL, '    py_incref(arg0)\n', ''),
     (SPECIAL, '    py_decref(arg1)\n    py_decref(arg0)\n    py_decref(receiver)\n    return result\n', '    py_decref(arg1)\n    py_decref(arg0)\n    return result\n'),
     (SPECIAL, '    result = _binary_function_calls(first, second, a, b, handled)\n    py_decref(b)\n', '    py_decref(b)\n    result = _binary_function_calls(first, second, a, b, handled)\n'),
-    (extract.GETTER, '                    py_incref(obj)\n                    vector_result', '                    vector_result'),
+    (extract.CLASSES, '            py_incref(load_ptr(words, index * C_POINTER_SIZE))\n            index = index + 1\n        out = ', '            index = index + 1\n        out = '),
 ])
 def test_other_changes_are_refused(file, old, new):
     with pytest.raises(extract.Unsupported, match='unsupported operand owner source'):

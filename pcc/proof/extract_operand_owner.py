@@ -6,7 +6,7 @@ flagged`` empties a slot before a borrowed value is stored there and answers
 whether the slot still owns its object. ``name_keeps_operand`` decides which
 name's own slot an operation reads its operand from. This translator reads the
 decisions and the three answers from the source. Digests cover the rest of these
-functions, the places that act on them and the runtime's calls of a getter and
+functions, the places that act on them and the runtime's calls of a descriptor and
 of special methods, which always hold their operands. After a change there, review the
 projection and run this module with ``--locks``.
 """
@@ -19,6 +19,7 @@ import sys
 
 CODEGEN = Path(__file__).resolve().parents[1] / 'frontends/python/codegen'
 SPECIAL = '../../../runtime/py/py_class_special.py'
+CLASSES = '../../../runtime/py/py_class.py'
 FUNCTIONS = (
     ('operand_owner.py', 'operand_can_lose_its_owner'),
     ('operand_owner.py', 'own_operand'),
@@ -34,12 +35,12 @@ FUNCTIONS = (
     (SPECIAL, '_protocol_vector_call'),
     (SPECIAL, 'py_instances_binary_function'),
     (SPECIAL, 'py_instance_call_borrowed_roots'),
+    (CLASSES, '_descriptor_function_call'),
 )
 HOLDERS = {
     '_protocol_vector_call': ('py_func_try_vector_call_method_roots', {'receiver', 'arg0', 'arg1'}),
     'py_instances_binary_function': ('_binary_function_calls', {'a', 'b'}),
 }
-GETTER = '../../../runtime/py/py_class.py'
 TERMS = {'callee': 'callee', 'bool(active)': 'active'}
 
 
@@ -67,12 +68,6 @@ def read(sources=None):
         found = [node for node in ast.walk(ast.parse(text)) if isinstance(node, ast.FunctionDef) and node.name == name]
         require(len(found) == 1, name)
         functions[name] = found[0]
-    text = sources[GETTER] if sources else (CODEGEN / GETTER).read_text(encoding='utf-8')
-    found = [node for node in ast.walk(ast.parse(text)) if isinstance(node, ast.If) and any(
-        ast.unparse(item) == 'vector_result = py_func_try_vector_call_method(fget, obj, null(), handled)'
-        for item in node.body)]
-    require(len(found) == 1, 'call of a getter')
-    functions['call of a getter'] = found[0]
     return functions
 
 
@@ -148,7 +143,7 @@ LOCKS = {
     '_protocol_vector_call': 'e9f3223cbd1b85d46c1b2675364d5ad20eb8567feb9bcffd4415bacf82c69d04',
     'py_instances_binary_function': '73972cef2ab414a75a78359dcdadae77d3a7dd9b52a5eb322c391c5c6e127a88',
     'py_instance_call_borrowed_roots': 'c71dba887dbaa1549414feb9ea6837f700446996d09122acb317263021dd7d5f',
-    'call of a getter': 'c31568a3e865675038e99283fab81af55bfdf2911d88f97a45443da930418af4',
+    '_descriptor_function_call': '0569bec7ef0b66049096537f41662bc5cc161c871f0e0e9940d8580a815952c2',
 }
 
 SOURCE = '''"""Who owns an operand and a rebound slot, projected from the code generator.

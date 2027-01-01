@@ -100,8 +100,6 @@ class _OrderingModel:
             _binary_selected_attempt=self._attempt,
             _binary_selected_same=lambda slots, tokens, a, b: int(_load(a, 8) is _load(b, 8)),
             py_obj_binary_special_call_slots=self._binary_slots,
-            # No operands that keep a builtin value without a method of their own.
-            py_class_compare=lambda a, b, op: -2,
             # No cached plain-function pair: the descriptor path answers.
             py_instances_compare_function=lambda a, b, op, selected: _store(selected, 0, 0),
             pcc_gc_root_copy_borrowed_lease=self._copy,
@@ -115,6 +113,9 @@ class _OrderingModel:
             global_load_ptr={"py_True": True}.__getitem__,
             py_decref=lambda obj: None,
             pcc_capi_is_cext_type_tag=lambda tag: 0,
+            py_instance_kept_value=lambda obj: (
+                str.__str__(obj) if isinstance(obj, str) else tuple(obj) if isinstance(obj, tuple) else None
+            ),
             py_str_payload=lambda obj: str.__str__(obj) if isinstance(obj, str) else None,
             py_tuple_payload=lambda obj: tuple(obj) if isinstance(obj, tuple) else None,
             **{f"py_{kind}_payload": lambda obj: None
@@ -140,9 +141,9 @@ class _OrderingModel:
         _load_bodies(
             self.namespace, "pcc/runtime/py/py_obj_ops_compare.py",
             {"_slice_pair", "_slice_compare_bit", "_slice_richcompare",
-             "_class_has_methods", "_user_order", "_obj_order", "_builtin_order", "_order_payload",
+             "_class_has_methods", "_one_is_instance", "_functions_compare", "_user_order", "_obj_order", "_builtin_order", "_order_payload",
              "_order_verdict", "_is_number_tag", "_bytes_orderable",
-             "_left_builtin_first", "_compare_after_methods", "_payloads_compare",
+             "_left_builtin_first", "_compare_after_methods", "_payloads_compare", "_is_compared_value",
              "_type_compares", "_is_bytes_like_tag",
              *(entry for entry, _, _, _, _ in OPS)},
             ("_ORDER_",),

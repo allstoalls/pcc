@@ -237,7 +237,7 @@ def by_name(functions):
     asks, reads = ordinary_instance("o")
     alone = Ways(functions, {
         **KIND, **FOREIGN, "pcc_gc_counts_alone()": True, "ptr_is_null(o)": "(not header)", "is_tagged_int(o)": "(not header)", "ptr_is_null(name)": False,
-        "ptr_is_null(entry)": "(not (found and noted))",
+        "ptr_is_null(entry)": "(not (found and noted))", "load_i32(entry, 12) != _ATTR_RES_FIELD": "(not field)",
         "ptr_is_null(_instance_fields_dict(o, cls)) == 0": "moved", f"pcc_gc_store_alone({put}, v)": (True, "Put()"),
     }, {}, quiet=(reads[1], "cls = load_ptr(o, PYINSTANCEOBJECT_CLS_OFFSET)", "entry = _attr_res_at(cls, name, site, 2)"), into=("pcc_class_attr_store_alone",), stops={
         f"{STORE_BY_RECORD}: if ptr_is_null(o) != 0:": ("declined", None),
@@ -249,6 +249,7 @@ def by_name(functions):
         "load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_CLASS": False, "tag == PY_TYPE_INSTANCE": "plain", "tag >= PY_TYPE_USER_CLASS_START": "of_a_class",
         "_class_may_hook_stores(cls)": "hook", f"{HOOK} <= 0": "hooked", "stored <= 0": "stream", "refused <= 0": "builtin", "_instance_exc_member(cls, name)": "exception",
         "ptr_is_null(entry) == 0": "found", "load_i32(entry, 12) == _ATTR_RES_FIELD": "field",
+        "load_i32(entry, 12) == _ATTR_RES_DATA_DESCRIPTOR": "described",
         "ptr_is_null(fields_dict) == 0": "moved",
     }, {
         f"pcc_gc_store_field_ptr(o, {put}, v)": "Put()",
@@ -260,7 +261,7 @@ def by_name(functions):
         "fields_dict = _instance_fields_dict(o, cls)",
     ), into=("_is_instance_tag", "py_obj_run_store_hook", "_instance_store", "py_instance_setattr", "_ptr_is_instance"), stops={
         text: "Other()" for text in (
-            "return _raise_attribute_status(o, name)", "return py_exc_state_setattr(o, name, v)",
+            "return _raise_attribute_status(o, name)", "return py_exc_state_setattr(o, name, v)", "known = _attr_res_hold(entry)",
             "return _instance_moved_field_store(o, fields_dict, cls, load_i64(entry, 16), v)", "if _cstr_is_dunder_dict(name) != 0:",
             "rc: int = pcc_capi_cext_object_setattr(o, name, v)", "if tag == PY_TYPE_CLASS:",
         )
@@ -272,6 +273,7 @@ def note(functions):
     """``pcc_class_attr_res_note_store``, which marks the record of a name."""
     return Ways(functions, {
         "pcc_gc_counts_alone()": True, "ptr_is_null(entry)": "(not found)", "load_i32(entry, 12) != _ATTR_RES_FIELD": "(not field)",
+        "load_i32(entry, 12) != _ATTR_RES_DATA_DESCRIPTOR": "(not described)",
         "_class_may_hook_stores(cls)": "hook", "_instance_exc_member(cls, name)": "exception",
     }, {"store_i32(entry, 36, load_i32(entry, 36) | 2)": "Mark()"}, quiet=("entry = _attr_res_find_any(cls, name)",))
 
@@ -279,7 +281,7 @@ def note(functions):
 SLOT_QUESTIONS = ("same", "header", "ordinary", "lasting", "dead", "old_header", "old_ordinary", "old_lasting", "others")
 NUMBER_QUESTIONS = ("header", "plain", "of_a_class", "foreign", "negative", "declared", "unlike", "elsewhere", "hooks", "asked", "moved")
 NAME_QUESTIONS = (
-    "header", "plain", "of_a_class", "foreign", "found", "noted", "field", "hook", "hooked", "stream", "builtin", "exception", "moved",
+    "header", "plain", "of_a_class", "foreign", "found", "noted", "field", "described", "hook", "hooked", "stream", "builtin", "exception", "moved",
 )
 
 
@@ -345,8 +347,9 @@ field there, which only such an address can be; ``hooks``: some class has a hook
 a descriptor; ``asked``: this one may; ``moved``: a dict has the fields.
 
 Those of a name: ``found``: the record of the class and the name counts;
-``field``: it says that the name is a field; ``noted``: it has the mark of
-``note``; ``hook``: the class may have ``__setattr__``; ``hooked``: that decided;
+``field``: it says that the name is a field; ``described``: that the class has a
+data descriptor there; ``noted``: it has the mark of ``note``; ``hook``: the
+class may have ``__setattr__``; ``hooked``: that decided;
 ``stream``: ``sys`` has a stream of that name; ``builtin``: the owner is a slice, a
 range or another builtin object; ``exception``: a member of an exception.
 """

@@ -19,7 +19,7 @@ formals that get either kind of owned value. When a factory raises, ``factory``
 says which ones were called before it.
 A call without keywords whose other formals have plain defaults goes by
 ``written`` instead, which lists the words that ``_vector_plain_defaults``
-writes: all formals from ``given`` on. Its mask is empty, as ``bound`` would
+writes: all formals from ``given`` on, the last one first. Its mask is empty, as ``bound`` would
 have it for such a call, and so nothing is released.
 The terms come from the source of these functions. That a set bit is an
 element of the list, that the frame stays registered meanwhile, and that the
@@ -29,7 +29,7 @@ from __future__ import annotations
 
 from pcc.proof.arithmetic import monus_back, nat_eq_refl, nat_eq_true, zero_add
 from pcc.proof.keyword_words_source import (
-    bound, finished, finished_from, finished_words, holds, made, made_from, refused, refused_from, written, written_from,
+    bound, finished, finished_from, finished_words, holds, made, made_from, refused, refused_from, written,
 )
 from pcc.proof.prelude import Eq, Refl, band, bor, cong, decided, monus, sym, trans
 from pcc.proof.runtime import Bool, Fn, Nat, Pi, Type, impossible, linear, rewrite
@@ -158,17 +158,39 @@ def formals(index: Nat, words: Nat) -> list[Nat]:
             return [index, *formals(index + 1, words - 1)]
 
 
-def plain_words(index: Nat, words: Nat) -> Eq[written(index, words), formals(index, words)]:
+def then(words: list[Nat], last: Nat) -> list[Nat]:
+    match words:
+        case []:
+            return [last]
+        case [first, *rest]:
+            return [first, *then(rest, last)]
+
+
+def backwards(words: list[Nat]) -> list[Nat]:
+    match words:
+        case []:
+            return []
+        case [first, *rest]:
+            return then(backwards(rest), first)
+
+
+def last_formal(index: Nat, words: Nat) -> Eq[then(formals(index, words), index + words), formals(index, words + 1)]:
+    match words:
+        case 0:
+            only: Eq[index + 0, index] = linear()
+            return rewrite(only, Refl())
+        case _:
+            last: Eq[index + words, (index + 1) + (words - 1)] = linear()
+            return rewrite(last, cong(lambda tail: [index, *tail], last_formal(index + 1, words - 1)))
+
+
+def plain_call_fills_every_formal(given: Nat, words: Nat) -> Eq[backwards(written(given, words)), formals(given, words)]:
+    """No formal after the positional ones is left without its default, and each gets it once."""
     match words:
         case 0:
             return Refl()
         case _:
-            return cong(lambda tail: [index, *tail], plain_words(index + 1, words - 1))
-
-
-def plain_call_fills_every_formal(given: Nat, words: Nat) -> Eq[written(written_from(given), words), formals(given, words)]:
-    """No formal after the positional ones is left without its default."""
-    return plain_words(given, words)
+            return trans(cong(lambda rest: then(rest, given + (words - 1)), plain_call_fills_every_formal(given, words - 1)), last_formal(given, words - 1))
 
 
 def plain_call_owns_nothing(index: Nat, words: Nat) -> Eq[bound(lambda k: False, lambda k: True, index, words), []]:

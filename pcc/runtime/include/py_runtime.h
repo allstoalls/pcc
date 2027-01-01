@@ -1921,8 +1921,6 @@ PyObject *py_call_merge_kwargs_for_call(PyObject *base_kwargs, PyObject *star_kw
 int64_t py_call_validate_kwargs(PyObject *kwargs);
 /* Inputs keep an independent counted address lease throughout these calls. */
 int64_t py_obj_special_present(PyObject *value, const char *name);
-/* 1 when both are native instances whose classes select no __eq__. */
-int64_t py_instances_lack_eq(PyObject *a, PyObject *b);
 int64_t py_call_require_star_iterable(PyObject *value);
 /* print(..., file=<object>): writes through file.write; -1 on error. */
 int64_t   py_print_to_file(PyObject *file, PyObject *args_tuple, PyObject *sep,
