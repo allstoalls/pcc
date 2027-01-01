@@ -6398,6 +6398,30 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "python.functions.nested-same-name",
+      "title": "Functions inside one of the same name",
+      "chapter_ids": [
+        "compound.function-definitions"
+      ],
+      "scope": "A function whose body defines a function of its own name, at any depth and also through a parameter, a method or a decorator factory, keeps its own code and captured variables.",
+      "tests": [
+        "tests/python/test_repeated_definitions.py::test_a_function_inside_one_of_its_name"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:1142b1d22bc5a33ce45035052ed5ca9c5ead4937ebb9fb7e938d7fe29dacd162",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/hoist_lowering.py",
+            "sha256": "10a73c42619103ef55e7e348e5413aa76cf700d16ddf8b96072a314c351bc1a3"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {

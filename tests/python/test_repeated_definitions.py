@@ -113,9 +113,59 @@ except TypeError:
 '''
 
 
+# Each function inside one of its own name is a function of its own.
+NESTED = '''
+def option(*names, **rest):
+    return lambda function: (names, sorted(rest), function.__name__)
+
+
+def version_option(version=None, *names, **attrs):
+    def C(f):
+        message = attrs.pop("message", "version %s")
+        def C(value):
+            C = message
+            return C % (version if value else "-")
+        attrs["callback"] = C
+        return option(*(names or ("--version",)), **attrs)(f), C(True), C(False)
+    return C
+
+
+def command(): pass
+
+
+print(version_option("1.0", hidden=True)(command))
+print(version_option("2", "-v", message="%s!")(command))
+
+
+def again(count):
+    def again(count):
+        def again(count):
+            return count + 1
+        return again(count) * 2
+    return again(count), again
+
+
+print(again(3)[0], again(3)[1](4), again.__name__, again(1)[1].__qualname__)
+
+
+class Holder:
+    def call(self, x):
+        def call(x):
+            return [x, call.__qualname__]
+        return call(x)
+
+
+print(Holder().call(2))
+'''
+
+
 @pytest.mark.parametrize("kind", ("a", "b"))
 def test_the_executed_definition_counts(tmp_path, pcc_runtime_archive, python_program_compiler, kind):
     assert_same_as_cpython(tmp_path, {"main.py": PROGRAM}, python_program_compiler, pcc_runtime_archive, {"KIND": kind})
+
+
+def test_a_function_inside_one_of_its_name(tmp_path, pcc_runtime_archive, python_program_compiler):
+    assert_same_as_cpython(tmp_path, {"main.py": NESTED}, python_program_compiler, pcc_runtime_archive)
 
 
 def test_each_decorator_gets_its_definition_with_annotations(tmp_path, pcc_runtime_archive, python_program_compiler):
