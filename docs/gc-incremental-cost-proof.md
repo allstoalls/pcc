@@ -480,7 +480,7 @@ for the automatic full collections, from the rule by which one becomes due:
   population since the last full collection.
 - `come_is_tracked`: `pending` is at most the number of objects tracked since
   then, whatever died or was untracked in between.
-- `all_paid`: over any run, the populations that the full collections meet sum
+- `all_paid`: over any run, the populations read when full collections become due sum
   to at most `5 * T + 3 * C`, for `T` objects tracked and `C` full collections.
 - `made_young_again`: the middle collections take in no more addresses than were
   remembered and the young collections kept, each of them once.
@@ -509,13 +509,61 @@ of that in ten full collections. Its candidates are within the bound, and the
 model has the same ten collections and 4% fewer candidates. pcc was not run: the
 same table for pcc on the same host is what a comparison needs.
 
-Premises: a full collection examines only what was tracked when it began; the
-readings are those of `_gc_maybe_auto_collect`; `quarter` is `after_full // 4`.
-The statement counts objects. It is not a bound on time, it says nothing of what
-one stop costs, and it is not a measurement: no benchmark was run for it, and no
-runtime source was changed. With section 1, the nodes `N` that the full cycles
-of a run admit sum to at most `5 * T + 3 * C`, so the terms of their work that
-count nodes are linear in what was tracked. The terms that count physical slots
-are not covered: an object's slots are examined each time it is met. Open as
-well: what the young collections cost when the log is lost, and what a large
-group costs in one stop.
+Premises for the population-reading theorem: the readings are those of
+`_gc_maybe_auto_collect`, and `quarter` is `after_full // 4`. To turn this into
+a bound on full-view admissions, the original argument additionally assumed
+that a full collection examines only what was tracked when it began. That
+additional assumption does not hold for the current incremental build.
+
+### 7.1 Track epochs during an active full build
+
+A newly tracked object is young and initially excluded by the full build's
+old-object filter. A young collection's examined survivor can lose the
+young bit even while the full cycle is active: the middle-generation flag
+only selects whether it is remembered. Consequently it may be admitted to
+the still-active full build. The actual source cuts are bound by
+`extract_gc_admission_age.py`.
+
+On Linux x86-64, on runtime source `4d3cee5146fd73b8535a790ba7e009201a29d067`,
+`benchmarks/c/gc_full_admission_age.c` started a full cycle at 4,097 tracked
+objects, created a new rooted self-referential list after the start, and ran
+a young collection before the full build completed. In ten independent
+processes (five direct runs and five via the reproducible runner) the new object was initially young and absent from the full
+index, then became old and was admitted while the same build was still in
+phase 1. No full cycle completed in this interval, and the young collection
+reclaimed zero objects. There is no timing claim in this observation.
+
+| Observed field | All ten runs |
+|--|--:|
+| Tracked population at start | 4097 |
+| New object young before/after | 1 / 0 |
+| Index membership before/after | 0 / 1 |
+| Full phase after young and at admission | 1 / 1 |
+| Completed full cycles delta | 0 |
+
+Owned runtime SHA-256:
+`4db5c8ce7ba24bcc2fad458224e675dc71cb9f11c9a87a838c61836c62dace15`.
+Benchmark source SHA-256:
+`dd6db767b4869eeb6e76c023ac50e5552b74ae53ca9eb137f52a61e18d4c0463`.
+Native executable SHA-256:
+`a1990cf8e0399572a9cb85788c3664208a2949ff39e69b1fd5dcd8032227a09c`.
+
+The corrected conditional ledger in `pcc/proof/gc_admission_age.py`
+charges one available credit to each tracked epoch at the start and to
+each successful subsequent tracked epoch. An admission consumes a credit,
+and an untracking can expire an unused credit. The checked conservation
+law gives
+
+    admissions <= start population + tracking events during the build.
+
+Combining this with the population-reading theorem for one due cycle
+gives
+
+    admissions <= 5 * (tracking events before + during the build) + 3.
+
+This still requires the actual source trace to witness the initial
+population and one credit per logical track epoch (not a raw reused
+address); it is not yet an unconditional amortized bound for concurrent
+production full cycles. It counts admission events, not physical slot
+scans, repeated allocator/cursor/probe work, or elapsed pauses. The
+separate pause and lost-log limits in the earlier sections still apply.
