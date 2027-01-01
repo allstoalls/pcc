@@ -17,10 +17,19 @@ for each collection.
 young again no more addresses than were remembered and the young collections
 kept, each of them once, because ``noted`` empties the list.
 
-Premises, not proved here: a full collection examines only what was tracked when
-it began, the readings are those that ``_gc_maybe_auto_collect`` makes, and
-``quarter`` is ``after_full // 4``, which loses at most three. These are counts
-of objects. Nothing here bounds time, or what one stop costs.
+What is summed is the tracked population that is read when a full collection
+becomes due. Premises, not proved here: the readings are those that
+``_gc_maybe_auto_collect`` makes, and ``quarter`` is ``after_full // 4``, which
+loses at most three.
+
+This is not yet what a full collection admits. The incremental build also
+admits objects that were tracked after it began, once a young collection has
+looked at them (docs/gc-incremental-cost-proof.md, section 7.1).
+``gc_admission_age.py`` counts those: admissions are at most the population at
+the start and the tracking events during the build, which with
+``a_full_collection_is_paid`` is five times the tracking events before and
+during the build, and three. These are counts of objects. Nothing here bounds
+time, or what one stop costs.
 """
 from __future__ import annotations
 
