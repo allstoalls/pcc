@@ -107,6 +107,7 @@ qualified:
 | `scripts/bootstrap_profile_report.py` | Turn `PCC_BOOTSTRAP_PROFILE_DIR` per-stage JSON into phase totals. Use before profiling to learn *which phase* to profile. |
 | `scripts/pcc_optimization_opportunities.py` | [Rank observed Stage1 and Stage2 costs](#rank-bootstrap-costs-offline) and estimate how much a shorter window could contribute to a wall-time target. |
 | `python -m scripts.pcc_tune evolve` | [Learn a checked factor order](design/pcc-tune-evolution.md) and judge it on independently generated Python inputs. |
+| `python -m benchmarks.bench_pcc_tune_policy` | [Profile the compiler cost](design/pcc-tune-evolution.md#compiler-overhead) of producing the same measured executables. |
 | `scripts/pcc_optimization_calibration.py` | [Check an emit cost estimate](#check-an-emit-cost-estimate) against held-out modules using existing fixed-input replay receipts. |
 | `scripts/pcc_optimization_schedule.py` | [Model a Stage2 priority order](#model-a-stage2-priority-order) and check it against a separate chain without launching workers. |
 | `scripts/pcc_optimization_plan.py` | [Search and replay a mem2reg size plan](#search-and-replay-a-mem2reg-size-plan) or [refine a pass sequence](#refine-a-compiler-policy-over-several-rounds) on trusted Darwin arm64 input. |
