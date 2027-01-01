@@ -21,7 +21,6 @@ from pcc.unsafe import (
     define_global_i32,
     global_addr,
     memset,
-    dynamic_library_close,
     dynamic_library_open_global,
     dynamic_library_symbol,
     free,
@@ -108,6 +107,9 @@ define_global_i32("pcc_extension_module_frame_map", _MI_COUNT)
 
 define_global_ptr_null("pcc_extension_modules")
 define_global_ptr_null("pcc_extension_code_owners")
+# Admitted dynamic images are independent of importable code owners.
+# A failed PyInit symbol lookup must not make its directory an import site.
+define_global_ptr_null("pcc_extension_image_owners")
 define_global_ptr_null("pcc_linked_extensions")
 
 
@@ -219,6 +221,60 @@ def _find_code_owner(module_name):
             return owner
         owner = load_ptr(owner, 16)
     return null()
+
+
+def _find_retained_extension_image(path):
+    # Image records never retire. Acquire the immutable path/handle/link.
+    image = int_to_ptr(atomic_load_i64(
+        global_addr("pcc_extension_image_owners"), 0, "acquire"
+    ))
+    while not ptr_is_null(image):
+        if _cstr_equal(load_ptr(image, 0), path) != 0:
+            return load_ptr(image, 8)
+        image = load_ptr(image, 16)
+    return null()
+
+
+def _open_retained_extension_image(path):
+    image = _find_retained_extension_image(path)
+    if not ptr_is_null(image):
+        return image
+
+    # Allocate the whole retention record before dlopen can run a
+    # constructor that publishes an image's managed objects or C types.
+    owner = malloc(24)
+    if ptr_is_null(owner):
+        _runtime_error(cstr("native extension import failed"), cstr("code ownership allocation failed"))
+        return null()
+    origin = _duplicate_cstr(path)
+    if ptr_is_null(origin):
+        free(owner)
+        _runtime_error(cstr("native extension import failed"), cstr("code ownership allocation failed"))
+        return null()
+    handle = dynamic_library_open_global(path)
+    if ptr_is_null(handle):
+        _runtime_error(cstr("dlopen failed"), dlerror())
+        free(origin)
+        free(owner)
+        return null()
+
+    # The successful handle owns the mapped image for process lifetime.
+    # There is no fallible allocation after the constructor exposure.
+    # Concurrent openers may publish multiple owned handle references;
+    # CAS preserves every such reference, even if their paths coincide.
+    store_ptr(owner, 0, origin)
+    store_ptr(owner, 8, handle)
+    slot = global_addr("pcc_extension_image_owners")
+    previous: int = atomic_load_i64(slot, 0, "acquire")
+    while True:
+        store_ptr(owner, 16, int_to_ptr(previous))
+        observed: int = atomic_cas_i64(
+            slot, 0, previous, ptr_to_int(owner), "acq_rel", "acquire"
+        )
+        if observed == previous:
+            break
+        previous = observed
+    return handle
 
 
 def _retain_extension_code(module_name, handle, path) -> int:
@@ -436,15 +492,13 @@ def _native_extension_import_into(module_name, path, linked_init, slots) -> None
         # Constructors run inside dlopen, before module/type registries exist.
         # A managed executable's young-root proof ends before that first foreign
         # instruction, even if the import later fails or unloads its module.
-        handle = dynamic_library_open_global(path)
+        handle = _open_retained_extension_image(path)
         if ptr_is_null(handle) != 0:
-            _runtime_error(cstr("dlopen failed"), dlerror())
             return
 
         export = _slots_export(handle, module_name)
         symbol = _init_symbol(module_name, cstr("PyInit_"))
         if ptr_is_null(symbol) != 0:
-            dynamic_library_close(handle)
             _runtime_error(
                 cstr("native extension import failed"), cstr("out of memory")
             )
@@ -461,7 +515,6 @@ def _native_extension_import_into(module_name, path, linked_init, slots) -> None
             # loader-owned error text still have valid storage.
             _runtime_error(cstr("dlsym failed"), symbol_error)
             free(symbol)
-            dynamic_library_close(handle)
             return
 
     # Keep the code-owner lifecycle identical for static and dynamic modules.
@@ -470,8 +523,6 @@ def _native_extension_import_into(module_name, path, linked_init, slots) -> None
     if ptr_is_null(linked_init):
         origin = path
     if ptr_is_null(_find_code_owner(module_name)) and _retain_extension_code(module_name, handle, origin) != 0:
-        if not ptr_is_null(handle):
-            dynamic_library_close(handle)
         _runtime_error(cstr("native extension import failed"), cstr("code ownership allocation failed"))
         return
     # An extension may read type's own slots straight from &PyType_Type.

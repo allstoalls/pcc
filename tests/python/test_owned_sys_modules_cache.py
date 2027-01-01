@@ -315,8 +315,9 @@ class ExtensionMemory(CacheMemory):
             pcc_platform_write=lambda *_args: 0,
             dynamic_library_open_global=self.open_library,
             dynamic_library_close=lambda handle: self.closed.append(handle),
-            dynamic_library_symbol=lambda _handle, _symbol: lambda: self.definition,
+            dynamic_library_symbol=lambda _handle, symbol: None if self.text(symbol).startswith("PyModExport_") else lambda: self.definition,
             dlerror=lambda: None, call_ptr0=lambda fn: fn(),
+            pcc_extension_call_ptr0=lambda fn: fn(),
             target_sys_platform=lambda: self.cstr("darwin"), store_i32=self.write,
             pcc_capi_is_moduledef=lambda value: int(value is self.definition),
             pcc_capi_module_from_def=lambda _definition, _name, _path: self.new_module(),
@@ -324,6 +325,8 @@ class ExtensionMemory(CacheMemory):
             pcc_capi_state_attach_module=lambda _module: None,
             pcc_capi_type_type_ready=lambda: None,
             pcc_capi_publish_exceptions=lambda: 0,
+            pcc_capi_publish_linked_classes=lambda: 0, pcc_capi_fork_ready=lambda: None,
+            pcc_capi_module_single_phase_done=lambda _:None,
             PyObject_GetAttrString=self.module_getattr,
             PyObject_SetAttrString=self.module_setattr,
             PyUnicode_AsUTF8=lambda value: self.cstr(value.text),
@@ -336,7 +339,7 @@ class ExtensionMemory(CacheMemory):
         exec(compile(ast.Module(body=functions, type_ignores=[]), str(EXTENSION), "exec"), self.ns)
 
     def extension_atomic_load(self, slot, offset, order):
-        if slot == "pcc_extension_code_owners":
+        if slot in ("pcc_extension_code_owners","pcc_extension_image_owners"):
             assert offset == 0 and order == "acquire"
             return self.globals.get(slot)
         if isinstance(slot, _Block):
@@ -350,7 +353,7 @@ class ExtensionMemory(CacheMemory):
         self.write(slot, offset, value)
 
     def extension_atomic_cas(self, slot, offset, expected, value, *orders):
-        if slot == "pcc_extension_code_owners":
+        if slot in ("pcc_extension_code_owners","pcc_extension_image_owners"):
             assert offset == 0 and orders == ("acq_rel", "acquire")
             previous = self.globals.get(slot)
             if previous is expected:
@@ -480,12 +483,12 @@ def test_extension_init_failure_is_retried_but_initialized_extension_is_not():
     m = ExtensionMemory()
     finished = m.new_module()  # single-phase initialization returns the module
     m.definition = finished
-    m.ns["dynamic_library_symbol"] = lambda _handle, _symbol: init
+    m.ns["dynamic_library_symbol"] = lambda _handle, symbol: None if m.text(symbol).startswith("PyModExport_") else init
     assert m.load_extension() is None and m.error.text == "init failed once"
     m.clear_error()
     # CPython calls PyInit again after it returned NULL.
     module = m.load_extension()
-    assert module is not None and len(attempts) == 2 and m.loads == 2
+    assert module is not None and len(attempts) == 2 and m.loads == 1
     owner = m.globals["pcc_extension_code_owners"]
     assert m.read(owner, 16) is None, "the retry reuses the first owner"
     m.decref(module)
@@ -503,7 +506,7 @@ def test_extension_definition_makes_another_module_after_deletion():
     assert not module.alive
     another = m.load_extension()
     assert another is not module and m.module_cache.fields["extension"] is another
-    assert m.loads == 2 and m.error is None and not m.frames
+    assert m.loads == 1 and m.error is None and not m.frames
 
 
 def test_parent_importing_then_deleting_child_runs_the_child_again():
