@@ -192,12 +192,10 @@ class NumericBuiltinLoweringMixin:
             obj = self._emit_expr(arg)
             if not isinstance(obj.type, ir.PointerType):
                 return None
-            got = self.builder.call(
-                self.runtime["py_obj_as_int_object"],
-                [obj, base_val],
-                name=self._fresh("int.obj.dyn"),
+            got = self._call_releasing_operands(
+                "py_obj_as_int_object", [obj, base_val], ((obj, arg),),
+                getattr(expr, "span", None), "int.obj.dyn",
             )
-            self._emit_post_call_err_check(getattr(expr, "span", None))
             self._note_owned_dynamic_call_value(got)
             return got
         if isinstance(arg.ty, FloatType) and len(expr.args) == 1:
@@ -214,12 +212,10 @@ class NumericBuiltinLoweringMixin:
         if not isinstance(arg.ty, StrType):
             return None
         s_obj = self._emit_expr(arg)
-        boxed = self.builder.call(
-            self.runtime["py_obj_as_int_object"],
-            [s_obj, base_val],
-            name=self._fresh("int.obj.parse"),
+        boxed = self._call_releasing_operands(
+            "py_obj_as_int_object", [s_obj, base_val], ((s_obj, arg),),
+            getattr(expr, "span", None), "int.obj.parse",
         )
-        self._emit_post_call_err_check(getattr(expr, "span", None))
         self._note_owned_dynamic_call_value(boxed)
         return boxed
 

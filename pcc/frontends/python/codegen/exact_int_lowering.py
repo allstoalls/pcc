@@ -95,6 +95,10 @@ def _collect_local_binding_types_from_target(target, target_ty, out) -> None:
     if isinstance(target, TupleExpr):
         for elem in target.elems:
             _collect_local_binding_types_from_target(elem, elem.ty, out)
+    elif (isinstance(target, Call) and isinstance(target.func, Name) and target.func.ident in ("*", "__starred__")
+          and len(target.args) == 1 and isinstance(target.args[0], Name)):
+        # ``*name`` binds a new list.
+        out.append((target.args[0].ident, DynType(name="dyn")))
 
 
 def _collect_local_binding_types(stmts, out, hidden=frozenset()) -> None:
@@ -484,6 +488,10 @@ def forced_exact_int_local_names(
     if binding_types is None:
         binding_types = collect_function_bindings(host, fd)[1]
 
+    # A name that is also bound to a float or a bool cannot keep either in the
+    # machine slot of the other, as with any other object.
+    boxed_numbers = not (getattr(host, "_runtime_port_module", False)
+                         or getattr(host, "_module_has_c_abi_export", False))
     int_bindings = set()
     object_bindings = set()
     binding_order = []
@@ -496,7 +504,7 @@ def forced_exact_int_local_names(
             binding_order.append(name)
         if isinstance(binding_ty, IntType) and binding_ty.name == "int":
             int_bindings.add(name)
-        elif host._is_object(binding_ty):
+        elif host._is_object(binding_ty) or boxed_numbers and isinstance(binding_ty, (FloatType, BoolType)):
             object_bindings.add(name)
     mixed_representation_names = set()
     for name in int_bindings:

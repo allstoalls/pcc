@@ -1498,11 +1498,14 @@ class StringMethodLoweringMixin:
             fn = {"startswith": "py_str_startswith", "endswith": "py_str_endswith"}[
                 name
             ]
+            prefix = _str_method_arg(self, expr.args[0])
             i32v = self.builder.call(
                 self.runtime[fn],
-                [recv, _str_method_arg(self, expr.args[0])],
+                [recv, prefix],
                 name=self._fresh(f"dyn.str.{name}"),
             )
+            if not isinstance(expr.args[0], StrLit):
+                self._gc_release_if_owned(prefix, expr.args[0])
             return self.builder.icmp_signed(
                 "!=",
                 i32v,
@@ -2057,10 +2060,13 @@ class StringMethodLoweringMixin:
             fn = {"startswith": "py_str_startswith", "endswith": "py_str_endswith"}[
                 name
             ]
+            prefix = _str_method_arg(self, expr.args[0])
             i32v = self.builder.call(
                 self.runtime[fn],
-                [recv, _str_method_arg(self, expr.args[0])],
+                [recv, prefix],
                 name=self._fresh(f"str.{name}"),
             )
+            if not isinstance(expr.args[0], StrLit):
+                self._gc_release_if_owned(prefix, expr.args[0])
             return _str_i32_to_i1(self, i32v, f"str.{name}.i1")
         return None

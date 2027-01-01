@@ -1631,13 +1631,13 @@ class AssignmentStatementLoweringMixin:
             ir_ty = _CSTR
         if isinstance(declared_ty, IntType) and isinstance(ir_ty, ir.PointerType):
             if not isinstance(value.type, ir.PointerType):
-                value = marshal.marshal_to_object(
+                value = self._note_scalar_box(value, marshal.marshal_to_object(
                     self.builder,
                     self.module,
                     self.runtime,
                     value,
                     stmt.value.ty,
-                )
+                ))
             self._exact_int_env_flags[target.ident] = True
         elif (
             (target.ident in getattr(self, "_planned_object_local_names", set())
@@ -1698,7 +1698,7 @@ class AssignmentStatementLoweringMixin:
             if not forced_exact_int_target:
                 self._exact_int_env_flags.pop(target.ident, None)
             source = value
-            value = self._coerce(value, stmt.value.ty, declared_ty, stmt.value)
+            value = self._note_scalar_box(source, self._coerce(value, stmt.value.ty, declared_ty, stmt.value))
             self._release_unboxed_source(source, value, stmt.value)
         rhs_local_copy_is_owned = False
         exact_int_name_source_is_borrowed = False

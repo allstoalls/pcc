@@ -1,4 +1,4 @@
-"""Two codegen ownership leaks measured through max RSS of a compiled binary.
+"""Codegen ownership leaks measured through max RSS of a compiled binary.
 
 Found while attributing a pcc1 codegen worker's 3.27 GiB peak
 (docs/investigations/pcc-codegen-ownership-leaks-str-iadd-and-call-result.md):
@@ -68,6 +68,25 @@ LEN_OF_STR_CALL = (
 )
 
 
+# Numbers that are boxed on the way to a name or a comparison, a constant tuple
+# that startswith() reads and a string that int() reads.
+NUMBER_BOXES = (
+    "def main(n, text):\n"
+    "    r = 0\n"
+    "    equal = 0\n"
+    "    for _ in range(n):\n"
+    "        r = float(n)\n"
+    "        r = float(n) * 2.5\n"
+    "        r = int('1' * 30)\n"
+    "        equal += hash(text) == hash(text)\n"
+    "        equal += hash(text) == n\n"
+    "        equal += text.startswith(('a', 'he'))\n"
+    "    print(r, equal)\n"
+    "\n"
+    "main(300000, 'hello')\n"
+)
+
+
 def _max_rss_of(tmp_path: Path, name: str, source: str) -> tuple[int, str]:
     src = tmp_path / f"{name}.py"
     src.write_text(source, encoding="utf-8")
@@ -89,6 +108,7 @@ def _max_rss_of(tmp_path: Path, name: str, source: str) -> tuple[int, str]:
 @pytest.mark.parametrize(
     "name, source, expected",
     [
+        ("number_boxes", NUMBER_BOXES, "1" * 30 + " 600000"),
         ("str_iadd", STR_IADD, "20000"),
         ("len_of_list_call", LEN_OF_LIST_CALL, "600000"),
         # Control: a str call result was already released; the list fix must

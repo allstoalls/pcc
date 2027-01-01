@@ -3795,13 +3795,31 @@ def _bind_for_tuple_target(
                 new_elems.append(_with_ty(element, bound_ty))
                 continue
             new_elems.append(_with_ty(element, slot_ty))
-        elif isinstance(element, TupleExpr):
+        elif isinstance(element, (TupleExpr, ListExpr)):
             new_elems.append(
-                _bind_for_tuple_target(ctx, scope, element, slot_ty)
+                _bind_for_tuple_target(ctx, scope, _tuple_target(element), slot_ty)
             )
         else:
+            rest = _starred_target_name(element)
+            if rest is not None:
+                scope.update(rest.ident, TYPE_DYN)
             new_elems.append(_infer_expr(ctx, scope, element))
     return replace(target, elems=tuple(new_elems), ty=resolved)
+
+
+def _tuple_target(target: Expr) -> Expr:
+    """``[a, b] = value`` binds as ``a, b = value`` does."""
+    if isinstance(target, ListExpr):
+        return TupleExpr(span=target.span, ty=target.ty, elems=target.elems)
+    return target
+
+
+def _starred_target_name(element: Expr) -> Optional[Name]:
+    """The name that ``*name`` in an unpacking target binds to a new list."""
+    if (isinstance(element, Call) and isinstance(element.func, Name) and element.func.ident in ("*", "__starred__")
+            and len(element.args) == 1 and isinstance(element.args[0], Name)):
+        return element.args[0]
+    return None
 
 
 def _scope_restore(scope: _Scope, bindings: dict, class_objects: set) -> None:
@@ -7307,6 +7325,7 @@ def _infer_assign(ctx: _InferCtx, scope: _Scope, stmt: Assign, class_default: bo
         bind_ty = TYPE_DYN
     new_targets = []
     for tgt in stmt.targets:
+        tgt = _tuple_target(tgt)
         if isinstance(tgt, Name):
             tgt_ident = _name_ident(tgt)
             target_ty = bind_ty
@@ -7337,11 +7356,8 @@ def _infer_assign(ctx: _InferCtx, scope: _Scope, stmt: Assign, class_default: bo
                     scope.update(sub_ident, elem_ty)
                 sub_targets.append(_with_ty(sub, elem_ty))
             new_targets.append(replace(tgt, elems=tuple(sub_targets), ty=bind_ty))
-        elif isinstance(tgt, TupleExpr) and (
-            isinstance(bind_ty, (DynType, ListType))
-            or (isinstance(bind_ty, TupleType) and not bind_ty.elems)
-        ):
-            # A list or unknown iterable still assigns every target. Reading
+        elif isinstance(tgt, TupleExpr):
+            # Any other iterable or target still assigns every name. Reading
             # targets as expressions here retained stale None/callable types
             # from earlier bindings instead of recording the new values.
             # Reuse the conservative nested-target binder; precise known

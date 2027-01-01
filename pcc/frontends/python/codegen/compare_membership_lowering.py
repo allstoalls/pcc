@@ -623,6 +623,9 @@ class CompareMembershipLoweringMixin:
                 and rhs not in self._cpy_values
                 and self._pcc_pointer_source_is_owned(expr.rhs)
             )
+            if self._ir_type_matches(lhs.type, _I64) and self._ir_type_matches(rhs.type, _I64):
+                # Two machine words (``hash(a) == hash(b)``) need no objects.
+                return self.builder.icmp_signed(expr.op, lhs, rhs, name=self._fresh("int.word.cmp"))
             lhs_obj = marshal.marshal_to_object(
                 self.builder,
                 self.module,
@@ -637,6 +640,12 @@ class CompareMembershipLoweringMixin:
                 rhs,
                 expr.rhs.ty,
             )
+            # A word next to an object is boxed here, so it is released here.
+            operands = [(lhs, lhs_owned), (rhs, rhs_owned)]
+            for raw, boxed, ty in ((lhs, lhs_obj, expr.lhs.ty), (rhs, rhs_obj, expr.rhs.ty)):
+                if self._ir_type_matches(raw.type, _I64) and isinstance(ty, IntType) and not isinstance(raw, ir.Constant):
+                    operands.append((boxed, True))
+            owned = tuple(value for value, is_owned in operands if is_owned)
             # An int annotation admits subclass instances, whose rich
             # comparison answers and may raise (docs/python-howto.md).
             compared = self.builder.call(
@@ -647,9 +656,7 @@ class CompareMembershipLoweringMixin:
             )
             self._emit_post_call_err_check(
                 self._expr_span_or_none(expr),
-                pinned_release_on_error=tuple(
-                    (value, True) for value, owned in ((lhs, lhs_owned), (rhs, rhs_owned)) if owned
-                ),
+                pinned_release_on_error=tuple((value, True) for value in owned),
             )
             result = self.builder.icmp_signed(
                 "!=",
@@ -657,10 +664,8 @@ class CompareMembershipLoweringMixin:
                 ir.Constant(_I64, 0),
                 name=self._fresh("int.obj.cmp.i1"),
             )
-            if lhs_owned:
-                self._gc_release(lhs)
-            if rhs_owned:
-                self._gc_release(rhs)
+            for value in owned:
+                self._gc_release(value)
             return result
 
         valueclass_eq = self._emit_valueclass_payload_eq(expr)
