@@ -7,7 +7,7 @@ runtime of pcc.frontends.cpp.exception_runtime to raise and match exceptions.
 type_information.py makes the records of the types that are thrown or caught.
 
 Not implemented: function-try-blocks of constructors and destructors,
-over-aligned exception objects, std::exception_ptr and dynamic exception
+over-aligned exception objects and dynamic exception
 specifications.
 """
 from pcc.frontends.c.ast import c_ast

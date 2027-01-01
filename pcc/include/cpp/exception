@@ -1,8 +1,14 @@
-// C++17 [support.exception], [exception]. exception_ptr and uncaught_exceptions() require more of
-// the runtime. get_terminate() returns null until a handler is set; terminate() then calls abort().
+// C++17 [support.exception], [propagation]. get_terminate() returns null until a handler is set.
 #ifndef _PCC_CXX_EXCEPTION
 #define _PCC_CXX_EXCEPTION
 #include "__pcc_library_body.h"
+
+extern "C" {
+void __pcc_cxx_retain_primary(void *) noexcept;
+void __pcc_cxx_release_primary(void *) noexcept;
+void *__pcc_cxx_current_primary() noexcept;
+void __pcc_cxx_rethrow_primary(void *);
+}
 
 namespace std {
 class exception {
@@ -17,5 +23,62 @@ using terminate_handler = void (*)();
 terminate_handler set_terminate(terminate_handler) noexcept;
 terminate_handler get_terminate() noexcept;
 [[noreturn]] void terminate() noexcept;
+
+class exception_ptr {
+    void *held;
+public:
+    exception_ptr() noexcept _PCC_LIBRARY_BODY(: held(nullptr) {})
+    exception_ptr(decltype(nullptr)) noexcept _PCC_LIBRARY_BODY(: held(nullptr) {})
+    static exception_ptr __pcc_current() noexcept _PCC_LIBRARY_BODY({
+        exception_ptr result;
+        result.held = __pcc_cxx_current_primary();
+        __pcc_cxx_retain_primary(result.held);
+        return result;
+    })
+    exception_ptr(const exception_ptr &other) noexcept
+        _PCC_LIBRARY_BODY(: held(other.held) { __pcc_cxx_retain_primary(held); })
+    exception_ptr(exception_ptr &&other) noexcept
+        _PCC_LIBRARY_BODY(: held(other.held) { other.held = nullptr; })
+    ~exception_ptr() _PCC_LIBRARY_BODY({ __pcc_cxx_release_primary(held); })
+    exception_ptr &operator=(const exception_ptr &other) noexcept _PCC_LIBRARY_BODY({
+        void *old = held;
+        held = other.held;
+        __pcc_cxx_retain_primary(held);
+        __pcc_cxx_release_primary(old);
+        return *this;
+    })
+    exception_ptr &operator=(exception_ptr &&other) noexcept _PCC_LIBRARY_BODY({
+        void *old = held;
+        held = other.held;
+        other.held = nullptr;
+        __pcc_cxx_release_primary(old);
+        return *this;
+    })
+    explicit operator bool() const noexcept _PCC_LIBRARY_BODY({ return held != nullptr; })
+    void *__pcc_handle() const noexcept _PCC_LIBRARY_BODY({ return held; })
+};
+inline bool operator==(const exception_ptr &a, const exception_ptr &b) noexcept
+    _PCC_LIBRARY_BODY({ return a.__pcc_handle() == b.__pcc_handle(); })
+inline bool operator!=(const exception_ptr &a, const exception_ptr &b) noexcept
+    _PCC_LIBRARY_BODY({ return !(a == b); })
+inline exception_ptr current_exception() noexcept _PCC_LIBRARY_BODY({
+    return exception_ptr::__pcc_current();
+})
+[[noreturn]] inline void rethrow_exception(exception_ptr e) _PCC_LIBRARY_BODY({
+    __pcc_cxx_rethrow_primary(e.__pcc_handle());
+    terminate();
+})
+
+class nested_exception {
+    exception_ptr captured;
+public:
+    nested_exception() noexcept _PCC_LIBRARY_BODY(: captured(current_exception()) {})
+    virtual ~nested_exception() _PCC_LIBRARY_BODY({})
+    exception_ptr nested_ptr() const noexcept _PCC_LIBRARY_BODY({ return captured; })
+    [[noreturn]] void rethrow_nested() const _PCC_LIBRARY_BODY({
+        if (captured) rethrow_exception(captured);
+        terminate();
+    })
+};
 }
 #endif

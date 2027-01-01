@@ -697,7 +697,12 @@ These are diagnosed: function-try-blocks of constructors and destructors, the `n
 definition that does not keep its tokens, `throw()` on
 a free function, exception objects aligned to more than 16 bytes, and all
 exceptions on Windows, where `__cpp_exceptions` is not defined.
-`std::exception_ptr` and `std::uncaught_exceptions` do not exist.
+`std::current_exception` keeps the original exception alive by reference.
+`std::rethrow_exception` shares that object with a separate chain of active
+handlers, including when called from the original handler.
+`std::nested_exception` captures the current exception at construction.
+See the [propagation tests](../tests/cpp/test_cpp_exceptions.py).
+`std::uncaught_exceptions` is missing.
 
 The constructor of a declared local object may bind a `const T &` parameter to a
 temporary. A constructor may leave out, value-initialize or copy a member whose
@@ -1604,7 +1609,7 @@ particular, none of these are implemented merely by accepting their syntax:
 | Functions | Remaining overload conversions and tie-breaks, defaults, operators, member pointers, linkage and complete target ABI |
 | Templates | Remaining dependent types/lookup, ADL, explicit/default arguments, NTTPs, nested packs of template template parameters, SFINAE, partial ordering, class/variable templates, specialization and complete ODR/COMDAT publication |
 | Objects | Extend bounded complete-object construction/normal-exit cleanup to copy/move, temporaries, arrays/subobjects and inline ODR |
-| Exceptions | Function-try-blocks of constructors and destructors, `std::exception_ptr`, Windows; never erase handlers or destructors |
+| Exceptions | Function-try-blocks of constructors and destructors, `std::uncaught_exceptions`, Windows. Keep handlers and destructors. |
 | Statements | Remaining control flow and statement attributes |
 | Input | C++ preprocessing modes, all literal/token forms, headers, diagnostics and language/extension CLI routing |
 | Standard library | Owned C++17 headers and runtime semantics, including containers, algorithms, type traits, allocation, strings, threading and exceptions; a NumPy-sized header slice is not the complete library |

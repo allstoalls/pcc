@@ -56,6 +56,44 @@ static int differs(const char *expected) {
 '''
 
 PROGRAMS = [
+    ('exception-ptr', '#include <exception>\n', '''
+// C++17 [propagation]. Dependent throws may overlap the original handler.
+struct Saved {
+    int n;
+    static int live;
+    Saved(int n): n(n) { ++live; }
+    Saved(const Saved &other): n(other.n) { ++live; }
+    ~Saved() { --live; }
+};
+int Saved::live = 0;
+static int check() {
+    std::exception_ptr saved;
+    if (saved || std::current_exception()) return 1;
+    try { throw Saved(41); }
+    catch (Saved &first) {
+        saved = std::current_exception();
+        std::nested_exception holder;
+        if (holder.nested_ptr() != saved) return 6;
+        try { holder.rethrow_nested(); }
+        catch (Saved &again) { if (&again != &first) return 7; }
+        try { std::rethrow_exception(saved); }
+        catch (Saved &second) {
+            if (&first != &second || saved != std::current_exception()) return 2;
+            ++second.n;
+        }
+        if (saved != std::current_exception()) return 3;
+    }
+    if (Saved::live != 1 || std::current_exception()) return 4;
+    std::exception_ptr copy(saved);
+    saved = nullptr;
+    try { std::rethrow_exception(copy); }
+    catch (Saved &again) {
+        copy = nullptr;
+        if (again.n != 42 || Saved::live != 1) return 5;
+    }
+    return Saved::live;
+}
+'''),
     ('uncaught-values-pass-through-callers', '', '''
 int f(int x){ if(x>2) throw x; return x; }
 int g(int x){ return f(x)+1; }

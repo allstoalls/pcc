@@ -8,7 +8,9 @@ pcc compiled from C++. Every other frame, a C function included, terminates
 the program ([except.terminate]).
 
 An exception object follows its header in one allocation. `handlers` counts
-the active handlers; it is negative while a rethrown exception leaves them.
+the active handlers. It is negative while a rethrown exception leaves them.
+Each rethrow through an exception_ptr gets its own handler chain and adjusted
+pointer. Only the primary header owns the object and its atomic owner count.
 """
 import functools
 import re
@@ -133,7 +135,9 @@ struct exception {
     const struct __pcc_cxx_type *type;
     void (*destroy)(void *);
     void *adjusted;    // A pointer to a base class subobject for a handler.
-    void *unused;
+    struct exception *primary;
+    long owners;
+    long padding;      // Keep the exception object aligned to 16 bytes.
 };
 struct reserved { long used; long align; struct exception header; char object[128]; };
 static struct reserved reserve[8];
@@ -181,6 +185,8 @@ void __pcc_cxx_throw(void *object, const struct __pcc_cxx_type *type, void (*des
     e->handlers = 0;
     e->type = type;
     e->destroy = destroy;
+    e->primary = e;
+    e->owners = 1;
     unwind(e, __builtin_pcc_frame());
     abort();
 }
@@ -198,6 +204,37 @@ void __pcc_cxx_rethrow(void) {
     abort();
 }
 
+void __pcc_cxx_retain_primary(void *handle) {
+    struct exception *primary = handle;
+    if (primary) __atomic_fetch_add(&primary->owners, 1, __ATOMIC_RELAXED);
+}
+
+void __pcc_cxx_release_primary(void *handle) {
+    struct exception *primary = handle;
+    if (primary && __atomic_fetch_sub(&primary->owners, 1, __ATOMIC_ACQ_REL) == 1) {
+        if (primary->destroy) primary->destroy(primary + 1);
+        __pcc_cxx_free_exception(primary + 1);
+    }
+}
+
+void *__pcc_cxx_current_primary(void) {
+    return caught ? caught->primary : 0;
+}
+
+void __pcc_cxx_rethrow_primary(void *handle) {
+    struct exception *primary = handle;
+    if (!primary) __pcc_cxx_terminate();
+    // A new unwind can overlap another catch, even on another thread.
+    struct exception *e = (struct exception *)__pcc_cxx_allocate_exception(0) - 1;
+    __pcc_cxx_retain_primary(primary);
+    e->next = 0;
+    e->handlers = 0;
+    e->type = primary->type;
+    e->primary = primary;
+    unwind(e, __builtin_pcc_frame());
+    abort();
+}
+
 void *__pcc_cxx_begin_catch(void *exception) {
     struct exception *e = exception;
     e->handlers = (e->handlers < 0 ? -e->handlers : e->handlers) + 1;
@@ -205,7 +242,7 @@ void *__pcc_cxx_begin_catch(void *exception) {
         e->next = caught;
         caught = e;
     }
-    return e + 1;
+    return e->primary + 1;
 }
 
 void __pcc_cxx_end_catch(void) {
@@ -214,8 +251,9 @@ void __pcc_cxx_end_catch(void) {
         if (++e->handlers == 0) caught = e->next;  // The exception goes on.
     } else if (--e->handlers == 0) {
         caught = e->next;
-        if (e->destroy) e->destroy(e + 1);
-        __pcc_cxx_free_exception(e + 1);
+        struct exception *primary = e->primary;
+        if (e != primary) __pcc_cxx_free_exception(e + 1);
+        __pcc_cxx_release_primary(primary);
     }
 }
 
@@ -304,14 +342,15 @@ static int converts(const struct __pcc_cxx_type *from, const struct __pcc_cxx_ty
 void *__pcc_cxx_match(void *exception, const struct __pcc_cxx_type *type) {
     struct exception *e = exception;
     void *pointer;
-    if (same(e->type, type)) return e + 1;
-    if (e->type->kind == 1 && type->kind == 1) return base_of(e->type, (char *)(e + 1), 0, type);
+    void *object = e->primary + 1;
+    if (same(e->type, type)) return object;
+    if (e->type->kind == 1 && type->kind == 1) return base_of(e->type, object, 0, type);
     if (type->kind != 2) return 0;
-    if (e->type->kind == 4) return e + 1;
+    if (e->type->kind == 4) return object;
     if (e->type->kind != 2) return 0;
-    pointer = *(void **)(e + 1);
+    pointer = *(void **)object;
     if (!converts(e->type, type, &pointer)) return 0;
-    if (pointer == *(void **)(e + 1)) return e + 1;
+    if (pointer == *(void **)object) return object;
     e->adjusted = pointer;
     return &e->adjusted;
 }
