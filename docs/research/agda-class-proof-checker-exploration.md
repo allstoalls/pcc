@@ -757,9 +757,20 @@ times, took 0.9, 4.3, 14 and 50 seconds for `k` from 1 to 4 on one machine.
 small numbers, and the decision is not yet a checker to run on proofs of size.
 The next section has the checker to run.
 
-What is not proved: a bound on the universes a derivation needs in terms of the
-term alone, which would turn the answer for `n` universes into a decision, and
-that the kernel's own checker in `kernel.py` is this program.
+`rules_total.py` proves that substitution, type formation with enough room,
+and parallel reduction preserve the universe bound. In `rules_decide_total.py`,
+`bound(valid, t)` takes the maximum of 2, the height of the context derivation
+and `k + 3` for every `Sort(k)` in the term. The third level lets a function
+body have a type whose own type must be formed. The bound is sufficient,
+not claimed minimal.
+
+For every supplied tower of at least this height, `total` proves that
+`decide(in_universes(...), ...)` cannot decline. The positive case bounds
+the derivation and leaves room for `type_sort`. The negative case refutes
+every typing. Thus `below_tower` gives `Dec[Found[ctx, t]]`. The tests build
+a tower from the bound, including for a nonempty context. Constructing the
+tower still takes a separate instance at each height. Equivalence with the
+checker in `kernel.py` remains open.
 
 ### The checker without its derivations
 
