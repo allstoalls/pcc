@@ -12,7 +12,7 @@ from pcc.proof.prelude import Eq,Refl,List,Nil,Cons,Maybe,Just,Nothing,And,Both,
 from pcc.proof.arithmetic import band_left,band_right,both
 from pcc.proof.memory import At,Count,State,Link
 from pcc.proof.collection import Edge,Ref,Member,into
-from pcc.proof.heap_safety import Heap,Run,empty_heap
+from pcc.proof.heap_safety import Heap,Run,Sound,empty_heap
 from pcc.proof.collector_ground import Parted,Apart
 from pcc.proof.collector_clear import dead,frees
 from pcc.proof.collector_refinement import Reads,covered
@@ -72,6 +72,64 @@ def covered_free_selected(d:Deal,
     return both(covered_member(v)(cover_yes),mark_no)
 
 
+def prepare_with_sound(d:Deal,records:List[Record],whole:List[Edge],
+        reads:Pi[Nat,lambda u:Reads[d.j.s.k,d.j.s.base,d.j.s.w.slots_of(At(u,0)),d.refs(u)]],
+        apart:Parted[d.j.s],
+        states:Pi[Nat,lambda v:Fn[Eq[d.j.s.k.tracked(v),True],Eq[d.j.s.base.heap(d.j.s.k.node(v))(16),State(d.g(v))]]],
+        counted:Pi[Nat,lambda v:Fn[Eq[d.j.s.thing(v),True],Eq[d.j.s.base.heap(v)(0),Count(nonneg(d.counts(v)))]]],
+        words:Pi[Nat,lambda v:Fn[Eq[d.j.s.thing(v),True],Eq[d.j.s.base.heap(v)(8),Count(d.j.kind(v))]]],
+        no_tag_slot:Pi[Nat,lambda v:Fn[Eq[d.j.s.thing(v),True],Eq[d.j.s.spot(v)(8),False]]],
+        subset:Eq[d.j.s.base.globals(0),State(d.active)],
+        actual_rows:RecordsWords[fresh_job(d,reads),0,records],original:List[Maybe[Nat]],unique:Once(original),
+        captured:Eq[original_objects(records),original],
+        coverage:Pi[Nat,lambda v:Fn[Eq[listed(v,revalidated_objects(records)),True],Eq[covered(d.j.s.k,d.active,d.g,v),True]]],
+        covered_member:Pi[Nat,lambda v:Fn[Eq[covered(d.j.s.k,d.active,d.g,v),True],Eq[listed(v,revalidated_objects(records)),True]]],
+        roles:Pi[Nat,lambda v:Fn[Eq[listed(v,revalidated_objects(records)),True],Eq[fresh_job(d,reads).freed(v),True],
+            PhysicalRoles[fresh_job(d,reads),v,d.j.s.w.slots_of(At(v,0))]]],
+        slot_unique:AddressesOnce(addresses_for(d.j.s.w,lambda v:unmarked(d.g(v)),revalidated_objects(records))),
+        clear_spot:Pi[Nat,lambda b:Pi[Nat,lambda o:Fn[
+            Eq[present(b,o,addresses_for(d.j.s.w,lambda v:unmarked(d.g(v)),revalidated_objects(records))),True],Eq[d.j.s.spot(b)(o),True]]]],
+        clear_end:Eq[finish_words(lambda b:lambda o:nothing(b,o),addresses_for(d.j.s.w,lambda v:unmarked(d.g(v)),revalidated_objects(records))),d.j.cleared],
+        targets:Pi[Nat,lambda u:Pi[Nat,lambda v:Fn[Member[v,d.refs(u)],Eq[d.j.s.thing(v),True]]]],
+        desk_node:Eq[d.j.s.k.is_node(d.j.desk),False],bag_node:Eq[d.j.s.k.is_node(d.j.bag),False],
+        desk_thing:Eq[d.j.s.thing(d.j.desk),False],bag_thing:Eq[d.j.s.thing(d.j.bag),False],
+        desk_spot:Pi[Nat,lambda o:Eq[d.j.s.spot(d.j.desk)(o),False]],
+        bag_spot:Pi[Nat,lambda o:Eq[d.j.s.spot(d.j.bag)(o),False]],
+        two:Eq[d.j.desk==d.j.bag,False],
+        room:Room(d.j.desk,d.j.start,length(revalidated_objects(records)),d.j.s.base),
+        space:Room(d.j.bag,0,length(revalidated_objects(records)),d.j.s.base),
+        good:Sound[before(callback_deal(d,records,whole,reads))],
+        base_tags:Pi[Nat,lambda u:Pi[Nat,lambda v:Fn[Member[v,fresh_job(d,reads).bases(u)],Eq[deferred_kind(d.j.kind(v)),True]]]])->And[
+            Prepared[callback_deal(d,records,whole,reads)],Spread[d.j.s,d.j.desk,d.j.start,0,revalidated_objects(records)]]:
+    match apart:
+        case Apart(index,_,_,_,_):
+            f=callback_deal(d,records,whole,reads)
+            j=fresh_job(d,reads)
+            items=revalidated_objects(records)
+            rows=rows_from_records(j,0,records,actual_rows)
+            one=transferred_once(records,original,items,captured,Refl(),unique)
+            unmarked_vertex:Fn[Nat,Bool]=lambda v:unmarked(d.g(v))
+            done:Fn[Nat,Nat,Bool]=lambda b:lambda o:nothing(b,o)
+            fresh_rows=subst(lambda end:FreshRows[d.j.s,unmarked_vertex,done,items,end],clear_end,
+                fresh_rows_from_global_addresses(d.j.s,unmarked_vertex,done,items,d.refs,reads,slot_unique,lambda b:lambda o:lambda _:Refl(),clear_spot))
+            split=split_from_same_reads(d.j.s.w,d.j.s.k,d.j.s.base,d.refs,reads)
+            prepared:Prepared[f]=Prepare(apart,index,initial_kept(d.j.s,d.g,d.counts,states,counted),
+                tags_from_words(d.j.s,d.j.kind,words,no_tag_slot),subset,
+                lists_from_same_reads(d.j.s,unmarked_vertex,done,items,d.j.cleared,d.refs,reads,targets,fresh_rows),
+                plan_revalidated(j,d.g,lambda _:False,0,items,apart,rows,one,lambda v:lambda _:Refl(),
+                    lambda v:lambda here:fresh_choice(d,reads,v,coverage(v)(here)),
+                    lambda v:lambda here:lambda freed:closing_from_reads(j,v,d.j.s.w.slots_of(At(v,0)),d.refs(v),reads(v),roles(v)(here)(freed)),
+                    desk_node,bag_node,desk_thing,bag_thing),
+                lambda v:Refl(),lambda v:lambda gone:covered_free_selected(f,covered_member,lambda _:Refl(),v,gone),
+                lambda o:fresh_raw_untouched(d.j.s,d.j.desk,desk_node,desk_thing,desk_spot,o),
+                lambda o:fresh_raw_untouched(d.j.s,d.j.bag,bag_node,bag_thing,bag_spot,o),
+                desk_thing,bag_thing,two,room,space,good,split,
+                split_implies_fewer(d.refs,full_owned(d.j.s.w,d.j.s.k,d.j.s.base,d.refs,reads),j.bases,split),
+                base_types_imply_spares(f,base_tags,lambda v:Refl()),
+                lambda v:exterior_no_internal(lambda q:listed(q,items),whole,v),one)
+            return Both(prepared,stable_spread(j,0,items,rows))
+
+
 def prepare_from_callback_records(d:Deal,records:List[Record],whole:List[Edge],
         reads:Pi[Nat,lambda u:Reads[d.j.s.k,d.j.s.base,d.j.s.w.slots_of(At(u,0)),d.refs(u)]],
         apart:Parted[d.j.s],
@@ -107,31 +165,8 @@ def prepare_from_callback_records(d:Deal,records:List[Record],whole:List[Edge],
         edge_map:Pi[Nat,lambda s:Pi[Nat,lambda v:Fn[Member[Ref(s,v),snapshot_edges(callback_deal(d,records,whole,reads))],Member[Ref(s,v),h.edges]]]],
         base_tags:Pi[Nat,lambda u:Pi[Nat,lambda v:Fn[Member[v,fresh_job(d,reads).bases(u)],Eq[deferred_kind(d.j.kind(v)),True]]]])->And[
             Prepared[callback_deal(d,records,whole,reads)],Spread[d.j.s,d.j.desk,d.j.start,0,revalidated_objects(records)]]:
-    match apart:
-        case Apart(index,_,_,_,_):
-            f=callback_deal(d,records,whole,reads)
-            j=fresh_job(d,reads)
-            items=revalidated_objects(records)
-            rows=rows_from_records(j,0,records,actual_rows)
-            one=transferred_once(records,original,items,captured,Refl(),unique)
-            unmarked_vertex:Fn[Nat,Bool]=lambda v:unmarked(d.g(v))
-            done:Fn[Nat,Nat,Bool]=lambda b:lambda o:nothing(b,o)
-            fresh_rows=subst(lambda end:FreshRows[d.j.s,unmarked_vertex,done,items,end],clear_end,
-                fresh_rows_from_global_addresses(d.j.s,unmarked_vertex,done,items,d.refs,reads,slot_unique,lambda b:lambda o:lambda _:Refl(),clear_spot))
-            good=run_agreement_sound(f,h,run,same_counts,same_lives,same_incoming,same_holds,same_roots,edge_map)
-            split=split_from_same_reads(d.j.s.w,d.j.s.k,d.j.s.base,d.refs,reads)
-            prepared:Prepared[f]=Prepare(apart,index,initial_kept(d.j.s,d.g,d.counts,states,counted),
-                tags_from_words(d.j.s,d.j.kind,words,no_tag_slot),subset,
-                lists_from_same_reads(d.j.s,unmarked_vertex,done,items,d.j.cleared,d.refs,reads,targets,fresh_rows),
-                plan_revalidated(j,d.g,lambda _:False,0,items,apart,rows,one,lambda v:lambda _:Refl(),
-                    lambda v:lambda here:fresh_choice(d,reads,v,coverage(v)(here)),
-                    lambda v:lambda here:lambda freed:closing_from_reads(j,v,d.j.s.w.slots_of(At(v,0)),d.refs(v),reads(v),roles(v)(here)(freed)),
-                    desk_node,bag_node,desk_thing,bag_thing),
-                lambda v:Refl(),lambda v:lambda gone:covered_free_selected(f,covered_member,lambda _:Refl(),v,gone),
-                lambda o:fresh_raw_untouched(d.j.s,d.j.desk,desk_node,desk_thing,desk_spot,o),
-                lambda o:fresh_raw_untouched(d.j.s,d.j.bag,bag_node,bag_thing,bag_spot,o),
-                desk_thing,bag_thing,two,room,space,good,split,
-                split_implies_fewer(d.refs,full_owned(d.j.s.w,d.j.s.k,d.j.s.base,d.refs,reads),j.bases,split),
-                base_types_imply_spares(f,base_tags,lambda v:Refl()),
-                lambda v:exterior_no_internal(lambda q:listed(q,items),whole,v),one)
-            return Both(prepared,stable_spread(j,0,items,rows))
+    f=callback_deal(d,records,whole,reads)
+    good=run_agreement_sound(f,h,run,same_counts,same_lives,same_incoming,same_holds,same_roots,edge_map)
+    return prepare_with_sound(d,records,whole,reads,apart,states,counted,words,no_tag_slot,subset,
+        actual_rows,original,unique,captured,coverage,covered_member,roles,slot_unique,clear_spot,
+        clear_end,targets,desk_node,bag_node,desk_thing,bag_thing,desk_spot,bag_spot,two,room,space,good,base_tags)
