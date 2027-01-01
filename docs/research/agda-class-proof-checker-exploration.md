@@ -807,12 +807,17 @@ numbers of up to four symbols in two contexts, and on 400 recursions in each of
 two contexts: the answers are the same. It checks the five lemmas in under ten
 seconds, and sees each proof refused for the statements of the other four.
 
-What is not proved: `type_of` is bounded by its rounds of reduction, as `infer`
-is, and where it declines nothing is known. That enough rounds exist whenever
-`decide` answers with a type is not proved, so `type_of` is not yet the
-decision. The terms are those of the core: universes, functions, and numbers
-with their recursion. pcc's own libraries use declared data and matches, which
-the core does not have.
+`rules_quick_complete.py` proves the converse for a sufficient number of
+rounds. A run to a normal form bounds the rounds of `settle` by its length.
+On normal types `does_fit` recognizes exactly `Fits`. Combining these bounds
+along `decide` gives `complete`. If the decision answers `Has(p, ...)`, there
+is a budget from which `type_of` always returns `Just(p)`. For `HasNone` it
+returns `Nothing()` at every budget. `tower_complete` excludes the third
+case at the universe bound. Doubling the budget therefore eventually finds
+a type when one exists. A single `Nothing()` cannot establish rejection.
+
+The terms are those of the core. pcc's own libraries also use declared
+data and matches, which the core does not have.
 
 ### What closed terms reduce to
 
