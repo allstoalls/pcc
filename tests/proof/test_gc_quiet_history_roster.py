@@ -20,3 +20,24 @@ def test_independent_quiet_history_roster(tmp_path):
                     ["-m","pcc.proof.recheck",str(cert)]):
         result=subprocess.run([sys.executable,*command],capture_output=True,text=True,timeout=1200)
         assert result.returncode==0,(result.stdout,result.stderr)
+
+
+def test_independent_mixed_hold_and_allocated_roster(tmp_path):
+    cert=tmp_path/"mixed-hold-roster.cert"
+    for command in (
+        ["-m","pcc.proof","export",str(cert),str(PROOF/"gc_mixed_hold_input.py"),
+         str(PROOF/"gc_mixed_roster_bounds.py")],
+        ["-m","pcc.proof.recheck",str(cert)],
+    ):
+        result=subprocess.run([sys.executable,*command],capture_output=True,text=True,timeout=1200)
+        assert result.returncode==0,(result.stdout,result.stderr)
+
+
+def test_independent_mixed_marker_path(tmp_path):
+    cert=tmp_path/"mixed-marker-path.cert"
+    for command in (
+        ["-m","pcc.proof","export",str(cert),str(PROOF/"gc_mixed_marker_path.py")],
+        ["-m","pcc.proof.recheck",str(cert)],
+    ):
+        result=subprocess.run([sys.executable,*command],capture_output=True,text=True,timeout=1200)
+        assert result.returncode==0,(result.stdout,result.stderr)
