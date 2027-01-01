@@ -54,3 +54,39 @@ def test_every_benchmark_is_a_typed_main_program():
         assert "def main() -> None:" in body, name
         assert "N" in body, name
         assert "print(" in body, name
+
+
+def test_statement_programs_run_each_statement():
+    import contextlib
+    import io
+    import sys
+
+    sys.path.insert(0, str(ROOT / "scripts"))
+    try:
+        import per_op_statements as table
+    finally:
+        sys.path.pop(0)
+    for group, statements in table.STATEMENTS.items():
+        source = table.program(group).replace("main(sys.argv[1], int(sys.argv[2]))", "")
+        names = {"__name__": "statements"}
+        exec(compile(source, group, "exec"), names)
+        for name in statements:
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                names["main"](name, 2)
+            assert output.getvalue().startswith(name + " ")
+
+
+def test_statement_costs_leave_out_the_loop_and_rank_by_cycles(monkeypatch):
+    tool = _load()
+    costs = {("a", "nothing"): 10, ("b", "nothing"): 50, ("a", "x"): 110, ("b", "x"): 100, ("a", "y"): 30, ("b", "y"): 70}
+
+    def run(command, env, timeout):
+        arm, name, count = command
+        each = costs[arm, name]
+        return {"instructions": 1e6 + each * int(count), "cycles": 1e5 + each * int(count), "max_rss": 5e6}, name
+
+    monkeypatch.setattr(tool, "_run_timed", run)
+    rows = tool.measure_statements(["y", "x"], {"pcc": ["a"], "cpython": ["b"]}, 1e6, 2)
+    assert [(row["op"], row["cycles"]) for row in rows] == [("x", (100, 50, 2.0)), ("y", (20, 20, 1.0))]
+    assert "DIFFERS" not in tool.render_statements(rows)

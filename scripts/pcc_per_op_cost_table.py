@@ -13,7 +13,12 @@ for instructions retired and wall nanoseconds.  The output ranks operations by
 the pcc/CPython instruction ratio, which is where the self-host Stage2 gap
 lives (pcc1 spends ~98% of its samples in the runtime, not in compiler logic).
 
+``--statements GROUP`` measures the single statements of per_op_statements.py
+instead. They share one program, so hundreds take about a minute, and the cost
+of the loop is taken off both sides.
+
 usage: pcc_per_op_cost_table.py --out-dir DIR [--n N] [--only op,op] [--json receipt]
+       pcc_per_op_cost_table.py --out-dir DIR --statements language [--only name]
 """
 from __future__ import annotations
 
@@ -25,6 +30,7 @@ import re
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -310,6 +316,7 @@ _TIME_RE = {
     "real_s": re.compile(r"^real\s+([\d.]+)", re.M),
     "user_s": re.compile(r"^user\s+([\d.]+)", re.M),
     "instructions": re.compile(r"^\s*(\d+)\s+instructions retired", re.M),
+    "cycles": re.compile(r"^\s*(\d+)\s+cycles elapsed", re.M),
     "max_rss": re.compile(r"^\s*(\d+)\s+maximum resident set size", re.M),
 }
 
@@ -394,6 +401,82 @@ def measure(name: str, body: str, out_dir: Path, n: int, python: str) -> dict:
     return row
 
 
+def measure_statement(command: list[str], name: str, budget: float, env: dict[str, str]) -> dict:
+    """Instructions, cycles and retained bytes of one run of a statement, with
+    its loop. Enough runs are counted to spend ``budget`` instructions."""
+    empty, _ = _run_timed([*command, name, "0"], env, 300)
+    trial, _ = _run_timed([*command, name, "1000"], env, 300)
+    each = max((trial["instructions"] - empty["instructions"]) / 1000, 1.0)
+    count = int(min(max(budget / each, 1000), 20_000_000))
+    full, text = _run_timed([*command, name, str(count)], env, 300)
+    return {
+        "count": count, "stdout": text,
+        "instructions": (full["instructions"] - empty["instructions"]) / count,
+        "cycles": (full["cycles"] - empty["cycles"]) / count,
+        "bytes": (full["max_rss"] - trial["max_rss"]) / count,
+    }
+
+
+def measure_statements(names: list[str], commands: dict[str, list[str]], budget: float, workers: int) -> list[dict]:
+    """A row per statement, by the cycles that pcc takes beyond CPython's."""
+    env = {**os.environ, "PYTHONHASHSEED": "0"}
+
+    def one(name: str) -> dict:
+        row: dict = {"op": name}
+        for arm, command in commands.items():
+            try:
+                row[arm] = measure_statement(command, name, budget, env)
+            except (RuntimeError, subprocess.TimeoutExpired) as exc:
+                row[arm] = {"error": str(exc)[-300:]}
+        return row
+
+    with ThreadPoolExecutor(workers) as pool:
+        loop, *rows = pool.map(one, ["nothing", *names])
+    for row in rows:
+        ours, theirs = row["pcc"], row["cpython"]
+        if "error" in ours or "error" in theirs:
+            continue
+        for key in ("instructions", "cycles"):
+            costs = [max(arm[key] - loop[label][key], 1.0) for label, arm in (("pcc", ours), ("cpython", theirs))]
+            row[key] = (*costs, costs[0] / costs[1])
+        row["same_answer"] = ours["stdout"] == theirs["stdout"]
+    return sorted(rows, key=lambda row: -row["cycles"][2] if "cycles" in row else -1e9)
+
+
+def render_statements(rows: list[dict]) -> str:
+    lines = ["%-36s %9s %9s %7s %9s %9s %7s %7s" % (
+        "statement", "pcc cyc", "cpy cyc", "ratio", "pcc ins", "cpy ins", "ratio", "answer")]
+    for row in rows:
+        if "cycles" not in row:
+            lines.append("%-36s %s" % (row["op"], [row[arm].get("error", "")[-120:] for arm in ("pcc", "cpython")]))
+            continue
+        lines.append("%-36s %9.0f %9.0f %6.2fx %9.0f %9.0f %6.2fx %7s%s" % (
+            row["op"], *row["cycles"], *row["instructions"], "same" if row["same_answer"] else "DIFFERS",
+            " +%.0f bytes" % row["pcc"]["bytes"] if row["pcc"]["bytes"] > 8 > row["cpython"]["bytes"] else ""))
+    return "\n".join(lines)
+
+
+def statements_main(args, out_dir: Path) -> int:
+    import per_op_statements
+
+    source = out_dir / f"statements_{args.statements}.py"
+    source.write_text(per_op_statements.program(args.statements), encoding="utf-8")
+    image = args.image or str(source.with_suffix(".bin"))
+    if not args.image:
+        compile_pcc(source, Path(image), os.environ.copy())
+    names = [name for name in per_op_statements.STATEMENTS[args.statements]
+             if not args.only or name in args.only.split(",")]
+    commands = {"pcc": [image], "cpython": [args.python, "-B", "-S", str(source)]}
+    rows = measure_statements(names, commands, args.budget, args.workers)
+    table = render_statements(rows)
+    print(table)
+    if args.json:
+        Path(args.json).write_text(json.dumps({
+            "schema": "pcc.per-op-statements.v1", "python": args.python, "group": args.statements, "rows": rows,
+        }, indent=2) + "\n", encoding="utf-8")
+    return 0
+
+
 def render_table(rows: list[dict]) -> str:
     lines = ["op                  pcc instr/op  cpy instr/op  ratio   pcc ns/op  cpy ns/op  ratio  match"]
     ok = [r for r in rows if r.get("instr_ratio") is not None]
@@ -420,9 +503,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--only", default="")
     parser.add_argument("--json", default="")
     parser.add_argument("--python", default=str(REPO_ROOT / ".venv" / "bin" / "python"))
+    parser.add_argument("--statements", choices=("language", "builtins", "library"))
+    parser.add_argument("--image", default="", help="an already compiled program of the chosen statements")
+    parser.add_argument("--budget", type=float, default=1e9, help="instructions to spend on a statement")
+    parser.add_argument("--workers", type=int, default=4)
     args = parser.parse_args(argv)
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    if args.statements:
+        return statements_main(args, out_dir)
     names = [x for x in args.only.split(",") if x] or list(BENCHMARKS)
     rows = []
     for name in names:
