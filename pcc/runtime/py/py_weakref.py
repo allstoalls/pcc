@@ -134,6 +134,7 @@ pcc_gc_free_object_memory = extern("pcc_gc_free_object_memory", (c_ptr,), c_void
 pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
 pcc_capi_is_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,), c_int64)
+pcc_capi_is_type_object_value = extern("pcc_capi_is_type_object_value", (c_ptr,), c_int64)
 pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
 
 _PENDING_WEAK_NEXT: int = 0
@@ -510,6 +511,11 @@ def _weakref_target_refused(target) -> int:
         _weakref_refuse(target)
         return 1
     tag: int = load_i32(target, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    # Registered extension classes use the type-token header (tag zero).
+    # Their instances have their own tags and weak-reference rules.
+    if tag == PY_TYPE_NONE and not ptr_eq(target, global_load_ptr("py_None")):
+        if pcc_capi_is_type_object_value(target) != 0:
+            return 0
     if tag == PY_TYPE_VALUEBOX:
         # A box's lifetime is unpredictable: every boxing makes a new one.
         # The compile-time diagnostic catches the static form.

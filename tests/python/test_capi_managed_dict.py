@@ -123,11 +123,19 @@ PyMODINIT_FUNC PyInit_managed(void) {
 }
 """
 
-PROGRAM = """import gc, managed
+PROGRAM = """import gc, managed, weakref
 assert managed.__spec__.name == 'managed' and managed.__spec__.origin == managed.__file__
 assert type(managed.Direct) is type
 assert managed.Direct.__name__ == "Direct"
 assert type(managed.Direct()) is managed.Direct
+assert weakref.ref(managed.Direct)() is managed.Direct
+assert weakref.ref(managed.Node)() is managed.Node
+try:
+    weakref.ref(None)
+except TypeError:
+    pass
+else:
+    raise AssertionError("None must not accept weak references")
 assert managed.is_property(property(len)) and not managed.is_property(len)
 def write(cls, value):
     cls.number = value
