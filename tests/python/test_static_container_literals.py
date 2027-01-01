@@ -61,7 +61,7 @@ def test_static_container_probe_reaches_each_counter(tmp_path, monkeypatch):
                    ir_scaffold_mode="on", emit_llvm_only=True)
     text = output.read_text()
     for name in (".pcc.static.dict.1", ".pcc.static.dict.2", ".pcc.static.list.1",
-                 ".pcc.static.tuple.2", ".pcc.static.agg.dict.1", ".pcc.static.agg.tuple.2"):
+                 ".pytuple.obj.1", ".pytuple.obj.2", ".pcc.static.agg.dict.1", ".pcc.static.agg.tuple.2"):
         assert "@" + name + " =" in text, name
     monkeypatch.setenv("PCC_STATIC_AGGREGATE", "off")
     plain_output = tmp_path / "plain_containers.ll"
@@ -108,8 +108,8 @@ def test_static_nested_descriptor_has_one_accumulator(monkeypatch):
     expected = [
         number(4), number(5), string("start"), number(2), number(5),
         string("left"), number(6), number(9), number(10), number(14),
-        number(12), number(-13), string("right"), number(4), number(5),
-        number(19), string("tail"),
+        number(12), number(-13), string("right"),
+        str(host._tuple_obj_pool[("tuple", ("int", 9), ("str", "tail"))].bitcast(_CSTR)),
     ]
     assert list(map(str, words)) == expected
     again = host._static_aggregate_words(expr)
@@ -143,7 +143,8 @@ def test_large_descriptor_reuses_only_exact_numeric_words(monkeypatch):
     from pcc.frontends.python.codegen.literal_lowering import _CSTR
     from pcc.ir.compat import ir
 
-    item = '(-4611686018427387904, 4611686018427387903, None, True, False, "s")'
+    # Lists: a tuple of constants is one word, the address of its object.
+    item = '[-4611686018427387904, 4611686018427387903, None, True, False, "s"]'
     host, expr = _descriptor_host("(" + ",".join([item] * 256) + ",)")
     original = ir.Constant.inttoptr
     calls = Counter()
@@ -156,12 +157,12 @@ def test_large_descriptor_reuses_only_exact_numeric_words(monkeypatch):
     words = host._static_aggregate_words(expr)
     assert words is not None
     assert len(words) == 2 + 256 * 8
-    expected_bits = {4, 513, 13, -9223372036854775807, 9223372036854775807, 10, 14, 12}
+    expected_bits = {4, 6, 513, 13, -9223372036854775807, 9223372036854775807, 10, 14, 12}
     assert calls == Counter({bits: 1 for bits in expected_bits})
     # All value words, including the most negative and positive tagged
     # signed values, retain the exact prior spelling and descriptor order.
     expected_item = [
-        "inttoptr (i64 4 to ptr)",
+        "inttoptr (i64 6 to ptr)",
         "inttoptr (i64 13 to ptr)",
         "inttoptr (i64 -9223372036854775807 to ptr)",
         "inttoptr (i64 9223372036854775807 to ptr)",
@@ -183,8 +184,8 @@ def test_large_descriptor_reuses_only_exact_numeric_words(monkeypatch):
     small_host, small_expr = _descriptor_host("(" + item + "," + item + ")")
     small = small_host._static_aggregate_words(small_expr)
     assert small is not None
-    assert calls[4] == 3
-    assert calls[10] == 2
+    assert calls[4] == 1
+    assert calls[6] == calls[10] == 2
 
 
 def test_large_descriptor_numeric_memo_stops_admitting_at_bound(monkeypatch):

@@ -42,7 +42,7 @@ PROVIDERS = (
     ("pcc.ir.optimization.foldselect", "fold_two_entry_phi_text", "ptr", ("ptr",)),
     ("pcc.ir.optimization.instcombine", "instcombine_text", "ptr", ("ptr",)),
     ("pcc.ir.optimization.dce", "dce_module_text", "ptr", ("ptr", "ptr")),
-    (INLINE_OWNER, "inline_module", "ptr", ("ptr", "i1", "i1", "ptr", "i1")),
+    (INLINE_OWNER, "inline_module", "ptr", ("ptr", "ptr", "ptr", "ptr", "ptr")),
     (JUMP_THREAD_OWNER, "jump_thread_text", "ptr", ("ptr",)),
     (FUSED_PROTOCOL_OWNER, "fused_protocol_text", "ptr", ("ptr",)),
     ("pcc.ir.optimization.outline_slow_paths", "outline_slow_paths_text", "ptr", ("ptr",)),
@@ -154,8 +154,8 @@ def test_inline_definition_limit_resolves_in_its_provider():
 
 def _assert_inline_definition_limit_calls(text, *, bound_path):
     # Omitting the Name default must leave it to the provider function
-    # object's binder. The explicit keyword takes the ABI of all operands.
-    assert f"declare external ptr @{INLINE_SYMBOL}(ptr, i1, i1, ptr, i1)" in text
+    # object's binder. A flag is an object there, as bool is only a hint.
+    assert f"declare external ptr @{INLINE_SYMBOL}(ptr, ptr, ptr, ptr, ptr)" in text
     omitted = re.findall(
         rf"^\s*%inline_module\.{re.escape(bound_path)}\.invoke\.[^ ]+ = "
         r"call i64[^\n]*@py_obj_call_(?:slots|value_roots|vector_borrowed_roots|keywords_borrowed_roots)\(",
@@ -164,7 +164,7 @@ def _assert_inline_definition_limit_calls(text, *, bound_path):
     assert len(omitted) == 2
     calls = re.findall(
         rf"\bcall ptr[^\n]*@{INLINE_SYMBOL}\("
-        r"ptr [^,\n]+, i1 0, i1 ([^,\n]+), ptr (%[^,)\s]+), i1 [^,)\n]+\)",
+        r"ptr [^,\n]+, ptr [^,\n]+, ptr ([^,\n]+), ptr (%[^,)\s]+), ptr [^,)\n]+\)",
         text,
     )
     assert len(calls) == 1
@@ -186,7 +186,8 @@ def test_standalone_owned_dispatch_binds_native_providers(tmp_path):
         assert "cpy.mod." + owner not in text
         assert "cpy.attr." + name not in text
     include, limit = _assert_inline_definition_limit_calls(text, bound_path="bound")
-    assert include == "1"
+    bit = re.search(rf"{re.escape(include)} = call ptr \(i32\) @py_bool_from_bit\(i32 (%[\w.]+)\)", text)
+    assert bit and re.search(rf"{re.escape(bit[1])} = zext i1 1 to i32$", text, re.M)
     boxed = re.search(
         rf"{re.escape(limit)} = call ptr \(i64\) @py_int_from_i64\(i64 (%[^) ]+)\)", text,
     )

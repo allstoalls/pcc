@@ -59,7 +59,10 @@ CENSUS={'freestanding_gc_cycle_collector.py': ['pcc_gc_cycle_is_weak_candidate',
                                  '_young_log_reset',
                                  'pcc_gc_tracked_materialize',
                                  '_release_tracked_view',
-                                 'pcc_gc_tracking_enter_flag_mode'],
+                                 'pcc_gc_tracking_enter_flag_mode',
+                                 # The only thread asks with a plain load, as nobody else writes: lone_tracking.py.
+                                 'py_gc_track',
+                                 'py_gc_untrack'],
  'py_obj.py': ['_gc_full_turn', '_gc_maybe_auto_collect', 'pcc_gc_collect'],
  'py_obj_gc.py': ['_tracked_snapshot_enter']}
 

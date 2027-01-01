@@ -9,6 +9,8 @@ import ast
 import hashlib
 from pathlib import Path
 
+from pcc.proof.long_ways import answered_no
+
 ROOT = Path(__file__).resolve().parents[1]
 EMITTER = ROOT / "frontends/go/native_bytealg.py"
 LOWERER = ROOT / "frontends/go/scalar_slice_group.py"
@@ -172,7 +174,7 @@ store_ptr(handle, H_OBJECT, null())
 root_unregister(load_ptr(handle, H_REGISTRATION))
 free(handle)
 py_decref(obj)""")
-    gc=functions(allocator)["pcc_gc_alloc"]
+    gc=answered_no(functions(allocator)["pcc_gc_alloc"])
     require_run(gc.body,text="""obj = pcc_allocator_alloc_object(size)
 if ptr_is_null(obj) != 0:
     return obj

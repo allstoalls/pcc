@@ -217,7 +217,7 @@ def parse_destructor(parser, definition=None, *, virtual_token=None, inline=Fals
         symbol.defined = True
     else:
         symbol = declare_destructor(definition, name, exception_specification=exception_specification)
-        symbol.explicit_inline = inline
+        symbol.explicit_inline, symbol.in_class_body = inline, inline_definition
     if deleted:
         overridden = overridden_destructor(definition)
         if overridden is not None and not getattr(overridden, "destructor_deleted", False):  # [class.virtual]/16
@@ -337,7 +337,8 @@ def complete_body(parser, definition, symbol, scope, this, coord, bind_body):
             from pcc.frontends.cpp.virtual_tables import stores
             body.block_items[:0] = stores(parser, definition, this, coord)
         body.block_items[:0] = regions
-        body.block_items.extend(parser.lifetimes.current_cleanup(coord))
+        from pcc.frontends.cpp.virtual_tables import joined
+        body.block_items.extend(joined(parser.lifetimes.current_cleanup(coord)))
     finally:
         parser.lifetimes.leave()
     return body

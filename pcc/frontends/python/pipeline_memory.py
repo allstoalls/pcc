@@ -69,7 +69,7 @@ def _coordinator_dict_storage_profile() -> None:
     """One cold, opt-in, stopped-world snapshot at manifests-ready.
 
     Bins are capacity:dicts:raw_blocks:requested:usable (bytes), excluding
-    constructing or terminal dictionaries. No claim about mapped or RSS.
+    constructing or terminal dictionaries and empty ones without tables. No claim about mapped or RSS.
     """
     prefix = "pcc coordinator dict storage phase=manifests-ready"
     try:

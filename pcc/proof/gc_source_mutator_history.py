@@ -61,6 +61,13 @@ class TransferRoot(Event):
 
 
 @dataclass(frozen=True)
+class PublishRoot(Event):
+    """The physical slot store between separate ownership count steps."""
+    old:Nat
+    new:Nat
+
+
+@dataclass(frozen=True)
 class StoreField(Event):
     source:Nat
     old:Nat
@@ -149,6 +156,7 @@ def effect(h:Heap,event:Event)->Heap:
         case Drop(v):return perform(h,Release(v))
         case StoreRoot(old,new):return root_replaced(h,old,new)
         case TransferRoot(old,_):return root_transferred(h,old)
+        case PublishRoot(_,_):return h
         case StoreField(s,old,new,deferred):return committed_state(h,s,old,new,deferred)
         case PublishField(s,old,new):return publish_state(h,s,old,new)
         case FieldInsert(s,new):return perform(perform(h,Acquire(new)),Give(s,new))
@@ -171,6 +179,7 @@ def Admitted(h:Heap,event:Event)->Type:
         case Drop(v):return Eq[1<=h.owners(v),True]
         case StoreRoot(old,new):return And[Eq[h.live(new),True],Eq[1<=h.owners(old),True]]
         case TransferRoot(old,new):return And[Eq[1<=h.owners(old),True],And[Eq[1<=h.owners(new),True],Eq[not (old==new) or 2<=h.owners(new),True]]]
+        case PublishRoot(_,_):return Unit
         case StoreField(s,old,new,_):return And[Eq[h.live(s),True],And[Eq[h.live(new),True],Member[Ref(s,old),h.edges]]]
         case PublishField(s,old,new):return And[Eq[h.live(s),True],And[Member[Ref(s,old),h.edges],Eq[1<=h.owners(new),True]]]
         case FieldInsert(s,new):return And[Eq[h.live(s),True],Eq[h.live(new),True]]
@@ -196,6 +205,7 @@ def source_step_run(h:Heap,event:Event,admitted:Admitted(h,event))->Run[h,effect
         case Drop(v):return one(h,Release(v),admitted)
         case StoreRoot(old,new):return root_retaining_replace(h,old,new,admitted.left,admitted.right)
         case TransferRoot(old,new):return root_transfer_replace(h,old,new,admitted.left,admitted.right.left)
+        case PublishRoot(_,_):return Stop()
         case StoreField(s,old,new,deferred):return commit_run(h,s,old,new,deferred,admitted.left,admitted.right.left,admitted.right.right)
         case PublishField(s,old,new):return publish_run(h,s,old,new,admitted.left,admitted.right.left,admitted.right.right)
         case FieldInsert(s,new):return field_insert(h,s,new,admitted.left,admitted.right)

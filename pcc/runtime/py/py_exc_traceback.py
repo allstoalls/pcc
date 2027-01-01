@@ -26,6 +26,7 @@ from pcc.extern import c_abi_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     atomic_cas_i64,
     atomic_load_i64,
+    atomic_store_i64,
     atomic_load_i32,
     atomic_rmw_i32,
     calloc,
@@ -111,7 +112,8 @@ py_clear_exception = extern("py_clear_exception", (), c_void)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
-py_class_new_builtin = extern("py_class_new_builtin", (c_ptr, c_ptr, c_int32, c_ptr, c_int32), c_ptr)
+pcc_class_new_cache_candidate = extern("pcc_class_new_cache_candidate", (c_ptr, c_ptr, c_int32, c_ptr, c_int32), c_ptr)
+pcc_class_publish_cache_candidate = extern("pcc_class_publish_cache_candidate", (c_ptr,), c_int64)
 py_class_setattr_raw = extern("py_class_setattr_raw", (c_ptr, c_ptr, c_ptr), c_int64)
 py_builtin_member_begin = extern(
     "py_builtin_member_begin", (c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_int64), c_int64)
@@ -351,7 +353,7 @@ def py_exc_is_traceback(obj) -> int:
     class py_exc_traceback_object builds, else 0."""
     if _instance_like(obj) == 0:
         return 0
-    cls = pcc_gc_load_ptr(null(), global_addr("py_traceback_class_cache"))
+    cls = int_to_ptr(atomic_load_i64(global_addr("py_traceback_class_cache"), 0, "acquire"))
     if ptr_is_null(cls) != 0:
         return 0
     if ptr_eq(pcc_gc_load_ptr(obj, ptr_add(obj, 16)), cls) != 0:
@@ -1046,7 +1048,7 @@ def _frame_clear_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     result = null()
     owner = cstr("frame")
     if py_builtin_member_begin(args, slots, owner, cstr("clear"), 1, 0) == 0:
-        cls = pcc_gc_load_ptr(null(), global_addr("py_frame_class_cache"))
+        cls = int_to_ptr(atomic_load_i64(global_addr("py_frame_class_cache"), 0, "acquire"))
         if _instance_like(load_ptr(slots, 0)) == 0 or py_isinstance(load_ptr(slots, 0), cls) == 0:
             py_builtin_member_receiver_error(1, owner, cstr("clear"), load_ptr(slots, 0))
         else:
@@ -1124,27 +1126,33 @@ def _tb_cache_class(cache, registered, name, destination, candidate) -> int:
         store_ptr(fields, 3 * C_POINTER_SIZE, cstr("_pcc_source"))
         store_ptr(fields, 4 * C_POINTER_SIZE, cstr("_pcc_carets"))
         store_ptr(fields, 5 * C_POINTER_SIZE, cstr("tb_next"))
-    store_ptr(candidate, 0, py_class_new_builtin(name, null(), 0, fields, count))
+    store_ptr(candidate, 0, pcc_class_new_cache_candidate(name, null(), 0, fields, count))
     _tb_adopt(candidate)
     if ptr_is_null(load_ptr(candidate, 0)):
         return _tb_error(cstr("class cache allocation failed"))
     if ptr_eq(cache, global_addr("py_frame_class_cache")) != 0 and _frame_class_add_clear(load_ptr(candidate, 0)) != 0:
         return -1
     if pcc_mutex_lock(mutex) != 0:
-        _tb_discard_class(candidate)
+        py_cleanup_one_root_preserving_exception(candidate)
         return _tb_error(cstr("class cache publication lock failed"))
     pcc_py_gc_minor_graph_lock()
     published = pcc_gc_load_ptr(null(), cache)
     if ptr_is_null(published):
-        pcc_gc_store_root(cache, pcc_gc_load_ptr(null(), candidate))
+        cls = pcc_gc_load_ptr(null(), candidate)
+        if pcc_class_publish_cache_candidate(cls) != 0:
+            pcc_py_gc_minor_graph_unlock()
+            pcc_mutex_unlock(mutex)
+            py_cleanup_one_root_preserving_exception(candidate)
+            return _tb_error(cstr("class list allocation failed"))
+        # Cache is already a registered root. Transfer the sole candidate
+        # owner after the last fallible publication step.
+        atomic_store_i64(cache, 0, ptr_to_int(cls), "release")
+        store_ptr(candidate, 0, null())
     pcc_gc_store_root(destination, pcc_gc_load_ptr(null(), cache))
-    loser: int = 1 - ptr_eq(pcc_gc_load_ptr(null(), candidate), pcc_gc_load_ptr(null(), cache))
     pcc_py_gc_minor_graph_unlock()
     pcc_mutex_unlock(mutex)
-    if loser != 0:
-        _tb_discard_class(candidate)
-    else:
-        py_cleanup_one_root_preserving_exception(candidate)
+    # A losing candidate is still mortal and never discoverable.
+    py_cleanup_one_root_preserving_exception(candidate)
     return 0
 
 
@@ -1173,22 +1181,12 @@ def py_frame_is(o) -> int:
     tag: int = load_i32(o, 8)
     if tag != PY_TYPE_INSTANCE and (tag < PY_TYPE_USER_CLASS_START or tag >= PY_TYPE_CEXT_TAG_BASE):
         return 0
-    frame_class = load_ptr(global_addr("py_frame_class_cache"), 0)
+    frame_class = int_to_ptr(atomic_load_i64(global_addr("py_frame_class_cache"), 0, "acquire"))
     if ptr_is_null(frame_class) != 0:
         return 0
     return ptr_eq(load_ptr(o, PYINSTANCEOBJECT_CLS_OFFSET), frame_class)
 
 
-def _tb_discard_class(candidate) -> None:
-    # Only our unexposed, zero-base synthetic class reaches this path.
-    # Its self-MRO entries are borrowed, and its initial reference is the sole
-    # owner. Demote this unpublished shell so ordinary class disposal can
-    # retire its allocation and MRO by its count.
-    pcc_py_gc_minor_graph_lock()
-    value = pcc_gc_load_ptr(null(), candidate)
-    atomic_rmw_i32("and", value, 12, ~PY_FLAG_IMMORTAL, "relaxed")
-    pcc_py_gc_minor_graph_unlock()
-    py_cleanup_one_root_preserving_exception(candidate)
 
 
 def _tb_new_instance(slots, class_index: int, result_index: int) -> int:
@@ -1911,7 +1909,7 @@ def _tb_prepend_frame_body(slots, borrowed) -> int:
     if pcc_gc_root_copy_borrowed(frame, borrowed) < 0:
         return _tb_error(cstr("frame owner acquisition failed"))
     obj = pcc_gc_load_ptr(null(), frame)
-    cls = pcc_gc_load_ptr(null(), global_addr("py_frame_class_cache"))
+    cls = int_to_ptr(atomic_load_i64(global_addr("py_frame_class_cache"), 0, "acquire"))
     if _instance_like(obj) == 0 or ptr_is_null(cls) != 0 or py_isinstance(obj, cls) == 0:
         py_raise_owned(py_exc_new(3, cstr("PyTraceBack_Here requires a frame")))
         return -1

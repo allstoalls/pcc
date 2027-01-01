@@ -7,7 +7,7 @@ zero; fresh cell, preallocation gate and payload-preserving publication
 premises are those of the already checked allocation. No other full-word
 or tracking path is admitted by the selected theorem.
 Actual source AST fingerprints:
-pcc_gc_alloc: a8672d602bdee45b85f5506d9c82f6db95cdce69480b06a5bafa23abd231eb82
+pcc_gc_alloc: 18570384dfcca6009e96de458570868056767005e32edb255e7a752d2db707e2
 _func_new: 08052225466118a28d18b7c63405580913101d7c6f9cafe525f15b8d2762314e
 Global(0) is pcc_gc_cycle_subset_active.
 Global(1) is pcc_gc_full_marking.

@@ -56,6 +56,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_MEMORYVIEW,
     PY_TYPE_NONE,
     PY_TYPE_NOTIMPLEMENTED,
+    PY_TYPE_PROPERTY,
     PY_TYPE_SET,
     PY_TYPE_STR,
     PY_TYPE_TUPLE,
@@ -115,7 +116,9 @@ from pcc.unsafe import (
     store_i8,
     store_ptr,
     strlen,
+    tag_int,
     unsigned_div_i64,
+    untag_int,
 )
 
 pcc_extension_call_i64_ptr3 = extern("pcc_extension_call_i64_ptr3", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
@@ -958,6 +961,8 @@ def _class_type(cls) -> c_ptr:
     epoch: int = atomic_load_i32(global_addr("py_class_attr_cache_epoch"), 0, "acquire") + 1
     if atomic_load_i64(made, 904, "acquire") != epoch:
         pcc_capi_class_fill_slots(made, cls)
+        if py_builtin_type_class_tag(cls) == PY_TYPE_PROPERTY:
+            _property_slots(made)
         atomic_store_i64(made, 904, epoch, "release")
     return made
 
@@ -1008,11 +1013,62 @@ def _class_type_make(cls, made) -> None:
         py_incref(cls)
 
 
+# C extensions can reserve non-object pointers (notably (PyObject *)1).
+# Never expose the immediate encodings of the shared Python integers as
+# such pointers. The C address must agree across constructors, borrowed
+# container elements and arguments, even across calls and threads.
+define_global_null_ptr_array("pcc_capi_shared_ints", 1030)
+py_int_new_heap = extern("py_int_new_heap", (c_int64,), c_ptr)
+py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
+pcc_gc_immortalize = extern("pcc_gc_immortalize", (c_ptr,), c_void)
+
+
+def _shared_int_address(value) -> c_ptr:
+    n: int = untag_int(value)
+    if n < -5 or n > 1024:
+        return value
+    table = global_addr("pcc_capi_shared_ints")
+    offset: int = (n + 5) * 8
+    bits: int = atomic_load_i64(table, offset, "acquire")
+    if bits == 0:
+        candidate = py_int_new_heap(n)
+        if ptr_is_null(candidate):
+            return null()
+        # The table owns the winner's original reference. Each publisher
+        # retires its own losing candidate before returning a borrowed view.
+        bits = atomic_cas_i64(table, offset, 0, ptr_to_int(candidate), "acq_rel", "acquire")
+        if bits == 0:
+            bits = ptr_to_int(candidate)
+        else:
+            py_decref(candidate)
+    result = int_to_ptr(bits)
+    if (atomic_load_i32(result, 12, "acquire") & 1) == 0:
+        pcc_gc_immortalize(result)
+    return result
+
+
+@c_abi_typed_export("pcc_capi_integer_to_value", "ptr", ("ptr",))
+def pcc_capi_integer_to_value(value) -> c_ptr:
+    """Only the shared C representatives cross back as immediate integers.
+    An independently allocated int keeps its identity even at equal value."""
+    if ptr_is_null(value) or is_tagged_int(value) or load_i32(value, 8) != PY_TYPE_INT:
+        return value
+    if (load_i32(value, 12) & 1) == 0:
+        return value
+    n: int = py_int_value_i64(value)
+    if n >= -5 and n <= 1024:
+        if atomic_load_i64(global_addr("pcc_capi_shared_ints"), (n + 5) * 8, "acquire") == ptr_to_int(value):
+            return tag_int(n)
+    return value
+
+
 @c_abi_typed_export("pcc_capi_class_to_type", "ptr", ("ptr",))
 def pcc_capi_class_to_type(value) -> c_ptr:
     """The value C code receives for value: a class becomes its type
     object, as a class passed to C is in CPython; anything else is itself."""
-    if ptr_is_null(value) or is_tagged_int(value):
+    if is_tagged_int(value):
+        return _shared_int_address(value)
+    if ptr_is_null(value):
         return value
     if load_i32(value, 8) != PY_TYPE_CLASS:
         return value
@@ -1077,7 +1133,7 @@ def pcc_capi_class_to_type_new(value) -> c_ptr:
 def pcc_capi_type_to_value_new(value) -> c_ptr:
     """pcc_capi_type_to_value for a reference the caller hands over."""
     if ptr_is_null(value) or is_tagged_int(value) or load_i32(value, 8) != PY_TYPE_NONE:
-        return value
+        return pcc_capi_integer_to_value(value)
     if ptr_eq(value, global_load_ptr("py_None")):
         return value
     cls = pcc_capi_type_to_class(value)
@@ -1758,6 +1814,52 @@ def PyType_GenericNew(type_obj, args, kwds) -> c_ptr:
 pcc_capi_type_inherit = extern("pcc_capi_type_inherit", (c_ptr,), c_int32)
 
 
+_MANAGED_DICT: int = 1 << 4
+
+
+def _ready_managed_dict(type_obj) -> int:
+    """Give a fixed-size heap instance one aligned, collector-visible slot.
+
+    PCC stores it after the extension's fields. The allocation size and
+    dictionary offset always describe the same layout. A Python subclass
+    adds slots after the complete base and keeps the base's dictionary.
+    A C subclass can add fields directly after the base's C struct, so
+    place the managed slot after those fields instead.
+    """
+    flags: int = load_i64(type_obj, 176)
+    base = load_ptr(type_obj, 264)
+    inherited: int = 0
+    if not ptr_is_null(base):
+        inherited = load_i64(base, 176) & _MANAGED_DICT
+    if ((flags | inherited) & _MANAGED_DICT) == 0:
+        return 0
+    if (flags & 0x200) == 0 or pcc_capi_type_is_gc(type_obj) == 0:
+        py_raise_owned(py_exc_new(64, cstr("a managed dictionary requires a GC heap type")))
+        return -1
+    if load_i64(type_obj, 48) != 0:
+        _type_error(cstr("a variable-size extension type cannot reserve a fixed dictionary slot"))
+        return -1
+    size: int = load_i64(type_obj, 40)
+    offset: int = load_i64(type_obj, 296)
+    if inherited != 0 and offset == load_i64(base, 296):
+        if size == load_i64(base, 40) or pcc_capi_type_is_python_class(type_obj) != 0:
+            store_i64(type_obj, 176, flags | _MANAGED_DICT)
+            return 0
+    elif offset != 0:
+        _type_error(cstr("a managed dictionary cannot have an explicit tp_dictoffset"))
+        return -1
+    if size < 24:
+        size = 24
+    if size > 9223372036854775792:
+        PyErr_NoMemory()
+        return -1
+    offset = (size + 7) & ~7
+    store_i64(type_obj, 296, offset)
+    store_i64(type_obj, 40, offset + 8)
+    store_i64(type_obj, 176, flags | _MANAGED_DICT)
+    return 0
+
+
 @c_abi_typed_export("PyType_Ready", "i32", ("ptr",))
 def PyType_Ready(type_obj) -> int:
     """CPython's PyType_Ready: the MRO, and every slot the type leaves NULL
@@ -1780,7 +1882,7 @@ def PyType_Ready(type_obj) -> int:
         if registered < 0:
             PyErr_NoMemory()
             return -1
-    if pcc_capi_type_inherit(type_obj) != 0:
+    if pcc_capi_type_inherit(type_obj) != 0 or _ready_managed_dict(type_obj) != 0:
         if registered == 1:
             pcc_gc_pointer_unregister(type_obj)
         return -1
@@ -1790,6 +1892,11 @@ def PyType_Ready(type_obj) -> int:
             meta = global_addr("PyType_Type")
         store_ptr(type_obj, 16, meta)
     _cext_tag_for_type(type_obj)
+    # tp_alloc on a metaclass initially gives a heap type the tag of an
+    # ordinary extension instance. Once registered, dispatch it as a type
+    # token just like PyType_FromSpec does. Its ob_type keeps the metaclass.
+    if load_i32(type_obj, 8) >= PY_TYPE_CEXT_TAG_BASE:
+        store_i32(type_obj, 8, PY_TYPE_NONE)
     store_i64(type_obj, 176, load_i64(type_obj, 176) | (0x1000))  # Py_TPFLAGS_READY
     return 0
 
@@ -1866,6 +1973,95 @@ def _spec_slot_place(type_obj, slot: int) -> c_ptr:
         table = ptr_add(type_obj, place)
         store_ptr(type_obj, field, table)
     return ptr_add(table, load_i64(global_addr("pcc_capi_slot_offsets"), (slot - 1) * 8))
+
+
+py_property_new = extern("py_property_new", (c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_descriptor_property_init = extern("pcc_descriptor_property_init", (c_ptr, c_ptr, c_ptr), c_int64)
+pcc_descriptor_owned = extern("pcc_descriptor_owned", (c_ptr, c_int64), c_ptr)
+py_descriptor_get = extern("py_descriptor_get", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_descriptor_set = extern("py_descriptor_set", (c_ptr, c_ptr, c_ptr), c_int64)
+pcc_gc_store_field_ptr = extern("pcc_gc_store_field_ptr", (c_ptr, c_ptr, c_ptr), c_void)
+
+
+def _property_slots(token) -> None:
+    """A C subtype has a PyObject header and one owned descriptor. Keep
+    the base slots callable even when the C subtype replaces them."""
+    if load_i64(token, 40) < 32:
+        store_i64(token, 40, 32)
+    store_ptr(token, 56, function_addr("pcc_capi_property_dealloc"))
+    store_ptr(token, 192, function_addr("pcc_capi_property_traverse"))
+    store_ptr(token, 200, function_addr("pcc_capi_property_clear"))
+    store_ptr(token, 280, function_addr("pcc_capi_property_get"))
+    store_ptr(token, 288, function_addr("pcc_capi_property_set"))
+    store_ptr(token, 304, function_addr("pcc_capi_property_init"))
+    store_ptr(token, 320, function_addr("pcc_capi_property_new"))
+
+
+@c_abi_typed_export("pcc_capi_property_payload_slot", "ptr", ("ptr",))
+def pcc_capi_property_payload_slot(value) -> c_ptr:
+    base = pcc_capi_cext_type_for_object(value)
+    while not ptr_is_null(base):
+        cls = pcc_capi_class_type_owner(base)
+        if not ptr_is_null(cls) and py_builtin_type_class_tag(cls) == PY_TYPE_PROPERTY:
+            return ptr_add(value, 24)
+        base = load_ptr(base, 264)
+    return null()
+
+
+@c_abi_typed_export("pcc_capi_property_new", "ptr", ("ptr", "ptr", "ptr"))
+def pcc_capi_property_new(type_obj, args, kwargs) -> c_ptr:
+    if not ptr_is_null(pcc_capi_class_type_owner(type_obj)):
+        return py_property_new(null(), null(), null())
+    return PyType_GenericNew(type_obj, args, kwargs)
+
+
+@c_abi_typed_export("pcc_capi_property_init", "i32", ("ptr", "ptr", "ptr"))
+def pcc_capi_property_init(obj, args, kwargs) -> int:
+    return pcc_descriptor_property_init(obj, args, kwargs)
+
+
+@c_abi_typed_export("pcc_capi_property_get", "ptr", ("ptr", "ptr", "ptr"))
+def pcc_capi_property_get(obj, instance, owner) -> c_ptr:
+    if ptr_is_null(instance) or ptr_eq(instance, global_load_ptr("py_None")):
+        py_incref(obj)
+        return obj
+    held = pcc_descriptor_owned(obj, PY_TYPE_PROPERTY)
+    if ptr_is_null(held):
+        return null()
+    result = py_descriptor_get(held, pcc_capi_type_to_value(instance), pcc_capi_type_to_value(owner))
+    py_decref(held)
+    return pcc_capi_class_to_type_new(result)
+
+
+@c_abi_typed_export("pcc_capi_property_set", "i32", ("ptr", "ptr", "ptr"))
+def pcc_capi_property_set(obj, instance, value) -> int:
+    held = pcc_descriptor_owned(obj, PY_TYPE_PROPERTY)
+    if ptr_is_null(held):
+        return -1
+    status: int = py_descriptor_set(held, pcc_capi_type_to_value(instance), pcc_capi_type_to_value(value))
+    py_decref(held)
+    return status
+
+
+@c_abi_typed_export("pcc_capi_property_traverse", "i32", ("ptr", "ptr", "ptr"))
+def pcc_capi_property_traverse(obj, visit, arg) -> int:
+    slot = pcc_capi_property_payload_slot(obj)
+    if not ptr_is_null(slot) and not ptr_is_null(load_ptr(slot, 0)):
+        return _signed_i32(call_i64_ptr2(visit, load_ptr(slot, 0), arg))
+    return 0
+
+
+@c_abi_typed_export("pcc_capi_property_clear", "i32", ("ptr",))
+def pcc_capi_property_clear(obj) -> int:
+    slot = pcc_capi_property_payload_slot(obj)
+    if not ptr_is_null(slot):
+        pcc_gc_store_field_ptr(obj, slot, null())
+    return 0
+
+
+@c_abi_typed_export("pcc_capi_property_dealloc", "void", ("ptr",))
+def pcc_capi_property_dealloc(obj) -> None:
+    pcc_capi_property_clear(obj)
 
 
 @c_abi_typed_export("pcc_capi_type_default_free", "void", ("ptr",))
@@ -2008,7 +2204,11 @@ def pcc_capi_type_type_ready() -> None:
     store_ptr(token, 160, function_addr("pcc_capi_type_setattro"))
     store_ptr(token, 192, function_addr("pcc_capi_type_traverse"))
     store_ptr(token, 200, function_addr("pcc_capi_type_clear"))
-    store_ptr(token, 320, function_addr("pcc_capi_type_new"))
+    # An extension can allocate a heap type directly from the metatype
+    # before it has called PyType_Ready on any type of its own. Metaclasses
+    # inherit these two slots just as they inherit type's constructor.
+    store_ptr(token, 312, function_addr("PyType_GenericAlloc"))
+    store_ptr(token, 328, function_addr("pcc_capi_type_default_free"))
     store_ptr(token, 336, function_addr("pcc_capi_type_tp_is_gc"))
     # A metatype inherits tp_traverse and tp_clear with this flag.
     store_i64(token, 176, load_i64(token, 176) | 0x4000)  # Py_TPFLAGS_HAVE_GC
@@ -2016,6 +2216,7 @@ def pcc_capi_type_type_ready() -> None:
     # attribute through type.__dictoffset__ finds it there.
     store_i64(token, 296, 272)  # tp_dictoffset
     pcc_capi_builtin_slots_ready()
+    store_ptr(token, 320, function_addr("pcc_capi_type_new"))
 
 
 pcc_capi_builtin_slots_ready = extern("pcc_capi_builtin_slots_ready", (), c_void)
@@ -2673,6 +2874,9 @@ def _subtype_member(type_obj, index: int) -> c_ptr:
 
 
 def _subtype_dict_slot(o, type_obj) -> c_ptr:
+    # The defining extension type already visits its managed dictionary.
+    if (load_i64(type_obj, 176) & _MANAGED_DICT) != 0:
+        return null()
     offset: int = load_i64(type_obj, 296)
     if offset <= 0:
         return null()

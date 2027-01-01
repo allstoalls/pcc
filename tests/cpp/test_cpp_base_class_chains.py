@@ -24,7 +24,20 @@ CHAINS = {
                  'template<> struct R<0> {}; R<%d> r;',
     'virtual-functions': 'template<int N> struct R : R<N - 1> { int f() override { return N; } };'
                          'template<> struct R<0> { virtual int f() { return 0; } }; void f() { R<%d> r; }',
+    'virtual-base-of-the-last-base': 'struct V { int v; }; template<int N> struct R : R<N - 1> { int m; };'
+                                     'template<> struct R<0> : virtual V {}; void f() { R<%d> r; }',
+    'virtual-functions-and-a-virtual-base': 'struct V { virtual int f() { return 0; } }; template<int N> struct R : R<N - 1> {'
+                                            'int m; int f() override { return N; } }; template<> struct R<0> : virtual V {};'
+                                            'void f() { R<%d> r; }',
+    'one-virtual-base-again': 'struct V { int v; }; template<int N> struct R : R<N - 1>, virtual V { int m; };'
+                              'template<> struct R<0> {}; void f() { R<%d> r; }',
+    'another-virtual-base-each': 'template<int N> struct H { int h; }; template<int N> struct R : R<N - 1>, virtual H<N> {};'
+                                 'template<> struct R<0> {}; void f() { R<%d> r; }',
+    'virtual-bases-of-a-named-class': 'template<int N> struct R : virtual R<N - 1> { int m; }; template<> struct R<0> {};'
+                                      'int f() { return sizeof(R<%d>); }',
 }
+# A complete object has a table for each pair of these classes, and in it the offset of each base.
+VIRTUAL = 'template<int N> struct R : virtual R<N - 1> { int m; }; template<> struct R<0> { int v; }; void f() { R<%d> r; }'
 
 # Every class is a field of the next one in C and in LLVM IR, and `{}` initializes the members of each base.
 PROGRAM = '''
@@ -72,6 +85,12 @@ def test_twice_the_length_costs_at_most_four_times_the_calls(source):
     parse(source % 2)  # Import what the frontend loads on demand.
     short, long = calls(source % 40), calls(source % 80)
     assert long <= 4 * short, (short, long)
+
+
+def test_a_chain_of_virtual_bases_costs_what_its_tables_need():
+    parse(VIRTUAL % 2)
+    short, long = calls(VIRTUAL % 20), calls(VIRTUAL % 40)
+    assert long <= 6 * short, (short, long)
 
 
 @pytest.mark.parametrize('target', ('arm64-apple-darwin', 'x86_64-unknown-linux-gnu'))

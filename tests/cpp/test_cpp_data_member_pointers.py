@@ -60,7 +60,12 @@ static int Base::*which() {
   return &Base::hot;
 }
 static bool given(int Base::*m) { return m; }
+template<class C, class D> D readonly(const D C::*m) {
+  C object;
+  return object.*m;
+}
 int cpp_test_entry() {
+  if (readonly(&Base::first) != 1 || readonly(&Base::fixed) != 2) return 0;
   Derived d;
   Base b;
   const Base c;

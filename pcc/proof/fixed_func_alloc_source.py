@@ -6,7 +6,7 @@ note are one external pre-allocation gate; diagnostic/raw/fix/reclaim paths
 are unmodeled Fault. The way of the only thread, which comes first, is that of
 lone_birth.py. No concurrent publication, allocator or terminal proof.
 Full actual source AST fingerprints:
-pcc_gc_alloc: a8672d602bdee45b85f5506d9c82f6db95cdce69480b06a5bafa23abd231eb82
+pcc_gc_alloc: 18570384dfcca6009e96de458570868056767005e32edb255e7a752d2db707e2
 _func_new: 08052225466118a28d18b7c63405580913101d7c6f9cafe525f15b8d2762314e
 pcc_allocator_object_size_class: 9bf37533e69847c28506d9991c12bb3c6af55db804454a128fc1f51f92e22a4c
 pcc_allocator_alloc_object: 7807d2a9d15f442e4b22fed311dfebe36e3ebfe6c8947d6f1237464846e50cfd

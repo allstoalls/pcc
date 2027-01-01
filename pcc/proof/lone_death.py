@@ -11,7 +11,10 @@ A tuple or a list lets go of its items from the last one.
 ``item_as_before``: one round of that does the same without atomic steps, and
 leaves the same items to ``py_decref``.
 
-``_free_alone`` frees the cell of a dead object with plain stores.
+``_free_alone`` frees the cell of a dead object with plain stores. It asks
+``pcc_allocator_free_small_alone`` first and then ``pcc_allocator_free_live_alone``,
+which both do the same where they do something. The first finds the cache of the
+thread in a word that has none at the beginning: the ``unfound`` theorems.
 ``leaf_as_before`` and ``memory_as_before`` say the same of it and of the two
 functions that ask it first, and ``instance_as_before`` that a dead instance is
 untracked and freed as by the three steps note, untrack and free.
@@ -33,7 +36,7 @@ from __future__ import annotations
 from pcc.proof.lists import append
 from pcc.proof.lone_death_source import (
     Bytes, Complex, Dead, Dict, Died, Event, Exc, Float, Int, Leaf, List, Other, Poison, Put, Str, Tag, Tuple, Untrack, Whole, Zero, dies, dies_alone, drops_alone,
-    ends_alone, frees_alone, frees_leaf, frees_memory, is_dict, is_exc, is_list, is_tuple, item, item_alone, last, last_alone, notes, written_over,
+    ends_alone, frees_alone, frees_alone_unfound, frees_leaf, frees_memory, is_dict, is_exc, is_list, is_tuple, item, item_alone, last, last_alone, notes, written_over,
 )
 from pcc.proof.prelude import And, Both, Eq, Inl, Inr, Or, Refl
 from pcc.proof.runtime import Bool, Type
@@ -175,6 +178,26 @@ def leaf_as_before(
     if switching:
         return Refl()
     if magazine:
+        if traced:
+            if near:
+                if live:
+                    if poisoned:
+                        return Refl()
+                    return Refl()
+                return Refl()
+            if legacy:
+                if live:
+                    if poisoned:
+                        return Refl()
+                    return Refl()
+                return Refl()
+            if bound:
+                if live:
+                    if poisoned:
+                        return Refl()
+                    return Refl()
+                return Refl()
+            return Refl()
         if near:
             if live:
                 if poisoned:
@@ -206,6 +229,128 @@ def memory_as_before(
     if switching:
         return Refl()
     if magazine:
+        if traced:
+            if near:
+                if live:
+                    if poisoned:
+                        return Refl()
+                    return Refl()
+                return Refl()
+            if legacy:
+                if live:
+                    if poisoned:
+                        return Refl()
+                    return Refl()
+                return Refl()
+            if bound:
+                if live:
+                    if poisoned:
+                        return Refl()
+                    return Refl()
+                return Refl()
+            return Refl()
+        if near:
+            if live:
+                if poisoned:
+                    return Refl()
+                return Refl()
+            return Refl()
+        if legacy:
+            if live:
+                if poisoned:
+                    return Refl()
+                return Refl()
+            return Refl()
+        if bound:
+            if live:
+                if poisoned:
+                    return Refl()
+                return Refl()
+            return Refl()
+        return Refl()
+    return Refl()
+
+
+def unfound_leaf_as_before(
+    switching: Bool, near: Bool, legacy: Bool, bound: Bool, live: Bool, magazine: Bool, traced: Bool, poisoned: Bool,
+) -> right(
+    frees_alone_unfound(switching, near, legacy, bound, live, magazine, traced, poisoned),
+    frees_leaf(switching, near, legacy, bound, live, magazine, traced, poisoned),
+):
+    if switching:
+        return Refl()
+    if magazine:
+        if traced:
+            if near:
+                if live:
+                    if poisoned:
+                        return Refl()
+                    return Refl()
+                return Refl()
+            if legacy:
+                if live:
+                    if poisoned:
+                        return Refl()
+                    return Refl()
+                return Refl()
+            if bound:
+                if live:
+                    if poisoned:
+                        return Refl()
+                    return Refl()
+                return Refl()
+            return Refl()
+        if near:
+            if live:
+                if poisoned:
+                    return Refl()
+                return Refl()
+            return Refl()
+        if legacy:
+            if live:
+                if poisoned:
+                    return Refl()
+                return Refl()
+            return Refl()
+        if bound:
+            if live:
+                if poisoned:
+                    return Refl()
+                return Refl()
+            return Refl()
+        return Refl()
+    return Refl()
+
+
+def unfound_memory_as_before(
+    switching: Bool, near: Bool, legacy: Bool, bound: Bool, live: Bool, magazine: Bool, traced: Bool, poisoned: Bool,
+) -> right(
+    frees_alone_unfound(switching, near, legacy, bound, live, magazine, traced, poisoned),
+    frees_memory(switching, near, legacy, bound, live, magazine, traced, poisoned),
+):
+    if switching:
+        return Refl()
+    if magazine:
+        if traced:
+            if near:
+                if live:
+                    if poisoned:
+                        return Refl()
+                    return Refl()
+                return Refl()
+            if legacy:
+                if live:
+                    if poisoned:
+                        return Refl()
+                    return Refl()
+                return Refl()
+            if bound:
+                if live:
+                    if poisoned:
+                        return Refl()
+                    return Refl()
+                return Refl()
+            return Refl()
         if near:
             if live:
                 if poisoned:
@@ -244,6 +389,26 @@ def leaf_as_note_and_free(
     if switching:
         return Refl()
     if magazine:
+        if traced:
+            if near:
+                if live:
+                    if poisoned:
+                        return Refl()
+                    return Refl()
+                return Refl()
+            if legacy:
+                if live:
+                    if poisoned:
+                        return Refl()
+                    return Refl()
+                return Refl()
+            if bound:
+                if live:
+                    if poisoned:
+                        return Refl()
+                    return Refl()
+                return Refl()
+            return Refl()
         if near:
             if live:
                 if poisoned:
@@ -291,6 +456,26 @@ def instance_as_before(
     if switching:
         return Inr(Inr(Refl()))
     if magazine:
+        if traced:
+            if near:
+                if live:
+                    if poisoned:
+                        return Inr(Inl(Refl()))
+                    return Refl()
+                return Inr(Inl(Refl()))
+            if legacy:
+                if live:
+                    if poisoned:
+                        return Inr(Inl(Refl()))
+                    return Refl()
+                return Inr(Inl(Refl()))
+            if bound:
+                if live:
+                    if poisoned:
+                        return Inr(Inl(Refl()))
+                    return Refl()
+                return Inr(Inl(Refl()))
+            return Inr(Inl(Refl()))
         if near:
             if live:
                 if poisoned:
@@ -410,10 +595,14 @@ def a_cell(live: Bool, traced: Bool, poisoned: Bool) -> Eq[
     ends_alone(False, False, False, False, False, True, False, False, live, True, traced, poisoned, Str()),
     in_full(False, frees_alone(False, True, False, False, live, True, traced, poisoned)),
 ]:
+    if traced:
+        if live:
+            if poisoned:
+                return Refl()
+            return Refl()
+        return Refl()
     if live:
         if poisoned:
-            return Refl()
-        if traced:
             return Refl()
         return Refl()
     return Refl()
@@ -437,6 +626,14 @@ def a_leaf(
     if switching:
         return Refl()
     if magazine:
+        if traced:
+            if near:
+                return a_cell(live, traced, poisoned)
+            if legacy:
+                return a_cell(live, traced, poisoned)
+            if bound:
+                return a_cell(live, traced, poisoned)
+            return Refl()
         if near:
             return a_cell(live, traced, poisoned)
         if legacy:

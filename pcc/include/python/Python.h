@@ -61,15 +61,13 @@ struct PyObject {
 #define Py_USING_UNICODE 1
 #endif
 
-/* Report a recent CPython version so version-gated compat shims (e.g. numpy's
- * bundled pythoncapi-compat/pythoncapi_compat.h) SKIP their static-inline
- * back-fills of functions pcc already provides — otherwise they static-redefine
- * pcc's non-static decls and poke fields of types pcc keeps opaque. 3.14.0 final
- * => PY_VERSION_HEX 0x030e00f0, above every back-fill gate. */
+/* Match Py_Version, Py_GetVersion() and the target in driver/python_target.py.
+ * Py_LIMITED_API independently selects the minimum version for a stable ABI. */
 #ifndef PY_MAJOR_VERSION
 #define PY_MAJOR_VERSION 3
-#define PY_MINOR_VERSION 14
-#define PY_MICRO_VERSION 0
+#define PY_MINOR_VERSION 15
+#define PY_MICRO_VERSION 3
+#define PY_VERSION "3.15.3"
 #define PY_RELEASE_LEVEL 0xF
 #define PY_RELEASE_SERIAL 0
 #endif
@@ -791,6 +789,14 @@ PyObject *PyUnicode_AsLatin1String(PyObject *unicode);
 PyObject *PyContextVar_New(const char *name, PyObject *def);
 PyObject *PyModuleDef_Init(PyModuleDef *def);
 double PyOS_string_to_double(const char *s, char **endptr, PyObject *overflow_exc);
+#define Py_DTSF_SIGN 0x01
+#define Py_DTSF_ADD_DOT_0 0x02
+#define Py_DTSF_ALT 0x04
+#define Py_DTSF_NO_NEG_0 0x08
+#define Py_DTST_FINITE 0
+#define Py_DTST_INFINITE 1
+#define Py_DTST_NAN 2
+char *PyOS_double_to_string(double value, char code, int precision, int flags, int *type);
 unsigned long PyType_GetFlags(PyTypeObject *type);
 /* CPython's non-limited object.h defines this inline; there is no symbol. */
 static inline int PyType_HasFeature(PyTypeObject *type, unsigned long feature) {
@@ -877,6 +883,7 @@ void PyEval_RestoreThread(PyThreadState *tstate);
 PyObject *PyImport_Import(PyObject *name);
 PyObject *PyImport_GetModuleDict(void);
 PyObject *PyImport_GetModule(PyObject *name);
+PyObject *PyImport_ReloadModule(PyObject *module);
 PyObject *PyImport_AddModuleRef(const char *name);
 PyObject *PyImport_ImportModuleLevelObject(PyObject *name, PyObject *globals, PyObject *locals,
                                            PyObject *fromlist, int level);
@@ -890,6 +897,9 @@ PyObject *PyImport_ImportModuleLevel(const char *name, PyObject *globals, PyObje
 /* exception/eval helpers used by numpy core */
 void PyErr_NormalizeException(PyObject **exc, PyObject **val, PyObject **tb);
 PyObject *PyEval_GetBuiltins(void);
+PyObject *PyEval_GetFrameGlobals(void);
+PyObject *PyEval_GetFrameLocals(void);
+PyObject *PyEval_GetFrameBuiltins(void);
 void PyException_SetCause(PyObject *self, PyObject *cause);
 void PyException_SetContext(PyObject *self, PyObject *context);
 int PyExceptionClass_Check(PyObject *obj);
@@ -912,6 +922,8 @@ PyObject *PyType_GetQualName(PyTypeObject *type);
 PyObject *PyType_GetModuleName(PyTypeObject *type);
 PyObject *PyType_GetFullyQualifiedName(PyTypeObject *type);
 PyObject *PyType_GetDict(PyTypeObject *type);
+/* Borrow the raw attribute from the first defining class in the MRO. */
+PyObject *_PyType_Lookup(PyTypeObject *type, PyObject *name);
 PyObject *PyType_FromModuleAndSpec(
     PyObject *module,
     PyType_Spec *spec,
@@ -947,6 +959,7 @@ PyObject *PyType_GenericAlloc(PyTypeObject *type, Py_ssize_t nitems);
 #define Py_TPFLAGS_DEFAULT 0UL
 /* Ignored since 3.8: tp_finalize is used whenever it is set. */
 #define Py_TPFLAGS_HAVE_FINALIZE (1UL << 0)
+#define Py_TPFLAGS_MANAGED_DICT (1UL << 4)
 #define Py_TPFLAGS_SEQUENCE (1UL << 5)
 #define Py_TPFLAGS_MAPPING (1UL << 6)
 #define Py_TPFLAGS_DISALLOW_INSTANTIATION (1UL << 7)
@@ -1017,6 +1030,7 @@ typedef struct PyCodeObject PyCodeObject;
 typedef struct _is PyInterpreterState;
 PyInterpreterState *PyInterpreterState_Main(void);
 PyInterpreterState *PyInterpreterState_Get(void);
+PyObject *PyInterpreterState_GetDict(PyInterpreterState *interp);
 int64_t PyInterpreterState_GetID(PyInterpreterState *interp);
 /* Complete PyThreadState enough for numpy's subinterpreter guard
  * (`PyThreadState_Get()->interp != PyInterpreterState_Main()`); only the interp
@@ -1033,16 +1047,14 @@ typedef struct PyBytesObject {
     char ob_sval[1];
 } PyBytesObject;
 
-/* Frame / free-threading / immortal surface. With PY_VERSION_HEX reported as
- * 3.14 the bundled pythoncapi-compat shim SKIPS its static-inline back-fills of
- * these (they would otherwise poke CPython-internal frame fields pcc keeps
- * opaque) and expects Python.h to declare them directly. All return opaque
- * pointers or scalars — none expose pcc's object layout. */
+/* Frame, free-threading and immortal APIs expose opaque pointers or scalars
+ * so extensions need not inspect the runtime's internal layouts. */
 #ifndef PyFrameObject_DEFINED
 #define PyFrameObject_DEFINED
 typedef struct _frame PyFrameObject;
 #endif
 PyAPI_FUNC(PyCodeObject *) PyFrame_GetCode(PyFrameObject *frame);
+PyAPI_FUNC(PyObject *) PyCode_GetVarnames(PyCodeObject *code);
 PyAPI_FUNC(PyFrameObject *) PyFrame_GetBack(PyFrameObject *frame);
 PyAPI_FUNC(PyFrameObject *) PyThreadState_GetFrame(PyThreadState *tstate);
 PyAPI_FUNC(int) PyUnstable_Object_IsUniquelyReferenced(PyObject *obj);
@@ -1103,6 +1115,8 @@ PyObject *PyObject_GenericGetAttr(PyObject *o, PyObject *name);
 int PyObject_GenericSetAttr(PyObject *o, PyObject *name, PyObject *value);
 PyObject *PyObject_GenericGetDict(PyObject *o, void *context);
 int PyObject_GenericSetDict(PyObject *o, PyObject *value, void *context);
+int PyObject_VisitManagedDict(PyObject *obj, visitproc visit, void *arg);
+void PyObject_ClearManagedDict(PyObject *obj);
 int PyObject_IsSubclass(PyObject *derived, PyObject *cls);
 int PyObject_IS_GC(PyObject *o);
 void PyObject_ClearWeakRefs(PyObject *o);
@@ -1116,8 +1130,10 @@ PyObject *PyStaticMethod_New(PyObject *func);
 PyObject *PyClassMethod_New(PyObject *func);
 PyTypeObject *_PyStaticMethod_TypeToken(void);
 PyTypeObject *_PyClassMethod_TypeToken(void);
+PyTypeObject *_PyProperty_TypeToken(void);
 #define PyStaticMethod_Type (*_PyStaticMethod_TypeToken())
 #define PyClassMethod_Type (*_PyClassMethod_TypeToken())
+#define PyProperty_Type (*_PyProperty_TypeToken())
 int PyMethod_Check(PyObject *obj);
 PyObject *PyMethod_Function(PyObject *method);
 PyObject *PyMethod_Self(PyObject *method);
@@ -1176,6 +1192,8 @@ PyObject *PySys_GetObject(const char *name);
 PyObject *Py_CompileString(const char *source, const char *filename, int start);
 PyObject *PyEval_EvalCode(PyObject *code, PyObject *globals, PyObject *locals);
 PyThreadState *PyThreadState_Get(void);
+PyThreadState *PyThreadState_GetUnchecked(void);
+PyThreadState *PyGILState_GetThisThreadState(void);
 #define PyThreadState_GET() PyThreadState_Get()
 int PyTraceMalloc_Track(unsigned int domain, uintptr_t ptr, size_t size);
 int PyTraceMalloc_Untrack(unsigned int domain, uintptr_t ptr);
@@ -1297,6 +1315,12 @@ typedef size_t Py_uhash_t;
 #ifndef SIZEOF_VOID_P
 #define SIZEOF_VOID_P 8
 #endif
+#ifndef HAVE_PROTOTYPES
+#define HAVE_PROTOTYPES 1
+#endif
+#ifndef STDC_HEADERS
+#define STDC_HEADERS 1
+#endif
 #define PyExceptionInstance_Class(x) ((PyObject *)Py_TYPE(x))
 PyObject *PyLong_FromString(const char *text, char **end, int base);
 PyObject *PyLong_FromUnicodeObject(PyObject *u, int base);
@@ -1351,12 +1375,14 @@ void *PyObject_Malloc(size_t size);
 void *PyObject_Calloc(size_t nelem, size_t elsize);
 void *PyObject_Realloc(void *ptr, size_t new_size);
 void PyObject_Free(void *ptr);
+#define PyMem_MALLOC(size) PyMem_Malloc((size))
+#define PyMem_REALLOC(ptr, size) PyMem_Realloc((ptr), (size))
 #define PyMem_FREE(ptr) PyMem_Free((ptr))
 #define PyObject_MALLOC(size) PyObject_Malloc((size))
 #define PyObject_REALLOC(ptr, size) PyObject_Realloc((ptr), (size))
 #define PyObject_FREE(ptr) PyObject_Free((ptr))
-#define PyObject_Del(ptr) PyObject_Free((ptr))
-#define PyObject_DEL(ptr) PyObject_Free((ptr))
+#define PyObject_Del PyObject_Free
+#define PyObject_DEL PyObject_Free
 int PyOS_snprintf(char *str, size_t size, const char *format, ...);
 int PyOS_vsnprintf(char *str, size_t size, const char *format, va_list va);
 
@@ -1409,6 +1435,7 @@ PyObject *PyLong_FromSsize_t(Py_ssize_t value);
 PyObject *PyLong_FromSize_t(size_t value);
 PyObject *PyLong_FromDouble(double value);
 long PyLong_AsLong(PyObject *obj);
+#define PyLong_AS_LONG(obj) PyLong_AsLong((PyObject *)(obj))
 int PyLong_AsInt(PyObject *obj);
 int PyLong_AsInt32(PyObject *obj, int32_t *pvalue);
 int PyLong_AsInt64(PyObject *obj, int64_t *pvalue);
@@ -1459,6 +1486,7 @@ PyObject *PyUnicode_FromEncodedObject(PyObject *obj, const char *encoding, const
 PyObject *PyUnicode_DecodeASCII(const char *str, Py_ssize_t size, const char *errors);
 PyObject *PyUnicode_DecodeLatin1(const char *str, Py_ssize_t size, const char *errors);
 PyObject *PyUnicode_DecodeUTF16(const char *str, Py_ssize_t size, const char *errors, int *byteorder);
+PyObject *PyUnicode_DecodeUTF32(const char *str, Py_ssize_t size, const char *errors, int *byteorder);
 PyObject *PyUnicode_DecodeUTF8(
     const char *str,
     Py_ssize_t size,
@@ -1603,6 +1631,8 @@ PyObject *PyIter_Next(PyObject *obj);
 int PyIter_NextItem(PyObject *iter, PyObject **item);
 PySendResult PyIter_Send(PyObject *iter, PyObject *arg, PyObject **result);
 int PyIter_Check(PyObject *obj);
+int PyGen_Check(PyObject *obj);
+#define PyGen_CheckExact(op) PyGen_Check((PyObject *)(op))
 
 PyObject *PyNumber_InPlaceAdd(PyObject *left, PyObject *right);
 PyObject *PyNumber_InPlaceSubtract(PyObject *left, PyObject *right);

@@ -26,7 +26,7 @@ PINS={
   "_structseq_c_object":"74bf135fe1b5894a41d8f98296b717d3ad0784c6a5521d1544862c242b22da11",
   "_bytearray_new_entry":"3e2ba6c2a12825fd3bac1458ba41a722bb8887cd2af7dec70e96861950dcccbc",
   "_number_new_roots":"0e9771e1afa2f9cdd1d6f343092476c92d5ddf3777a257a291e557f0eb50bbbc",
-  "_number_new":"19160e93697f03645b204fd999c75aa8845f944b49f03c7995fed3f32b2d4198",
+  "_number_new":"f507f7721cc0edc8aca038951096a083180f80aefaf8a7df6d31d41713e91624",
  },
  "py_class_special.py":{
   "_tuple_new_is_plain":"63fa2713ef63a0af74c43d3515edcf2f97dfad1076d2151461bace916d1e2f22",
@@ -40,7 +40,7 @@ PINS={
   "py_weakref_new_held":"7c33d503c64234a8ba22f9e2cd0b3a476fbfdd425fd1ca7c4435933071923ae2",
   "_weakref_create":"c829d280a81b630ba470a72da40b933d014806f1d1a0d49b8edc69aea0655dfa",
  },
- "py_pickle_copy_runtime.py":{"_copy_instance":"1078846938aac6db1ded67486e445e0879fe3efc8834787898ea0f20ce538e78"},
+ "py_pickle_copy_runtime.py":{"_copy_instance":"417777502e907b36f5ff2519a845da2b604bea01da91db873381408ab067f8c9"},
  "py_obj.py":{
   "pcc_gc_store_field_ptr":"96dffc62aca59ec8499f702be81c03898055aeff2d1a675e3ecda70468046978",
   "_fields_lock_themselves":"94ebe0060e0fcf3b3fad1938ea3420b165fc1d7ddaefb15de57935bb010da020",
@@ -53,7 +53,7 @@ PINS={
   "pcc_gc_store_ptr_plan_finish":"ebb86c721bac22ff1931966db6a7117deebed6de76a8be05501e30e881ce6426",
  },
  "freestanding_gc_cycle_incremental.py":{
-  "_scan":"5cb39f74410fa69270a055aa8611f26d710dcbb0c930318dc62ae3851ac4fcc9",
+  "_scan":"f38e0d9422473dab7977aadec49e255e2a1537d730cb70501d1e26386b9393a4",
   "_worker_start":"4471ecac0196676b235f295b76ce1546685a3ad97b0d1454b17909673c1ff6f0",
  },
  "py_class_create.py":{"py_instance_dealloc":"720cc3b05b1cd4269fbf7ee6f636511c844b504e3e321328d1a6fd7273debf1c"},

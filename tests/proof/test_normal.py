@@ -19,9 +19,9 @@ def climb(count):
         "from pcc.proof.rules_consistent import height, holds_nothing",
         "from pcc.proof.rules_fits import Small, larger",
         "from pcc.proof.rules_normal import Halts, Tower, first_part, ground, grown, halts_so_high, taller, valid_height",
-        "from pcc.proof.rules_terms import App, Lam, Num, Prod, Sort, Succ, Term, Var, Zero",
+        "from pcc.proof.rules_terms import App, Lam, Num, Prod, Rec, Sort, Succ, Term, Var, Zero, step_type",
         "from pcc.proof.rules_typing import (",
-        "    Empty_, Here, More, OfApp, OfLam, OfNum, OfProd, OfSort, OfSucc, OfVar, OfZero, Typed, Valid,",
+        "    Empty_, Here, More, OfApp, OfLam, OfNum, OfProd, OfRec, OfSort, OfSucc, OfVar, OfZero, There, Typed, Valid, step_typed,",
         ")",
         "def low_0(i: Nat, a: Term) -> Type:",
         "    return holds_nothing(i, a)",
@@ -50,7 +50,9 @@ def climb(count):
 
 
 # A function applied to a type, alone and under a variable, a function whose
-# written domain has a redex of its own, and a function applied to a number.
+# written domain has a redex of its own, a function applied to a number, and a
+# recursion over the number one under F : Num -> Sort 0, b : F zero and
+# g : (m : Num) -> F m -> F (succ m).
 TERMS = """
 def applied() -> Typed[Nil(), App(Lam(Sort(1), Var(0)), Sort(0)), Sort(1)]:
     return OfApp(Sort(1), Sort(1), OfLam(Sort(1), 2, 2, OfSort(), OfSort(), OfVar(Here(Refl())), Refl()), OfSort(), Refl())
@@ -82,6 +84,22 @@ def counted() -> Typed[Nil(), App(Lam(Num(), Succ(Var(0))), Succ(Zero())), Num()
     return OfApp(Num(), Num(), OfLam(Num(), 0, 0, OfNum(), OfNum(), OfSucc(OfVar(Here(Refl()))), Refl()), OfSucc(OfZero()), Refl())
 def found_number() -> Term:
     return form(first_part(halts(Nil(), App(Lam(Num(), Succ(Var(0))), Succ(Zero())), Num(), Empty_(), counted(), Refl())))
+def scope() -> List[Term]:
+    return Cons(step_type(Var(1)), Cons(App(Var(0), Zero()), Cons(Prod(Num(), Sort(0)), Nil())))
+def scoped() -> Valid[scope()]:
+    return More(
+        0, More(0, More(1, Empty_(), OfProd(0, 1, OfNum(), OfSort(), Refl())), OfApp(Num(), Sort(0), OfVar(Here(Refl())), OfZero(), Refl())),
+        step_typed(
+            Cons(App(Var(0), Zero()), Cons(Prod(Num(), Sort(0)), Nil())), Var(1), 0, OfVar(There(Prod(Num(), Sort(0)), Here(Refl()), Refl()))
+        ),
+    )
+def recursion() -> Typed[scope(), Rec(Var(2), Var(1), Var(0), Succ(Zero())), App(Var(2), Succ(Zero()))]:
+    return OfRec(
+        0, Var(2), OfVar(There(Prod(Num(), Sort(0)), There(Prod(Num(), Sort(0)), Here(Refl()), Refl()), Refl())),
+        OfVar(There(App(Var(1), Zero()), Here(Refl()), Refl())), OfVar(Here(Refl())), OfSucc(OfZero()), Refl(), Refl(),
+    )
+def found_recursion() -> Term:
+    return form(first_part(halts(scope(), Rec(Var(2), Var(1), Var(0), Succ(Zero())), App(Var(2), Succ(Zero())), scoped(), recursion(), Refl())))
 """
 
 
@@ -98,6 +116,8 @@ def test_the_proof_finds_the_normal_form():
     assert normal_form(session, "claims", "found_domain") == "Lam(Sort(0), Var(0))"
     assert normal_form(session, "claims", "found_type") == "Prod(Sort(0), Sort(0))"
     assert normal_form(session, "claims", "found_number") == "Succ(Succ(Zero))"
+    # the recursion over one is the step applied to zero and to the first case
+    assert normal_form(session, "claims", "found_recursion") == "App(App(Var(0), Zero), Var(1))"
 
 
 def test_a_universe_needs_a_larger_one_to_be_read():
@@ -127,6 +147,7 @@ MUTANTS = {
         "    is_: Alike[a, Num()]\n    there: Pi[Term, lambda t: Fn[P(t), Unit]]",
     ),
     "what follows anything is a number": ("    counts: Counts[before]", "    counts: Unit"),
+    "a recursion over a numeral waits": ("    number: Neutral[n]", "    number: Normal[n]"),
 }
 
 

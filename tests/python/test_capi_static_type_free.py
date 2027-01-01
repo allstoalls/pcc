@@ -14,6 +14,9 @@ from tests.python.capi_extension_probe import NO_SHARED_LINKER, run_native, run_
 
 EXTENSION = r"""
 #include <Python.h>
+#if !HAVE_PROTOTYPES || !STDC_HEADERS
+#error "extensions require ANSI C prototypes and headers"
+#endif
 
 static long drops;
 static long releases;
@@ -25,7 +28,8 @@ static void drop(PyObject *self) {
 
 static void release(void *obj) {
     ++releases;
-    PyObject_Free(obj);
+    freefunc free_object = PyObject_Del;
+    free_object(obj);
 }
 
 static PyTypeObject ordinary = {

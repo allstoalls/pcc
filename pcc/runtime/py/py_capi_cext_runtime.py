@@ -1305,6 +1305,10 @@ def pcc_capi_dealloc_cext_object(o, type_tag: int) -> int:
             py_gc_untrack(o)
     if not ptr_is_null(type_obj):
         pcc_capi_subtype_release(o, type_obj)
+        # A default deallocator has no extension tp_clear. A custom one
+        # may already have cleared the slot. Wait until after resurrection.
+        if (load_i64(type_obj, 176) & 16) != 0:
+            PyObject_ClearManagedDict(o)
     # Resurrection is ruled out: the weakrefs die with the object now, as
     # CPython's subtype_dealloc and a C tp_dealloc's PyObject_ClearWeakRefs
     # clear them only after tp_finalize. Clearing them before tp_dealloc lost
@@ -1614,6 +1618,47 @@ def pcc_capi_object_dict_slot(o, type_obj) -> c_ptr:
     if dictoffset + 8 > load_i64(type_obj, (40)):  # tp_basicsize
         return null()
     return ptr_add(o, dictoffset)
+
+
+pcc_class_materialized_dict_slot = extern("pcc_class_materialized_dict_slot", (c_ptr,), c_ptr)
+pcc_capi_visit_slot = extern("pcc_capi_visit_slot", (c_ptr, c_ptr, c_ptr), c_int32)
+
+
+@c_abi_typed_export("_PyObject_GetDictPtr", "ptr", ("ptr",))
+def _PyObject_GetDictPtr(o) -> c_ptr:
+    """Borrow a writable dictionary slot for as long as the object is alive."""
+    if ptr_is_null(o) or is_tagged_int(o):
+        return null()
+    type_obj = pcc_capi_cext_type_for_object(o)
+    if not ptr_is_null(type_obj):
+        return pcc_capi_object_dict_slot(o, type_obj)
+    tag: int = load_i32(o, 8)
+    if tag == PY_TYPE_INSTANCE or (tag >= PY_TYPE_USER_CLASS_START and tag < PY_TYPE_CEXT_TAG_BASE):
+        return pcc_class_materialized_dict_slot(o)
+    return null()
+
+
+def _managed_dict_slot(o) -> c_ptr:
+    type_obj = pcc_capi_cext_type_for_object(o)
+    if ptr_is_null(type_obj) or (load_i64(type_obj, 176) & 16) == 0:
+        return null()
+    return pcc_capi_object_dict_slot(o, type_obj)
+
+
+@c_abi_typed_export("PyObject_VisitManagedDict", "i32", ("ptr", "ptr", "ptr"))
+def PyObject_VisitManagedDict(o, visit, arg) -> int:
+    """Visit the actual owning slot, without materializing an empty dict."""
+    slot = _managed_dict_slot(o)
+    if ptr_is_null(slot) or ptr_is_null(pcc_gc_load_ptr(o, slot)):
+        return 0
+    return pcc_capi_visit_slot(slot, visit, arg)
+
+
+@c_abi_typed_export("PyObject_ClearManagedDict", "void", ("ptr",))
+def PyObject_ClearManagedDict(o) -> None:
+    slot = _managed_dict_slot(o)
+    if not ptr_is_null(slot) and not ptr_is_null(pcc_gc_load_ptr(o, slot)):
+        pcc_gc_store_ptr(o, slot, null())
 
 
 # PccCapiMemberDef: name@0, type@8(i32), offset@16, flags@24, doc@32

@@ -60,6 +60,7 @@ _UNKEYED = frozenset((
     # What it changes is in the syntax tree of a module and so in the kernel.
     # module_export_cache, which keeps the trees, has it in its own key.
     "PCC_PROGRAM_READS_ANNOTATIONS", "PCC_PROGRAM_HAS_ENUM", "PCC_LAZY_MODULES",
+    "PCC_ANNOTATIONS",
     # Whether a missing pcc1 is built before the tests.
     "PCC_TEST_NO_NATIVE_PROVISIONING",
     # The archive that the finished objects are linked with.

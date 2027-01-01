@@ -52,7 +52,11 @@ class Model:
             pcc_mutex_lock=self.lock, pcc_mutex_unlock=self.unlock,
             _tb_cache_mutex=lambda: 99,
             py_runtime_error_if_unset_abi=self.set_error,
-            py_class_new_builtin=self.construct,
+            pcc_class_new_cache_candidate=self.construct,
+            pcc_class_publish_cache_candidate=self.publish_candidate,
+            atomic_store_i64=lambda a,o,v,order:self.store(a,o,v),
+            atomic_load_i64=lambda a,o,order:self.load(a,o),
+            ptr_to_int=lambda x:x,int_to_ptr=lambda x:x,
             atomic_rmw_i32=self.atomic,
             py_cleanup_one_root_preserving_exception=self.clear,
             pcc_gc_foreign_lease_acquire=self.acquire,
@@ -60,7 +64,7 @@ class Model:
             py_instance_new=self.instance, py_instance_setattr=self.setattr,
         )
         _functions(SOURCE, {
-            '_tb_error', '_tb_adopt', '_tb_cache_class', '_tb_discard_class',
+            '_tb_error', '_tb_adopt', '_tb_cache_class',
             '_tb_new_instance', '_tb_set_slot', '_tb_set_value',
         }, self.ns)
 
@@ -169,9 +173,16 @@ class Model:
         if self.fail_allocation:
             self.fail_allocation = False
             return 0
-        value = self.object()
+        value = self.object(immortal=False)
         self.constructed.append(self.objects[value])
         return value
+
+    def publish_candidate(self, value):
+        assert self.mutex and self.depth > 0
+        self.check(value)
+        assert not self.load(value, abi.PYOBJECTHEADER_FLAGS_OFFSET) & abi.PY_FLAG_IMMORTAL
+        self.store(value, abi.PYOBJECTHEADER_FLAGS_OFFSET, abi.PY_FLAG_IMMORTAL)
+        return 0
 
     def decref(self, value):
         self.move()
@@ -420,7 +431,7 @@ def test_emitted_ir_preserves_slot_and_no_poll_boundaries(tmp_path, monkeypatch)
     assert '@pcc_thread_safepoint(' not in ir.replace('declare external void @pcc_thread_safepoint()', '')
     cache = body('user_py_exc_traceback__tb_cache_class')
     assert '@pcc_gc_scheduler_root_register_handle(' in cache
-    allocation = re.search(r'(%[\w.]+) = call ptr[^\n]*@py_class_new_builtin\([^\n]*\)\n([^\n]+)', cache)
+    allocation = re.search(r'(%[\w.]+) = call ptr[^\n]*@pcc_class_new_cache_candidate\([^\n]*\)\n([^\n]+)', cache)
     assert allocation and 'store ptr ' + allocation.group(1) in allocation.group(2)
     constructor = body('user_py_exc_traceback__tb_new_instance')
     # The class stays owned by its registered slot: the one collector takes
@@ -429,14 +440,14 @@ def test_emitted_ir_preserves_slot_and_no_poll_boundaries(tmp_path, monkeypatch)
     assert '@py_cleanup_one_lease_preserving_exception(' not in constructor
     instance = re.search(r'(%[\w.]+) = call ptr[^\n]*@py_instance_new\([^\n]*\)\n([^\n]+)', constructor)
     assert instance and 'store ptr ' + instance.group(1) in instance.group(2)
-    disposal = body('user_py_exc_traceback__tb_discard_class')
-    locked = disposal.index('@pcc_py_gc_minor_graph_lock(')
-    cleared = disposal.index('atomicrmw and')
-    reads = disposal[locked:cleared]
-    pointer = re.search(r'(%[\w.]+) = (?:load ptr, ptr [^\n]+|call ptr[^\n]*@pcc_gc_load_ptr\([^\n]*%candidate\))', reads)
-    assert pointer and re.search(r'getelementptr i8, ptr ' + re.escape(pointer[1]) + r', i64 12', reads)
-    assert disposal.index('atomicrmw and') < disposal.index('@pcc_py_gc_minor_graph_unlock(')
-    assert disposal.index('@pcc_py_gc_minor_graph_unlock(') < disposal.index('@py_cleanup_one_root_preserving_exception(')
+    # Losers are never immortal in the first place. The public cache
+    # publication invokes the private candidate gate, uses a release store
+    # and returns the graph lease before disposing the losing root.
+    assert '@pcc_class_publish_cache_candidate(' in cache
+    assert 'store atomic i64' in cache and 'release' in cache
+    assert 'atomicrmw and' not in cache
+    assert '@pcc_py_gc_minor_graph_unlock(' in cache
+    assert '@py_cleanup_one_root_preserving_exception(' in cache
 
 
 @pytest.mark.integration

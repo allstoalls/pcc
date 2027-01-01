@@ -55,7 +55,8 @@ def test_real_numeric_allocators_use_roots_after_lookup_only_with_a_proof(monkey
 
 
 @pytest.mark.parametrize(("arguments", "entry"), [
-    ("value=x", "keywords_borrowed_roots"), ("*x", "slots"), ("**x", "slots"), ("x, x", "vector_borrowed_roots"),
+    ("value=x", "keywords_borrowed_roots"), ("*x", "unpacked_roots"), ("**x", "unpacked_roots"),
+    ("x, x", "vector_borrowed_roots"),
 ])
 def test_numeric_constructor_does_not_bypass_the_general_binder(arguments, entry):
     source = f"""class Amount(float):
@@ -139,7 +140,7 @@ def test_mutable_container_constructors_consume_only_the_checked_plan(monkeypatc
 
 
 @pytest.mark.parametrize(("operands", "entry"), [
-    ("*xs", "slots"), ("xs, base=10", "slots"), ("**kw", "slots"), ("xs, kw", "vector_borrowed_roots"),
+    ("*xs", "unpacked_roots"), ("xs, base=10", "slots"), ("**kw", "unpacked_roots"), ("xs, kw", "vector_borrowed_roots"),
 ])
 def test_container_construction_leaves_unproved_calls_to_the_binder(operands, entry):
     code = ("class Bag(set): pass\n"
@@ -164,7 +165,7 @@ def test_actual_keyword_benchmark_elides_private_containers_only_with_proof(monk
     monkeypatch.setattr(eqsat_call, "accepts", lambda *args: False)
     declined = _function(_emit(program), "user_binding_keyword_methods")
     assert declined.count("@py_obj_call_keywords_borrowed_roots(") == 2
-    assert "@py_call_merge_kwargs_for_call(" in declined
+    assert declined.count("@py_obj_call_unpacked_roots(") == 1
 
 
 def test_keyword_super_uses_live_lookup_before_values_and_keeps_the_receiver():
@@ -190,7 +191,7 @@ def test_unproved_mappings_retain_their_protocol(operand):
     text = _emit(f"def probe(fn, mapping, key, x):\n    return fn({operand})\n")
     body = _function(text)
     assert "@py_obj_call_keywords_borrowed_roots(" not in body
-    assert "@py_call_merge_kwargs_for_call(" in body
+    assert "@py_obj_call_unpacked_roots(" in body
 
 
 def test_only_the_first_mapping_can_replace_its_empty_accumulator(monkeypatch):
@@ -204,18 +205,19 @@ def test_only_the_first_mapping_can_replace_its_empty_accumulator(monkeypatch):
     merge = "@py_call_merge_kwargs_for_call("
     assert calls.first_merge_order(False) == (1, 0)
     assert calls.first_merge_order(True) == (2, 0, 1)
-    body = emitted("**a, **b")
+    # The value of ``b()`` can change ``a``, so the keywords are merged in place.
+    body = emitted("**a, **b()")
     assert body.count(merge) == 2 and body.count(merge + "ptr null,") == 1
     assert body.count("@pcc_gc_root_move(") == 1
     assert "@py_dict_new(" not in body
-    assert merge + "ptr null," not in emitted("x=1, **a")
+    assert merge + "ptr null," not in emitted("x=1, **a, **b()")
     monkeypatch.setattr(calls, "_merge_order", lambda n: (2, 1, 0))
-    rejected = emitted("**a")
+    rejected = emitted("**a, **b()")
     assert merge + "ptr null," not in rejected
     assert "@py_dict_new(" in rejected and "@pcc_gc_root_move(" in rejected
 
 
-def test_super_and_ordinary_calls_defer_iteration_until_the_mapping_merge():
+def test_super_and_ordinary_calls_leave_the_iteration_to_the_call():
     text = _emit("""class Base:
     def target(self, x, *, key=0):
         return x + key
@@ -226,7 +228,8 @@ def probe(fn, args, kwargs):
     return fn(*args, **kwargs)
 """)
     for name in ("user_binding_Child_relay", "user_binding_probe"):
+        # It merges the mapping first and iterates the only star after that.
         body = _function(text, name)
-        merge = body.index("@py_call_merge_kwargs_for_call(ptr null,")
-        assert merge < body.index("@py_tuple_loop_source(")
-        assert "@py_dict_new(" not in body
+        assert body.count("@py_obj_call_unpacked_roots(") == 1
+        for call in ("py_call_hold_star", "py_tuple_loop_source", "py_call_merge_kwargs_for_call", "py_dict_new"):
+            assert "@" + call + "(" not in body

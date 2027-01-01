@@ -108,6 +108,13 @@ try:
     Broken.broken()
 except TypeError as e:
     print(e)
+for value in (-1, 10 ** 30, "text", None, True, 1.5, (1, 2)):
+    Broken.broken = classmethod(value)
+    for owner in (Broken, Broken()):
+        try:
+            owner.broken(1)
+        except TypeError as e:
+            print(e)
 try:
     Maker.make(1, 2, 3)
 except TypeError as e:

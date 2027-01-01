@@ -250,8 +250,9 @@ def marshal_to_object(
         value_width = _ir_int_width(value_ty)
         if value_width != 64:
             if value_width > 0:
-                if value_width == 64:
-                    v64 = value
+                # The one bit of True is 1, not a sign.
+                if value_width == 1:
+                    v64 = builder.zext(value, _I64, name="m.b2i64")
                 else:
                     v64 = builder.sext(value, _I64, name="m.b2i64")
             elif _ir_is_pointer_type(value_ty):

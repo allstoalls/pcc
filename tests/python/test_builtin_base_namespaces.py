@@ -457,9 +457,11 @@ def test_codegen_member_tables_match_the_runtime_namespaces():
     default = re.findall(r"\n    return cstr\('([^']*)'\)", body)
     assert sorted(tables) == [0, 1, *range(3, 13)] and len(default) == 1
     # A call through any exception's name asks for BaseException's members, so
-    # one that defines more would not be reached.
+    # one that defines more would not be reached. AttributeError's __getstate__
+    # is, as object's.
     for index in (1, *range(5, 12)):
-        assert set(tables[index].split()) <= NATIVE_EXCEPTION_NAMESPACE_MEMBERS
+        extra = {"__getstate__"} & NATIVE_OBJECT_NAMESPACE_MEMBERS if index == 7 else set()
+        assert set(tables[index].split()) <= NATIVE_EXCEPTION_NAMESPACE_MEMBERS | extra
     tables[2] = default[0]
     assert set(tables[0].split()) == NATIVE_EXCEPTION_NAMESPACE_MEMBERS
     # dict's __hash__ is None, and fromkeys, a class method, has a lowering of

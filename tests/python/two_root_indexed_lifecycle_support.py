@@ -37,7 +37,7 @@ _MAX_DUMP_FILES = 128
 # Both ownership programs use the same probe. Its traceback can have three
 # entries on one line. Only fail() has four tildes followed by two carets
 # at this offset in the dedented source.
-_PROBE_SOURCE = b"return callee(make(), fail(), **{})"
+_PROBE_SOURCE = b"return make()(fail())"
 _FAIL_CARETS = _PROBE_SOURCE.index(b"fail()") | (4 << 16) | (2 << 32)
 
 
@@ -186,7 +186,7 @@ def _cleanup_site(graph):
         graph.signature(call, 2)
         roots = tuple(graph.local(ref) for _, ref in call.args)
         names = tuple(graph.kernel.value_name(root) for root in roots)
-        if ".args.operand." not in names[0] or ".args.item.operand." not in names[1]:
+        if ".result.operand." not in names[0] or ".callable.operand." not in names[1]:
             continue
         assert roots[0] != roots[1], "aliased operand roots"
         suffixes = []

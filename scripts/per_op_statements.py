@@ -7,6 +7,81 @@ ordinary Python code does, and leaves its result in ``r``.
 from __future__ import annotations
 
 SETUP = {
+    "unpacking": '''
+class Point:
+    def __init__(self, x=1, y=2):
+        self.x = x
+        self.y = y
+
+    def add(self, a, b=2):
+        return a
+
+    def rest(self, *items):
+        return items
+
+    def names(self, **items):
+        return items
+
+    @classmethod
+    def made(cls, a, b=2):
+        return a
+
+
+class Plain:
+    def __call__(self, *items, **names):
+        return items
+
+
+class Fixed(tuple):
+    pass
+
+
+def nothing():
+    return 1
+
+
+def one(k):
+    return k
+
+
+def three(a, b, c):
+    return a
+
+
+def defaults(a, b=2, c=3):
+    return a
+
+
+def only(a, *, b, c=3):
+    return b
+
+
+def stars(*items):
+    return items
+
+
+def names(**items):
+    return items
+
+
+def both(*items, **names):
+    return items
+
+
+def forward(function):
+    def wrapper(*items, **names):
+        return function(*items, **names)
+    return wrapper
+
+
+forwarded = forward(three)
+
+
+def pairs():
+    yield 1
+    yield 2
+    yield 3
+''',
     "language": '''
 class Empty:
     pass
@@ -322,6 +397,11 @@ partial = functools.partial(add, 1)
 }
 
 VALUES = {
+    "unpacking": dict(
+        i="17", j="5", empty="()", tp="(1, 2, 3)", two="(1, 2)", ten="tuple(range(10))", ls="[1, 2, 3]", none="{}",
+        d="{'a': 1, 'b': 2, 'c': 3}", db="{'b': 2, 'c': 3}", d8="{name: 1 for name in 'abcdefgh'}", p="Point()", call="Plain()", fn="three",
+        bound="Point().add", fixed="Fixed((1, 2, 3))", pd="{'x': 3, 'y': 4}",
+    ),
     "language": dict(
         i="17", j="5", neg="-9", big="2 ** 90", big2="3 ** 70", f="2.5", g="0.75", z="3 + 4j", t="True", none="None",
         s="'hello'", s2="'world'", long="'the quick brown fox ' * 20", e="''", u="'h\\u00e9llo \\u4e16'",
@@ -353,6 +433,19 @@ VALUES = {
 }
 
 STATEMENTS = {
+    "unpacking": {
+        "f(a, b, c)": "r = three(i, j, i)", "fn(a, b, c)": "r = fn(i, j, i)", "f(a=i, b=j, c=i)": "r = three(a=i, b=j, c=i)",
+        "f(*t)": "r = three(*tp)", "fn(*t)": "r = fn(*tp)", "f(*[...])": "r = three(*ls)", "fn(*[...])": "r = fn(*ls)",
+        "fn(*subclass)": "r = fn(*fixed)", "f(a, *t)": "r = three(i, *two)", "fn(a, *t)": "r = fn(i, *two)", "fn(*t, a)": "r = fn(*two, i)",
+        "fn(*t, *t)": "r = stars(*two, *two)", "fn(*()) no arguments": "r = nothing(*empty)", "f(*t) with defaults": "r = defaults(*two)",
+        "fn(*generator)": "r = fn(*pairs())", "fn(*map)": "r = fn(*map(one, ls))", "def f(*a): f(*t)": "r = stars(*tp)", "def f(*a): f(*ten)": "r = stars(*ten)",
+        "f(**d)": "r = three(**d)", "fn(**d)": "r = fn(**d)", "fn(a, **d)": "r = fn(i, **db)", "fn(*t, **d)": "r = fn(*(i,), **db)", "fn(a=i, **d)": "r = fn(a=i, **db)",
+        "fn(**d, a=i)": "r = fn(**db, a=i)", "fn(**{})": "r = nothing(**none)", "def f(**k): f()": "r = names()", "def f(**k): f(a=i)": "r = names(a=i)", "fn(*t, **{})": "r = fn(*tp, **none)", "only(a, **d)": "r = only(i, **db)",
+        "def f(**k): f(**d)": "r = names(**d)", "def f(**k): f(**d8)": "r = names(**d8)", "def f(*a, **k): f(*t, **d)": "r = both(*tp, **d)", "wrapper(a, b, c)": "r = forwarded(i, j, i)",
+        "o.m(*t)": "r = p.add(*two)", "o.rest(*t)": "r = p.rest(*tp)", "o.m(**d)": "r = p.add(i, **{'b': j})", "o.names(**d)": "r = p.names(**d)", "o.classmethod(*t)": "r = p.made(*two)",
+        "C.classmethod(*t)": "r = Point.made(*two)", "bound(*t)": "r = bound(*two)", "o(*t)": "r = call(*tp)", "C(*t)": "r = Point(*two).x", "C(**d)": "r = Point(**pd).x",
+        "max(*t)": "r = max(*tp)", "'{}'.format(*t)": "r = '{}{}'.format(*two)", "s.format(**d)": "r = '{a}{b}'.format(**d)", "dict(**d)": "r = len(dict(**d))", "print-free zip(*rows)": "r = list(zip(*(two, two)))",
+    },
     "language": {
         # Integers
         "int + int": "r = i + j", "int - int": "r = i - j", "int * int": "r = i * j", "int // int": "r = i // j", "int % int": "r = i % j",
@@ -383,7 +476,8 @@ STATEMENTS = {
         "tuple == tuple": "r = tp == tp2", "tuple < tuple": "r = tp < tp2", "int in tuple": "r = 3 in tp", "a, b = b, a": "i, j = j, i\nr = 0",
         "a, b, c = tuple": "x, y, r = tp", "a, *b = list": "x, *r = xs", "a, b, c = list": "x, y, r = [1, 2, 3]",
         # Dicts and sets
-        "{}": "r = {}", "{'a': x, 'b': y}": "r = {'a': i, 'b': j}", "dict[str]": "r = d['b']", "dict[variable]": "r = d[word]", "dict[int]": "r = di[17]", "dict[str] = x": "d['b'] = i\nr = 0",
+        "{}": "r = {}", "dict()": "r = dict()", "{} and [k] = x": "r = {}\nr['a'] = i", "{} and 8 * [k] = x": "r = {}\nfor x in range(8):\n    r[x] = i", "k in {}": "r = 'a' in {}", "for in {}": "for r in {}:\n    pass", "{}.copy()": "r = {}.copy()", "{}.clear()": "r = {}\nr.clear()", "{} == {}": "r = {} == {}",
+        "{'a': x, 'b': y}": "r = {'a': i, 'b': j}", "dict[str]": "r = d['b']", "dict[variable]": "r = d[word]", "dict[int]": "r = di[17]", "dict[str] = x": "d['b'] = i\nr = 0",
         "dict[int] = x": "di[17] = i\nr = 0", "dict[tuple] = x": "r = {}\nr[1, 2] = i", "str in dict": "r = 'b' in d", "int not in dict": "r = 77 not in di",
         "del dict[k]": "r = {'a': 1}\ndel r['a']", "dict == dict": "r = d == d", "dict | dict": "r = d | kw", "{**a, **b}": "r = {**d, **kw}",
         "{a, b}": "r = {i, j}", "int in set": "r = 3 in st", "set | set": "r = st | st2", "set & set": "r = st & st2", "set - set": "r = st - st2", "set == set": "r = st == st2",

@@ -463,8 +463,8 @@ def _assert_owned_dynamic_calls(text, symbol, expected_count):
         assert call[1].describe() == "i64" and not call[3]
         operands = call[4]
         if call[2] == "py_obj_call_keywords_borrowed_roots":
-            callable_slot, bound_self, sources, counts, output, method = operands
-            assert bound_self[1] == method[1] == "null"
+            callable_slot, bound_self, sources, counts, output = operands
+            assert bound_self[1] == "null"
             values = (int(counts[1]) & 255) + (int(counts[1]) >> 8)
             pointer = callable_slot[0]
             operands = (callable_slot, output, *(

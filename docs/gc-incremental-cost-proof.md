@@ -110,7 +110,9 @@ live. Incomplete or lost log causes whole allocator/index census
 
 The young log is capped at 128 chunks x 1018 entries = **130304 hints**,
 or 128 x 8192 = **1048576 bytes** of chunk allocation (plus middle and
-handover storage). The allocation CAS may increment only below the cap.
+handover storage), while fewer than 521,216 objects are tracked. Above
+that the cap is one chunk more than the tracked population divided by
+4072 (section 8). The allocation CAS may increment only below the cap.
 For successful single-carrier log compaction, the actual criterion is
 `2*kept <= examined`; the proof derives `examined <= 2*(examined-kept)`.
 Thus a successful entry sweep is paid for by the removed hints. A failed
@@ -466,3 +468,166 @@ Binary SHA-256 (A full, A young, B full, B young):
 `166da14c245460060d670a240884d0b3b8ad0899f0c445f4c5b6531b0aa874fc`,
 `709ce354df39e5bf5c973fc65a61705c9e7a15cfadeb6e9eaeffa468b0c2910f`,
 `fefedd034e4724d32c80cbff57029ee962b7657974fd624408b7e6edd3ab2298`.
+
+## 7. What the full collections meet over a run
+
+Sections 1 to 3 bound the work of one cycle by what it meets. They do not say
+how much the cycles of a run meet together. `pcc/proof/gc_pacing_cost.py` does,
+for the automatic full collections, from the rule by which one becomes due:
+`due` and `pended` of `generations_source.py`, the translation of
+`_gc_generation_due` and `_gc_full_pending`.
+
+- `met_is_paid`: the tracked population when a full collection becomes due is
+  at most `5 * pending + 3`, where `pending` is what has come to the tracked
+  population since the last full collection.
+- `come_is_tracked`: `pending` is at most the number of objects tracked since
+  then, whatever died or was untracked in between.
+- `all_paid`: over any run, the populations read when full collections become due sum
+  to at most `5 * T + 3 * C`, for `T` objects tracked and `C` full collections.
+- `made_young_again`: the middle collections take in no more addresses than were
+  remembered and the young collections kept, each of them once.
+
+Five is reached: after a collection that left `4 q + 3` objects, `q` more and no
+death make the next one due at `5 q + 3`. Without the quarter in the rule the
+module is not accepted (`tests/proof/test_gc_pacing_cost.py` checks it against a
+translation with the quarter removed).
+
+A model of the counters with the runtime's thresholds (2000, 10, 10), on five
+million objects that all live: ten full collections meet 17,648,000 objects,
+3.53 for each. Without the quarter eighteen meet 9.1 for each, and on twenty
+million 37.9 against 4.71. CPython 3.15.3, whose rule this is, was run on the
+same program on 2027-01-01 (macOS arm64, a loaded machine, so the times are
+rough and the counts exact):
+
+| Generation | Collections | Candidates | Seconds |
+|---|--:|--:|--:|
+| young | 2,281 | 4,564,281 | 0.06 |
+| middle | 207 | 4,970,484 | 0.08 to 0.09 |
+| full | 10 | 18,336,179 | 0.64 to 0.70 |
+
+The run took 1.18 to 1.29 s, and 0.41 to 0.45 s with collection disabled: CPython
+itself spends about two thirds of this program in automatic collection, and most
+of that in ten full collections. Its candidates are within the bound, and the
+model has the same ten collections and 4% fewer candidates. pcc was not run: the
+same table for pcc on the same host is what a comparison needs.
+
+Premises for the population-reading theorem: the readings are those of
+`_gc_maybe_auto_collect`, and `quarter` is `after_full // 4`. To turn this into
+a bound on full-view admissions, the original argument additionally assumed
+that a full collection examines only what was tracked when it began. That
+additional assumption does not hold for the current incremental build.
+
+### 7.1 Track epochs during an active full build
+
+A newly tracked object is young and initially excluded by the full build's
+old-object filter. A young collection's examined survivor can lose the
+young bit even while the full cycle is active: the middle-generation flag
+only selects whether it is remembered. Consequently it may be admitted to
+the still-active full build. The actual source cuts are bound by
+`extract_gc_admission_age.py`.
+
+On Linux x86-64, on runtime source `4d3cee5146fd73b8535a790ba7e009201a29d067`,
+`benchmarks/c/gc_full_admission_age.c` started a full cycle at 4,097 tracked
+objects, created a new rooted self-referential list after the start, and ran
+a young collection before the full build completed. In ten independent
+processes (five direct runs and five via the reproducible runner) the new object was initially young and absent from the full
+index, then became old and was admitted while the same build was still in
+phase 1. No full cycle completed in this interval, and the young collection
+reclaimed zero objects. There is no timing claim in this observation.
+
+| Observed field | All ten runs |
+|--|--:|
+| Tracked population at start | 4097 |
+| New object young before/after | 1 / 0 |
+| Index membership before/after | 0 / 1 |
+| Full phase after young and at admission | 1 / 1 |
+| Completed full cycles delta | 0 |
+
+Owned runtime SHA-256:
+`4db5c8ce7ba24bcc2fad458224e675dc71cb9f11c9a87a838c61836c62dace15`.
+Benchmark source SHA-256:
+`dd6db767b4869eeb6e76c023ac50e5552b74ae53ca9eb137f52a61e18d4c0463`.
+Native executable SHA-256:
+`a1990cf8e0399572a9cb85788c3664208a2949ff39e69b1fd5dcd8032227a09c`.
+
+The corrected conditional ledger in `pcc/proof/gc_admission_age.py`
+charges one available credit to each tracked epoch at the start and to
+each successful subsequent tracked epoch. An admission consumes a credit,
+and an untracking can expire an unused credit. The checked conservation
+law gives
+
+    admissions <= start population + tracking events during the build.
+
+Combining this with the population-reading theorem for one due cycle
+gives
+
+    admissions <= 5 * (tracking events before + during the build) + 3.
+
+This still requires the actual source trace to witness the initial
+population and one credit per logical track epoch (not a raw reused
+address); it is not yet an unconditional amortized bound for concurrent
+production full cycles. It counts admission events, not physical slot
+scans, repeated allocator/cursor/probe work, or elapsed pauses. The
+separate pause and lost-log limits in the earlier sections still apply.
+
+## 8. The young log's limit follows the tracked population (2027-01-01)
+
+Before this change the log had 128 chunks whatever the size of the heap. Once
+130,304 hints were logged between two young collections the log was lost, and
+the next young collection counted and filled from every allocator cell, twice,
+in its stop, and gave a node to every young object instead of asking the sieve.
+The hints that bring that walk about stayed 130,304 while the walk grew with
+the heap: on a heap of five million tracked objects, one walk of all of them
+for every 130,304 hints. This happens with a first threshold above that number,
+with collection disabled for a while, and when several threads log and none may
+sweep.
+
+`_young_log_allocate` now allows `max(128, tracked // 4072 + 1)` chunks, where
+`tracked` is `py_gc_tracked_count` as the allocating thread reads it and 4072 is
+four chunks of hints. Checked in `pcc/proof/gc_incremental_cost.py`, with
+`quotient` for that division:
+
+- `finite_complete_young_log`: while `quotient + 1 <= 128` the capacity is
+  130,304 hints and 1,048,576 bytes, as before. A heap of fewer than 521,216
+  tracked objects behaves as it did.
+- `full_log_pays_for_census`: `tracked < 4 * young_log_capacity(quotient)`. A
+  log at its limit has room for more than a quarter as many hints as objects
+  are tracked, so the walk that follows a full log meets fewer than four
+  tracked objects for each hint the log held.
+- `young_log_follows_population`: four times the capacity is at most
+  `4 * 130304 + 4072 + tracked`, and the bytes are at most the megabyte, a
+  chunk, and 8192 bytes for every 4072 tracked objects, about two each. They
+  are allocated only as hints are logged and given back at the next reset.
+
+What this gives and what it does not. The capacity theorem is about the
+population sampled at allocation, not necessarily the population at collection.
+The additional checked ledger in `pcc/proof/gc_young_log_slack.py` gives:
+
+    chunk capacity * allocated chunks = actual hints + unused hint slots
+    tracked at cap rejection < 4 * (actual hints + unused hint slots)
+    admitted chunk count <= limit at the historical peak sampled quotient
+
+The second line is conditional on cap rejection (not allocation failure), and
+only pays for tracked objects with occupied hints alone when the slack is
+zero. Partial chunks, cached unused chunks and concurrent carrier histories
+must not be omitted. The third line accounts for chunks allocated before a
+subsequent decrease in tracked population. Neither line bounds untracked cells,
+lock wait, physical slot scans, reclamation or a single elapsed pause.
+
+Native verification on the original Linux x86-64: rebuilt complete runtime at
+`5ec29c3c6` and compared with `4d3cee514` using the same
+`benchmarks/c/gc_generational_cost.c` harness. Five alternating AB/BA pairs
+at each old population, 70,000 young pairs; five additional large A/A pairs.
+All 30 fresh processes reclaimed exactly 70,000 objects as expected.
+At 600,000 old objects, all five old runs lost their log (128 chunks,
+129,821 hints), while all five updated runs retained 140,001 hints in 138
+chunks. At 64,000 old objects both versions still lost the log in every run.
+
+Median large-case cycle CPU was 777,994 vs 392,229 microseconds and maximum
+stop 768,292 vs 387,584 microseconds. Small-case CPU was 389,157 vs 455,598
+microseconds. The A/A median second/first CPU ratio was 1.295, and the full
+source revisions differ in more than log capacity. These times are therefore
+observations, not a reliable isolated speedup claim. In particular the
+remaining large-case stop is hundreds of milliseconds, not a hard budget.
+Exact build and executable hashes and all observations:
+`benchmarks/results/gc-young-log-dynamic-linux-x86_64.json`.

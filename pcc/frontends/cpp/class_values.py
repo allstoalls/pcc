@@ -585,7 +585,8 @@ def _user_assignment(parser, lhs, rhs, coord):
         return None
     parameter, = method.parameters
     name = parser._fresh_projection_name("__pcc_cpp_rhs_address_")
-    if scalar:
+    pointer_reference = isinstance(parameter, ReferenceType) and pointer_type(parameter.referent) and pointer_type(rhs.dtype)
+    if scalar or pointer_reference:
         return _assign_scalar(parser, single_overload(group, method, coord), receiver, rhs, name, coord)
     if copied:
         if not isinstance(parameter, ReferenceType) or unqualified(parameter.referent) is not owner:
@@ -676,9 +677,13 @@ def _assign_scalar(parser, group, receiver, rhs, name, coord):
     parameter, = method.parameters
     if is_class_type(parameter.referent if isinstance(parameter, ReferenceType) else parameter):
         return None
-    if isinstance(parameter, ReferenceType) and rhs.lvalue and unqualified(parameter.referent) == unqualified(rhs.dtype):
+    if (isinstance(parameter, ReferenceType) and (rhs.lvalue or rhs.xvalue_object is not None)
+            and unqualified(parameter.referent) == unqualified(rhs.dtype)):
         capture = parser._decl(name, PointerType(parameter.referent), coord, bind(parser, rhs, parameter, coord))
         argument = Expression(c_ast.UnaryOp('*', c_ast.ID(name, coord), coord), parameter.referent, True)
+        if parameter.rvalue:
+            from pcc.frontends.cpp.references import xvalue
+            argument = xvalue(argument, coord)
     else:
         held = unqualified(parameter.referent if isinstance(parameter, ReferenceType) else parameter)
         capture = parser._decl(name, held, coord, parser._convert(rhs, held, coord))

@@ -136,7 +136,7 @@ def test_unsupported_dict_fastpath_shapes_keep_owned_generic_dispatch(method):
     # Unpacked operands keep the bound callable and its binder; a plain
     # positional call loads the method without binding it.
     if "*" in method:
-        assert "@py_obj_call_slots(" in function
+        assert "@py_obj_call_unpacked_roots(" in function
     else:
         assert "@py_obj_load_method(" in function
         assert re.search(r"@py_obj_call_(vector_borrowed_roots|loaded_method_owned_roots)\(", function)

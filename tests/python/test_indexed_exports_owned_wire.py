@@ -136,6 +136,49 @@ def test_indexed_reader_reuses_each_selected_json_dictionary(monkeypatch, root):
         assert isinstance(native["root"]["entry"]["args"], tuple)
 
 
+@pytest.fixture
+def placed_file(tmp_path):
+    """An exports file with an index, as a compile writes it."""
+    rows = dict(_rows())
+    modules = {tag[2:]: exports._native_export_from_owned_wire(value)
+               for tag, value in rows.items() if tag.startswith("M\t")}
+    path = str(tmp_path / "exports.json")
+    exports._write_indexed_native_exports_wire(
+        path, modules, rows["D"], tuple(rows["F"]), rows["P"], tuple(rows["C"]), rows["H"],
+    )
+    yield path
+    exports.share_native_exports("")
+
+
+def _comparable(view):
+    return json.dumps(exports._native_export_to_wire(view[0]), sort_keys=True), view[1:]
+
+
+@pytest.mark.parametrize("root", ["root", "contextual", "unused"])
+def test_a_shared_file_gives_every_module_the_view_of_its_own_reader(placed_file, monkeypatch, root):
+    expected = _comparable(exports._read_native_exports_wire_for_module(placed_file, root))
+    exports.share_native_exports(placed_file)
+    decoded = []
+    read = exports._load_export_json
+    monkeypatch.setattr(exports, "_load_export_json", lambda text: decoded.append(text) or read(text))
+    view = exports._read_native_exports_wire_for_module(placed_file, root)
+    assert _comparable(view) == expected
+    assert not [text for text in decoded if '"kind"' in text and '"provided"' not in text], "a module was decoded again"
+    # What one reader changes in its view does not reach the next one.
+    for module in view[0].values():
+        module["added"] = {"kind": "constant", "value": 11}
+    assert _comparable(exports._read_native_exports_wire_for_module(placed_file, root)) == expected
+
+
+def test_a_shared_file_is_not_used_for_a_file_written_later(placed_file):
+    exports.share_native_exports(placed_file)
+    os.remove(placed_file)
+    exports._write_indexed_native_exports_wire(
+        placed_file, {"root": {"other": {"kind": "constant", "value": 12}}}, {}, (), {}, (), {},
+    )
+    assert list(exports._read_native_exports_wire_for_module(placed_file, "root")[0]["root"]) == ["other"]
+
+
 @pytest.mark.parametrize("root", ["", "root", "contextual"])
 @pytest.mark.parametrize("tag,bad_value", [
     ("D", []), ("F", {}), ("P", []), ("C", {}),

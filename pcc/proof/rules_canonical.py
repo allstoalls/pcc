@@ -4,7 +4,9 @@ A closed typed term has no variable to be stuck on, so its normal form is a
 universe, a function type, a function, the type of numbers, zero or a successor.
 Which of them is read off its type: a closed term of a function type reduces to
 a function, a closed type reduces to a universe, a function type or the type of
-numbers, and a closed term of the type of numbers reduces to a numeral.
+numbers, and a closed term of the type of numbers reduces to a numeral. Recursion
+over a number does not change this: a recursion is stuck only when its number
+is, and a closed number is not.
 
 ``rules_falsity`` shows that no closed term without a redex proves falsity, and
 leaves open a proof whose reduction never ends. ``rules_normal`` rules that out,
@@ -15,19 +17,19 @@ and that reduction keeps types.
 from __future__ import annotations
 from dataclasses import dataclass
 from pcc.proof.prelude import Both, Empty, Eq, Nil, Pair, Refl, absurd
-from pcc.proof.rules_check import num_type, sort_type, succ_part, succ_type, zero_type
+from pcc.proof.rules_check import num_type, sort_type, succ_type, zero_type
 from pcc.proof.rules_consistent import height
 from pcc.proof.rules_falsity import AppPart, IsAt, IsSort, app_parts, finished, no_finished_proof, prod_type, var_place
 from pcc.proof.rules_fits import (
-    Fits, Small, below_sort, larger, num_fits_no_prod, num_fits_no_sort, prod_fits_no_num, sort_fits_no_num, sort_fits_no_prod,
+    Small, larger, prod_fits_no_sort, num_fits_no_prod, num_fits_no_sort, prod_fits_no_num, sort_fits_no_num, sort_fits_no_prod,
 )
 from pcc.proof.rules_normal import (
-    Halts, NeApp, Neutral, NeVar, NfLam, NfNeutral, NfNum, NfProd, NfSort, NfSucc, NfZero, Normal, Tower, first_part, halts_so_high,
-    valid_height,
+    Halts, NeApp, NeRec, Neutral, NeVar, NfLam, NfNeutral, NfNum, NfProd, NfSort, NfSucc, NfZero, Normal, Tower, first_part,
+    halts_so_high, valid_height,
 )
-from pcc.proof.rules_reduction import Pars, no_parts, prod_stays
-from pcc.proof.rules_terms import App, Lam, Num, Prod, Sort, Succ, Term, Var, Zero
-from pcc.proof.rules_typing import Empty_, LamPart, Typed, lam_parts, typed_pars
+from pcc.proof.rules_reduction import Pars
+from pcc.proof.rules_terms import App, Lam, Num, Prod, Rec, Sort, Succ, Term, Var, Zero
+from pcc.proof.rules_typing import Empty_, LamPart, RecPart, Typed, lam_parts, rec_parts, succ_part, typed_pars
 from pcc.proof.runtime import Bool, Data, Fn, Level, Nat, Type, impossible, suc
 
 
@@ -60,6 +62,19 @@ def neutral_finished(t: Term, h: Neutral[t]) -> Eq[finished(t), True]:
             return impossible(hf)
         case (App(Succ(_), _), NeApp(hf, _)):
             return impossible(hf)
+        case (App(Rec(p, z, s, n), a), NeApp(hf, ha)):
+            return both_true(finished(Rec(p, z, s, n)), finished(a), neutral_finished(Rec(p, z, s, n), hf), normal_finished(a, ha))
+        case (Rec(_, _, _, Zero()), NeRec(_, _, _, hn)):
+            return impossible(hn)
+        case (Rec(_, _, _, Succ(_)), NeRec(_, _, _, hn)):
+            return impossible(hn)
+        case (Rec(p, z, s, n), NeRec(hp, hz, hs, hn)):
+            return both_true(
+                finished(s) if (finished(z) if finished(p) else False) else False, finished(n), both_true(
+                    finished(z) if finished(p) else False, finished(s),
+                    both_true(finished(p), finished(z), normal_finished(p, hp), normal_finished(z, hz)), normal_finished(s, hs),
+                ), neutral_finished(n, hn),
+            )
 
 
 def normal_finished(t: Term, h: Normal[t]) -> Eq[finished(t), True]:
@@ -93,6 +108,8 @@ def normal_finished(t: Term, h: Normal[t]) -> Eq[finished(t), True]:
             return impossible(ne)
         case (Succ(k), NfSucc(hk)):
             return normal_finished(k, hk)
+        case (Rec(_, _, _, _), NfNeutral(ne)):
+            return neutral_finished(t, ne)
 
 
 # -- falsity has no proof ----------------------------------------------------
@@ -122,7 +139,7 @@ def nowhere(x: Nat, c: Term, d: Typed[Nil(), Var(x), c]) -> Empty:
 
 
 def closed_not_neutral(t: Term, c: Term, d: Typed[Nil(), t, c], h: Neutral[t]) -> Empty:
-    """A neutral term has a variable at its head, and a closed term has none."""
+    """A neutral term waits for a variable, and a closed term has none."""
     match t, h:
         case (Var(x), NeVar()):
             return nowhere(x, c, d)
@@ -130,6 +147,10 @@ def closed_not_neutral(t: Term, c: Term, d: Typed[Nil(), t, c], h: Neutral[t]) -
             match app_parts(Nil(), f, m, c, d):
                 case AppPart(p, q, df):
                     return closed_not_neutral(f, Prod(p, q), df, hf)
+        case (Rec(p, z, s, n), NeRec(_, _, _, hn)):
+            match rec_parts(Nil(), p, z, s, n, c, d):
+                case RecPart(_, _, _, _, dn):
+                    return closed_not_neutral(n, Num(), dn, hn)
 
 
 class Value[t: Term](Data):
@@ -197,6 +218,8 @@ def closed_value(k: Term, c: Term, d: Typed[Nil(), k, c], normal: Normal[k]) -> 
             return SuccValue()
         case (Succ(_), NfSucc(_)):
             return SuccValue()
+        case (Rec(_, _, _, _), NfNeutral(ne)):
+            return absurd(closed_not_neutral(k, c, d, ne))
 
 
 class Reduced[t: Term](Data):
@@ -289,12 +312,6 @@ class ToNumbers[t: Term](ClosedType[t]):
     run: Pars[t, Num()]
 
 
-def prod_fits_no_sort(a: Term, b: Term, n: Nat, e: Fits[Prod(a, b), Sort(n)]) -> Empty:
-    match below_sort(Prod(a, b), n, e):
-        case Pair(m, Both(run, _)):
-            return no_parts(m, a, b, prod_stays(a, b, run))
-
-
 def lam_no_type(x: Term, y: Term, n: Nat, d: Typed[Nil(), Lam(x, y), Sort(n)]) -> Empty:
     match lam_parts(Nil(), x, y, Sort(n), d):
         case LamPart(r, _, _, _, _, _, fits):
@@ -385,6 +402,8 @@ def closed_numeral(k: Term, d: Typed[Nil(), k, Num()], normal: Normal[k]) -> Num
             return impossible(ne)
         case (Succ(m), NfSucc(hm)):
             return NumeralSucc(closed_numeral(m, succ_part(Nil(), m, Num(), d), hm))
+        case (Rec(_, _, _, _), NfNeutral(ne)):
+            return absurd(closed_not_neutral(k, Num(), d, ne))
 
 
 class Counted[t: Term](Data):

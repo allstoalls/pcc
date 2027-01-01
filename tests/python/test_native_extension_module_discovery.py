@@ -68,6 +68,16 @@ def _modules(source, name):
     return names[1:]
 
 
+@pytest.mark.parametrize("prefix", ["", "_"])
+def test_extension_implicit_frame_and_reload_dependencies(site, prefix):
+    extension = site / "pkg" / "_native.so"
+    extension.write_bytes((prefix + "PyImport_ReloadModule\0" + prefix + "PyEval_GetFrameBuiltins\0").encode())
+    source = site / "pkg" / "user.py"
+    source.write_text("from pkg import _native\n")
+    names = _modules(source, "pkg.user")
+    assert names.count("importlib") == names.count("builtins") == 1
+
+
 def test_packed_string_table_is_split_by_its_lengths():
     data = b"\x01\x02\x03\x04" * 5 + _packed_table("secrets", "ordered", "collections.abc")
     assert closure._packed_string_table_names(data) == ["__name__", "secrets", "ordered", "collections.abc"]
@@ -215,3 +225,25 @@ def test_a_word_of_a_message_is_not_a_module(site):
     source = site / "pkg" / "user.py"
     source.write_text("import pkg._native\n")
     assert "secrets" not in _modules(source, "pkg.user")
+
+
+def test_builtin_ports_that_the_sources_import(site):
+    """Of the modules that the compiler lowers by name, an extension can look at those that the program imports."""
+    (site / "pkg" / "_native.so").write_bytes(b"\0plain\0")
+    source = site / "pkg" / "user.py"
+    source.write_text(
+        "from pkg import _native\n"
+        "import json, \\\n    shlex as words\n"
+        "from string.templatelib import Template\n"
+        "class Holder:\n    import copy\n"
+        "def later():\n    import inspect\n"
+        "# import math\n"
+        "gc = 'threading'\n"
+    )
+    names = _modules(source, "pkg.user")
+    assert [name for name in names if name.split(".")[0] in closure._NATIVE_BUILTIN_IMPORTS] == ["shlex", "string.templatelib", "copy"]
+    # A module that the program has already is not added again.
+    sources, modules = [str(source)], ["pkg.user"]
+    have = dict.fromkeys(["pkg.user", "shlex", "string", "copy"], str(source))
+    closure._expand_native_extension_module_object_ports(sources, modules, have)
+    assert modules[1:] == ["string.templatelib"]

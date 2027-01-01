@@ -6,7 +6,8 @@ unit that uses such a function defines it, as a weak definition. One that does
 not use it emits nothing, so a header adds no reference to what its inline
 functions call. The same holds for the static functions of a unit, for its
 inline variables and for its virtual function tables, which only constructors
-and destructors name. An explicit instantiation is always emitted
+and destructors name, and the code that constructs or destroys an object of a
+class with virtual bases. An explicit instantiation is always emitted
 ([temp.explicit]).
 """
 from pcc.frontends.c.ast import c_ast
@@ -55,19 +56,25 @@ def drop_unused(parser, declarations, instances):
             others.append(item)
     if not bodies:
         return declarations, instances
-    reached, used = [], set()
+    from pcc.frontends.cpp.virtual_tables import array_definitions
+    reached, used, tables = [], set(), []
     for item in others:
         reached.extend(references(item, bodies))
     while reached:
         name = reached.pop()
         if name not in used:
             used.add(name)
-            reached.extend(references(bodies[name], bodies))
+            added = [bodies[name]]
+            if name in parser.virtual_table_arrays:
+                added = array_definitions(parser, parser.virtual_table_arrays[name])
+                tables.extend(added)
+            for item in added:
+                reached.extend(references(item, bodies))
 
     def needed(items):
         return [item for item in items if not _discardable(item, kept) or _name(item) in used]
     parser.inline_constant_objects = [item for name, item in objects.items() if name in used]
-    return needed(declarations), needed(instances)
+    return needed(declarations) + tables, needed(instances)
 
 
 def _entered_by_jump(statement):

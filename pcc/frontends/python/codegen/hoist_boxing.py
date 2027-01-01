@@ -53,6 +53,9 @@ _DYN = DynType(name="dyn")
 CELL_READ = "<pcc.cell.read>"
 CELL_UNBOUND = "<pcc.cell.unbound>"
 CELL_CAPTURE = "<pcc.cell.capture>"
+# ``(__class__)``: the namespace of the class whose body holds the function,
+# also while a metaclass has the namespace and there is no class yet.
+CLASS_NAMESPACE = "<pcc.class.namespace>"
 # ``(function, defaults)``: what running the function's ``def`` again makes,
 # with one item of the tuple for each parameter.
 FUNCTION_REDEFINE = "<pcc.function.redefine>"
@@ -377,6 +380,27 @@ def function_import_conflict_names(fd):
         if len(keys) > 1 or name_in(others, name):
             append_name_once(conflicts, name)
     return tuple(conflicts)
+
+
+def names_read_as_values(body):
+    """Names that the code reads for anything else than to call them, nested functions included."""
+    found = set()
+    pending = list(body)
+    while pending:
+        node = pending.pop()
+        if node is None or _is_scalar(node):
+            continue
+        if isinstance(node, (tuple, list)):
+            pending.extend(node)
+            continue
+        if isinstance(node, Name):
+            found.add(node.ident)
+            continue
+        called = isinstance(node, Call) and isinstance(node.func, Name)
+        for field in _dataclass_field_names(node):
+            if field not in _CELL_SKIP_FIELDS and not (called and field == "func"):
+                pending.append(_dataclass_field_value(node, field, None))
+    return frozenset(found)
 
 
 def module_import_conflict_names(statements):

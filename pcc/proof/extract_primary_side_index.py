@@ -12,6 +12,7 @@ from pathlib import Path
 import sys
 
 from pcc.proof.extract_root_transfer import normalized, expression, validate_bindings
+from pcc.proof.long_ways import long_way
 
 RUNTIME = Path(__file__).resolve().parents[1] / "runtime" / "py"
 INDEX = RUNTIME / "freestanding_gc_index_table.py"
@@ -23,9 +24,10 @@ def require(ok, description):
 
 
 def function(tree, name):
+    """The function, as it is where the process may have more threads than one."""
     nodes = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name]
     require(len(nodes) == 1, "unique " + name)
-    return nodes[0]
+    return long_way({n.name: n for n in tree.body if isinstance(n, ast.FunctionDef)}, name)
 
 
 def prefix(node, code):

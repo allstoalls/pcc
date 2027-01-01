@@ -213,6 +213,7 @@ py_obj_has_index = extern("py_obj_has_index", (c_ptr,), c_int64)
 _ptr_is_class = extern("pcc_class_ptr_is_class", (c_ptr,), c_bool)
 _ptr_is_instance = extern("pcc_class_ptr_is_instance", (c_ptr,), c_bool)
 _strs_eq = extern("pcc_class_strs_eq", (c_ptr, c_ptr), c_int64)
+_new_unsafe_error = extern("pcc_class_new_unsafe_error", (c_ptr, c_ptr, c_ptr), c_ptr)
 _class_lookup_in_mro = extern("pcc_class_lookup_in_mro", (c_ptr, c_ptr), c_ptr)
 _attr_res_find = extern("pcc_class_attr_res_find", (c_ptr, c_ptr, c_int64), c_ptr)
 _attr_res_hold = extern("pcc_class_attr_res_hold", (c_ptr,), c_ptr)
@@ -1483,6 +1484,8 @@ def _number_new(tag: int, args: c_ptr) -> c_ptr:
             _number_new_type_error(tag, cls, 1)
         elif exact == 0 and tag != PY_TYPE_BYTES and py_class_number_base(cls) != tag:
             _number_new_type_error(tag, cls, 1)
+        elif ptr_eq(cls, global_load_ptr("pcc_type_cls_bool")) != 0:
+            _new_unsafe_error(pcc_gc_load_ptr(null(), root), cls, cls)
         elif tag == PY_TYPE_INT and py_tuple_len(positional) > 2:
             # A subtype reaches long_new's clinic, not int()'s vectorcall
             # check: "int() takes at most 2 arguments (3 given)".

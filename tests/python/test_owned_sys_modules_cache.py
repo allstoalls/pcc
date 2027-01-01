@@ -320,7 +320,8 @@ class ExtensionMemory(CacheMemory):
             pcc_extension_call_ptr0=lambda fn: fn(),
             target_sys_platform=lambda: self.cstr("darwin"), store_i32=self.write,
             pcc_capi_is_moduledef=lambda value: int(value is self.definition),
-            pcc_capi_module_from_def=lambda _definition, _name, _path: self.new_module(),
+            pcc_capi_module_spec=self.module_spec,
+            pcc_capi_module_from_def=lambda _definition, _name, _spec: self.new_module(),
             pcc_capi_module_run_exec_slots=self.run_exec,
             pcc_capi_state_attach_module=lambda _module: None,
             pcc_capi_type_type_ready=lambda: None,
@@ -366,6 +367,11 @@ class ExtensionMemory(CacheMemory):
         assert self.globals.get("pcc_sole_thread") == -1 and self.globals.get("pcc_counts_alone") == 0
         self.loads += 1
         return self.malloc(8)
+
+    def module_spec(self, name, path):
+        spec = self.object("spec")
+        spec.fields.update(name=self.text(name), origin=self.text(path) if path else None)
+        return spec
 
     def module_getattr(self, module, name):
         value = module.fields.get(("attr", self.text(name)))
@@ -418,7 +424,7 @@ def test_extension_module_file_is_its_library_path_unless_already_set():
     m = ExtensionMemory()
     preset = m.new_module()
     m.module_setattr(preset, m.cstr("__file__"), m.string(m.cstr("own.so"), 6))
-    m.ns["pcc_capi_module_from_def"] = lambda _definition, _name, _path: preset
+    m.ns["pcc_capi_module_from_def"] = lambda _definition, _name, _spec: preset
     assert m.load_extension() is preset
     assert preset.fields[("attr", "__file__")].text == "own.so"
 
@@ -430,14 +436,20 @@ def test_extension_module_belongs_to_the_package_of_its_name(name, package):
     module = m.new_module()
     m.module_setattr(module, m.cstr("__name__"), m.string(m.cstr("extension"), 9))
 
-    def from_definition(_definition, name, path):
-        created.append((m.text(name), m.text(path)))
+    def from_definition(_definition, name, spec):
+        assert spec.fields["name"] == m.text(name)
+        created.append(spec)
         return module
 
+    def execute(_definition, instance):
+        assert instance.fields[("attr", "__spec__")] is created[0]
+        return 0
+
     m.ns["pcc_capi_module_from_def"] = from_definition
-    m.ns["pcc_capi_module_run_exec_slots"] = lambda _definition, _module: 0
+    m.ns["pcc_capi_module_run_exec_slots"] = execute
     assert m.ns["py_native_extension_import"](m.cstr(name), m.cstr("test-extension.so")) is module
-    assert created == [(name, "test-extension.so")]
+    assert len(created) == 1 and created[0].refs == 1
+    assert created[0].fields == {"name": name, "origin": "test-extension.so"}
     assert module.fields[("attr", "__package__")].text == package
     assert module.fields[("attr", "__name__")].text == name
     assert m.error is None and not m.frames

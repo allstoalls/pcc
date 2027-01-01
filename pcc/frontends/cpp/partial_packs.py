@@ -157,18 +157,23 @@ class PartialPack:
         variant.definition_serial, variant.pack_elements = self.serial, frozenset(expansion.elements)
         return variant
 
-    def _matches(self, lengths, arguments):
-        """Whether the arguments are of the partial specialization with these lengths, whatever its body is."""
-        from pcc.frontends.cpp.class_template_partials import match
+    def _without_body(self, lengths, error):
+        """[temp.inst] A body expansion can fail even when its header
+        matches. Ordering needs the header alone. Only completing this
+        specialization requires its member declarations."""
         rest = self.rest
         for body, item in enumerate(rest):
             if isinstance(item, Group) and item.kind == "{":
                 self.rest = [Group(item.opening, [], item.closing), *rest[body + 1:]]
                 break
+        else:
+            raise error
         try:
-            return match(self._bind(lengths), arguments) is not None
+            variant = self._bind(lengths)
+            variant.pack_body_error = CppDiagnostic(error.code, error.message, error.coord)
+            return variant
         except SubstitutionFailure:
-            return False
+            return None
         finally:
             self.rest = rest
 
@@ -194,9 +199,9 @@ class PartialPack:
                     # is no type, so nothing matches (`void_t<typename C<P...>::type>`).
                     self.variants_by_length[lengths] = None
                 except CppDiagnostic as error:
-                    if error.code != "cpp.invalid-pack" or self._matches(lengths, arguments):
+                    if error.code != "cpp.invalid-pack":
                         raise
-                    continue  # An expansion in the class takes two packs whose lengths differ.
+                    self.variants_by_length[lengths] = self._without_body(lengths, error)
             if self.variants_by_length[lengths] is not None:
                 yield self.variants_by_length[lengths]
 

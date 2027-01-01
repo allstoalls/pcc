@@ -4,19 +4,27 @@ Falsity is ``(A : Sort(0)) -> A``: a proof of everything. A closed term without
 a redex never has this type. A proof of falsity in the core would therefore
 have to be a term whose reduction never ends. That such terms do not exist is
 not proved here.
+
+A term without a redex is stuck when it is a variable, an application or a
+recursion: it waits for a function or a number that is not there. A closed term
+is never stuck, and with one type as the only variable the stuck terms are that
+variable alone.
 """
 from __future__ import annotations
 from dataclasses import dataclass
-from pcc.proof.prelude import Both, Cons, Empty, Eq, List, Nil, Refl
+from pcc.proof.prelude import Both, Cons, Empty, Eq, Inl, Inr, List, Nil, Or, Refl, Tt, absurd
 from pcc.proof.rules_check import is_type, num_type, sort_type, succ_type, var_type, zero_type
+from pcc.proof.rules_erasure import Ext, blocked_num, blocked_prod, blocked_sort, ext_rename
+from pcc.proof.rules_extensional import turn
 from pcc.proof.rules_fits import (
-    Fits, Follow, Grow, Same, above_num, alike_fits, fits_then, larger, num_fits_no_prod, prod_fits, sort_fits_no_prod,
+    Equivalent, Fits, Follow, Grow, Same, above_num, ext_fits, fits_then, larger, num_fits_no_prod, prod_fits, prod_fits_no_num, sort_fits_no_num,
+    sort_fits_no_prod,
 )
 from pcc.proof.rules_reduction import (
-    Alike, Go, Meet, Pars, Parts, ParVar, Stay, alike_rename, alike_turn, num_stays, prod_stays, sort_stays,
+    Alike, Go, Meet, Pars, Parts, ParVar, Stay, num_stays, prod_stays, sort_stays,
 )
-from pcc.proof.rules_terms import App, Lam, Num, Prod, Sort, Succ, Term, Var, Zero, shift
-from pcc.proof.rules_typing import At, Convert, Here, LamPart, OfApp, OfProd, OfVar, There, Typed, lam_parts
+from pcc.proof.rules_terms import App, Lam, Num, Prod, Rec, Sort, Succ, Term, Var, Zero, shift
+from pcc.proof.rules_typing import At, Convert, Here, LamPart, OfApp, OfProd, OfVar, RecPart, There, Typed, lam_parts, rec_parts
 from pcc.proof.runtime import Bool, Data, Nat, impossible, suc
 
 
@@ -41,6 +49,12 @@ def finished(t: Term) -> Bool:
             return True
         case Succ(n):
             return finished(n)
+        case Rec(_, _, _, Zero()):
+            return False
+        case Rec(_, _, _, Succ(_)):
+            return False
+        case Rec(p, z, s, n):
+            return finished(n) if (finished(s) if (finished(z) if finished(p) else False) else False) else False
 
 
 def is_lam(t: Term) -> Bool:
@@ -110,20 +124,24 @@ def sort_fits_no_var(n: Nat, x: Nat, e: Fits[Sort(n), Var(x)]) -> Empty:
     match e:
         case Same(alike):
             return sort_is_no_var(n, x, alike)
+        case Equivalent(equal):
+            return blocked_sort(Var(x), n, Tt(), turn(equal))
         case Grow(_, m, _, right, _):
-            return sort_no_var(m, x, var_stays(x, right))
+            return blocked_sort(Var(x), m, Tt(), right)
         case Follow(_, _, p, q, _, right, _, _):
-            return prod_no_var(p, q, x, var_stays(x, right))
+            return blocked_prod(Var(x), p, q, Tt(), right)
 
 
 def prod_fits_no_var(a: Term, b: Term, x: Nat, e: Fits[Prod(a, b), Var(x)]) -> Empty:
     match e:
         case Same(alike):
             return prod_is_no_var(a, b, x, alike)
+        case Equivalent(equal):
+            return blocked_prod(Var(x), a, b, Tt(), turn(equal))
         case Grow(_, m, _, right, _):
-            return sort_no_var(m, x, var_stays(x, right))
+            return blocked_sort(Var(x), m, Tt(), right)
         case Follow(_, _, p, q, _, right, _, _):
-            return prod_no_var(p, q, x, var_stays(x, right))
+            return blocked_prod(Var(x), p, q, Tt(), right)
 
 
 def num_no_var(x: Nat, e: Eq[Num(), Var(x)]) -> Empty:
@@ -139,7 +157,7 @@ def num_is_no_var(x: Nat, e: Alike[Num(), Var(x)]) -> Empty:
 
 
 def num_fits_no_var(x: Nat, e: Fits[Num(), Var(x)]) -> Empty:
-    return num_no_var(x, var_stays(x, above_num(Var(x), e)))
+    return blocked_num(Var(x), Tt(), above_num(Var(x), e))
 
 
 class AppParts[ctx: List[Term], f: Term, m: Term](Data):
@@ -199,7 +217,93 @@ def prod_type(ctx: List[Term], a: Term, b: Term, c: Term, d: Typed[ctx, Prod(a, 
                     return IsSort(n, fits_then(Sort(n), old, c, one, fits))
 
 
-# -- with no variable, nothing finished but a function is applied ------------
+# -- what is stuck, and what is built ------------------------------------------
+
+
+def is_stuck(t: Term) -> Bool:
+    """A variable, an application or a recursion."""
+    match t:
+        case Var(_):
+            return True
+        case App(_, _):
+            return True
+        case Rec(_, _, _, _):
+            return True
+        case _:
+            return False
+
+
+def is_count(t: Term) -> Bool:
+    match t:
+        case Zero():
+            return True
+        case Succ(_):
+            return True
+        case _:
+            return False
+
+
+def whether(b: Bool) -> Or[Eq[b, True], Eq[b, False]]:
+    match b:
+        case True:
+            return Inl(Refl())
+        case False:
+            return Inr(Refl())
+
+
+def not_function(ctx: List[Term], t: Term, a: Term, b: Term, d: Typed[ctx, t, Prod(a, b)], plain: Eq[is_lam(t), False], built: Eq[is_stuck(t), False]) -> Empty:
+    """What is built and has a function type is a function."""
+    match t:
+        case Var(_):
+            return impossible(built)
+        case Sort(n):
+            return sort_fits_no_prod(suc(n), a, b, sort_type(ctx, n, Prod(a, b), d))
+        case Prod(x, y):
+            match prod_type(ctx, x, y, Prod(a, b), d):
+                case IsSort(n, fits):
+                    return sort_fits_no_prod(n, a, b, fits)
+        case Lam(_, _):
+            return impossible(plain)
+        case App(_, _):
+            return impossible(built)
+        case Num():
+            return sort_fits_no_prod(0, a, b, num_type(ctx, Prod(a, b), d))
+        case Zero():
+            return num_fits_no_prod(a, b, zero_type(ctx, Prod(a, b), d))
+        case Succ(n):
+            return num_fits_no_prod(a, b, succ_type(ctx, n, Prod(a, b), d))
+        case Rec(_, _, _, _):
+            return impossible(built)
+
+
+def not_number(ctx: List[Term], t: Term, d: Typed[ctx, t, Num()], plain: Eq[is_count(t), False], built: Eq[is_stuck(t), False]) -> Empty:
+    """What is built and is a number is zero or a successor."""
+    match t:
+        case Var(_):
+            return impossible(built)
+        case Sort(n):
+            return sort_fits_no_num(suc(n), sort_type(ctx, n, Num(), d))
+        case Prod(x, y):
+            match prod_type(ctx, x, y, Num(), d):
+                case IsSort(n, fits):
+                    return sort_fits_no_num(n, fits)
+        case Lam(x, y):
+            match lam_parts(ctx, x, y, Num(), d):
+                case LamPart(r, _, _, _, _, _, fits):
+                    return prod_fits_no_num(x, r, fits)
+        case App(_, _):
+            return impossible(built)
+        case Num():
+            return sort_fits_no_num(0, num_type(ctx, Num(), d))
+        case Zero():
+            return impossible(plain)
+        case Succ(_):
+            return impossible(plain)
+        case Rec(_, _, _, _):
+            return impossible(built)
+
+
+# -- with no variable, nothing finished is stuck -----------------------------
 
 
 def nothing_there(x: Nat, p: Place[Nil(), x]) -> Empty:
@@ -208,74 +312,117 @@ def nothing_there(x: Nat, p: Place[Nil(), x]) -> Empty:
             return impossible(at)
 
 
-def none_applied(t: Term, a: Term, b: Term, d: Typed[Nil(), t, Prod(a, b)], done: Eq[finished(t), True], plain: Eq[is_lam(t), False]) -> Empty:
+def none_stuck(t: Term, c: Term, d: Typed[Nil(), t, c], done: Eq[finished(t), True], stuck: Eq[is_stuck(t), True]) -> Empty:
+    """A closed term without a redex waits for nothing."""
     match t:
         case Var(x):
-            return nothing_there(x, var_place(Nil(), x, Prod(a, b), d))
-        case Sort(n):
-            return sort_fits_no_prod(suc(n), a, b, sort_type(Nil(), n, Prod(a, b), d))
-        case Prod(x, y):
-            match prod_type(Nil(), x, y, Prod(a, b), d):
-                case IsSort(n, fits):
-                    return sort_fits_no_prod(n, a, b, fits)
-        case Lam(_, _):
-            return impossible(plain)
+            return nothing_there(x, var_place(Nil(), x, c, d))
         case App(Lam(_, _), _):
             return impossible(done)
         case App(f, m):
-            match app_parts(Nil(), f, m, Prod(a, b), d):
-                case AppPart(p, q, df):
-                    return none_applied(f, p, q, df, one_of(finished(f), finished(m), done), Refl())
+            match app_parts(Nil(), f, m, c, d), whether(is_stuck(f)):
+                case (AppPart(p, q, df), Inl(yes)):
+                    return none_stuck(f, Prod(p, q), df, one_of(finished(f), finished(m), done), yes)
+                case (AppPart(p, q, df), Inr(no)):
+                    return not_function(Nil(), f, p, q, df, Refl(), no)
+        case Rec(_, _, _, Zero()):
+            return impossible(done)
+        case Rec(_, _, _, Succ(_)):
+            return impossible(done)
+        case Rec(p, z, s, n):
+            match rec_parts(Nil(), p, z, s, n, c, d), whether(is_stuck(n)):
+                case (RecPart(_, _, _, _, dn), Inl(yes)):
+                    return none_stuck(n, Num(), dn, other_of(finished(s) if (finished(z) if finished(p) else False) else False, finished(n), done), yes)
+                case (RecPart(_, _, _, _, dn), Inr(no)):
+                    return not_number(Nil(), n, dn, Refl(), no)
+        case Sort(_):
+            return impossible(stuck)
+        case Prod(_, _):
+            return impossible(stuck)
+        case Lam(_, _):
+            return impossible(stuck)
         case Num():
-            return sort_fits_no_prod(0, a, b, num_type(Nil(), Prod(a, b), d))
+            return impossible(stuck)
         case Zero():
-            return num_fits_no_prod(a, b, zero_type(Nil(), Prod(a, b), d))
-        case Succ(n):
-            return num_fits_no_prod(a, b, succ_type(Nil(), n, Prod(a, b), d))
+            return impossible(stuck)
+        case Succ(_):
+            return impossible(stuck)
 
 
-# -- with one type as the only variable, neither ------------------------------
+def none_applied(t: Term, a: Term, b: Term, d: Typed[Nil(), t, Prod(a, b)], done: Eq[finished(t), True], plain: Eq[is_lam(t), False]) -> Empty:
+    """With no variable, nothing finished but a function has a function type."""
+    match whether(is_stuck(t)):
+        case Inl(yes):
+            return none_stuck(t, Prod(a, b), d, done, yes)
+        case Inr(no):
+            return not_function(Nil(), t, a, b, d, plain, no)
 
 
-def the_variable(k: Term, small: Alike[k, Sort(0)], x: Nat, c: Term, d: Typed[Cons(k, Nil()), Var(x), c]) -> Fits[Sort(0), c]:
+# -- with one type as the only variable, only the variable is stuck -----------
+
+
+def the_variable(k: Term, small: Ext[k, Sort(0)], x: Nat, c: Term, d: Typed[Cons(k, Nil()), Var(x), c]) -> Fits[Sort(0), c]:
     match x, var_place(Cons(k, Nil()), x, c, d):
         case (0, IsAt(_, _)):
-            return alike_fits(Sort(0), shift(k), c, alike_turn(alike_rename(suc, k, Sort(0), small)), var_type(Cons(k, Nil()), 0, shift(k), Here(Refl()), c, d))
+            return ext_fits(Sort(0), shift(k), c, turn(ext_rename(suc, k, Sort(0), small)), var_type(Cons(k, Nil()), 0, shift(k), Here(Refl()), c, d))
         case (_, IsAt(_, There(_, at, _))):
             return impossible(at)
 
 
-def one_applied(
-    k: Term, small: Alike[k, Sort(0)], t: Term, a: Term, b: Term, d: Typed[Cons(k, Nil()), t, Prod(a, b)], done: Eq[finished(t), True],
-    plain: Eq[is_lam(t), False],
-) -> Empty:
+def one_stuck(
+    k: Term, small: Ext[k, Sort(0)], t: Term, c: Term, d: Typed[Cons(k, Nil()), t, c], done: Eq[finished(t), True], stuck: Eq[is_stuck(t), True],
+) -> Fits[Sort(0), c]:
+    """What is stuck is the variable, whose type is the first universe."""
     match t:
         case Var(x):
-            return sort_fits_no_prod(0, a, b, the_variable(k, small, x, Prod(a, b), d))
-        case Sort(n):
-            return sort_fits_no_prod(suc(n), a, b, sort_type(Cons(k, Nil()), n, Prod(a, b), d))
-        case Prod(x, y):
-            match prod_type(Cons(k, Nil()), x, y, Prod(a, b), d):
-                case IsSort(n, fits):
-                    return sort_fits_no_prod(n, a, b, fits)
-        case Lam(_, _):
-            return impossible(plain)
+            return the_variable(k, small, x, c, d)
         case App(Lam(_, _), _):
             return impossible(done)
         case App(f, m):
-            match app_parts(Cons(k, Nil()), f, m, Prod(a, b), d):
-                case AppPart(p, q, df):
-                    return one_applied(k, small, f, p, q, df, one_of(finished(f), finished(m), done), Refl())
+            match app_parts(Cons(k, Nil()), f, m, c, d), whether(is_stuck(f)):
+                case (AppPart(p, q, df), Inl(yes)):
+                    return absurd(sort_fits_no_prod(0, p, q, one_stuck(k, small, f, Prod(p, q), df, one_of(finished(f), finished(m), done), yes)))
+                case (AppPart(p, q, df), Inr(no)):
+                    return absurd(not_function(Cons(k, Nil()), f, p, q, df, Refl(), no))
+        case Rec(_, _, _, Zero()):
+            return impossible(done)
+        case Rec(_, _, _, Succ(_)):
+            return impossible(done)
+        case Rec(p, z, s, n):
+            match rec_parts(Cons(k, Nil()), p, z, s, n, c, d), whether(is_stuck(n)):
+                case (RecPart(_, _, _, _, dn), Inl(yes)):
+                    return absurd(sort_fits_no_num(0, one_stuck(
+                        k, small, n, Num(), dn, other_of(finished(s) if (finished(z) if finished(p) else False) else False, finished(n), done), yes
+                    )))
+                case (RecPart(_, _, _, _, dn), Inr(no)):
+                    return absurd(not_number(Cons(k, Nil()), n, dn, Refl(), no))
+        case Sort(_):
+            return impossible(stuck)
+        case Prod(_, _):
+            return impossible(stuck)
+        case Lam(_, _):
+            return impossible(stuck)
         case Num():
-            return sort_fits_no_prod(0, a, b, num_type(Cons(k, Nil()), Prod(a, b), d))
+            return impossible(stuck)
         case Zero():
-            return num_fits_no_prod(a, b, zero_type(Cons(k, Nil()), Prod(a, b), d))
-        case Succ(n):
-            return num_fits_no_prod(a, b, succ_type(Cons(k, Nil()), n, Prod(a, b), d))
+            return impossible(stuck)
+        case Succ(_):
+            return impossible(stuck)
+
+
+def one_applied(
+    k: Term, small: Ext[k, Sort(0)], t: Term, a: Term, b: Term, d: Typed[Cons(k, Nil()), t, Prod(a, b)], done: Eq[finished(t), True],
+    plain: Eq[is_lam(t), False],
+) -> Empty:
+    match whether(is_stuck(t)):
+        case Inl(yes):
+            return sort_fits_no_prod(0, a, b, one_stuck(k, small, t, Prod(a, b), d, done, yes))
+        case Inr(no):
+            return not_function(Cons(k, Nil()), t, a, b, d, plain, no)
 
 
 def none_of_it(
-    k: Term, small: Alike[k, Sort(0)], t: Term, c: Term, is_: Fits[c, Var(0)], d: Typed[Cons(k, Nil()), t, c], done: Eq[finished(t), True],
+    k: Term, small: Ext[k, Sort(0)], t: Term, c: Term, is_: Fits[c, Var(0)], d: Typed[Cons(k, Nil()), t, c], done: Eq[finished(t), True],
 ) -> Empty:
     """Nothing finished is a member of an unknown type."""
     match t:
@@ -303,6 +450,12 @@ def none_of_it(
             return num_fits_no_var(0, fits_then(Num(), c, Var(0), zero_type(Cons(k, Nil()), c, d), is_))
         case Succ(n):
             return num_fits_no_var(0, fits_then(Num(), c, Var(0), succ_type(Cons(k, Nil()), n, c, d), is_))
+        case Rec(_, _, _, Zero()):
+            return impossible(done)
+        case Rec(_, _, _, Succ(_)):
+            return impossible(done)
+        case Rec(p, z, s, n):
+            return sort_fits_no_var(0, 0, fits_then(Sort(0), c, Var(0), one_stuck(k, small, Rec(p, z, s, n), c, d, done, Refl()), is_))
 
 
 def no_finished_proof(t: Term, d: Typed[Nil(), t, Prod(Sort(0), Var(0))], done: Eq[finished(t), True]) -> Empty:
@@ -333,3 +486,9 @@ def no_finished_proof(t: Term, d: Typed[Nil(), t, Prod(Sort(0), Var(0))], done: 
             return num_fits_no_prod(Sort(0), Var(0), zero_type(Nil(), Prod(Sort(0), Var(0)), d))
         case Succ(n):
             return num_fits_no_prod(Sort(0), Var(0), succ_type(Nil(), n, Prod(Sort(0), Var(0)), d))
+        case Rec(_, _, _, Zero()):
+            return impossible(done)
+        case Rec(_, _, _, Succ(_)):
+            return impossible(done)
+        case Rec(p, z, s, n):
+            return none_stuck(Rec(p, z, s, n), Prod(Sort(0), Var(0)), d, done, Refl())

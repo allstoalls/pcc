@@ -4,7 +4,7 @@ including throw/send."""
 from pcc.ir.compat import ir
 
 from pcc.frontends.python.codegen.generator_lowering import (
-    begin_waiting_step, delegation_passes, finish_waiting_step, steps_can_wait,
+    begin_waiting_step, delegation_passes, finish_waiting_step, free_generator_operands, steps_can_wait,
 )
 
 _CSTR = ir.IntType(8).as_pointer()
@@ -179,7 +179,10 @@ def emit_resumable_delegation(host, expr, start):
             host.builder.position_at_end(ready)
         host._release_slot_call_roots(tuple(roots[1:]) if sink is None else tuple(roots))
         if sink is None:
-            return host._take_slot_call_root(output)
+            value = host._take_slot_call_root(output)
+            free_generator_operands(host, roots)
+            return value
+        free_generator_operands(host, roots)
         return host.builder.load(output, name=host._fresh("await.result.current"))
     finally:
         host._try_err_block = previous

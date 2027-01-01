@@ -16,6 +16,10 @@ def described_counted_branch(version: Nat) -> Bool:
     return version == 2
 
 
+def described_deferred_branch(version: Nat) -> Bool:
+    return version == 3
+
+
 def fixed_visit(read: Fn[Nat, Nat], owner: Nat, total: Nat, cursor: Nat, budget: Nat) -> List[Slot]:
     match budget:
         case 0:

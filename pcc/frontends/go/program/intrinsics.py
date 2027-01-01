@@ -1,7 +1,8 @@
 """Functions without a body in Go that the compiler writes itself, and some whose instruction is better than their body.
 
 Each gets the writer, the values of the arguments, the type of the function, and the expression of the call or None.
-One thread runs all goroutines, so an atomic operation is a plain one: nothing else runs between its two halves.
+One thread at a time runs goroutines, and it changes only in system calls, so an atomic operation is a plain one:
+nothing else runs between its two halves.
 """
 from __future__ import annotations
 
@@ -241,6 +242,25 @@ def _call_adapter(writer, values, type, call):
     return []
 
 
+@intrinsic("reflect.anycalls")
+def _any_calls(writer, values, type, call):
+    from .descriptors import any_calls
+    return [[any_calls(writer)]]
+
+
+@intrinsic("reflect.anystubs")
+def _any_stubs(writer, values, type, call):
+    from .descriptors import any_stubs
+    return [[any_stubs(writer)]]
+
+
+@intrinsic("reflect.callblock")
+def _call_block(writer, values, type, call):
+    """`callblock(function, code, block)`: call one of the functions of `anycalls`."""
+    writer.emit("call void " + values[0][0][1] + "(ptr " + values[1][0][1] + ", ptr " + values[2][0][1] + ")")
+    return []
+
+
 def _nothing(writer, values, type, call):
     return [writer.nothing(one) for one in type.results]
 
@@ -266,6 +286,15 @@ def _caller(writer, values, type, call):
 def _callers_stack(writer, values, type, call):
     frame = writer.add(writer.library("ptr", "llvm.frameaddress.p0", ("i32", "0")), 16)
     return [[writer.give("i64", "ptrtoint ptr " + frame[1] + " to i64")]]
+
+
+@intrinsic("runtime.claim")
+def _claim(writer, values, type, call):
+    """The one comparison and exchange that other threads see: see `pcc_thread.go`."""
+    (address,), (old,), (new,) = values
+    found = writer.give("{ i32, i1 }", "cmpxchg ptr " + address[1] + ", i32 " + old[1] + ", i32 " + new[1]
+                        + " seq_cst seq_cst")
+    return [[writer.give("i1", "extractvalue { i32, i1 } " + found[1] + ", 1")]]
 
 
 @intrinsic("runtime.stackpointer")

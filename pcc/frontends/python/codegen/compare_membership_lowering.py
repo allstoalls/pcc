@@ -2349,39 +2349,131 @@ class CompareMembershipLoweringMixin:
             ),
         )
 
-    def _emit_chain_pair(self, pair, left, right, output):
-        """Both operands have been evaluated and live in owning slots."""
-        op = pair.op
-        if op in _RICH_OPERATIONS:
-            self._slot_call_runtime_call(
-                "py_obj_richcompare", (left, right), result_slot=output,
-                suffix_args=(ir.Constant(_I64, _RICH_OPERATIONS[op]),), span=pair.span,
+    def _chain_word(self, operand):
+        """The word of the object in an operand's slot."""
+        return self.builder.load(operand, name=self._fresh("chain.word"))
+
+    def _publish_chain_bit(self, bit, output, last):
+        """Give the empty ``output`` the bool of ``bit``; before the last pair
+        only a false one, which is then the answer of the whole chain."""
+        false_object = self.builder.load(
+            declare_runtime_global(self.module, "py_False"), name=self._fresh("chain.false.object"),
+        )
+        other = ir.Constant(_CSTR, None)
+        if last:
+            other = self.builder.load(
+                declare_runtime_global(self.module, "py_True"), name=self._fresh("chain.true.object"),
             )
-            return
+        answer = self.builder.select(bit, other, false_object, name=self._fresh("chain.bool"))
+        self._note_never_gc_object(answer)
+        self._publish_slot_call_owned(output, answer, label="chained comparison")
+
+    def _clear_chain_root(self, slot):
+        self.builder.call(self.runtime["pcc_gc_store_root"],
+                          [self._as_gc_ptr(slot), ir.Constant(_CSTR, None)])
+
+    def _emit_chain_pair(self, pair, left, right, output, last, need_truth):
+        """Compare the objects in ``left`` and ``right``; answer the truth.
+
+        Afterwards ``output`` owns the comparison's own object if that is the
+        chain's answer, a false one or the last, and nothing if the chain goes
+        on or only its truth is asked. No truth is asked of the last object
+        otherwise: that is the program's to do."""
+        op = pair.op
         if op in ("is", "is not"):
             bit = self.builder.icmp_signed(
-                "==" if op == "is" else "!=", self.builder.load(left), self.builder.load(right),
+                "==" if op == "is" else "!=", self._chain_word(left), self._chain_word(right),
+                name=self._fresh("chain.is"),
             )
-        elif op in ("in", "not in"):
+            if not need_truth:
+                self._publish_chain_bit(bit, output, last)
+            return bit
+        if op in ("in", "not in"):
             hit = self._slot_call_runtime_call("py_obj_contains", (right, left), span=pair.span)
-            bit = self.builder.icmp_signed("!=" if op == "in" else "==", hit, ir.Constant(_I64, 0))
-        else:
+            bit = self.builder.icmp_signed(
+                "!=" if op == "in" else "==", hit, ir.Constant(_I64, 0), name=self._fresh("chain.in"),
+            )
+            if not need_truth:
+                self._publish_chain_bit(bit, output, last)
+            return bit
+        if op not in _RICH_OPERATIONS:
             raise L1CodegenError("unknown comparison in chain: " + op)
+        # Two small ints: their words order as their values, no program can
+        # replace int's comparisons, and the answer is a bool.
+        words = self._chain_word(left), self._chain_word(right)
+        known = number_of(self, words[0], pair.lhs), number_of(self, words[1], pair.rhs)
+        left_bits = word_of(self, words[0], known[0], "chain.left.bits")
+        right_bits = word_of(self, words[1], known[1], "chain.right.bits")
+        small = are_small(self, left_bits, right_bits, known)
+        fast_block = self.current_function.append_basic_block(self._fresh("chain.int"))
+        slow_block = self._block_for_other_operands("chain.object", pair)
+        done_block = self.current_function.append_basic_block(self._fresh("chain.compared"))
+        self.builder.cbranch(small, fast_block, slow_block)
+        self.builder.position_at_end(fast_block)
+        fast = self.builder.icmp_signed(op, left_bits, right_bits, name=self._fresh("chain.int.truth"))
+        if not need_truth:
+            self._publish_chain_bit(fast, output, last)
+        self.builder.branch(done_block)
+        self.builder.position_at_end(slow_block)
         self._slot_call_runtime_call(
-            "py_bool_from_bit", (), result_slot=output,
-            suffix_args=(self.builder.zext(bit, _I32),), span=pair.span,
+            "py_obj_richcompare", (left, right), result_slot=output,
+            suffix_args=(ir.Constant(_I64, _RICH_OPERATIONS[op]),), span=pair.span,
         )
+        if last and not need_truth:
+            self.builder.branch(done_block)
+            self.builder.position_at_end(done_block)
+            return None
+        # The operands go, the right one first, before the answer is asked for its truth.
+        for operand in (right, left) if last else (left,):
+            if not self._slot_call_only_reads(operand):
+                self._clear_chain_root(operand)
+        truth = self._slot_call_runtime_call("py_obj_truthy", (output,), span=pair.span)
+        slow = self.builder.icmp_signed("!=", truth, ir.Constant(_I64, 0), name=self._fresh("chain.object.truth"))
+        slow_end = self.builder.block
+        if need_truth:
+            self._clear_chain_root(output)
+        else:
+            goes_on = self.current_function.append_basic_block(self._fresh("chain.object.true"))
+            self.builder.cbranch(slow, goes_on, done_block)
+            self.builder.position_at_end(goes_on)
+            self._clear_chain_root(output)
+        after = self.builder.block
+        self.builder.branch(done_block)
+        self.builder.position_at_end(done_block)
+        bit = self.builder.phi(_I1, name=self._fresh("chain.pair.truth"))
+        bit.add_incoming(fast, fast_block)
+        if after is not slow_end:
+            bit.add_incoming(slow, slow_end)
+        bit.add_incoming(slow, after)
+        return bit
 
     def _chain_cleanup(self, live, target):
         self._try_err_block = self._slot_call_cleanup_block(live, target)
         self._cpy_operand_cleanup_block = self._try_err_block
 
-    def _emit_chain_slots(self, expr, need_truth):
-        """Carry the middle owner across each short circuit.
+    def _emit_chain_carry(self, left, right, span):
+        """The slot with the right operand of a pair, which is the left one of
+        the next; the left operand is let go of. A slot that is only read has
+        no owner to move; of two owning ones the older stays, so that they
+        leave the frame in order."""
+        if self._slot_call_only_reads(right):
+            self._release_slot_call_roots((left,))
+            return right
+        if self._slot_call_only_reads(left):
+            return right
+        self._clear_chain_root(left)
+        moved = self._emit_root_slot_move(left, right, label="chain.carry")
+        self._slot_call_check_status(moved, "comparison operand move", span)
+        self._slot_call_note_published(left)
+        self._release_slot_call_roots((right,))
+        return left
 
-        Root at most the answer and two operands. Move the right owner into
-        the older slot before leaving its lexical frame. The chain returns
-        the first false object or the final comparison's actual value.
+    def _emit_chain_slots(self, expr, need_truth):
+        """Evaluate each operand once and stop at the first false answer.
+
+        Root at most the answer and two operands. The chain returns the
+        first false object or the final comparison's actual value; when only
+        the truth is asked, the answer's slot is empty in the end.
         """
         pairs = boolean_operands(expr)
         previous = self._current_try_err_block()
@@ -2392,32 +2484,23 @@ class CompareMembershipLoweringMixin:
         exits = []
         try:
             self._chain_cleanup((output,), target)
-            left = self._emit_slot_call_operand(pairs[0].lhs, "chain.left")
+            left = self._emit_slot_call_read_operand(pairs[0].lhs, "chain.left", (pairs[0].rhs,))
             for index, pair in enumerate(pairs):
                 last = index == len(pairs) - 1
                 self._chain_cleanup((output, left), target)
-                right = self._emit_slot_call_operand(pair.rhs, "chain.right")
+                right = self._emit_slot_call_read_operand(
+                    pair.rhs, "chain.right", () if last else (pairs[index + 1].rhs,),
+                )
                 self._chain_cleanup((output, left, right), target)
-                self._emit_chain_pair(pair, left, right, output)
+                bit = self._emit_chain_pair(pair, left, right, output, last, need_truth)
                 if last:
                     self._release_slot_call_roots((left, right))
-                    self._chain_cleanup((output,), target)
-                else:
-                    self.builder.call(self.runtime["pcc_gc_store_root"],
-                                      [self._as_gc_ptr(left), ir.Constant(_CSTR, None)])
-                    moved = self._emit_root_slot_move(left, right, label="chain.carry")
-                    self._slot_call_check_status(moved, "comparison operand move", pair.span)
-                    self._slot_call_note_published(left)
-                    self._release_slot_call_roots((right,))
-                    self._chain_cleanup((output, left), target)
-                if not last or need_truth:
-                    truth = self._slot_call_runtime_call("py_obj_truthy", (output,), span=pair.span)
-                    bit = self.builder.icmp_signed("!=", truth, ir.Constant(_I64, 0))
-                if last:
                     if need_truth:
                         exits.append((bit, self.builder.block))
                     self.builder.branch(done)
                     break
+                left = self._emit_chain_carry(left, right, pair.span)
+                self._chain_cleanup((output, left), target)
                 short = self.current_function.append_basic_block(self._fresh("chain.false"))
                 more = self.current_function.append_basic_block(self._fresh("chain.next"))
                 self.builder.cbranch(bit, more, short)
@@ -2426,8 +2509,6 @@ class CompareMembershipLoweringMixin:
                 exits.append((ir.Constant(_I1, 0), self.builder.block))
                 self.builder.branch(done)
                 self.builder.position_at_end(more)
-                self.builder.call(self.runtime["pcc_gc_store_root"],
-                                  [self._as_gc_ptr(output), ir.Constant(_CSTR, None)])
             self.builder.position_at_end(done)
             result_truth = None
             if need_truth:

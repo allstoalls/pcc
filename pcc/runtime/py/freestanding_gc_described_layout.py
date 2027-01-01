@@ -8,7 +8,7 @@ are scalar metadata, never managed edges. No allocation nor root publication
 is admitted here; the collector's tag dispatch remains unchanged.
 """
 from pcc import i64
-from pcc.extern import c_abi_export
+from pcc.extern import c_abi_export, c_int64, c_ptr, extern
 from pcc.unsafe import call_void_ptr_i64_ptr, load_i64, load_ptr, ptr_add, ptr_is_null, store_i64, store_ptr
 
 __pcc_freestanding__ = True
@@ -21,11 +21,18 @@ _COUNTED_VERSION = 2
 _COUNTED_START = 24
 _COUNTED_SLOTS = 32
 _COUNTED_ELEMENT_SLOTS = 40
+# The objects whose pointers are addresses, also of a byte inside of another
+# (py_deferred_counts.py).
+_DEFERRED_VERSION = 3
 _DESC_HEADER_BYTES = 40
 _OBJECT_DESCRIPTOR_OFFSET = 16
 _OBJECT_REPEAT_COUNT_OFFSET = 24
 _OBJECT_FIELDS_OFFSET = 32
 _MAX_I64 = 9223372036854775807
+
+pcc_gc_deferred_visit_slots_slice = extern(
+    "pcc_gc_deferred_visit_slots_slice", (c_ptr, c_int64, c_int64, c_ptr, c_ptr, c_ptr), c_int64
+)
 
 
 @c_abi_export("pcc_gc_described_extent")
@@ -169,6 +176,8 @@ def pcc_gc_described_visit_slots_slice(owner, cursor: i64, limit: i64, visitor, 
         return 0
     if load_i64(descriptor, 0) == _COUNTED_VERSION:
         return _visit_counted_slots(owner, descriptor, cursor, limit, visitor, context, state_out)
+    if load_i64(descriptor, 0) == _DEFERRED_VERSION:
+        return pcc_gc_deferred_visit_slots_slice(owner, cursor, limit, visitor, context, state_out)
     prefix: i64 = load_i64(descriptor, 8)
     stride: i64 = load_i64(descriptor, 16)
     fixed_refs: i64 = load_i64(descriptor, 24)

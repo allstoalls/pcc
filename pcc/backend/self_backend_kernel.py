@@ -958,6 +958,8 @@ class IndexedFunctionKernel:
     error_edge_scalars: CompilerIntArena
     error_edge_spans: CompilerIntArena
     error_landing_scalars: CompilerIntArena
+    error_landing_slots: dict[int, int]
+    error_landing_slots_known: bool
     value_scalars: CompilerIntArena
     definition_positions: CompilerIntArena
     definition_position_values: list[int]
@@ -1018,6 +1020,8 @@ class IndexedFunctionKernel:
         "error_edge_scalars",
         "error_edge_spans",
         "error_landing_scalars",
+        "error_landing_slots",
+        "error_landing_slots_known",
         "phi_diagnostic_projections",
         "value_scalars",
         "used_value_ids",
@@ -1206,6 +1210,8 @@ class IndexedFunctionKernel:
             self.error_landing_scalars = (
                 CompilerIntArena() if seed is None else seed.error_landing_scalars
             )
+            self.error_landing_slots: dict[int, int] = {}
+            self.error_landing_slots_known = False
             self.phi_diagnostic_projections = 0
             private_value_scalars = CompilerIntArena()
             self.value_scalars = private_value_scalars
@@ -2224,8 +2230,26 @@ class IndexedFunctionKernel:
             edge_id * INLINE_ERROR_EDGE_WIDTH + 6
         )
 
+    def index_error_landings(self) -> None:
+        """Look a landing up by its block from now on.
+
+        The function is finished: nobody adds or changes a landing any more.
+        A module body has thousands of them and ten times as many edges that
+        ask, each of which would otherwise read all the pairs before its own.
+        """
+        self.error_landing_slots = {}
+        count = len(self.error_landing_scalars) // 2
+        index = count - 1
+        while index >= 0:
+            pair: CompilerInt2 = self.error_landing_scalars.get2_unchecked(index)
+            self.error_landing_slots[pair.first] = pair.second
+            index -= 1
+        self.error_landing_slots_known = True
+
     def inline_error_landing_slot(self, block_id: int) -> int:
         """The i32 alloca value a shared frame landing reads, or -1."""
+        if self.error_landing_slots_known:
+            return self.error_landing_slots.get(block_id, -1)
         landings = self.error_landing_scalars
         if (type(self) is IndexedFunctionKernel and type(landings) is CompilerIntArena
                 and type(block_id) is int and type(landings._values) is list
@@ -3829,6 +3853,8 @@ class IndexedFunctionKernel:
         self.error_edge_scalars.close()
         self.error_edge_spans.close()
         self.error_landing_scalars.close()
+        self.error_landing_slots = {}
+        self.error_landing_slots_known = False
         self.value_scalars.close()
         self.definition_positions.close()
         self.used_value_ids.close()

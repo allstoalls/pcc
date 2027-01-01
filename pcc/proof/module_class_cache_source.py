@@ -1,8 +1,9 @@
-"""Projection for strong-CAS publication of a completed immortal class.
+"""Projection for graph-locked release publication of a completed immortal class.
 
-Construction returns one unpublished owner; no external candidate escapes.
-A successful compare-exchange transfers that owner to the permanent cache;
-a failed candidate clears immortality and releases the frame owner.
+Construction returns one mortal, unlisted, untracked owner. A winner
+registers the class and becomes immortal under the graph lock, transfers
+its owner to the release-published cache. A losing candidate remains
+mortal and releases its frame owner.
 Readers acquire the same non-replaced word. These are scoped lifetime
 and atomic-operation premises, not a proof of every class operation.
 """

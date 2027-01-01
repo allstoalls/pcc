@@ -30,7 +30,7 @@ _WITHOUT_INIT = frozenset(("preempt.go", "arena.go", "mgcstack.go", "mgcwork.go"
 _MACHINES = {"internal/bytealg": "any", "internal/chacha8rand": "any", "internal/runtime/maps": "riscv64",
              "hash/crc32": "any", "math": "any"}
 
-_DIRECTIVE = re.compile(r"^//go:(linkname(?:std)?|cgo_import_dynamic|embed)[ \t]+([^\n]*)$", re.MULTILINE)
+_DIRECTIVE = re.compile(r"^[ \t]*//go:(linkname(?:std)?|cgo_import_dynamic|embed)[ \t]+([^\n]*)$", re.MULTILINE)
 _REQUIRE = re.compile(r"^\s*(?:require\s+)?([^\s()]+)\s+(v[^\s]+)", re.MULTILINE)
 _REPLACE = re.compile(r"^\s*(?:replace\s+)?([^\s()]+)(?:\s+(v\S+))?\s+=>\s+(\S+)(?:\s+(v\S+))?", re.MULTILINE)
 
@@ -256,7 +256,7 @@ class Program:
         for found in _DIRECTIVE.finditer(file.text):
             kind, words = found[1], found[2].split()
             if kind == "embed":
-                file.embeds.append((found.start(), found[2]))
+                file.embeds.append([found.start(), found[2], False])
             elif kind == "cgo_import_dynamic":
                 if len(words) >= 2:
                     self.dynamic[words[0]] = words[1].partition("#")[0]

@@ -9,6 +9,8 @@ does not run a terminal drop under lock. Closing checks the exact pointer.
 The four terminal paths (prepared, checked fast-last, checked general,
 known) return before any decrement or terminal finish when the helper
 takes this owner; the single-thread quiet leaf bypass has no user code.
+The short ends of a list, a tuple and a dict on the only thread decline
+while the word that is stored with the scope says that it is open.
 The collector opens before preparing weak callbacks, closes before
 releasing all table/world levels for user callbacks, reopens after
 reacquiring both, and closes after its final dematerialization. The

@@ -103,10 +103,10 @@ def value(a: Item, b: Item) -> Bool:
 def asked(a: Item, b: Item) -> Bool:
     """``_eq_value_asked``."""
     match a:
-        case Text(a_place, a_text):
+        case Text(_, a_text):
             match b:
-                case Text(b_place, b_text):
-                    return (True if (a_place == b_place and a_text == b_text) else (True if (a_text == b_text) else False))
+                case Text(_, b_text):
+                    return (True if (a_text == b_text) else False)
                 case Small(_):
                     return False
                 case Nothing():

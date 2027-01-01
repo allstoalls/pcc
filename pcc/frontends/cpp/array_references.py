@@ -22,6 +22,11 @@ def _decays(dtype):
 
 def argument_type(argument):
     """The type that overload resolution sees for this argument expression."""
+    # A braced initializer retains its original clauses for list and array
+    # initialization. A by-value deduction guide still sees the decayed
+    # type, while a reference candidate can bind the very same clause.
+    if _decays(argument.dtype):
+        return ArrayArgument(argument.dtype, argument.lvalue)
     return argument.dtype if argument.array_object is None else ArrayArgument(
         argument.array_object.dtype, argument.array_object.xvalue_object is None)
 

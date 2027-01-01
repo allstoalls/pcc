@@ -15,7 +15,7 @@ def test_current_alias_withdrawal_source():
 def test_independent_cached_alias_history(tmp_path):
     cert = tmp_path / "alias-withdrawal.cert"
     for command in (
-        ["-m", "pcc.proof", "export", str(cert), str(PROOF / "gc_scheduler_alias_history.py"), str(PROOF / "gc_scheduler_alias_registration_history.py")],
+        ["-m", "pcc.proof", "export", str(cert), str(PROOF / "gc_scheduler_alias_history.py"), str(PROOF / "gc_scheduler_alias_registration_history.py"), str(PROOF / "gc_cached_root_physical_history.py")],
         ["-m", "pcc.proof.recheck", str(cert)],
     ):
         result = subprocess.run([sys.executable, *command], capture_output=True, text=True, timeout=1800)

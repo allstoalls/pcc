@@ -10,6 +10,11 @@ import (
 
 //go:cgo_import_dynamic libc_pthread_create pthread_create "/usr/lib/libSystem.B.dylib"
 //go:cgo_import_dynamic libc_pthread_self pthread_self "/usr/lib/libSystem.B.dylib"
+//go:cgo_import_dynamic libc_pthread_mutex_lock pthread_mutex_lock "/usr/lib/libSystem.B.dylib"
+//go:cgo_import_dynamic libc_pthread_mutex_unlock pthread_mutex_unlock "/usr/lib/libSystem.B.dylib"
+//go:cgo_import_dynamic libc_pthread_cond_wait pthread_cond_wait "/usr/lib/libSystem.B.dylib"
+//go:cgo_import_dynamic libc_pthread_cond_signal pthread_cond_signal "/usr/lib/libSystem.B.dylib"
+//go:cgo_import_dynamic libc_pthread_kill pthread_kill "/usr/lib/libSystem.B.dylib"
 //go:cgo_import_dynamic libc_exit _exit "/usr/lib/libSystem.B.dylib"
 //go:cgo_import_dynamic libc_raise raise "/usr/lib/libSystem.B.dylib"
 //go:cgo_import_dynamic libc_open open "/usr/lib/libSystem.B.dylib"
@@ -41,8 +46,18 @@ import (
 //go:cgo_import_dynamic libc_geteuid geteuid "/usr/lib/libSystem.B.dylib"
 //go:cgo_import_dynamic libc_getgid getgid "/usr/lib/libSystem.B.dylib"
 //go:cgo_import_dynamic libc_getegid getegid "/usr/lib/libSystem.B.dylib"
+//go:cgo_import_dynamic libc_setitimer setitimer "/usr/lib/libSystem.B.dylib"
+//go:cgo_import_dynamic libc_mach_task_self_ mach_task_self_ "/usr/lib/libSystem.B.dylib"
+//go:cgo_import_dynamic libc_mach_vm_region mach_vm_region "/usr/lib/libSystem.B.dylib"
+//go:cgo_import_dynamic libc_proc_regionfilename proc_regionfilename "/usr/lib/libSystem.B.dylib"
 
 func libc_pthread_create_trampoline()
+func libc_pthread_self_trampoline()
+func libc_pthread_mutex_lock_trampoline()
+func libc_pthread_mutex_unlock_trampoline()
+func libc_pthread_cond_wait_trampoline()
+func libc_pthread_cond_signal_trampoline()
+func libc_pthread_kill_trampoline()
 func libc_exit_trampoline()
 func libc_raise_trampoline()
 func libc_open_trampoline()
@@ -63,6 +78,10 @@ func libc_getuid_trampoline()
 func libc_geteuid_trampoline()
 func libc_getgid_trampoline()
 func libc_getegid_trampoline()
+func libc_setitimer_trampoline()
+func libc_mach_task_self__trampoline()
+func libc_mach_vm_region_trampoline()
+func libc_proc_regionfilename_trampoline()
 func libc_sigaction_trampoline()
 func libc_pthread_sigmask_trampoline()
 func libc_sigaltstack_trampoline()
@@ -91,26 +110,26 @@ func lasterror() uintptr {
 	return uintptr(*(*int32)(unsafe.Pointer(callc(abi.FuncPCABI0(libc_error_trampoline), 0, 0, 0, 0, 0, 0))))
 }
 
-// A system call that waits lets nobody else run. Files and sockets that can wait belong to the poller, and the
-// library waits for other processes with a look from time to time.
-
-func syscall_syscalln(fn uintptr, args ...uintptr) (r1, r2, err uintptr) {
-	return syscall_rawsyscalln(fn, args...)
+// argument finds a number without the address of a variable, which would be one in the heap.
+func argument(args []uintptr, n int) uintptr {
+	if n < len(args) {
+		return args[n]
+	}
+	return 0
 }
 
-//go:linkname syscall_syscalln syscall.syscalln
-
+// A system call that does not wait, or whose program has other reasons to do nothing else meanwhile. This can run while
+// another thread has the program, so it must not allocate.
 func syscall_rawsyscalln(fn uintptr, args ...uintptr) (r1, r2, err uintptr) {
-	var a [9]uintptr
-	copy(a[:], args)
-	onstack := a[8]
+	last := 8
 	switch len(args) {
 	case 3:
-		onstack = a[2]
+		last = 2
 	case 4, 6:
-		onstack = a[3]
+		last = 3
 	}
-	r1 = callfunction(fn, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], onstack)
+	r1 = callfunction(fn, argument(args, 0), argument(args, 1), argument(args, 2), argument(args, 3), argument(args, 4),
+		argument(args, 5), argument(args, 6), argument(args, 7), argument(args, 8), argument(args, last))
 	return r1, 0, lasterror()
 }
 
@@ -180,15 +199,15 @@ func usleep(usec uint32) {
 
 func usleep_no_g(usec uint32) { usleep(usec) }
 
-var ticks struct{ numer, denom uint32 }
+var clockrate struct{ numer, denom uint32 }
 
 func nanotime1() int64 {
-	if ticks.denom == 0 {
-		callc(abi.FuncPCABI0(libc_mach_timebase_info_trampoline), uintptr(unsafe.Pointer(&ticks)), 0, 0, 0, 0, 0)
+	if clockrate.denom == 0 {
+		callc(abi.FuncPCABI0(libc_mach_timebase_info_trampoline), uintptr(unsafe.Pointer(&clockrate)), 0, 0, 0, 0, 0)
 	}
 	now := uint64(callc(abi.FuncPCABI0(libc_mach_absolute_time_trampoline), 0, 0, 0, 0, 0, 0))
 	// In two steps, so that the product does not overflow.
-	return int64(now/uint64(ticks.denom)*uint64(ticks.numer) + now%uint64(ticks.denom)*uint64(ticks.numer)/uint64(ticks.denom))
+	return int64(now/uint64(clockrate.denom)*uint64(clockrate.numer) + now%uint64(clockrate.denom)*uint64(clockrate.numer)/uint64(clockrate.denom))
 }
 
 var clockRoom timespec
@@ -264,4 +283,22 @@ func setNonblock(fd int32) {
 	if flags != -1 {
 		fcntl(fd, _F_SETFL, flags|_O_NONBLOCK)
 	}
+}
+
+// The memory of the program, for runtime/pprof. mach_task_self_ is a variable and not a function.
+//
+//go:linkname mach_vm_region runtime/pprof.mach_vm_region
+func mach_vm_region(address, region_size *uint64, info unsafe.Pointer) int32 {
+	var count machMsgTypeNumber = _VM_REGION_BASIC_INFO_COUNT_64
+	var object machPort
+	task := *(*uint32)(unsafe.Pointer(abi.FuncPCABI0(libc_mach_task_self__trampoline)))
+	return int32(callfunction(abi.FuncPCABI0(libc_mach_vm_region_trampoline), uintptr(task), uintptr(unsafe.Pointer(address)),
+		uintptr(unsafe.Pointer(region_size)), _VM_REGION_BASIC_INFO_64, uintptr(info), uintptr(unsafe.Pointer(&count)),
+		uintptr(unsafe.Pointer(&object)), 0, 0, 0))
+}
+
+//go:linkname proc_regionfilename runtime/pprof.proc_regionfilename
+func proc_regionfilename(pid int, address uint64, buf *byte, buflen int64) int32 {
+	return int32(callc(abi.FuncPCABI0(libc_proc_regionfilename_trampoline), uintptr(pid), uintptr(address),
+		uintptr(unsafe.Pointer(buf)), uintptr(buflen), 0, 0))
 }

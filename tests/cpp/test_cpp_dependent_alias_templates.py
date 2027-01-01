@@ -56,7 +56,13 @@ template <typename T> static int run(params<T> *p, T *data, int n) {
     p->w = &p->norm;
     return (int)p->first();
 }
+struct Choices { using type = int; using alias = void; };
+template<class T> using Alias = typename T::alias;
+template<class T> using Value = typename T::type;
+template<class T> int construct(Alias<T> &&) { return 1; }
+template<class T> int construct(Value<T> &&) { return 2; }
 int cpp_test_entry() {
+    if (construct<Choices>(42) != 2) return 0;
     double d[4];
     Cf c[3];
     float f[2];

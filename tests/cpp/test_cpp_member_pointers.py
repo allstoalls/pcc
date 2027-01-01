@@ -16,6 +16,21 @@ from tests.cpp.owned_execution import compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
 PROGRAMS = (
+    ('qualified-member-address', 42, r'''
+struct Item {
+    int n;
+    int read() & { return n; }
+    int read() && { return n + 1; }
+    int view() const & { return n - 1; }
+};
+int cpp_test_entry() {
+    int (Item::*left)() & = &Item::read;
+    int (Item::*right)() && = &Item::read;
+    int (Item::*both)() const & = &Item::view;
+    Item item{14};
+    return (item.*left)() + (static_cast<Item &&>(item).*right)() + (Item{14}.*both)();
+}
+'''),
     ('member-pointers', 18569, r'''
 enum class E { A, B };
 template <E e> struct Buf { char *p; int n; Buf(char *a, int b) { p = a; n = b; }
@@ -111,6 +126,8 @@ ADMITTED = (
     'struct P { virtual int f() { return 0; } }; int main() { int (P::*m)() = &P::f; P p; return (p.*m)(); }',
 )
 INVALID = (
+    ('struct P { int f() && {return 1;} }; int main(){P p;auto m=&P::f;return (p.*m)();}', 'cpp.invalid-operands'),
+    ('struct P { int f() & {return 1;} }; int main(){auto m=&P::f;return (P{}.*m)();}', 'cpp.invalid-operands'),
     ('struct P { int f() { return 0; } }; int main() { P p; int (P::*m)() = P::f; return (p.*m)(); }', 'cpp.invalid-conversion'),
     ('struct P { int f() { return 0; } }; int main() { P p; int (P::*m)() = &(P::f); return (p.*m)(); }', 'cpp.invalid-conversion'),
     ('struct P { int f() { return 0; } }; int main() { P p; int (*m)() = &P::f; return 0; }', 'cpp.invalid-conversion'),

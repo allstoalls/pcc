@@ -43,6 +43,10 @@ func caught(sig uint32, info *siginfo, context unsafe.Pointer) {
 	if gp == nil || gp.m == nil {
 		exit(3)
 	}
+	if (sig == _SIGPROF || sig == _SIGQUIT) && outside != 0 && thisthread() != holderid {
+		callc(abi.FuncPCABI0(libc_pthread_kill_trampoline), holderid, uintptr(sig), 0, 0, 0, 0) // It is about the goroutine that runs.
+		return
+	}
 	switch sig {
 	case _SIGSEGV, _SIGBUS, _SIGFPE:
 		regs := &(*ucontext)(context).uc_mcontext.ss
@@ -66,6 +70,12 @@ func caught(sig uint32, info *siginfo, context unsafe.Pointer) {
 		regs.lr = regs.pc
 		regs.pc = uint64(abi.FuncPCABIInternal(sigpanic))
 		return
+	case _SIGPROF:
+		if prof.hz.Load() != 0 {
+			regs := &(*ucontext)(context).uc_mcontext.ss
+			sampled(gp, uintptr(regs.pc), uintptr(regs.lr), uintptr(regs.fp))
+			return
+		}
 	case _SIGQUIT:
 		if signalwanted[0]&(1<<_SIGQUIT) == 0 {
 			regs := &(*ucontext)(context).uc_mcontext.ss
@@ -82,6 +92,12 @@ func caught(sig uint32, info *siginfo, context unsafe.Pointer) {
 	}
 	if signalwanted[sig>>5]&(1<<(sig&31)) != 0 {
 		signalbits[sig>>5] |= 1 << (sig & 31)
+		if outside != 0 { // This may be a thread that waits in a system call.
+			at := (*int32)(unsafe.Pointer(callc(abi.FuncPCABI0(libc_error_trampoline), 0, 0, 0, 0, 0, 0)))
+			before := *at
+			wakepoller()
+			*at = before
+		}
 	}
 }
 

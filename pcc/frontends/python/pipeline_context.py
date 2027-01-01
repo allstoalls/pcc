@@ -20,6 +20,7 @@ from pcc.frontends.python.codegen.class_override_index import (
 )
 from pcc.frontends.python.codegen.host_contract import L1_CODEGEN_HOST_ATTRS
 from pcc.frontends.python.codegen.namespace_class_lowering import body_observes_namespace
+from pcc.frontends.python.codegen.native_dataclasses import dataclass_parameter_type
 from pcc.frontends.python.codegen.typed_int_bounded_proof import compute_bounded_int_abi_function_names
 from pcc.frontends.python.codegen.layer1_support import _default_native_module_exports
 from pcc.frontends.python.codegen.vthread_effect_analysis import annotate_closed_world_vthread_effect_summaries, annotate_closed_world_vthread_effects, build_closed_world_vthread_effect_summary, closed_world_vthread_effect_export_surface, read_closed_world_vthread_effect_summary, write_closed_world_vthread_effect_summary
@@ -1086,7 +1087,7 @@ def build_closed_world_context(
                 init_fields = ([field for field in init_fields if "k" not in field["flags"]]
                                + [field for field in init_fields if "k" in field["flags"]])
                 for field in init_fields:
-                    field_ann = field.get("annotation")
+                    field_ann = dataclass_parameter_type(field.get("annotation"))
                     init_sig.append(
                         {
                             "name": field["name"],

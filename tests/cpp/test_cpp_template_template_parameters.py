@@ -19,6 +19,17 @@ from tests.cpp.test_cpp_owned_execution import owned_only
 
 LIBRARY = TRAPPING_LIBRARY
 PROGRAMS = (
+    ('private-argument-public-parameter', 42, r'''
+template<class T> struct Value { static constexpr int value = 42; };
+template<template<class> class Pred, class T>
+constexpr int read() { return Pred<T>::value; }
+template<class T> class Owner {
+    template<class U> using Hidden = Value<U>;
+public:
+    static constexpr int n = read<Hidden, T>();
+};
+int cpp_test_entry() { return Owner<int>::n; }
+'''),
     ('template-predicates', 42, r'''
 template <template <class> class... C> struct H {};
 template <class T> struct First { static constexpr int value = sizeof(T); };
@@ -356,6 +367,24 @@ int cpp_test_entry() {
 }
 '''),
 )
+
+
+def test_original_template_name_stays_private():
+    source = """
+    template<class T> struct Value {};
+    template<template<class> class Pred> struct View {};
+    class Owner {
+        template<class T> using Hidden = Value<T>;
+    public:
+        using Allowed = View<Hidden>;
+    };
+    View<Owner::Hidden> denied;
+    """
+    with pytest.raises(CppDiagnostic) as caught:
+        CppParser('arm64-apple-darwin').parse(units(source)[0][1])
+    assert caught.value.code == 'cpp.member-access'
+
+
 INVALID = (
     'template <template<class> class... C> struct S {}; S<int> s;',
     'template <int> struct A {}; template <template<class> class... C> struct S {}; S<A> s;',

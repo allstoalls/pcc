@@ -2,6 +2,7 @@
 from pcc.frontends.python.py_ast import (
     BoolLit, BytesLit, FloatLit, IntLit, IntType, Name, NoneLit, StrLit, TupleExpr,
 )
+from pcc.frontends.python.codegen.constant_tuples import constant_tuple
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 
@@ -63,6 +64,10 @@ def emit_nonmoving_literal_operand(host, expression):
         value = host.builder.load(declare_runtime_global(host.module, symbol),
                                   name=host._fresh("static.argument.bool"))
         host._note_never_gc_object(value)
+    elif isinstance(expression, TupleExpr):
+        value = constant_tuple(host, expression)
+        if value is None:
+            return None
     elif isinstance(expression, IntLit) and (
         isinstance(expression.ty, IntType) and expression.ty.name == "int"
     ):

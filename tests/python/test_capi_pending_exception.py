@@ -16,6 +16,28 @@ EXTENSION = r"""
 
 static int payload = 31, destroyed;
 
+static PyObject *shared_integer(PyObject *self, PyObject *args) {
+    PyObject *arg = PyTuple_GetItem(args, 0);
+    if (!arg) return NULL;
+    long n = PyLong_AsLong(arg);
+    if (PyErr_Occurred()) return NULL;
+    PyObject *a = PyLong_FromLong(n);
+    PyObject *b = n < 0 ? PyLong_FromSsize_t(n) : PyLong_FromSize_t(n);
+    if (!a || !b) {
+        Py_XDECREF(a);
+        Py_XDECREF(b);
+        return NULL;
+    }
+    int valid = a == b && a == arg && ((uintptr_t)a & 1) == 0;
+    if (n == 0) valid = valid && a == Py_GetConstantBorrowed(Py_CONSTANT_ZERO);
+    Py_DECREF(b);
+    if (!valid) {
+        Py_DECREF(a);
+        return PyErr_Format(PyExc_RuntimeError, "inconsistent C integer representation");
+    }
+    return a;
+}
+
 static void destroy(PyObject *capsule) {
     int *value = PyCapsule_GetPointer(capsule, "probe.payload");
     destroyed += value ? *value : -1000;
@@ -53,6 +75,7 @@ static PyObject *wrong_name(PyObject *self, PyObject *args) {
 }
 
 static PyMethodDef methods[] = {
+    {"shared_integer", shared_integer, METH_VARARGS, NULL},
     {"pending", pending, METH_NOARGS, NULL}, {"wrong_name", wrong_name, METH_NOARGS, NULL}, {NULL, NULL, 0, NULL}};
 static PyModuleDef module = {PyModuleDef_HEAD_INIT, "pendingprobe", NULL, -1, methods};
 PyMODINIT_FUNC PyInit_pendingprobe(void) { return PyModule_Create(&module); }
@@ -60,6 +83,8 @@ PyMODINIT_FUNC PyInit_pendingprobe(void) { return PyModule_Create(&module); }
 PROGRAM = """
 import pendingprobe
 
+for n in (-5, -1, 0, 1, 42, 256, 1024):
+    assert pendingprobe.shared_integer(n) is n
 print(pendingprobe.pending())
 try:
     pendingprobe.wrong_name()

@@ -1,9 +1,9 @@
 """SysV AMD64 aggregate eightbyte classification for scalar IR members."""
 
-from .self_backend_ir import _align_to
+from .self_backend_ir import TypeDesc, _align_to
 
 
-def _classify(ty, offset, classes):
+def _classify(ty: TypeDesc, offset, classes):
     if offset % max(1, ty.align):
         return False
     if ty.is_struct:
@@ -34,7 +34,7 @@ def _classify(ty, offset, classes):
     return True
 
 
-def classes(ty):
+def classes(ty: TypeDesc):
     if ty.slot_size <= 0 or ty.slot_size > 16:
         return ()
     result = ["none"] * ((ty.slot_size + 7) // 8)
@@ -43,7 +43,7 @@ def classes(ty):
     return tuple("integer" if kind == "none" else kind for kind in result)
 
 
-def assign(ty, gp_registers, fp_registers, gp, fp):
+def assign(ty: TypeDesc, gp_registers, fp_registers, gp, fp):
     layout = classes(ty)
     if not layout:
         return (), gp, fp
@@ -63,7 +63,7 @@ def assign(ty, gp_registers, fp_registers, gp, fp):
     return tuple(assignments), gp, fp
 
 
-def returned(ty):
+def returned(ty: TypeDesc):
     return assign(ty, ("rax", "rdx"), ("xmm0", "xmm1"), 0, 0)[0]
 
 
@@ -79,7 +79,7 @@ def store(slot, assignments):
     return lines
 
 
-def load(func, value, ty, assignments):
+def load(func, value, ty: TypeDesc, assignments):
     from .self_backend_x86_64_linux import (
         _materialize_aggregate_value_address, _load_address_chunk_to_gp_reg,
     )

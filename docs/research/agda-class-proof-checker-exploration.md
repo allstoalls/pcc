@@ -445,9 +445,15 @@ Entry points: `python -m pcc.proof check PATH...`,
 `python -m pcc.proof export CERTIFICATE PATH...` and
 `python -m pcc.proof.recheck CERTIFICATE`.
 
-The edition in `tests/proof/editions/church_turing` has eight modules so far:
+The edition in `tests/proof/editions/church_turing` has eleven modules so far:
 `LambdaDeBruijn`, `LambdaSubstitution`, `LambdaUntyped`, `LambdaParallel`,
-`LambdaWeakHead`, `LambdaStandardization`, `LambdaSize` and part of `Demo`.
+`LambdaWeakHead`, `LambdaStandardization`, `LambdaSize`, part of `Demo`, and
+since 2027-01-01 `LambdaNormalization` (a term with a normal form reaches it by
+developing often enough, and whether a term is normal is decided),
+`WeakHeadExamples` and `AbstractLob` (Loeb's theorem for any system with the
+derivability conditions and diagonal sentences; a consistent one does not prove
+its own consistency). What these three showed the checker to lack is in the
+[capability study](proof-capability-study.md#what-three-more-modules-of-the-edition-showed).
 The Agda edition has 75. It reaches the P2 exit: confluence, uniqueness of
 normal forms and standardization are checked, and the
 [proof map](../../tests/proof/editions/church_turing/PROOF_MAP.md) names the
@@ -477,9 +483,10 @@ members computes, and none may occur in a member's type.
 Families may use each other, as `Tree` and `Forest` do, when their classes are
 written first and all their constructors follow. Their parameters are the same.
 
-A family is a record when it has one constructor with at least one field, no
-index, and no occurrence of itself. A record equals its constructor applied to
-its fields: `p` and `Both(p.left, p.right)` are the same without a proof, and a
+A family declared on its own is a record when it has one constructor with
+at least one field, no index, and no occurrence of itself. A record equals
+its constructor applied to its fields. For example, `p` and
+`Both(p.left, p.right)` are the same without a proof, and a
 `match` on a record computes when its constructor is not known. A field of a
 value counts as a part of it, so a function may recurse on `t.both.left`.
 
@@ -519,13 +526,13 @@ expansion defines `__match_args__`; see `tests/python/test_match_class_patterns.
 ### The kernel's core rules, proved
 
 `pcc/proof/rules_*.py` state the kernel's own rules for variables, universes,
-function types, functions and application, and for the type of numbers with zero
-and successor, as data of the system, and prove:
+function types, functions and application, and for the type of numbers with zero,
+successor and recursion over a number, as data of the system, and prove:
 
 - Two reductions of one term can be joined (`confluence`). A universe never
   equals a function type, and equal function types have equal parts.
 - A universe fits only one that is at least as large. If one function type fits
-  another, the domains have a common reduct and the results fit
+  another, the domains agree up to conversion and the results fit
   (`sort_fits`, `prod_fits`).
 - Replacing a variable by a term of its type keeps types (`typed_put_in`), and
   so does reduction (`typed_pars`).
@@ -535,32 +542,173 @@ and successor, as data of the system, and prove:
 - `infer` returns a type together with its derivation, so its answers are
   correct by construction.
 - A closed term without a redex is no proof of falsity (`no_finished_proof`).
-- The type of numbers is a member of the first universe and fits only what
-  reduces to it (`above_num`, `below_num`). Each statement above holds with
-  numbers in the terms.
+- The type of numbers is a member of the first universe. It fits only its
+  conversion class (`above_num`, `below_num`). A well-formed type in that
+  class reduces to the type of numbers (`reaches_num`).
+- A recursion over a number has the type that its motive gives for the number
+  (`rec_type`), and the result may be a term or a type. Over zero it reduces to
+  its first case, and over a successor to its step applied to the number before
+  and to the recursion over it (`rec_at_zero`, `rec_at_succ`). Each statement
+  above holds with these two reductions.
 
-`tests/proof/test_rules.py` states these claims again, changes twelve rules or
+`tests/proof/test_rules.py` states these claims again, changes seventeen rules or
 definitions and sees the proofs refused, and gives the same terms to `infer`
 and to the kernel that runs: every term of up to five symbols in three
-contexts, 4,500 larger ones, most with redexes, and every term with numbers of
-up to four symbols in two contexts, where the kernel's `Nat` stands for the
-type of numbers. Both accept the same terms with the same types.
+contexts, 4,500 larger ones, most with redexes, every term with numbers of
+up to four symbols in two contexts, and 1,728 recursions whose parts are right
+or wrong, in each of two contexts. The kernel's `Nat` stands for the type of numbers, and
+a function `rec` that the test declares in the kernel by its two cases stands
+for the recursion. Both accept the same terms with the same types, and the
+machine ends in the numeral that the proved reduction ends in.
 
 What is not covered:
 
-- The kernel also equates a function with its expansion `x -> f(x)` and a
-  record with its constructor applied to its fields. The proved rules leave
-  both out, and a test shows the difference for functions.
-- Numbers are the one data type of these rules, and no function is defined by
-  recursion on a number yet. The rules leave out inductive families in
-  general, case trees, level parameters and numerals written as literals. What
-  is proved about them stands in the next sections, apart from these rules.
+- Record uses are interpreted through field binders as described below.
+  The core term grammar has no general declaration or pattern compiler.
+- Numbers are the one data type of these rules, with one recursion. The rules
+  leave out inductive families in general, case trees, level parameters and
+  numerals written as literals. What is proved about them stands in the next
+  sections, apart from these rules.
 - That every reduction of a typed term ends is not proved. That some reduction
   ends in a normal term is, in "Every typed term has a normal form" below, and
   "The core rules, decided" uses it in place of the bound that `infer` takes.
-- `kernel.py` and `machine.py` are compared with the proved checker by tests,
-  not by a proof about their source. Two of the kernel's decisions are made by
-  proved programs: that recursion ends, and that a branch can be left out.
+- Tests compare `kernel.py` and `machine.py` with the proved checker. The
+  source of those modules as a whole has no equivalence proof. They call
+  proved programs for termination, omitted branches and record comparison.
+
+### Function equality at a common type
+
+`rules_eta.py` checks expansion at a dependent product. Applying a shifted
+function to the newest variable gives the codomain. The expansion has the
+original type and agrees with the function on every argument. Contracting
+eta on raw annotated terms would lose the domain. The module gives two
+different normal identities that such a step would identify.
+
+`rules_eta_compare.py` decides beta agreement after one fresh application.
+`rules_eta_results.py` normalizes the common type and continues at each
+leading product. Both work within the tower of the supplied derivations.
+The second comparison handles functions returning functions and types
+that compute to products.
+
+`rules_eta_index.py` checks the indices of a neutral family `Q`.
+The applications `Q f` and `Q (lambda x: f(x))` can be distinct beta
+normal forms. A substitution may replace the family by a function that
+computes on the index. In `rules_eta_transport.py`, `applications` proves
+that comparison survives such a substitution and `transport` carries
+membership to the other type, including when the head starts computing.
+
+`Fits` uses this comparison at types and product domains. It allows
+universe growth only along results. The implementation separates
+comparison from ordinary computation.
+
+- `rules_extensional.py` proves confluence of parallel beta, eta and
+  number computation on comparison terms. `rules_erasure.py` fixes
+  lambda labels to a single annotation, preserves product domains and
+  embeds ordinary computation. `Ext` requires a common reduct of those
+  comparison copies. The typing rule for a lambda still checks its domain.
+- `rules_eta_lift.py` recovers ordinary computation followed by shortening
+  for a typed input. A type cannot compute to a lambda. The original
+  annotated type therefore exposes an actual universe, product or number
+  head when the comparison requires one.
+- `rules_short.py` removes a final application to the bound variable
+  only if the function is independent of that variable. On normal terms
+  `rules_short_normal.py` proves stability and uniqueness of the result.
+  This gives both directions of the equality decision.
+
+In the regression, `q` has type `Q (lambda x: f(x))` and `g` expects
+`Q f`. The derivation `apply_at_expansion` retains the dependent result
+of applying `g` to the original `q`. The running kernel, `infer`, `decide`
+and quick inference accept the application. All four reject replacing
+the expansion by the identity function when `f` is a free variable.
+`rules_eta_application.py` proves validity of both five-entry contexts
+and the two answers of `infer` at zero fuel. It also constructs the
+typing derivation for the accepted application.
+
+### Record equality at a fixed instance
+
+The smallest witness needs one field and one neutral value. For
+`r : Box` with a number field `x`, the machine compares `r` equal to
+`box(r.x)`. If get and box are ordinary functions on an opaque type, the
+same two expressions are distinct normal forms even with function eta.
+`rules_record_gap.py` proves that distinction. Giving an arbitrary function
+the name of a projection cannot justify converting terms of its carrier.
+
+The two parts of the implementation share a checked field traversal.
+
+- In `Machine.record_of` and the constructor/neutral branch of conversion,
+  `rules_record_scan.py` checks saturation and compares constructor argument
+  `p + i` with projection `i`, where `p` counts the parameters. It proves
+  necessity at every in-range index and sufficiency of all field comparisons.
+  The signature provides the record flag. The machine supplies projections
+  and recursive conversion. The certificate rechecker has its own algorithm.
+- `rules_record.py` interprets a record at one instance with parameters
+  fixed. Each field type can refer to the preceding fields. A subject
+  supplies its projections and a constructor supplies its arguments.
+  A consumer is a term in the context extended by these fields.
+  `rules_record_check.py` checks the telescope, projections, value and
+  consumer. Its result is an ordinary core typing derivation.
+- `rules_record_equal.py` shows that two such values agree field by field
+  exactly when all consumers agree. Substitution preserves agreement.
+  `rules_record_decide.py` computes a sufficient tower height from both
+  derivations and uses the field traversal on normalizing observations.
+  A bounded attempt to obtain the derivations may run out of fuel.
+  Comparing checked values at the required height gives a decision.
+
+In `rules_record_application.py`, `Q` is an arbitrary family over Box.
+Its form under the field binder is `Q (box x)`. Applying it to a subject
+instantiates x with the projection. Applying it to a construction uses
+the supplied field. The module proves the actual answers of `infer_call`
+and `infer` on `g q` when q has index r and g expects the reconstruction
+of r or a box containing zero. The kernel test uses the native declaration
+and projection syntax. Both accept the reconstruction and refuse the
+changed index. The general `apply_equal` proof retains a result type
+that depends on q.
+
+### From a record declaration to its projections
+
+A well-typed reader alone cannot establish that a family is a record.
+For a recursive constructor `roll : R -> R`, the identity function on R
+has the reader's type. The family still fails record qualification.
+`rules_record_decl_gap.py` checks this distinction. For a genuine
+record with a field A that is a type and a field x of type A, the type
+of `r.x` is `r.A`. It can be derived before r has a constructor value.
+
+The kernel uses two more checked programs.
+
+- `rules_record_eligible.py` decides the exact shape condition and
+  absence of self references in the normalized binder domains.
+  `Kernel._is_record` supplies the group and constructor counts and the
+  occurrences from quotation. The constructor result is excluded.
+- `rules_record_prefix.py` opens the constructor at the chosen universe
+  levels using the family's arguments and then the earlier projections.
+  For field i, the traversal reads exactly projections 0 through i - 1.
+  Its trace determines a unique result. Changing any field starting at
+  i leaves that result unchanged. The kernel supplies closure application
+  and domain extraction. The certificate reader remains independent.
+
+In the core model, `rules_record_occurrence.py` locates the family name
+under each successive binder. Its absence in a normal domain is equivalent
+to independence under substitutions differing only at that name.
+`rules_record_projection.py` instantiates the kernel traversal with
+substitutions and proves that each selected value has the computed type.
+`rules_record_open.py` obtains the projections from the declaration's
+variables. `rules_record_specialize.py` proves that actual parameters
+retain their order and cannot capture the new field variables.
+
+`rules_record_declaration.py` builds the parameterized header, checks
+field universes, decides eligibility at the computed height and types the
+projections and reconstruction at legal arguments. `rules_record_values.py`
+checks constructor fields at that instance. Reassembling all projections
+recovers every checked row. The field decision compares such rows with
+the fresh record. Tests use a four-field family with two parameters,
+including a family-valued parameter and a field that is itself a type.
+
+The model handles a declaration at a chosen level instance. It uses
+the record shape with a single constructor returning the family at
+its declared parameters. The live kernel still checks general inductive
+headers and positivity, instantiates symbolic levels and quotes values.
+The proofs concern the programs and rules above. Tests compare their
+interfaces with the kernel on concrete declarations.
 
 ### A condition inside a function can be used in its proof
 
@@ -667,7 +815,8 @@ its type (`sound`), so a closed term of type "everything" would belong to a type
 without members (`nothing_proves_all`). This speaks of all closed terms, also
 those that still compute, where `rules_falsity.py` spoke of finished ones. The
 type of numbers is read as the terms that compute to zero or to the successor of
-such a term.
+such a term, and a recursion belongs to its type by induction on how its number
+is read (`rec_member`).
 
 How the types of one universe are read is said in a larger universe of this
 language. `stage_0` and `next_stage` build the readings one universe at a time,
@@ -684,7 +833,10 @@ terms that halt and that holds every term reducing to a variable applied to
 normal arguments. A function belongs to a function type when it halts and sends
 members of the domain to members of the result. A term belongs to the type of
 numbers when it computes to zero, to the successor of such a term, or to a
-variable applied to normal arguments.
+neutral term: a variable applied to normal arguments, or a recursion over a
+neutral number. A recursion belongs to its type by induction on that reading
+(`rec_belongs`). Over a neutral number it is neutral, and the type it then has
+is read from the motive (`motive_meant`).
 
 The functions of these rules carry their domain, which plain lambda terms do not,
 and a proof for plain terms says nothing about a redex inside a written domain.
@@ -695,8 +847,9 @@ The readings are built one universe at a time as in the section above (`ground`,
 `taller`), and `halts_so_high` turns `n` of them into a proof for every derivation
 and context that speak of at most `n` universes. The proof is a program: applied
 to a derivation it returns the normal form. `tests/proof/test_normal.py` builds
-five universes, reads five normal forms off the proof, one of a function whose
-domain has a redex and one of a number, and sees six wrong readings refused.
+five universes, reads six normal forms off the proof, one of a function whose
+domain has a redex, one of a number and one of a recursion under variables, and
+sees seven wrong readings refused.
 
 What this does not give: that every order of reduction ends, and any of the rules
 that the proved core leaves out.
@@ -708,8 +861,8 @@ without a bound on the work:
 
 - Whether two terms that halt have a common reduct (`alike_decided`): exactly
   when their normal forms are the same term.
-- Whether one type that halts fits another (`fits_decided`): read off the shape
-  of the normal forms.
+- Whether one type that halts fits another (`fits_decided`), by comparing
+  the eta-short copies of the normal forms.
 - Which least type a term has, or that it has none (`decide`), and whether it has
   a given type (`check`). Where `infer` answers `Nothing`, `decide` returns a
   function from any typing of the term to a contradiction.
@@ -721,22 +874,92 @@ decline, and `decide` passes the reason on. With `in_universes(n, ...)` the reas
 is a typed term whose derivation speaks of more than `n` universes. Where nothing
 is declined the answers are decisions (`typing_decided`, `checking_decided`).
 
-`tests/proof/test_decide.py` states the claims again, sees six wrong decisions
+`tests/proof/test_decide.py` states the claims again, sees eight wrong decisions
 refused, and runs `decide` beside the kernel on every term of up to five symbols
-in three contexts, on 400 larger ones with redexes, and on every term with
-numbers of up to four symbols in two contexts. With six universes nothing is
-declined, and both accept the same terms with the same types.
+in three contexts, on 400 larger ones with redexes, on every term with
+numbers of up to four symbols in two contexts, and on 108 recursions in each of
+two contexts. With six universes nothing is declined, and both accept the same
+terms with the same types. A member of a type that a recursion computes is
+accepted by `decide` where `infer` with three steps finds nothing.
 
-What is not proved: a bound on the universes a derivation needs in terms of the
-term alone, which would turn the answer for `n` universes into a decision, and
-that the kernel's own checker in `kernel.py` is this program.
+What it costs: run as a program, `decide` is slow where types compute. Each
+derivation carries the evidence that its types are types, every conversion adds
+more of it, and the proofs walk that evidence as a tree. A member of the type of
+functions of `k` numbers, a type computed by recursion over `k`, applied `k`
+times, took 0.9, 4.3, 14 and 50 seconds for `k` from 1 to 4 on one machine.
+`infer` has the same growth with a smaller factor. The tests therefore use
+small numbers, and the decision is not yet a checker to run on proofs of size.
+The next section has the checker to run.
+
+`rules_total.py` proves that substitution, type formation with enough room,
+and parallel reduction preserve the universe bound. In `rules_decide_total.py`,
+`bound(valid, t)` takes the maximum of 2, the height of the context derivation
+and `k + 3` for every `Sort(k)` in the term. The third level lets a function
+body have a type whose own type must be formed. The bound is sufficient,
+not claimed minimal.
+
+For every supplied tower of at least this height, `total` proves that
+`decide(in_universes(...), ...)` cannot decline. The positive case bounds
+the derivation and leaves room for `type_sort`. The negative case refutes
+every typing. Thus `below_tower` gives `Dec[Found[ctx, t]]`. The tests build
+a tower from the bound, including for a nonempty context. Constructing the
+tower still takes a separate instance at each height. Equivalence with the
+checker in `kernel.py` remains open.
+
+### The checker without its derivations
+
+`pcc/proof/rules_quick.py` has `type_of`, the search of `infer` that answers with
+the type alone. Each step of `infer` has a counterpart that works on types:
+`place` for the variable, `level_in` for the universe a type reduces to,
+`parts_in` for the domain and result of a function type, `does_fit` for
+`find_fits`, and one function for each kind of term.
+
+`erased` proves, for every bound on the work, context and term, that the type
+`type_of` answers is the type `infer` answers, and that one declines exactly
+when the other does. So:
+
+- `sound`: a type that `type_of` answers is a type of the term.
+- `in_a_universe`: a term whose quick type reduces to a universe is a type in it.
+- `checked`: a term that `type_of` accepts as a member of such a type is a
+  member. The derivation exists, and `type_of` did not build it.
+
+The program to run is `type_of`, and what is proved about `infer` holds of its
+answers. Measured on one machine on 2027-01-01: five lemmas of arithmetic,
+proved by induction in the core (`cong_suc`, `zero_add`, `suc_add`, `add_comm`,
+`add_assoc`, proofs of 35 to 651 symbols), are accepted in 0.03 seconds together
+with eight rounds of reduction; through the derivations `add_comm` was not
+inferred in 60 seconds. The member of the type of functions of `k` numbers,
+applied `k` times, takes 0.004, 0.02 and 0.12 seconds for `k` of 16, 32 and 64.
+Through the derivations `infer` took 0.02 to 1.55 seconds for `k` from 1 to 7 and
+`decide` 0.4, 2.4, 9.8 and 27 seconds for `k` from 1 to 4. Most of the time of
+`decide` is the proof that typed terms halt, run as a program for each type.
+
+`tests/proof/test_rules_quick.py` states the claims again and sees eight quick
+checkers that answer otherwise refused. It runs both checkers on every term of
+one and three symbols and 600 of five in three contexts, on every term with
+numbers of up to four symbols in two contexts, and on 400 recursions in each of
+two contexts: the answers are the same. It checks the five lemmas in under ten
+seconds, and sees each proof refused for the statements of the other four.
+
+`rules_quick_complete.py` proves the converse for a sufficient number of
+rounds. A run to a normal form bounds the rounds of `settle` by its length.
+On normal types `does_fit` recognizes exactly `Fits`. Combining these bounds
+along `decide` gives `complete`. If the decision answers `Has(p, ...)`, there
+is a budget from which `type_of` always returns `Just(p)`. For `HasNone` it
+returns `Nothing()` at every budget. `tower_complete` excludes the third
+case at the universe bound. Doubling the budget therefore eventually finds
+a type when one exists. A single `Nothing()` cannot establish rejection.
+
+The terms are those of the core. pcc's own libraries also use declared
+data and matches, which the core does not have.
 
 ### What closed terms reduce to
 
 `pcc/proof/rules_canonical.py` draws the consequences of normal forms for terms
 without free variables:
 
-- A neutral term has a variable at its head, so no closed typed term is neutral
+- A neutral term waits for a variable, also when it is a recursion over a
+  neutral number, so no closed typed term is neutral
   (`closed_not_neutral`), and a closed typed term reduces to a universe, a
   function type, a function, the type of numbers, zero or a successor
   (`canonical`).
@@ -751,15 +974,17 @@ without free variables:
   keeps types, and like it for each number of universes.
 
 `tests/proof/test_canonical.py` states the claims again for four universes, sees
-five wrong claims refused, and runs the proofs on every closed term of up to five
+six wrong claims refused, and runs the proofs on every closed term of up to five
 symbols that has a type: each reduces to the kind of value its type asks for.
 It also runs `closed_number` on every closed term with numbers of up to six
 symbols: each that has the type of numbers reduces to a numeral, the one that
-reduction by steps ends in.
+reduction by steps ends in. So do closed recursions: `2 + 3` and twice twice
+two, with addition and doubling defined by recursion, reduce to the numerals
+five and eight.
 
-Numbers are the only data of the core so far, and nothing is computed from a
-number by recursion yet, so a closed number is a numeral that was written or
-passed through functions. There is no statement here about other data.
+Numbers are the only data of the core so far. A closed number may be computed
+by recursion and still reduces to a numeral. There is no statement here about
+other data.
 
 ### The same rules in Lean, for every universe
 
@@ -823,8 +1048,73 @@ and inside another family that uses it in these ways. Each gives a shape with
 places for members, at every universe level, and the two forms are translated
 into each other. One family, `Made`, then stands for every such declaration, with
 its constructor, matching and induction. A group of families is one family whose
-index says which member is meant. The step from the kernel's syntax to this list
-is made by reading the rule, not by a proof.
+index says which member is meant.
+
+### Deciding strict positivity
+
+A field of type `D` in a constructor of `D` rules out record eta. It is
+perfectly legal for an inductive type. A field of type `D -> D` is illegal
+even there. `rules_inductive_gap.py` proves why the record test rejects
+both. `rules_strict.py` distinguishes them and proves that its executable
+test accepts exactly the views satisfying the structural rules. For a
+recursive reference it checks full application, uniform parameters and
+absence from indices. For an older family it follows only the permitted
+parameter positions, opening arguments of higher kind at fresh variables.
+
+`rules_strict_group.py` checks each constructor's fields and result indices.
+For a parameter to be positive, every constructor of every sibling must
+pass and every later header domain must omit it. The live kernel calls
+these checked programs. It still supplies normalized heads, fresh variables,
+occurrence and conversion tests, and signature information. The independent
+certificate reader computes its own answer. Relating the full machine to
+these observations and interpreting all accepted declarations as semantic
+`Field` descriptions remain separate proof obligations.
+
+For the core syntax, `rules_inductive_ref.py` builds the reference to
+an unindexed family at its parameters under any number of binders.
+It uses the proved conversion test, including function eta.
+`rules_inductive.py` derives observations from normal forms and proves
+that the decision is independent of the chosen normalization.
+`rules_inductive_family.py` checks an arbitrary list of constructors
+against one header. Its result type is implicit in each constructor.
+Formation still takes fuel. After formation, the maximum of the computed
+field heights suffices for the positivity decision. This covers direct
+and functional recursion in a single family.
+
+### From typed core groups to strict positivity inputs
+
+`rules_extraction.extract(depth, fuel, previous, group)` takes a list of
+earlier groups (newest first) and a new group. It replays the earlier
+groups from the empty signature. Every stored parameter permission
+comes from a group that passed formation and strict positivity.
+An unsuccessful search, ill-formed input or unavailable history returns
+`Nothing()`. A successful reading includes a decision on the extracted
+tables. A negative decision refutes the structural rule on those inputs.
+
+- `rules_mutual.py` introduces a nonempty group with shared parameters,
+  dependent indices and explicit constructor results. Header slot zero
+  names the most recently introduced family. Only the constructors see
+  the group. Result heads must be the declared owner at its original
+  parameters and exactly its index arity.
+- `rules_spine.py` supplies a reduction path and a normal form, with a
+  reconstruction equation for the head and arguments in order. Uniform
+  references use function eta. Index absence means independence under
+  substitution for the target.
+- `rules_observe.py` relates each field to its view. A nested reference
+  uses the earlier family's declared kind at that occurrence. Each
+  argument instantiates the remaining kind. Higher-order arguments open
+  at fresh variables, shifting the term and target under each binder.
+- `rules_group_input.py` collects fields and result indices for every
+  member and shared parameter. It also checks later header domains.
+  `permission` and `enabled` prove both directions of the stored flag.
+
+`rules_extraction_examples.py` computes the indexed, mutual and nested
+examples inside the checker. `test_rules_extraction.py` translates the
+same groups to kernel declarations and compares outcomes and permissions.
+This correspondence covers the de Bruijn core at a selected universe
+instance. Comparing against the independent reader exercises the live
+implementation. A proof of equivalence for the full machine and a
+semantic interpretation of the resulting declarations remain separate.
 
 ### A second kernel: equality as a path
 
@@ -1399,6 +1689,7 @@ a proof that nothing depended on it:
 | [`site_answers`, `field_answers`, `method_answers`, `entry_answers`, `store_answers`](../../pcc/proof/attr_site.py) | A place of a compiled program that keeps the record of an attribute has one of its class and its name that no change of a class has ended, and what the place reads, stores or calls with it is what the lookup from the record gives |
 | [`released_as_taken`, `left_as_left`, `no_other`](../../pcc/proof/lone_transaction.py) | A process with one thread leaves the container locks alone: until the end of a transaction every thread is the one that runs it, and the unlock finds the answer that the lock found. What the holder may do, no new thread and no code of the program, is the rule that the lock states, and is not checked at each caller |
 | [`same_answer`, `in_an_end`](../../pcc/proof/dict_first.py) | A dict that finds a key at the first place of its probe order gives the entry, and the place to insert at, that the whole probe gives |
+| [`shared_are_spared`, `no_room`, `finds_nothing`, `never_back`, `an_entry`](../../pcc/proof/dict_tables.py) | All empty dicts share one table of one place. A lookup finds nothing there, no insert finds room, and no operation on the dict, its end and the collector's clearing included, writes or frees it. Tables of a dict's own have more places, so the capacity tells for its life whose they are, and the entries end with the memory of the tables |
 | [`as_cpython`](../../pcc/proof/declined_compare.py) | A comparison that asks the methods written in Python first and what remains afterwards gives the answer of CPython's `do_richcompare`, which asks one class after the other: all 2700 cases of two operands, an operator and an order are computed |
 | [`by_words_as_at_once`](../../pcc/proof/word_carry.py) | `&`, `\|` and `^` of negative ints, made in one pass over words of any width with a carry that goes on from a word that became 0, are those of the whole two's complements |
 | [`either_half`, `one_count`](../../pcc/proof/word_bits.py) | `int.bit_length` and `int.bit_count` of a word in six steps: a half that is not 0 tells the length, and adding neighbours keeps the sum without overflow |
@@ -1411,7 +1702,12 @@ a proof that nothing depended on it:
 | [`same_import`](../../pcc/proof/import_known.py) | An import of a module whose code has run, answered from its first question, gives the entry of `sys.modules` that the whole import gives, also when `importlib` has run and the module's spec says that it is not running |
 | [`last_as_before`, `dies_as_before`, `item_as_before`](../../pcc/proof/lone_death.py) | In a process with one thread the last reference to a str, int, float, tuple, list or dict ends it on the short way with the steps of the long one, in their order, or the short way has done nothing |
 | [`leaf_as_before`, `memory_as_before`, `instance_as_before`](../../pcc/proof/lone_death.py) | The same for the free of a dead object's cell, and for the note, untracking and free of an instance |
+| [`unfound_leaf_as_before`, `unfound_memory_as_before`](../../pcc/proof/lone_death.py) | The same where the quickest way of a cell back to its list does not take it and the next one is asked |
 | [`born_as_before`, `place_as_before`, `a_list`](../../pcc/proof/lone_birth.py) | The same for a new object of up to 128 bytes, for both layouts of a cell, from the list that the long way takes for its size |
+| [`all_cleared`, `zeros_fit`, `back_as_before`, `room_as_before`](../../pcc/proof/lone_birth.py) | Each byte of the object that its header does not have is cleared and none behind its cell, and a cell of up to 128 bytes goes back to the list that it came from, as long as the long way would leave it there |
+| [`born_as_before`](../../pcc/proof/list_birth.py) | A list of up to four items that is made without a root is the one that the long way makes, and without memory the long way raises the error |
+| [`tracked_as_before`, `untracked_as_before`, `forgotten_as_before`](../../pcc/proof/lone_tracking.py) | The only thread tells the collector of an object and takes it back with plain stores: the same flags, the same number of objects and the same entries of the young log, in their order |
+| [`never_late`, `one_log`, `one_magazine`](../../pcc/proof/lone_tracking.py) | Between two questions whether a collection is due the collector gets at most 63 objects more than it loses, and the words that the only thread reads in the place of its own have the same as those or nothing |
 | [`same_move`, `same_copy`, `move_keeps`, `copy_keeps`](../../pcc/proof/slot_owners.py) | A move or a copy between two stack cells of one function, done with plain loads, stores and one counted reference, is what the runtime's own functions do, and no reference is lost or added |
 | [`same_place`](../../pcc/proof/frame_part.py) | The address of a part of a stack cell, computed by each x86-64 instruction that uses it, is the address that the sum in the IR has |
 | [`answers`, `kept_by_set`, `kept_by_swap`](../../pcc/proof/pending_exception.py) | `py_err_occurred`, which asks a count of all threads first, says whether the thread's own word holds an exception, because both functions that write the word keep the count |
@@ -1430,7 +1726,9 @@ a proof that nothing depended on it:
 | [`same_way_on`, `same_value`](../../pcc/proof/threaded_join.py) | Where several ways bring an answer to a block that only branches on it, each way can branch itself: it goes on in the same place, and the phis there get the same |
 | [`one_each`, `none_left`, `each_once`, `counts`](../../pcc/proof/display_of_values.py) | A tuple or list that one call makes of the words of a display has one reference to each item, and without memory the references that were given are gone |
 | [`as_before`](../../pcc/proof/sequence_death.py) | The last reference to a tuple or list ends its items in the order of the long way, wherever the short way stops and leaves the rest to it |
+| [`as_before`](../../pcc/proof/dict_death.py) | The same for the keys and values of a dict and for its tables, also when a key is gone and its value is left to the long way |
 | [`same_arguments`, `same_steps`, `both_failures`](../../pcc/proof/method_call.py) | A method that one call finds and enters gets the same words, and is held and let go of, as when it is loaded and then called; the answer tells a failed lookup from a failed call |
+| [`every_value_in_order`, `every_owner_goes_back`, `held_has_room`, `same_as_python`](../../pcc/proof/unpacked_call.py) | A call with `*` and `**` operands that points at a slot for each value gives the callable the values of Python's tuple and dict, in order, and what it copies from a list or a dict has an owner until the call has returned; an operand that the compiler leaves in its slot is unpacked with the value that it has in Python's order |
 | [`field_as_before`, `entry_as_before`](../../pcc/proof/lone_field.py) | The same as `field_as_before` of a store for a field that is read, and for the question whether an object still has a method's code |
 | [`made_once`](../../pcc/proof/lone_field.py) | A builtin type that is in its place is given without the lock, and it was put there complete |
 | [`item_as_before`, `appended_as_before`, `in_the_list`](../../pcc/proof/lone_list.py) | The same as `field_as_before` for an item read from a list and for an append, and an item comes only from a place that the list has |

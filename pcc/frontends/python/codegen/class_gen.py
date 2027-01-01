@@ -206,6 +206,7 @@ from pcc.frontends.python.codegen.namespace_class_lowering import (
     statement_calls_metaclass,
 )
 from pcc.frontends.python.symbol_names import identifier_symbol
+from pcc.frontends.python.codegen.native_dataclasses import dataclass_parameter_type
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.self_module_contracts import L1_CODEGEN_HOST_ATTR_CONTRACT, PY_AST_FIELD_ORDER_CONTRACT, module_for_class_symbol_contract, module_has_contract
 
@@ -4257,7 +4258,7 @@ class ClassLowering:
                             name=fname,
                         ),
                     ),
-                    value=Name(span=span, ty=(_dataclass_parameter_type(ann) or DynType(name="dyn")), ident=fname),
+                    value=Name(span=span, ty=(dataclass_parameter_type(ann) or DynType(name="dyn")), ident=fname),
                     annotation=None,
                 )
             )
@@ -10159,17 +10160,9 @@ def _node_kind_name(node) -> str:
     return type(node).__name__
 
 
-def _dataclass_parameter_type(annotation):
-    """The type in which a generated ``__init__`` takes a field's value: a
-    ``float`` or ``bool`` field holds any object, as other fields do."""
-    if _is_ast_node(annotation, (FloatType, BoolType)):
-        return DynType(name="dyn")
-    return annotation
-
-
 def _dataclass_parameter(argument):
     return Arg(
-        name=argument.name, annotation=_dataclass_parameter_type(argument.annotation), default=argument.default,
+        name=argument.name, annotation=dataclass_parameter_type(argument.annotation), default=argument.default,
         kind=argument.kind, has_default=argument.has_default,
     )
 

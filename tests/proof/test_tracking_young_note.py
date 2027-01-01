@@ -46,7 +46,7 @@ def test_source_only_equivalent_syntax_identity(tmp_path,old,new,pattern):
     source=extract.TRACKING.read_text()
     # The first pattern can occur in another helper. Change only the
     # exact selected AST function in a harmless isolated text fixture.
-    name=extract.LOG if old.startswith("store_i64") else extract.count.CALLER
+    name=extract.LOG if old.startswith("store_i64") else "_track_shared"
     target=next(n for n in ast.parse(source).body if isinstance(n,ast.FunctionDef) and n.name==name)
     lines=source.splitlines(keepends=True)
     inside="".join(lines[target.lineno-1:target.end_lineno])

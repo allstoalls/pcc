@@ -32,13 +32,14 @@ the call for those who print the frames: AArch64 `movz xzr, n`. Lines over
 walk: it jumps to an entry point in the function with that frame record.
 """
 from . import BackendUnavailable
+from .self_backend_kernel import IndexedFunctionKernel
 
 PREFIX = "llvm.pcc.unwind."
 SITE, LANDING, ENTER = PREFIX + "site", PREFIX + "landing", PREFIX + "enter"
 LINE = PREFIX + "line"
 
 
-def has_landing(kernel):
+def has_landing(kernel: IndexedFunctionKernel):
     """Whether the unwinder can enter this function."""
     return LANDING in kernel.call_texts
 

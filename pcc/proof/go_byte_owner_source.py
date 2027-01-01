@@ -20,7 +20,7 @@ from pcc.proof.runtime import Bool, Data, Nat, suc
 # py_shared_managed._layout b10ada701349c42190daa8209576394796e94c81c5ab1c67ff392c389bd2dd16
 # py_shared_managed.pcc_rt_managed_alloc a4986171ac0d1117a3226fbc6fa4145cd139886c0f83d31455dce9500cfc1553
 # py_shared_managed.pcc_rt_managed_drop bd8b126096ac23b4439e9e21dc9592da41cf81ab5569aaf47ff6e3427e53d5e0
-# py_obj.pcc_gc_alloc a8672d602bdee45b85f5506d9c82f6db95cdce69480b06a5bafa23abd231eb82
+# py_obj.pcc_gc_alloc 18570384dfcca6009e96de458570868056767005e32edb255e7a752d2db707e2
 
 class ByteResult(Data):
     pass

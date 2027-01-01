@@ -48,7 +48,19 @@ struct Scale {
   int by;
   long operator()(int a, char b) const noexcept { return by * a + b; }
 };
+enum Flag { Normal, Other, Extra };
+template <class T> struct Binding;
+template <> struct Binding<decltype(std::pair{"DEFAULT", Normal})::second_type> {
+  static constexpr int value = 42;
+};
 int containers() {
+  static_assert(Binding<Flag>::value == 42);
+  auto items = {std::pair{1, "Expected"}, std::pair{2, "Actual"}};
+  auto flags = std::vector{std::pair{"DEFAULT", Normal}, {"UNFITTED", Other}, {"UNSCALED", Extra}};
+  if (!is<std::initializer_list<std::pair<int, const char *>>>(items) ||
+      !is<std::vector<std::pair<const char *, Flag>>>(flags) ||
+      flags.size() != 3 || flags[1].first[0] != 'U' || flags[2].second != Extra)
+    return 0;
   int data[] = {4, 1, 3, 1};
   std::vector v(data, data + 4);
   std::vector copy(v);

@@ -9,7 +9,7 @@ Owned surface (stable C ABI names):
 
   PySeqIter_New, pcc_capi_is_seqiter, pcc_capi_seqiter_next,
   pcc_capi_seqiter_dealloc, pcc_capi_seqiter_traverse,
-  pcc_capi_iter_next_slot, PyIter_Send
+  pcc_capi_iter_next_slot, PyIter_Send, PyGen_Check
 
 Constants:
   Py_TPFLAGS_READY = 0x1000, Py_TPFLAGS_HAVE_GC = 0x4000,
@@ -147,6 +147,14 @@ def pcc_capi_seqiter_next(obj) -> c_ptr:
         return null()
     store_i64(obj, 32, index + 1)
     return item
+
+
+@c_abi_typed_export("PyGen_Check", "i32", ("ptr",))
+def PyGen_Check(obj) -> int:
+    """Recognize a generator even after exhaustion, without consuming it."""
+    if ptr_is_null(obj) or is_tagged_int(obj):
+        return 0
+    return 1 if py_type_of(obj) == PY_TYPE_GEN else 0
 
 
 @c_abi_typed_export("PyIter_Check", "i32", ("ptr",))

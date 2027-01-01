@@ -226,6 +226,12 @@ def _is_import_from_stmt(stmt):
     )
 
 
+def _parameter_type(annotation):
+    """What a parameter takes: ``bool`` is only a hint there, and the function
+    gets the object that the caller passes (py_lift)."""
+    return ("dyn",) if annotation == ("bool",) else annotation
+
+
 def _export_arg(
     name: str,
     annotation=None,
@@ -236,7 +242,7 @@ def _export_arg(
     return {
         "name": name,
         "kind": kind,
-        "annotation": annotation,
+        "annotation": _parameter_type(annotation),
         "default": None,
         "has_default": has_default,
     }
@@ -246,7 +252,7 @@ def _function_export(return_ty, param_types, call_sig, box_int_abi: bool = False
     return {
         "kind": "function",
         "return_ty": return_ty,
-        "param_types": tuple(param_types),
+        "param_types": tuple(_parameter_type(ty) for ty in param_types),
         "call_sig": tuple(call_sig),
         "box_int_abi": box_int_abi,
     }
@@ -758,6 +764,9 @@ def _populate_static_native_exports_1(out):
             (_export_arg("host", ("dyn",)), _export_arg("call", ("dyn",))),
         ),
         "is_builtin_name": _function_export(
+            ("bool",), (("str",),), (_export_arg("name", ("str",)),),
+        ),
+        "means_builtin_class": _function_export(
             ("bool",), (("str",),), (_export_arg("name", ("str",)),),
         ),
     }
@@ -2308,7 +2317,7 @@ def _native_function_object_export(owner, name, return_ty, param_types, call_sig
 def _populate_owned_optimizer_exports(out):
     # These declarations mirror the real source-derived provider exports.
     # Keep scalar types and function-object/default binding: a generic ptr
-    # declaration would hide the bool ABI and lose keyword-only semantics.
+    # declaration would lose keyword-only semantics.
     text = ("str",)
     flag = ("bool",)
     text_list = ("list", text)

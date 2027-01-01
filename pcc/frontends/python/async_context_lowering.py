@@ -86,17 +86,15 @@ class _AsyncContexts:
                    finally_body=(self.assign(iterator, none), self.assign(item, none))),
         )
 
-    def leave(self, span, exit_method, manager, details):
-        """``await exit_method(manager, *details)``"""
-        return self.builtin(span, "__await__", (self.call(span, exit_method, (manager,) + details),))
-
     def context(self, span, expression, target, body):
         """``async with expression as target: body``.
 
         ``__aexit__`` is awaited in the handler of the body's exception, which
         is the handled one there and the context of what ``__aexit__`` raises.
         The outer ``finally`` serves the other ways out of the body, a
-        ``return`` or ``break`` included.
+        ``return`` or ``break`` included. The assignment to ``target`` is part
+        of the body (Language Reference 8.5). The statement keeps neither the
+        manager nor its results afterwards.
         """
         dyn = pa.DynType(name="dyn")
         manager = self.name(span, "manager")
@@ -104,7 +102,7 @@ class _AsyncContexts:
         entered = self.name(span, "entered")
         failed = self.name(span, "failed")
         caught = self.name(span, "caught")
-        suppressed = self.name(span, "suppressed")
+        kept = self.name(span, "kept")
         none = pa.NoneLit(span=span, ty=pa.NoneType(name="None"))
         boolean = pa.BoolType(name="bool")
         manager_type = self.builtin(span, "type", (manager,))
@@ -112,23 +110,36 @@ class _AsyncContexts:
         enter_value = pa.Attr(span=expression.span, ty=dyn, obj=manager_type, name="__aenter__")
         enter_call = self.call(expression.span, enter_value, (manager,))
         awaited_enter = self.builtin(expression.span, "__await__", (enter_call,))
-        prefix = [self.assign(manager, expression), self.assign(exit_method, exit_value), self.assign(entered, awaited_enter)]
-        if target is not None:
-            prefix.append(pa.Assign(span=span, targets=(target,), value=entered))
+        prefix = [self.assign(manager, expression), self.assign(exit_method, exit_value)]
+        if target is None:
+            prefix.append(pa.ExprStmt(span=span, expr=awaited_enter))
+        else:
+            prefix.append(self.assign(entered, awaited_enter))
+            body = (pa.Assign(span=span, targets=(target,), value=entered), self.assign(entered, none), *body)
         prefix.append(self.assign(failed, pa.BoolLit(span=span, ty=boolean, value=False)))
+        failure = (
+            self.builtin(span, "type", (caught,)), caught,
+            pa.Attr(span=span, ty=dyn, obj=caught, name="__traceback__"),
+        )
+        answer = self.builtin(span, "__await__", (self.call(span, exit_method, (manager, *failure)),))
+        forget = () if target is None else (self.assign(entered, none),)
         handled = pa.Try(span=span, body=body, handlers=(pa.ExceptHandler(
             span=span, exc_type=None, name=caught.ident, body=(
-                self.assign(failed, pa.BoolLit(span=span, ty=boolean, value=True)),
-                self.assign(suppressed, self.leave(span, exit_method, manager, (
-                    self.builtin(span, "type", (caught,)), caught,
-                    pa.Attr(span=span, ty=dyn, obj=caught, name="__traceback__"),
-                ))),
-                pa.If(span=span, cond=pa.UnaryOp(span=span, ty=boolean, op="not", operand=suppressed),
-                      body=(pa.Raise(span=span, exc=None, cause=None),)),
+                self.assign(failed, pa.BoolLit(span=span, ty=boolean, value=True)), *forget,
+                self.assign(kept, pa.UnaryOp(span=span, ty=boolean, op="not", operand=answer)),
+                pa.If(span=span, cond=kept, body=(pa.Raise(span=span, exc=None, cause=None),)),
             )),), else_body=(), finally_body=())
-        leave = pa.ExprStmt(span=span, expr=self.leave(span, exit_method, manager, (none, none, none)))
+        # Only the call holds the manager while it is awaited here, so the
+        # manager goes when that is done or fails.
+        leave = (
+            self.assign(manager, self.call(span, exit_method, (manager, none, none, none))),
+            self.assign(exit_method, none),
+            pa.ExprStmt(span=span, expr=self.builtin(span, "__await__", (manager,))),
+            self.assign(manager, none),
+        )
         prefix.append(pa.Try(span=span, body=(handled,), handlers=(), else_body=(), finally_body=(
-            pa.If(span=span, cond=pa.UnaryOp(span=span, ty=boolean, op="not", operand=failed), body=(leave,)),)))
+            pa.If(span=span, cond=failed, body=(self.assign(exit_method, none), self.assign(manager, none)),
+                  else_body=leave),)))
         return tuple(prefix)
 
 

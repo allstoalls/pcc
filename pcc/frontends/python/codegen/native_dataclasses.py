@@ -7,7 +7,10 @@ from pcc.ir.compat import ir
 
 from pcc.frontends.python.py_ast import (
     Attr,
+    BoolType,
     Call,
+    DynType,
+    FloatType,
     Name,
 )
 
@@ -17,6 +20,14 @@ _I32 = ir.IntType(32)
 _I64 = ir.IntType(64)
 _CSTR = _I8.as_pointer()
 
+
+def dataclass_parameter_type(annotation):
+    """The type in which a generated ``__init__`` takes a field's value, for
+    the module that defines the class and for those that import it: a
+    ``float`` or ``bool`` field holds any object, as other fields do."""
+    if isinstance(annotation, (FloatType, BoolType)):
+        return DynType(name="dyn")
+    return annotation
 
 
 class NativeDataclassesLoweringMixin:

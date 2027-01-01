@@ -34,7 +34,9 @@ CASES = {
     # Scalar types: float and complex subtypes, __index__, comparisons that give no bool.
     "scalar_types": ("capi_scalar_types_probe.c", "scalarprobe", {"_PyObject_RichCompare", "_PyModule_AddType"}),
     # The abstract object calls and the number slots that Cython's C uses.
-    "object_helpers": ("capi_object_helpers_probe.c", "objprobe", {"_PySequence_GetSlice", "_PyErr_PrintEx"}),
+    "object_helpers": ("capi_object_helpers_probe.c", "objprobe",
+                       {"_PySequence_GetSlice", "_PyErr_PrintEx", "_PyUnicode_DecodeUTF32",
+                        "_PyOS_double_to_string"}),
     # __class_getitem__ of C types, with and without a C metatype, and Py_GenericAlias.
     "generic_types": ("capi_generic_types_probe.c", "genericprobe", {"_Py_GenericAlias", "_PyObject_GetItem"}),
 }

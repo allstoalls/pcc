@@ -16,6 +16,37 @@ from tests.cpp.owned_execution import compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
 PROGRAMS = (
+    ('unary-member-before-conversion-template', 42, '''
+struct Parent { int operator~() const { return 40; } };
+struct Number : Parent {
+    template<class T> operator T() const { return T(1); }
+};
+struct Fallback {
+    int operator~() & { return 99; }
+    operator int() const { return -3; }
+};
+int cpp_test_entry() { return ~Number{} + ~Fallback{}; }
+'''),
+    ('nullptr-conversions', 42, '''
+#include <cstddef>
+template<class T> struct Held {
+    T value;
+    operator T &() { return value; }
+    operator T &&() && { return static_cast<T &&>(value); }
+};
+struct Nil { operator std::nullptr_t() const { return nullptr; } };
+int cpp_test_entry() {
+    using Null = std::nullptr_t;
+    Held<Null> holder{nullptr};
+    Null &ref = holder;
+    if (&ref != &holder.value) return 1;
+    Null &&moved = static_cast<Held<Null> &&>(holder).operator Null &&();
+    if (&moved != &holder.value) return 2;
+    Nil nil;
+    int *ptr = nil;
+    return ptr == nullptr ? 42 : 3;
+}
+'''),
     ('qualified-conversions', 42, '''
 struct Box {
     int value;

@@ -1,4 +1,4 @@
-"""Dataclasses whose base only the running program knows, and ``dataclass`` as a value.
+"""Dataclasses whose base or options only the running program knows, and ``dataclass`` as a value.
 
 The fields of such a base come first in ``__init__``, ``__repr__`` and the rest.
 https://docs.python.org/3/library/dataclasses.html#inheritance
@@ -309,9 +309,90 @@ class C:
 
 print(C(2))
 '''
+OPTIONS = '''
+import sys
+from dataclasses import dataclass, field, fields
+from typing import Any
+
+SLOTS = {"slots": True} if sys.version_info >= (3, 10) else {}
+KEYWORDS = {"kw_only": True}
+FROZEN = len(SLOTS) == 1
+
+
+class Base:
+    __slots__ = ()
+
+
+@dataclass(frozen=True, **SLOTS)
+class Above(Base):
+    above: Any
+
+
+@dataclass(frozen=True, **KEYWORDS, **SLOTS)
+class Between(Base):
+    low: Any = None
+    high: Any = field(default=None, hash=False)
+
+
+@dataclass(frozen=FROZEN)
+class Computed:
+    value: int
+
+
+@dataclass(**SLOTS)
+class Open:
+    value: Any
+
+
+for make in (lambda: Above(1), lambda: Between(low=3), lambda: Between(3), lambda: Computed(5), lambda: Open(4)):
+    try:
+        one = make()
+        print(one, getattr(type(one), "__slots__", None), hasattr(one, "__dict__"), [item.name for item in fields(one)])
+        one.value = 3
+        print(one)
+    except (TypeError, AttributeError) as error:
+        print(type(error).__name__, error)
+print(hash(Above(1)) == hash(Above(1)), Above(1) == Above(1), Above.__setattr__ is Between.__setattr__)
+try:
+    del Above(1).above
+except AttributeError as error:
+    print(type(error).__name__, error)
+'''
+
+# Evaluating an annotation that names an attribute of the class body does not
+# ask for the fields, which are made from the annotations.
+BODY_NAMES = '''
+import dataclasses
+from dataclasses import dataclass
+
+
+@dataclass
+class Module:
+    Inner = int
+    value: Inner = 3
+
+
+def make(kind):
+    @dataclass
+    class Local:
+        Own = kind
+        value: Own
+
+        def who(self):
+            return __class__
+    return Local
+
+
+print(Module(1), Module.__annotations__, [field.type for field in dataclasses.fields(Module)])
+for kind in (int, str):
+    made = make(kind)
+    print(made(1), made.__annotations__, made(1).who() is made, dataclasses.asdict(made(2)))
+'''
+
 PROGRAMS = {
     "computed": {"main.py": COMPUTED}, "imported": {"main.py": IMPORTED, "bases.py": BASES}, "features": {"main.py": FEATURES},
     "same_names": {"main.py": SAME_NAMES}, "changed_bases": {"main.py": CHANGED_BASES}, "value": {"main.py": VALUE},
+    "options": {"main.py": OPTIONS}, "body_names": {"main.py": BODY_NAMES},
 }
 
 

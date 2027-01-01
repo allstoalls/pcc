@@ -42,6 +42,7 @@ json.dump({
     "loaded": sorted(name for name in sys.modules if name.startswith("pcc.")),
     "files": [fd for fd in range(3, 20) if os.path.exists("/dev/fd/%d" % fd)],
     "interrupt": signal.getsignal(signal.SIGINT) is signal.default_int_handler,
+    "exports": getattr(sys.modules.get("pcc.frontends.python.pipeline_exports"), "shared", []),
 }, open(output + ".tmp", "w"))
 os.replace(output + ".tmp", output)
 atexit.register(lambda: print("at exit", what))
@@ -224,6 +225,24 @@ def test_a_server_started_early_serves_the_first_worker(package, tmp_path, monke
     assert fork_server._server is not server
 
 
+def test_the_server_decodes_an_exports_file_once_for_its_workers(package, tmp_path):
+    package = tmp_path / "root/pcc/frontends/python/pipeline_exports.py"
+    package.write_text("shared = []\ndef share_native_exports(path):\n    shared.append(path)\n"
+                       "    if path == 'bad':\n        raise ValueError(path)\n")
+    seen = []
+    try:
+        for index, path in enumerate(("", "one", "one", "", "bad", "bad", "two")):
+            fork_server.share_exports(path)
+            output = tmp_path / ("worker%d" % index)
+            assert fork_server.fork_worker(command("ok", output), dict(os.environ)).wait(timeout=20) == 0
+            seen.append(report(output)["exports"])
+    finally:
+        fork_server.share_exports("")
+    asked = [[], ["one"], ["one"], ["one", ""]]
+    asked += [asked[-1] + ["bad", ""]] * 2
+    assert seen == asked + [asked[-1] + ["two"]]
+
+
 def test_an_unused_server_ends_during_its_imports(package):
     slow = package.joinpath(*min(IMPORTS).split(".")).with_suffix(".py")
     slow.write_text("import time\ntime.sleep(60)\n")
@@ -294,6 +313,17 @@ def test_the_pools_run_and_stop_forked_workers(package, tmp_path):
     first, second = specs("ok", "0")
     assert pool._host_chained_pool([first], [1], [second], [str(tmp_path / "ok0")], (1, 0, 1), 1, 2) == 0
     assert not fork_server._server.workers
+
+
+def test_a_pool_tells_of_each_worker_that_ended_well(package, tmp_path):
+    env = [name + "=" + value for name, value in os.environ.items()]
+    specs = [(command(name, tmp_path / (name + str(index))), env) for index, name in enumerate(("ok", "0", "9", "ok"))]
+    ended = []
+    assert pool._host_pool([specs[0], specs[1], specs[3]], 2, ended.append) == 0
+    assert sorted(ended) == [0, 1, 2]
+    ended.clear()
+    assert pool._host_pool(specs, 1, ended.append) == (3 << 32) | 9
+    assert ended == [0, 1]
 
 
 def test_the_pools_do_not_poll_for_forked_workers(package, tmp_path):

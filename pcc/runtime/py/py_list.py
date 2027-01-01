@@ -590,6 +590,19 @@ def _native_body_py_list_new(initial_capacity: int):
     if initial_capacity > 134217728:
         _debug_bad_container(null(), -100)
         return null()
+    if (initial_capacity <= 4 and pcc_gc_counts_alone() != 0
+            and load_i32(global_addr("pcc_gc_list_container_mode"), 0) != 0):
+        # The only thread stops nowhere between the allocation and the return,
+        # so no collection comes and the list needs no root. The cell is zero,
+        # and with it the length. Without a cell what follows raises the error.
+        # pcc/proof/list_birth.py.
+        made = pcc_gc_alloc(PYLISTOBJECT_SIZE + 4 * C_POINTER_SIZE, PY_TYPE_LIST, 0)
+        if ptr_is_null(made) == 0:
+            store_i64(made, PYLISTOBJECT_CAPACITY_OFFSET, 4)
+            inline_items = ptr_add(made, PYLISTOBJECT_SIZE)
+            store_ptr(made, PYLISTOBJECT_ITEMS_OFFSET, inline_items)
+            py_gc_track(made)
+            return made
     slots = stack_alloc(16)
     memset(slots, 0, 16)
     pcc_gc_native_frame_bind_map(global_addr("pcc_list_factory_owned_map"), slots)

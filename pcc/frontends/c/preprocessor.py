@@ -12,7 +12,7 @@ Supports:
   defined(NAME)                     - in #if expressions
   ## token pasting                  - in macro bodies
   # stringification                 - in function macro bodies
-  __LINE__, __FILE__                - built-in macros
+  __LINE__, __FILE__, __COUNTER__   - built-in macros
   _Pragma("...")                    - macro-expandable pragma operator
 """
 
@@ -816,6 +816,9 @@ class Preprocessor:
         predefines.update(c_target_predefines(target_triple))
         for name, value in predefines.items():
             self.macros[name] = Macro(name, value)
+        self._counter = 0
+        self._counter_macro = Macro("__COUNTER__", "")
+        self.macros["__COUNTER__"] = self._counter_macro
         if target_os == "win32":
             # As MinGW does: the Windows spelling of an attribute.
             self.macros["__declspec"] = Macro("__declspec", "__attribute__((a))", ["a"])
@@ -905,6 +908,7 @@ class Preprocessor:
         # The logical main file name participates in __FILE__ and #line,
         # independently of marker emission and of physical header lookup.
         self._file = "<string>" if self.source_name is None else self.source_name
+        self._counter = 0
         self._expand_cache.clear()
         self._identifier_cache.clear()
         prefix = []
@@ -1020,7 +1024,9 @@ class Preprocessor:
             # Newlines are whitespace inside an ordinary macro invocation.
             # Retry only incomplete calls, without consuming a directive as an
             # argument or weakening the diagnostic for a genuinely open call.
+            counter = self._counter
             while True:
+                self._counter = counter
                 self._pragma_snapshot = None
                 try:
                     processed = self._expand_line(line)
@@ -1446,12 +1452,13 @@ class Preprocessor:
             self._expand_cache[line] = result
             return result
         pragma_generation = self._pragma_generation
+        counter = self._counter
         tokens = self._expand_tokens(self._macro_tokens(line))
         trailing = line[len(line.rstrip()):]
         result = self._serialize_macro_fragments(
             [token.leading + token.text for token in tokens] + [trailing]
         )
-        if self._pragma_generation == pragma_generation:
+        if self._pragma_generation == pragma_generation and self._counter == counter:
             self._expand_cache[line] = result
         return result
 
@@ -1514,6 +1521,10 @@ class Preprocessor:
             elif macro is None or name in token.hide_set:
                 index += 1
                 continue
+            elif macro is self._counter_macro:
+                replacement = [_MacroToken("", str(self._counter))]
+                self._counter += 1
+                hidden = token.hide_set
             elif not macro.is_function:
                 replacement = self._substitute_params(macro, [], feature_tests=feature_tests)
                 hidden = token.hide_set | {name}

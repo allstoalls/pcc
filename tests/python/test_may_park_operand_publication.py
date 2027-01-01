@@ -25,7 +25,7 @@ def _assert_owned_completion(module):
     for block, index, ins in roots.rows:
         if not called(ins, "py_gen_frame_take"):
             continue
-        if not ins.data[0].startswith(("gen.operand.restore", "gen.frame.__pcc_vthread_delegate_")):
+        if not ins.data[0].startswith(("gen.operand.restore", "gen.frame.restored.")):
             continue
         published = block.instructions[index + 1]
         assert published.kind == "store" and published.data[1] == ins.data[0], (

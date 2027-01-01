@@ -15,8 +15,9 @@ that a program may reach. Those are not listed.
 A value that is not an instance of a parameter's annotated builtin type raises
 TypeError when the function is entered, and an `int` passed to a `float`
 parameter becomes a float ([how-to](python-howto.md#1-run-a-typed-function-fast)).
-CPython runs both calls unchanged. A `bool` annotation, and a number type with
-the default None, are hints. An operator of a `str` or `int` subclass
+CPython runs both calls unchanged, and so does pcc for the modules of an
+installed package and for a program compiled with `PCC_ANNOTATIONS=hints`.
+A `bool` annotation, and a number type with the default None, are hints. An operator of a `str` or `int` subclass
 whose result is not of the builtin's kind, such as a `__lt__` that returns a
 string, has its result converted.
 
@@ -68,6 +69,8 @@ of a compiled dataclass shows a field's `default_factory` itself, not
 - Compiled code does not see a name written through `globals()`, `vars()` or a
   module's `__dict__` where the compiler knew the name's value. The same holds
   for a method of another module that `setattr` replaces under a computed name.
+- The namespace of a class with annotations under `if`, `for` or `try` has an
+  entry `__conditional_annotations__`, where CPython has a closure cell.
 - `del sys.modules[name]` and another import run a linked module again; a C
   extension with single-phase initialization raises RuntimeError then.
 - What a replaced `builtins.__import__` returns does not matter for a module

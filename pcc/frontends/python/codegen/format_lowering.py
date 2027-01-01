@@ -585,45 +585,53 @@ class FormatLoweringMixin:
             or self._has_unpacked_operands(expr.args, expr.kwargs)
         ):
             return None
+        # A ``*x`` that is the last positional operand, whose items have the
+        # numbers after the others, and a ``**m`` that is the only keyword
+        # operand. Other unpacking takes the ordinary method call.
         star_arg = None
+        names_arg = None
         direct_args = expr.args
-        starred_count = 0
-        for arg in expr.args:
-            if self._is_starred_unpack_expr(arg):
-                starred_count += 1
-        if starred_count:
-            # Bounded native mixed-splat lane: one trailing ``*iterable``.
-            # Logical positional indices before the splat map to direct_args;
-            # later ones index the runtime iterable.  A suffix after the splat
-            # would need runtime tuple concatenation and remains outside this
-            # focused lowering.
-            if starred_count != 1 or not self._is_starred_unpack_expr(expr.args[-1]):
+        keyword_args = expr.kwargs
+        if self._has_unpacked_operands(expr.args, expr.kwargs):
+            direct_args, keyword_args = self._slot_call_split_operands(expr)
+            if direct_args and self._is_starred_unpack_expr(direct_args[-1]):
+                star_arg = direct_args[-1].args[0]
+                direct_args = direct_args[:-1]
+            if len(keyword_args) == 1 and keyword_args[0][0] == "**":
+                names_arg = keyword_args[0][1]
+                keyword_args = ()
+            if self._has_unpacked_operands(direct_args, keyword_args):
                 return None
-            star_arg = expr.args[-1].args[0]
-            direct_args = expr.args[:-1]
+        unpacks = star_arg is not None or names_arg is not None
         parts = self._parse_auto_format_literal(
             fmt_str, 0 if mapping else (-1 if star_arg is not None else len(direct_args))
         )
         if parts is None:
             return None
         kw_map = {}
-        for kw in expr.kwargs:
+        for kw in keyword_args:
             kname = kw[0]
             if kname is None or kname == "":
                 return None
-            if kname.startswith("*"):
-                return None  # **splat: not handled here
             kw_map[kname] = kw[1]
+        # In the order of evaluation, after the template.
+        operand_exprs = list(direct_args)
+        star_place = names_place = 0
+        if star_arg is not None:
+            operand_exprs.append(star_arg)
+            star_place = len(operand_exprs)
+        if names_arg is not None:
+            operand_exprs.append(names_arg)
+            names_place = len(operand_exprs)
+        operand_exprs.extend(argument for _key, argument in keyword_args)
         if (
-            star_arg is None
-            and all(
+            all(
                 not isinstance(part, tuple)
                 or isinstance(part[0], str)
                 or not mapping
                 for part in parts
             )
-            and not any(self._expr_looks_cpython(argument) for argument in expr.args)
-            and not any(self._expr_looks_cpython(argument) for _key, argument in expr.kwargs)
+            and not any(self._expr_looks_cpython(argument) for argument in operand_exprs)
         ):
             # Evaluate every argument once before conversion/__format__,
             # then publish each NEW field and concatenation into an owner.
@@ -650,9 +658,12 @@ class FormatLoweringMixin:
                 elif kind == "index":
                     ref = int(ref)
                 if kind == "name":
-                    if ref not in kw_map:
+                    if names_arg is not None:
+                        if "[" in ref or "." in ref:
+                            return None
+                    elif ref not in kw_map:
                         return None
-                elif ref < 0 or ref >= len(expr.args):
+                elif ref < 0 or ref >= len(direct_args) and star_arg is None:
                     return None
                 if not isinstance(spec, str):
                     # ``{1:{0}}``: the spec's own fields, numbered after the
@@ -672,7 +683,7 @@ class FormatLoweringMixin:
                         if nested_kind == "name":
                             if nested_ref not in kw_map:
                                 return None
-                        elif nested_ref < 0 or nested_ref >= len(expr.args):
+                        elif nested_ref < 0 or nested_ref >= len(direct_args):
                             return None
                         resolved_spec.append((nested_kind, nested_ref))
                     spec = resolved_spec
@@ -694,8 +705,7 @@ class FormatLoweringMixin:
             # Inputs remain owned for the complete call. Register their empty
             # slots before evaluation, so one cleanup handles every argument
             # prefix instead of rebuilding a growing cleanup for each input.
-            argument_exprs = [expr.func.obj] + list(expr.args)
-            argument_exprs.extend(argument for _key, argument in expr.kwargs)
+            argument_exprs = [expr.func.obj] + operand_exprs
             arguments = []
             for argument in argument_exprs:
                 slot = self._new_slot_call_root("str.format.argument")
@@ -717,12 +727,16 @@ class FormatLoweringMixin:
                 spec_combined = self._new_slot_call_root("str.format.spec.concat")
                 roots.extend((spec_current, spec_piece, spec_combined))
                 scratch_roots += (spec_current, spec_piece, spec_combined)
-            if mapping:
-                # The field's key and the value the mapping returns for it.
+            if mapping or unpacks:
+                # The field's key and the value found for it.
                 key_root = self._new_slot_call_root("str.format_map.key")
                 looked_up = self._new_slot_call_root("str.format_map.value")
                 roots.extend((key_root, looked_up))
                 scratch_roots += (key_root, looked_up)
+            names_root = arguments[1] if mapping else None
+            if names_arg is not None:
+                names_root = self._new_slot_call_root("str.format.names")
+                roots.append(names_root)
             cleanup = self._slot_call_cleanup_block(tuple(roots), target)
             try:
                 self._try_err_block = cleanup
@@ -740,10 +754,20 @@ class FormatLoweringMixin:
                     self._release_slot_call_roots((temporary,))
                     self._try_err_block = cleanup
                     self._cpy_operand_cleanup_block = cleanup
-                positional = arguments[1:1 + len(expr.args)]
+                    if argument is star_arg and direct_args:
+                        self._emit_hold_star(destination, argument.span, "str.format")
+                    elif argument is names_arg:
+                        nothing = ir.Constant(ir.IntType(8).as_pointer(), None)
+                        self._slot_call_runtime_call(
+                            "py_call_merge_kwargs_for_call", (destination,), suffix_args=(nothing, nothing),
+                            argument_order=(1, 0, 2), result_slot=names_root, span=expr.span,
+                        )
+                if star_arg is not None and not direct_args:
+                    self._finish_slot_call_deferred_star(arguments[star_place], star_arg.span, "str.format")
+                positional = arguments[1:1 + len(direct_args)]
                 keywords = {}
-                for index, (key, _argument) in enumerate(expr.kwargs):
-                    keywords[key] = arguments[1 + len(expr.args) + index]
+                for index, (key, _argument) in enumerate(keyword_args):
+                    keywords[key] = arguments[len(arguments) - len(keyword_args) + index]
                 # Multiple fields copy each transient result before the
                 # next callback. A sole field keeps Python's result identity,
                 # including a str subclass returned by __format__.
@@ -759,13 +783,20 @@ class FormatLoweringMixin:
                         self._publish_slot_call_owned(piece, literal, label="format literal")
                     else:
                         spec, kind, ref, conv = field
-                        if mapping:
+                        if kind == "name" and names_root is not None:
                             key = self._emit_str_literal(ref)
                             self.builder.call(self.runtime["py_incref"], [self._as_gc_ptr(key)])
                             self._publish_slot_call_owned(key_root, key, label="format_map key literal")
                             self._slot_call_runtime_call(
-                                "py_obj_subscript", (arguments[1], key_root),
+                                "py_obj_subscript", (names_root, key_root),
                                 result_slot=looked_up, span=expr.span,
+                            )
+                            value = looked_up
+                        elif kind != "name" and ref >= len(positional):
+                            self._slot_call_runtime_call(
+                                "py_format_item", (arguments[star_place],), result_slot=looked_up,
+                                suffix_args=(ir.Constant(_I64, ref), ir.Constant(_I64, len(positional))),
+                                span=expr.span,
                             )
                             value = looked_up
                         else:
@@ -854,9 +885,8 @@ class FormatLoweringMixin:
             finally:
                 self._try_err_block = previous
                 self._cpy_operand_cleanup_block = saved_cpy
-        if mapping:
+        if mapping or unpacks:
             return None
-        star_obj = self._emit_as_object(star_arg) if star_arg is not None else None
         out: Optional[ir.Value] = None
         auto_idx = 0
         for part in parts:
@@ -865,28 +895,11 @@ class FormatLoweringMixin:
                 kind = part[1]
                 ref = part[2]
                 conv = part[3] if len(part) > 3 else None
-                arg_obj = None
                 if kind == "index":
                     idx = int(ref)
-                    if star_arg is not None and idx >= len(direct_args):
-                        if not isinstance(spec, str):
-                            return None  # nested spec + *args: fall back
-                        assert star_obj is not None
-                        idx_obj = self.builder.call(
-                            self.runtime["py_int_from_i64"],
-                            [ir.Constant(_I64, idx - len(direct_args))],
-                            name=self._fresh("format.star.idx"),
-                        )
-                        arg_obj = self.builder.call(
-                            self.runtime["py_obj_getitem"],
-                            [star_obj, idx_obj],
-                            name=self._fresh("format.star.item"),
-                        )
-                        self._emit_post_call_err_check(getattr(star_arg, "span", None))
-                    else:
-                        if idx < 0 or idx >= len(direct_args):
-                            return None
-                        argexpr = direct_args[idx]
+                    if idx < 0 or idx >= len(direct_args):
+                        return None
+                    argexpr = direct_args[idx]
                 elif kind == "name":
                     if ref not in kw_map:
                         return None
@@ -894,35 +907,10 @@ class FormatLoweringMixin:
                 else:
                     idx = auto_idx
                     auto_idx += 1
-                    if star_arg is not None and idx >= len(direct_args):
-                        if not isinstance(spec, str):
-                            return None
-                        assert star_obj is not None
-                        idx_obj = self.builder.call(
-                            self.runtime["py_int_from_i64"],
-                            [ir.Constant(_I64, idx - len(direct_args))],
-                            name=self._fresh("format.star.idx"),
-                        )
-                        arg_obj = self.builder.call(
-                            self.runtime["py_obj_getitem"],
-                            [star_obj, idx_obj],
-                            name=self._fresh("format.star.item"),
-                        )
-                        self._emit_post_call_err_check(getattr(star_arg, "span", None))
-                    else:
-                        if idx < 0 or idx >= len(direct_args):
-                            return None
-                        argexpr = direct_args[idx]
-                if arg_obj is not None:
-                    arg_obj = self._emit_apply_conversion(
-                        arg_obj, conv, getattr(star_arg, "span", None)
-                    )
-                    piece = self._emit_format_obj_as_str(
-                        arg_obj,
-                        spec,
-                        getattr(star_arg, "span", None),
-                    )
-                elif isinstance(spec, str):
+                    if idx < 0 or idx >= len(direct_args):
+                        return None
+                    argexpr = direct_args[idx]
+                if isinstance(spec, str):
                     if conv is not None:
                         obj = self._emit_as_object(argexpr)
                         obj = self._emit_apply_conversion(

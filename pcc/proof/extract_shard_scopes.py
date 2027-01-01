@@ -17,8 +17,8 @@ SCOPES = {
     ("freestanding_gc_cycle_incremental.py", "_build"): ("0c9247cbf1e2fd34a55528b36342f81f109d8c24d72b700acb5d946939219d3d", "shard", None),
     ("freestanding_gc_cycle_incremental.py", "_rooted"): ("e0f600e9e00db2480e05da0bb940401f6bd5182447857a95d6551f56aabdfb5f", "shard", "concurrent != 0"),
     ("freestanding_gc_cycle_incremental.py", "_sweep"): ("b593a74b6698fb9793888d509e52fbc24851dbcfd8c0065c3ce9cebef705f1b2", "shard", None),
-    ("freestanding_gc_tracking.py", "py_gc_track"): ("b1910cf03239fef210f28dafa25e00e7f394cb6e7a748d41aabdc596253ad159", "index", "merged == 0"),
-    ("freestanding_gc_tracking.py", "py_gc_untrack"): ("7760cdb822d89c92ad1073737410585cfaf172cf43974e522f4b3f185e580fae", "index", "merged == 0"),
+    ("freestanding_gc_tracking.py", "_track_shared"): ("6a76bde430abdc59095c5aec6950325cb2731348f9dcd2756e5ec87a46a7b763", "index", "merged == 0"),
+    ("freestanding_gc_tracking.py", "_untrack_shared"): ("66df55f9fe77218d2854d2aa2c51125be2760f99e474537f91d992067ea3c9d2", "index", "merged == 0"),
 }
 
 

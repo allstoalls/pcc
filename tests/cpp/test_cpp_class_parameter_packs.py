@@ -55,6 +55,17 @@ int cpp_test_entry() {
 }
 '''),
     ('signatures', r'''
+template<class... T> struct List {};
+template<class First, class Second> struct Fact;
+template<class R, class... A> struct Fact<R(A...), void()> { enum { k = 3 }; };
+template<class R, class... A, class S, class... B> struct Fact<R(A...), S(B...)> {
+    using Both = List<List<A, B>...>;
+    enum { k = 4 };
+};
+// Unequal packs in an unselected or incomplete class do not expand.
+Fact<int(char), int()> *incomplete = nullptr;
+static_assert(Fact<int(char), void()>::k == 3);
+static_assert(Fact<int(char), int(int)>::k == 4);
 template<class F> struct Traits { static constexpr int kind = 0; };
 template<class R, class... A> struct Traits<R(A...)> {
     using Result = R; using Pointer = R (*)(A...);

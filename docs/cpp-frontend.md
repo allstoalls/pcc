@@ -539,7 +539,9 @@ and a call deduce `C<T>` from a specialization. The arguments that `C<T>` leaves
 defaults (CWG 2398). A specialization or a function whose list matches only because a pack of the
 argument takes several parameters comes after all others, as in the reference compiler. A class or
 alias template can take a trailing pack of templates. Each template must match the declared
-parameter list before the body expands uses such as `Predicates<T>...`. A nested pack of templates,
+parameter list before the body expands uses such as `Predicates<T>...`. A private member template
+can be passed from its class or a friend. The recipient names the template parameter, while
+spelling the original member still requires access. A nested pack of templates,
 a default in the inner list and a value parameter there whose type depends on another parameter
 are diagnosed
 ([template template parameter tests](../tests/cpp/test_cpp_template_template_parameters.py)).
@@ -697,7 +699,12 @@ These are diagnosed: function-try-blocks of constructors and destructors, the `n
 definition that does not keep its tokens, `throw()` on
 a free function, exception objects aligned to more than 16 bytes, and all
 exceptions on Windows, where `__cpp_exceptions` is not defined.
-`std::exception_ptr` and `std::uncaught_exceptions` do not exist.
+`std::current_exception` keeps the original exception alive by reference.
+`std::rethrow_exception` shares that object with a separate chain of active
+handlers, including when called from the original handler.
+`std::nested_exception` captures the current exception at construction.
+See the [propagation tests](../tests/cpp/test_cpp_exceptions.py).
+`std::uncaught_exceptions` is missing.
 
 The constructor of a declared local object may bind a `const T &` parameter to a
 temporary. A constructor may leave out, value-initialize or copy a member whose
@@ -861,7 +868,10 @@ that has data is a field of its own type in the C record (`class_values.py`). A 
 virtual base, or with a member in the tail padding of a base, uses the caller's storage or is
 diagnosed ([tests](../tests/cpp/test_cpp_derived_class_values.py)). An object of a derived class
 initializes a base object, a parameter, a member or a result of the base type with a copy of its base part.
-A derived prvalue whose class has a destructor is diagnosed in the same place.
+When a base result has caller-owned storage, the selected constructor can bind
+the base part of a derived temporary, local, or reference. A derived temporary is
+destroyed after result construction. Initializing a trivial local from a derived
+prvalue with a destructor remains open.
 
 A conditional expression selects between objects, xvalues and class values of
 any kind. An operand of another type is converted to the class of the other one,
@@ -952,6 +962,8 @@ slower form without it. The overloads with an execution policy are missing.
 algorithms of `__pcc_algorithm_base.h`.
 Those that C++20 makes `constexpr` are declared so. `<numeric>` has the C++17 operations and
 `std::midpoint` ([tests](../tests/cpp/test_cpp_numeric_header.py)).
+The storage operations of `<valarray>` include construction, assignment, resize,
+indexing, range iteration, swap and sum. Slices and expression operations remain open.
 
 In C++20, `<ranges>`, `<iterator>` and `<algorithm>` have the parts of
 `std::ranges` that need no constraints (`__pcc_ranges.h`, `__pcc_ranges_algorithm.h`,
@@ -1014,7 +1026,8 @@ functions at another address has its own table, whose entries adjust the object
 address (`virtual_tables.py`). A virtual function of a class template is instantiated when its table is needed
 ([tests](../tests/cpp/test_cpp_virtual_function_instantiation.py)). While a base is constructed or destroyed, the object
 has the tables of that base. Only the constructor of the complete object constructs
-the virtual bases. Two subobjects of one empty class that would share an address
+the virtual bases. A unit has the tables of a class with virtual bases only if it constructs or destroys a complete
+object of that class ([tests](../tests/cpp/test_cpp_virtual_base_tables.py)). Two subobjects of one empty class that would share an address
 and covariant results that refer to a base at another address are diagnosed
 ([tests](../tests/cpp/test_cpp_multiple_inheritance.py)).
 
@@ -1411,7 +1424,7 @@ as `long double`, with size and alignment of eight bytes. The
 identity and execute the same program with independent platform headers.
 The Linux and Windows types remain incomplete.
 
-A class converts to an arithmetic, enumeration, object pointer or class type, or
+A class converts to an arithmetic, enumeration, `std::nullptr_t`, object pointer or class type, or
 to a reference to one, by its conversion functions, which can be defined in the
 class or outside it. An `&` or `&&` qualifier restricts the object that calls
 the conversion, including when an implicit conversion selects it. They apply
@@ -1604,7 +1617,7 @@ particular, none of these are implemented merely by accepting their syntax:
 | Functions | Remaining overload conversions and tie-breaks, defaults, operators, member pointers, linkage and complete target ABI |
 | Templates | Remaining dependent types/lookup, ADL, explicit/default arguments, NTTPs, nested packs of template template parameters, SFINAE, partial ordering, class/variable templates, specialization and complete ODR/COMDAT publication |
 | Objects | Extend bounded complete-object construction/normal-exit cleanup to copy/move, temporaries, arrays/subobjects and inline ODR |
-| Exceptions | Function-try-blocks of constructors and destructors, `std::exception_ptr`, Windows; never erase handlers or destructors |
+| Exceptions | Function-try-blocks of constructors and destructors, `std::uncaught_exceptions`, Windows. Keep handlers and destructors. |
 | Statements | Remaining control flow and statement attributes |
 | Input | C++ preprocessing modes, all literal/token forms, headers, diagnostics and language/extension CLI routing |
 | Standard library | Owned C++17 headers and runtime semantics, including containers, algorithms, type traits, allocation, strings, threading and exceptions; a NumPy-sized header slice is not the complete library |

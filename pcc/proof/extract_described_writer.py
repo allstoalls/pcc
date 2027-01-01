@@ -18,7 +18,7 @@ PINS={'py_obj.py': {'_fields_lock_themselves': '94ebe0060e0fcf3b3fad1938ea3420b1
                'pcc_gc_store_ptr_plan_commit_locked': 'ad7964b88c187720bc4febfde20b2aefb2f8abf2be3a9a21a35f2384857dd086',
                'pcc_gc_store_ptr_plan_finish': 'ebb86c721bac22ff1931966db6a7117deebed6de76a8be05501e30e881ce6426'},
  'py_gc_backend.py': {'pcc_gc_fix_backend': '23ffec8446df8ad7f37174fc9b530348b9a217bed7e48c35a52c64ea8192a5c8'},
- 'freestanding_gc_cycle_incremental.py': {'_scan': '5cb39f74410fa69270a055aa8611f26d710dcbb0c930318dc62ae3851ac4fcc9',
+ 'freestanding_gc_cycle_incremental.py': {'_scan': 'f38e0d9422473dab7977aadec49e255e2a1537d730cb70501d1e26386b9393a4',
                                           '_worker_start': '4471ecac0196676b235f295b76ce1546685a3ad97b0d1454b17909673c1ff6f0',
                                           '_concurrent_batch': 'b36a7193dcc00302fd72851956bc310fe27e586a5c3ab25dbebdc29b522795d2'},
  'freestanding_runtime_debug.py': {'publish_counts_alone': '463be07675577deb1a7074bfe1c5361c91cdf2301c61a140505f07b5f6a3c82b'},

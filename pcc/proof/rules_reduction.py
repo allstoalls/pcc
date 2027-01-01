@@ -4,14 +4,16 @@
 term can always be joined, so ``Alike`` (two terms have a common reduct) is an
 equivalence. A universe is alike only to itself and never to a function type,
 and function types are alike only when their parts are. The type of numbers,
-zero and a successor keep their shape under reduction.
+zero and a successor keep their shape under reduction. A recursion over zero
+reduces to its first case, and one over a successor to its step applied to the
+number before and to the recursion over that number.
 """
 from __future__ import annotations
 from dataclasses import dataclass
 from pcc.proof.prelude import And, Both, Empty, Eq, Exists, Pair, Refl
 from pcc.proof.rules_terms import (
-    App, Lam, Num, Prod, Rename, Sort, Subst, Succ, Term, Var, Zero, ext, exts, first, put_in, rename, rename_put_in, subst,
-    subst_put_in,
+    App, Lam, Num, Prod, Rec, Rename, Sort, Subst, Succ, Term, Var, Zero, ext, exts, first, put_in, rename, rename_put_in, shift,
+    step_type, subst, subst_put_in,
 )
 from pcc.proof.runtime import Data, Nat, Pi, impossible, rewrite, suc
 
@@ -69,6 +71,29 @@ class ParSucc[t: Term, t1: Term](Par[Succ(t), Succ(t1)]):
     before: Par[t, t1]
 
 
+@dataclass(frozen=True)
+class ParRec[p: Term, p1: Term, z: Term, z1: Term, s: Term, s1: Term, n: Term, n1: Term](Par[Rec(p, z, s, n), Rec(p1, z1, s1, n1)]):
+    motive: Par[p, p1]
+    zero: Par[z, z1]
+    step: Par[s, s1]
+    number: Par[n, n1]
+
+
+@dataclass(frozen=True)
+class ParRecZero[p: Term, z: Term, z1: Term, s: Term](Par[Rec(p, z, s, Zero()), z1]):
+    zero: Par[z, z1]
+
+
+@dataclass(frozen=True)
+class ParRecSucc[p: Term, p1: Term, z: Term, z1: Term, s: Term, s1: Term, n: Term, n1: Term](
+    Par[Rec(p, z, s, Succ(n)), App(App(s1, n1), Rec(p1, z1, s1, n1))]
+):
+    motive: Par[p, p1]
+    zero: Par[z, z1]
+    step: Par[s, s1]
+    number: Par[n, n1]
+
+
 class Pars[t: Term, u: Term](Data):
     """Zero or more such steps."""
 
@@ -121,6 +146,16 @@ def target[u: Term](t: Term, r: Par[t, u]) -> Known[u]:
             match target(n, rn):
                 case Pair(k, Refl()):
                     return Pair(Succ(k), Refl())
+        case (Rec(_, z, _, Zero()), ParRecZero(rz)):
+            return target(z, rz)
+        case (Rec(p, z, s, Succ(n)), ParRecSucc(rp, rz, rs, rn)):
+            match target(p, rp), target(z, rz), target(s, rs), target(n, rn):
+                case (Pair(p1, Refl()), Pair(z1, Refl()), Pair(s1, Refl()), Pair(n1, Refl())):
+                    return Pair(App(App(s1, n1), Rec(p1, z1, s1, n1)), Refl())
+        case (Rec(p, z, s, n), ParRec(rp, rz, rs, rn)):
+            match target(p, rp), target(z, rz), target(s, rs), target(n, rn):
+                case (Pair(p1, Refl()), Pair(z1, Refl()), Pair(s1, Refl()), Pair(n1, Refl())):
+                    return Pair(Rec(p1, z1, s1, n1), Refl())
 
 
 def targets[u: Term](t: Term, s: Pars[t, u]) -> Known[u]:
@@ -151,6 +186,8 @@ def par_same(t: Term) -> Par[t, t]:
             return ParZero()
         case Succ(n):
             return ParSucc(par_same(n))
+        case Rec(p, z, s, n):
+            return ParRec(par_same(p), par_same(z), par_same(s), par_same(n))
 
 
 # -- renaming and substitution keep reduction --------------------------------
@@ -178,6 +215,12 @@ def par_rename[u: Term](rho: Rename, t: Term, r: Par[t, u]) -> Par[rename(rho, t
             return ParZero()
         case (Succ(n), ParSucc(rn)):
             return ParSucc(par_rename(rho, n, rn))
+        case (Rec(_, z, _, Zero()), ParRecZero(rz)):
+            return ParRecZero(par_rename(rho, z, rz))
+        case (Rec(p, z, s, Succ(n)), ParRecSucc(rp, rz, rs, rn)):
+            return ParRecSucc(par_rename(rho, p, rp), par_rename(rho, z, rz), par_rename(rho, s, rs), par_rename(rho, n, rn))
+        case (Rec(p, z, s, n), ParRec(rp, rz, rs, rn)):
+            return ParRec(par_rename(rho, p, rp), par_rename(rho, z, rz), par_rename(rho, s, rs), par_rename(rho, n, rn))
 
 
 type ParSubst[s: Subst, t: Subst] = Pi[Nat, lambda x: Par[s(x), t(x)]]
@@ -219,6 +262,12 @@ def par_subst[u: Term](s: Subst, t: Subst, each: ParSubst[s, t], m: Term, r: Par
             return ParZero()
         case (Succ(n), ParSucc(rn)):
             return ParSucc(par_subst(s, t, each, n, rn))
+        case (Rec(_, b, _, Zero()), ParRecZero(rb)):
+            return ParRecZero(par_subst(s, t, each, b, rb))
+        case (Rec(a, b, c, Succ(d)), ParRecSucc(ra, rb, rc, rd)):
+            return ParRecSucc(par_subst(s, t, each, a, ra), par_subst(s, t, each, b, rb), par_subst(s, t, each, c, rc), par_subst(s, t, each, d, rd))
+        case (Rec(a, b, c, d), ParRec(ra, rb, rc, rd)):
+            return ParRec(par_subst(s, t, each, a, ra), par_subst(s, t, each, b, rb), par_subst(s, t, each, c, rc), par_subst(s, t, each, d, rd))
 
 
 def par_first(a: Term, a1: Term, r: Par[a, a1], x: Nat) -> Par[first(a, x), first(a1, x)]:
@@ -257,6 +306,12 @@ def develop(t: Term) -> Term:
             return Zero()
         case Succ(n):
             return Succ(develop(n))
+        case Rec(_, z, _, Zero()):
+            return develop(z)
+        case Rec(p, z, s, Succ(n)):
+            return App(App(develop(s), develop(n)), Rec(develop(p), develop(z), develop(s), develop(n)))
+        case Rec(p, z, s, n):
+            return Rec(develop(p), develop(z), develop(s), develop(n))
 
 
 def triangle[u: Term](t: Term, r: Par[t, u]) -> Par[u, develop(t)]:
@@ -283,6 +338,16 @@ def triangle[u: Term](t: Term, r: Par[t, u]) -> Par[u, develop(t)]:
             return ParZero()
         case (Succ(n), ParSucc(rn)):
             return ParSucc(triangle(n, rn))
+        case (Rec(_, z, _, Zero()), ParRecZero(rz)):
+            return triangle(z, rz)
+        case (Rec(_, z, _, Zero()), ParRec(_, rz, _, ParZero())):
+            return ParRecZero(triangle(z, rz))
+        case (Rec(p, z, s, Succ(n)), ParRecSucc(rp, rz, rs, rn)):
+            return ParApp(ParApp(triangle(s, rs), triangle(n, rn)), ParRec(triangle(p, rp), triangle(z, rz), triangle(s, rs), triangle(n, rn)))
+        case (Rec(p, z, s, Succ(n)), ParRec(rp, rz, rs, ParSucc(rn))):
+            return ParRecSucc(triangle(p, rp), triangle(z, rz), triangle(s, rs), triangle(n, rn))
+        case (Rec(p, z, s, n), ParRec(rp, rz, rs, rn)):
+            return ParRec(triangle(p, rp), triangle(z, rz), triangle(s, rs), triangle(n, rn))
 
 
 def strip[u: Term, v: Term](t: Term, r: Par[t, u], s: Pars[t, v]) -> Exists[Term, lambda k: And[Pars[u, k], Par[v, k]]]:
@@ -534,3 +599,78 @@ def num_is_no_prod(a: Term, b: Term, e: Alike[Num(), Prod(a, b)]) -> Empty:
             match num_stays(left):
                 case Refl():
                     return num_no_parts(a, b, prod_stays(a, b, right))
+
+
+# -- recursion over a number --------------------------------------------------
+
+
+def pars_arg[a: Term, a1: Term](f: Term, r: Pars[a, a1]) -> Pars[App(f, a), App(f, a1)]:
+    match r:
+        case Stay():
+            return Stay()
+        case Go(head, tail):
+            return Go(ParApp(par_same(f), head), pars_arg(f, tail))
+
+
+def alike_arg[a: Term, a1: Term](f: Term, e: Alike[a, a1]) -> Alike[App(f, a), App(f, a1)]:
+    match e:
+        case Meet(k, left, right):
+            return Meet(App(f, k), pars_arg(f, left), pars_arg(f, right))
+
+
+def pars_rec_motive[p: Term, p1: Term](z: Term, s: Term, n: Term, r: Pars[p, p1]) -> Pars[Rec(p, z, s, n), Rec(p1, z, s, n)]:
+    match r:
+        case Stay():
+            return Stay()
+        case Go(head, tail):
+            return Go(ParRec(head, par_same(z), par_same(s), par_same(n)), pars_rec_motive(z, s, n, tail))
+
+
+def pars_rec_zero[z: Term, z1: Term](p: Term, s: Term, n: Term, r: Pars[z, z1]) -> Pars[Rec(p, z, s, n), Rec(p, z1, s, n)]:
+    match r:
+        case Stay():
+            return Stay()
+        case Go(head, tail):
+            return Go(ParRec(par_same(p), head, par_same(s), par_same(n)), pars_rec_zero(p, s, n, tail))
+
+
+def pars_rec_step[s: Term, s1: Term](p: Term, z: Term, n: Term, r: Pars[s, s1]) -> Pars[Rec(p, z, s, n), Rec(p, z, s1, n)]:
+    match r:
+        case Stay():
+            return Stay()
+        case Go(head, tail):
+            return Go(ParRec(par_same(p), par_same(z), head, par_same(n)), pars_rec_step(p, z, n, tail))
+
+
+def pars_rec_number[n: Term, n1: Term](p: Term, z: Term, s: Term, r: Pars[n, n1]) -> Pars[Rec(p, z, s, n), Rec(p, z, s, n1)]:
+    match r:
+        case Stay():
+            return Stay()
+        case Go(head, tail):
+            return Go(ParRec(par_same(p), par_same(z), par_same(s), head), pars_rec_number(p, z, s, tail))
+
+
+def alike_rec[n: Term, n1: Term](p: Term, z: Term, s: Term, e: Alike[n, n1]) -> Alike[Rec(p, z, s, n), Rec(p, z, s, n1)]:
+    match e:
+        case Meet(k, left, right):
+            return Meet(Rec(p, z, s, k), pars_rec_number(p, z, s, left), pars_rec_number(p, z, s, right))
+
+
+def rec_at_zero(p: Term, z: Term, s: Term, t: Term, e: Alike[t, Zero()]) -> Alike[Rec(p, z, s, t), z]:
+    """A recursion over a term that computes to zero computes as its first case."""
+    return alike_then(Rec(p, z, s, Zero()), alike_rec(p, z, s, e), alike_reduct(Rec(p, z, s, Zero()), Go(ParRecZero(par_same(z)), Stay())))
+
+
+def rec_at_succ(p: Term, z: Term, s: Term, t: Term, m: Term, e: Alike[t, Succ(m)]) -> Alike[Rec(p, z, s, t), App(App(s, m), Rec(p, z, s, m))]:
+    """A recursion over a term that computes to a successor computes as its step."""
+    return alike_then(
+        Rec(p, z, s, Succ(m)), alike_rec(p, z, s, e),
+        alike_reduct(Rec(p, z, s, Succ(m)), Go(ParRecSucc(par_same(p), par_same(z), par_same(s), par_same(m)), Stay())),
+    )
+
+
+def par_step_type[p1: Term](p: Term, r: Par[p, p1]) -> Par[step_type(p), step_type(p1)]:
+    """The type of the step follows the reduction of the motive."""
+    return ParProd(ParNum(), ParProd(
+        ParApp(par_rename(suc, p, r), ParVar()), ParApp(par_rename(suc, shift(p), par_rename(suc, p, r)), ParSucc(ParVar())),
+    ))

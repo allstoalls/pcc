@@ -364,6 +364,29 @@ check()
     assert native == expected
 
 
+def test_native_module_body_calls_exec_as_a_value(tmp_path):
+    """Without namespaces exec and eval use those of the calling module body."""
+    expected, native = _compile_and_run(
+        tmp_path, "exec_as_a_value", '''
+import builtins
+
+run = getattr(builtins, "exec")
+value = getattr(builtins, "eval")
+base = 10
+run("""def added(x):
+    return base + x
+""")
+print(added(2), "added" in globals(), added.__globals__ is globals())
+base = 20
+print(value("added(3)"), value("base + 1"), added(4))
+print(run(compile("other = base * 2", "other.py", "exec")), other)
+for name in ("first", "second"):
+    run(name + " = name + '!'")
+print(first, second)
+''')
+    assert native == expected
+
+
 def test_native_wrappers_take_cpython_arguments(tmp_path):
     expected, native = _compile_and_run(
         tmp_path,

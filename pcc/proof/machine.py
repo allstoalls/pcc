@@ -13,6 +13,7 @@ be read under different refinements in different branches of a case tree.
 
 from __future__ import annotations
 
+from pcc.proof import rules_record_scan
 from pcc.proof.terms import (
     App,
     Closure,
@@ -139,7 +140,7 @@ class Machine:
         """The constructor's name if ``value`` is a fully built record."""
         if isinstance(value, VCon):
             info = self.sig.constructors[value.name]
-            if len(value.args) == info.arity and self.sig.datas[info.data].record:
+            if rules_record_scan.ready(self.sig.datas[info.data].record, info.nparams, info.nargs, len(value.args)):
                 return value.name
         return None
 
@@ -514,8 +515,14 @@ class Machine:
             if isinstance(right, VNeutral):
                 # A record is what its fields say.
                 name = self.record_of(left)
-                return name is not None and self._conv_all(
-                    left.args[self.sig.constructors[name].nparams :], self.fields(name, right), depth
+                if name is None:
+                    return False
+                info = self.sig.constructors[name]
+                projections = self.fields(name, right)
+                if len(projections) != info.nargs:
+                    return False
+                return rules_record_scan.scan(
+                    info.nparams, info.nargs, lambda i: lambda j: self.conv(left.args[i], projections[j], depth)
                 )
             return (
                 isinstance(right, VCon)

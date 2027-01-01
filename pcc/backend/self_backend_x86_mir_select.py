@@ -48,6 +48,7 @@ from .self_backend_ir import (
     _interned_operands,
 )
 from .self_backend_call_flags import FRAME_ENTER, FRAME_LEAVE
+from .self_backend_kernel import IndexedFunctionKernel
 from .self_backend_parse import const_int_from_value
 
 _LOADS = (LOAD, LOAD_ATOMIC)
@@ -138,7 +139,7 @@ def _use_counts(blocks, edge_uses) -> dict[int, int]:
     return counts
 
 
-def _name_thread_words(kernel, blocks, counts, fixed, suffixes, absorbed, words):
+def _name_thread_words(kernel: IndexedFunctionKernel, blocks, counts, fixed, suffixes, absorbed, words):
     """Let memory instructions name the thread-local that they reach.
 
     FS:0 is the address of the thread's own block, and the linker knows how
@@ -209,7 +210,7 @@ def _name_thread_words(kernel, blocks, counts, fixed, suffixes, absorbed, words)
     return changed
 
 
-def _where_refused(kernel, blocks, block, entered) -> set[int]:
+def _where_refused(kernel: IndexedFunctionKernel, blocks, block, entered) -> set[int]:
     """The blocks that a function can reach where ``block`` was refused the entry: all, unless it asks at its end."""
     from .self_backend_x86_mir_layout import _condition
 
@@ -228,7 +229,7 @@ def _where_refused(kernel, blocks, block, entered) -> set[int]:
     return reached
 
 
-def _enter_and_leave_here(kernel, values, blocks, suffixes):
+def _enter_and_leave_here(kernel: IndexedFunctionKernel, values, blocks, suffixes):
     """The blocks and the calls that enter or leave a frame where the function does all of them itself.
 
     The record is in the function's own frame, or there is none and the entry
@@ -281,7 +282,7 @@ def _enter_and_leave_here(kernel, values, blocks, suffixes):
     return changed, frozenset(calls)
 
 
-def _read_wide(kernel, blocks, counts, fixed, suffixes, absorbed, extensions, aliases):
+def _read_wide(kernel: IndexedFunctionKernel, blocks, counts, fixed, suffixes, absorbed, extensions, aliases):
     """Widen a number as it is read where it has other readers too, which take the low part of the wide one."""
     from .self_backend_x86_mir import X86MIRBlock, X86MIRInstruction
 
@@ -333,7 +334,7 @@ def _read_wide(kernel, blocks, counts, fixed, suffixes, absorbed, extensions, al
     return changed
 
 
-def select_x86_operands(kernel, values, blocks, edge_uses, pinned, suffixes, absorbed):
+def select_x86_operands(kernel: IndexedFunctionKernel, values, blocks, edge_uses, pinned, suffixes, absorbed):
     """Return the blocks with absorbed operands and the selection record.
 
     ``absorbed``: the instructions that are part of others already."""

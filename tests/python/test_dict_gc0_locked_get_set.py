@@ -55,6 +55,7 @@ class Heap:
         self.rejected = set()
         self.keys = {}
         self.needs_eq = False
+        self.memory = True
 
     def alloc(self, size):
         address = self.next
@@ -147,6 +148,14 @@ class Heap:
         self.table = 0
         self.calls.append(("table_unlock", d))
 
+    def first_tables(self, d, capacity):
+        assert self.depth == 0 and self.table == 0, "an allocation inside the transaction"
+        self.calls.append(("first tables", d))
+        if self.memory:
+            self.store(d, abi.PYDICTOBJECT_CAPACITY_OFFSET, capacity)
+            self.store(d, abi.PYDICTOBJECT_ENTRIES_USED_OFFSET, 0)
+        return 0 if self.memory else -1
+
     def rmw(self, op, address, offset, value, order):
         assert op == "or" and order == "release"
         old = self.load(address, offset)
@@ -177,6 +186,7 @@ def _functions(heap, names):
         "_dict_fast0_hash": lambda key, kind: 77,
         "_dict_probe_fast0": heap.probe,
         "_maybe_grow": lambda d: heap.calls.append(("grow", d)),
+        "_dict_first_tables": heap.first_tables,
     })
     tree = ast.parse(DICT_SOURCE.read_text())
     nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
@@ -184,7 +194,7 @@ def _functions(heap, names):
     for node in tree.body:
         if (isinstance(node, ast.Assign) and len(node.targets) == 1
                 and isinstance(node.targets[0], ast.Name)
-                and node.targets[0].id in ("_DICT_CLASS_NAMESPACE_FLAG", "_KEY_HASHED")):
+                and node.targets[0].id in ("_DICT_CLASS_NAMESPACE_FLAG", "_DICT_NO_TABLES", "_FIRST_CAPACITY", "_KEY_HASHED")):
             namespace[node.targets[0].id] = ast.literal_eval(node.value)
     for node in nodes:
         node.decorator_list = []
@@ -577,3 +587,16 @@ def test_get_default_tries_the_one_transaction_before_the_rooted_operation():
         if isinstance(call, ast.Call) and isinstance(call.func, ast.Name):
             lines[call.func.id] = min(call.lineno, lines.get(call.func.id, call.lineno))
     assert lines["_dict_get_default_gc0_locked"] < lines["_dict_slot_set_bound"]
+
+
+@pytest.mark.parametrize("memory", (True, False))
+def test_a_dict_without_tables_gets_some_before_the_transaction(memory):
+    heap = Heap()
+    heap.memory = memory
+    d, key, value = heap.dict([], capacity=1), heap.obj(), heap.obj()
+    # Its one entry was removed, so there is no room.
+    heap.store(d, abi.PYDICTOBJECT_ENTRIES_USED_OFFSET, 1)
+    done = _functions(heap, SET_NAMES)["_dict_set_gc0_locked"](d, key, value, 2, 0)
+    assert done == memory
+    assert heap.calls == [("first tables", d), *_set_calls(d)] + [("grow", d)] * memory
+    assert (heap.refs[key], heap.refs[value]) == (1 + memory, 1 + memory)

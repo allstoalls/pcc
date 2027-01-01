@@ -217,6 +217,7 @@ PORT_ABI_NATIVE_EXPORTS = {
         "PY_FLAG_EXC_UNICODE_PAYLOAD": {"kind": "constant", "value_kind": "int", "value": 268435456},
         "PY_FLAG_CLASS_ATTRS_EXPOSED": {"kind": "constant", "value_kind": "int", "value": 536870912},
         "PY_FLAG_FUNC_BUILTIN": {"kind": "constant", "value_kind": "int", "value": 536870912},
+        "PY_FLAG_INSTANCE_DICT_EXPOSED": {"kind": "constant", "value_kind": "int", "value": 536870912},
         "PY_FLAG_EXC_OS_PAYLOAD": {"kind": "constant", "value_kind": "int", "value": 1073741824},
         "PY_OBJ_CMP_UNORDERED": {"kind": "constant", "value_kind": "int", "value": 2},
         "PY_EXC_N_BUILTIN": {"kind": "constant", "value_kind": "int", "value": 65},

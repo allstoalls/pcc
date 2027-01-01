@@ -59,12 +59,19 @@ def pcc_gc_cycle_clear_slot(slot, role: i64, context) -> None:
     py_decref(child)
 
 
+# The capacity of a dict without tables of its own (pcc_dict_no_tables of
+# py_dict.py).
+_DICT_NO_TABLES = 1
+
+
 @c_abi_export("pcc_gc_clear_container_metadata")
 def pcc_gc_clear_container_metadata(obj, tag: i64) -> None:
     if tag == PY_TYPE_LIST or tag == PY_TYPE_TUPLE:
         store_i64(obj, 16, 0)
         return
     if tag == PY_TYPE_DICT:
+        if load_i64(obj, 24) == _DICT_NO_TABLES:
+            return
         entries = load_ptr(obj, 40)
         if ptr_is_null(entries) == 0:
             used: i64 = load_i64(obj, 48)

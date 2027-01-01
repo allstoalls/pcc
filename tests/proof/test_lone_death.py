@@ -163,6 +163,19 @@ def test_the_theorem_gives_the_steps_of_the_long_way():
     (ALLOCATOR, "pcc_allocator_free_live_alone", "    _magazine_account(magazine, 0 - load_i64(ptr, GRANULE_REQUESTED_SIZE_OFFSET), 0 - usable)\n", ""),
     # No second free would be seen.
     (ALLOCATOR, "pcc_allocator_free_live_alone", "    store_i64(ptr, 8, FREE_LIST_POISON)\n", ""),
+    # The same of the quick way, which has to leave what it declines as it was.
+    (ALLOCATOR, "pcc_allocator_free_small_alone", " or load_i64(ptr, 8) == poison", ""),
+    (ALLOCATOR, "pcc_allocator_free_small_alone", " or state != GC_STATE_LIVE", ""),
+    (ALLOCATOR, "pcc_allocator_free_small_alone", "usable > 128 or ", ""),
+    (ALLOCATOR, "pcc_allocator_free_small_alone", "    store_i64(magazine, MAGAZINE_STAT_USABLE, in_use)\n", ""),
+    (ALLOCATOR, "pcc_allocator_free_small_alone", "    store_i64(magazine, MAGAZINE_STAT_REQUESTED, requested)\n", ""),
+    (ALLOCATOR, "pcc_allocator_free_small_alone", "    store_i64(ptr, 8, poison)\n", ""),
+    (ALLOCATOR, "pcc_allocator_free_small_alone", "state - 1", "state"),
+    (ALLOCATOR, "pcc_allocator_free_small_alone", "    store_ptr(ptr, 0, following)\n", ""),
+    (ALLOCATOR, "pcc_allocator_free_small_alone", "    if count >= OBJECT_MAGAZINE_SMALL_LIMIT:\n        return 0\n", ""),
+    (ALLOCATOR, "pcc_allocator_free_small_alone", " or ptr_is_null(load_ptr(magazine, MAGAZINE_TRACE)) == 0", ""),
+    # Another cell, which the cache has at the same place.
+    (ALLOCATOR, "pcc_allocator_free_small_alone", " or load_i64(global_addr(\"pcc_allocator_exact_object_cache\"), object_slot) != object_bits", ""),
 ])
 def test_a_shorter_way_is_refused(tmp_path, name, function, old, new):
     with pytest.raises((CheckError, Unsupported)):

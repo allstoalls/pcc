@@ -61,12 +61,13 @@ class TypeRecords:
         self.target_triple = target_triple
         self.names = {}
         self.text = {}  # (the names that it refers to, the definition) of each record.
+        self.published = set()
         self.functions = False  # Whether the unit calls the runtime.
 
     def _bases(self, parser, dtype, name, used):
         """The definition of the list of the direct bases, and the reference to it."""
         from pcc.frontends.cpp.base_layout import offset
-        from pcc.frontends.cpp.virtual_tables import base_offset_slots
+        from pcc.frontends.cpp.virtual_tables import base_offset_position
         definition = dtype.definition
         if definition is None or not definition.bases or not dtype.complete:
             return "", "0"
@@ -74,7 +75,7 @@ class TypeRecords:
         for specifier in definition.bases:
             base = unqualified(specifier.dtype)
             used.append(self.name(parser, base))
-            place = ([item is base for item in base_offset_slots(dtype)].index(True) if specifier.virtual
+            place = (base_offset_position(dtype, base) if specifier.virtual
                      else offset(definition, base))
             rows.append("{&%s, %d, %d, %d}" % (used[-1], place, specifier.virtual, specifier.access == "public"))
         return ("static const struct __pcc_cxx_base %s_bases[] = {%s, {0, 0, 0, 0}};\n" % (name, ", ".join(rows)),
@@ -268,6 +269,19 @@ def parse_typeid(parser, token):
         require_complete(dtype, coord)
     result = ConstType(info.dtype)
     typename = c_ast.Typename(None, [], parser._scalar_type(None, PointerType(result), coord), coord)
-    address = c_ast.Cast(typename, record(parser, dtype, coord) if node is None else node, coord)
+    if node is None:
+        # [expr.typeid]/1: a statically selected type_info object has
+        # static storage. Publish one address per record for constexpr
+        # pointer initializers, without modeling its bytes as constants.
+        from pcc.frontends.cpp.sema import Symbol
+        table = records(parser)
+        name = table.name(parser, dtype)
+        if name not in table.published:
+            parser.lowered.publish(Symbol(name, "value", coord, dtype=result, c_name=name), None)
+            table.published.add(name)
+        address = c_ast.UnaryOp("&", c_ast.ID(name, coord), coord)
+    else:
+        address = node
+    address = c_ast.Cast(typename, address, coord)
     return Expression(c_ast.UnaryOp("*", address, coord), result, True, discarded_known=True, discarded_node=node,
                       constant_fact=not_constant(info.dtype, "a typeid expression", coord))

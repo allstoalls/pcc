@@ -11,6 +11,7 @@ from . import types as t
 from .checker import E
 from .emission import method_word
 from .operations import Operations
+from .ordering import acts
 from .statements import Function
 from .tokens import GoError
 from .values import direct, mangled, scalars, shape
@@ -27,6 +28,13 @@ def function_symbol(function):
         while function.range_body is not None and function.outer is not None:
             function = function.outer
     return function.name + (".func" + ".".join(reversed(numbers)) if numbers else "")
+
+
+# Functions for threads that do not run the program now: the clock, and those around a system call.
+_QUIET = frozenset(("syscall.rawsyscalln", "syscall.syscalln")) | frozenset("runtime." + name for name in (
+    "argument", "callc", "clock", "handover", "laneof", "lanestart", "lanewait", "lasterror", "leave", "locklanes", "mmap",
+    "nanotime1", "newlane", "overtake", "protect", "sigaltstack", "sigprocmask", "takelane", "thisthread", "unlocklanes",
+    "wakepoller"))
 
 
 class Body(Operations):
@@ -48,7 +56,9 @@ class Body(Operations):
         self.function, self.pos = function, function.pos
         self.package = function.checker.package.path
         file = self.file = function.checker.file
-        self.module.functions_of_go.append((name, function_symbol(function), file.path, file.line(function.pos)))
+        symbol = function_symbol(function)
+        self.quiet = symbol in _QUIET
+        self.module.functions_of_go.append((name, symbol, file.path, file.line(function.pos)))
         parameters = [one.type for one in function.parameters]
         wanted = self.result_shape = shape(parameters, [one.type for one in function.results])
         self.polls = self.package != "runtime" and not self.package.startswith("internal/")
@@ -181,19 +191,28 @@ class Body(Operations):
             mark = len(self.used)
             _STATEMENTS[statement[0]](self, *statement[1:])
             self.release(mark)
+            if self.ready:
+                lost = next(filter(acts, self.ready), None)
+                if lost is not None:
+                    raise GoError("internal error: the result of a call is not used: %r" % lost, None, self.pos)
+                self.ready = {}  # Parts of a literal that is a constant as a whole.
 
     def do(self, e):
         if e.op == "call":
             self.call_expression(e)
         else:
+            self.order([e])
             self.value(e)
 
     def send(self, channel, value):
+        self.order([channel, value])
         channel = self.part(channel)
         place = self.in_memory(value.type, self.value(value))
         self.runtime("chansend1", [channel], [place])
 
     def define(self, local, e):
+        if e is not None:
+            self.order([e])
         if local is None:
             self.value(e)
             return
@@ -236,6 +255,7 @@ class Body(Operations):
     def assign(self, places, values):
         if len(places) == 1:
             place, e = places[0], values[0]
+            self.order([place, e] if isinstance(place, E) and place.op not in ("local", "global") else [e])
             if place is None:
                 self.value(e)
                 return
@@ -245,14 +265,19 @@ class Body(Operations):
                 return
             self.put(place, known, self.value(e))
             return
+        self.order([*places, *values])
         known = [self.target(place) for place in places]
         found = [self.held(e.type, self.value(e)) for e in values]
         for place, one, value in zip(places, known, found):
             self.put(place, one, value)
 
     def assign_parts(self, places, given, parts):
-        known = [self.target(place) for place in places]
+        if given.op == "call":
+            self.order(places, True)
+        else:
+            self.order([*places, given.x, given.y], given.op == "receive")
         found = self.values(given)
+        known = [self.target(place) for place in places]
         before, self.parts = self.parts, found
         values = [None if one is None else self.value(one) for one in parts]
         self.parts = before
@@ -262,6 +287,7 @@ class Body(Operations):
 
     def operate(self, place, e):
         before = self.old
+        self.order([place, e])
         if place.op == "map index":
             channel, key = self.target(place)[1]
             type = place.x.type
@@ -289,6 +315,12 @@ class Body(Operations):
             function, arguments = e.x, e.y
             if function.op == "literal" and not arguments and not function.type.results:
                 return self.value(function)
+            if isinstance(arguments, E):
+                self.order(self.needed(function), True)
+                before, self.parts = self.parts, [self.held(type, one) for type, one in zip(
+                    arguments.x.type.elements, self.values(arguments.x))]
+            else:
+                self.order([*self.needed(function), *arguments])
             if function.op == "method":
                 function = E("method", function.type, e.pos, keep(function.y.receiver, self.value(function.x)),
                              function.y)
@@ -301,8 +333,6 @@ class Body(Operations):
                     return self.value(function)
                 function = keep(function.type, self.value(function))
             if isinstance(arguments, E):
-                before, self.parts = self.parts, [self.held(type, one) for type, one in zip(
-                    arguments.x.type.elements, self.values(arguments.x))]
                 arguments = [keep(one.type, self.value(one)) for one in arguments.y]
                 self.parts = before
             else:
@@ -310,12 +340,14 @@ class Body(Operations):
             later = E("call", e.type, e.pos, function, arguments)
         elif e.op == "builtin":
             before = self.parts
+            self.order(e.y)
             if e.z is not None:
                 self.parts = [self.held(type, one) for type, one in zip(e.z.type.elements, self.values(e.z))]
             later = E("builtin", e.type, e.pos, e.x, [
                 one if one.op in ("const", "nil") else keep(one.type, self.value(one)) for one in e.y])
             self.parts = before
         else:
+            self.order([e.x])
             later = E(e.op, e.type, e.pos, keep(e.x.type, self.value(e.x)), e.y, e.z)
         name = self.module.unique("later")
         made, offsets = self.closure("@" + name, [(local.type, value) for local, value in captured])
@@ -341,6 +373,8 @@ class Body(Operations):
 
     def returned(self, expressions):
         function = self.function
+        if expressions is not None:
+            self.order(expressions)
         if function.range_body is not None:
             if expressions is not None:
                 frame = function.frame
@@ -510,23 +544,23 @@ class Body(Operations):
             self.jump(again)
         self.start(done)
 
-    def round_value(self, place, type, value):
-        """Give a variable of a loop, or what stands in its place, the value of this round."""
-        if place is None:
-            return
-        if isinstance(place, objects.Local):
-            if scalars(type) is None:
-                value = self.held(type, value)
-            self.declare(place, value)
-            return
-        target, e = place
-        known = self.target(target)
-        before, self.parts = self.parts, [value]
-        self.put(target, known, self.value(e))
-        self.parts = before
+    def round_values(self, places, types, values):
+        """Give the variables of a loop, or what stands in their place, the values of this round. What the places name is
+        found before any of them changes."""
+        known = [self.target(place[0]) if isinstance(place, tuple) else None for place in places]
+        if known[0] is not None and places[-1] is not None:
+            values = [self.held(type, value) for type, value in zip(types, values)]
+        for place, type, where, value in zip(places, types, known, values):
+            if isinstance(place, objects.Local):
+                self.declare(place, self.held(type, value) if scalars(type) is None else value)
+            elif place is not None:
+                before, self.parts = self.parts, [value]
+                self.put(place[0], where, self.value(place[1]))
+                self.parts = before
 
     def range_statement(self, kind, x, places, types, body, target):
         key, second = places
+        self.order([x])
         if kind == "int":
             self.range_int(x, key, types[0], body, target)
         elif kind == "array":
@@ -555,13 +589,11 @@ class Body(Operations):
             self.range_channel(x, key, types[0], body, target)
 
     def range_elements(self, address, length, element, places, body, target):
-        key, second = places
         size = t.size(element)
 
         def start(number):
-            self.round_value(key, t.INT, [number])
-            if second is not None:
-                self.round_value(second, element, self.read(self.element(address, number, size), element))
+            value = None if places[1] is None else self.read(self.element(address, number, size), element)
+            self.round_values(places, (t.INT, element), ([number], value))
 
         self.loop(length, start, body, target)
 
@@ -578,7 +610,7 @@ class Body(Operations):
         self.choose(self.give("i1", "icmp " + ("s" if signed else "u") + "lt " + part[0] + " " + number[1] + ", "
                               + part[1]), inside, done)
         self.start(inside)
-        self.round_value(key, type, [number])
+        self.round_values([key], [type], [[number]])
         self.block(body)
         self.start(following)
         if self.live:
@@ -590,7 +622,6 @@ class Body(Operations):
         self.start(done)
 
     def range_string(self, x, places, body, target):
-        key, second = places
         address, length = self.value(x)
         slot, after = self.room("i64")[1], self.room("i64")[1]
         self.emit("store i64 0, ptr " + slot)
@@ -616,9 +647,8 @@ class Body(Operations):
         self.emit("store i64 " + found[1][0][1] + ", ptr " + after)
         self.jump(ready)
         self.start(ready)
-        self.round_value(key, t.INT, [number])
-        if second is not None:
-            self.round_value(second, t.INT32, [self.give("i32", "load i32, ptr " + rune)])
+        value = None if places[1] is None else [self.give("i32", "load i32, ptr " + rune)]
+        self.round_values(places, (t.INT, t.INT32), ([number], value))
         self.block(body)
         self.start(following)
         if self.live:
@@ -640,13 +670,11 @@ class Body(Operations):
         self.choose(self.give("i1", "icmp eq ptr " + key[1] + ", null"), done, inside)
         self.start(inside)
         mark = len(self.used)
+        value = None
         if places[1] is not None:
             element = self.read_part(self.add(place, 8), "ptr")
             value = self.held(types[1], self.read(element, types[1]))
-        if places[0] is not None:
-            self.round_value(places[0], types[0], self.read(key, types[0]))
-        if places[1] is not None:
-            self.round_value(places[1], types[1], value)
+        self.round_values(places, types, (None if places[0] is None else self.read(key, types[0]), value))
         self.release(mark)
         self.block(body)
         self.start(following)
@@ -665,12 +693,13 @@ class Body(Operations):
         found = self.runtime("chanrecv2", [channel], [place])[0][0]
         self.choose(found, inside, done)
         self.start(inside)
-        self.round_value(key, type, self.read(place, type))
+        self.round_values([key], [type], [self.read(place, type)])
         self.block(body)
         self.jump(again)
         self.start(done)
 
     def range_function(self, x, literal, target):
+        self.order([x])
         iterator = self.value(x)
         target.places = {}
         state = self.allocate(8, False)
@@ -747,6 +776,7 @@ class Body(Operations):
         done = self.label()
         self.targets[target] = done, None
         own = x.type
+        self.order([x])
         value = self.value(x)
         word = self.dynamic_type(own, value)
         labels = [self.label() for _ in clauses]
@@ -797,8 +827,10 @@ class Body(Operations):
         receives = [one for one in cases if one[1][0] != "send"]
         prepared = {}
         for at, case in cases:  # In the order of the source.
+            self.order([case[1]])
             if case[0] == "send":
                 channel = self.part(case[1])
+                self.order([case[2]])
                 value = self.in_memory(case[2].type, self.held(case[2].type, self.value(case[2])))
                 prepared[at] = channel, value
             else:
@@ -833,9 +865,7 @@ class Body(Operations):
             self.start(labels[at])
             if case[0] == "receive" and self.live:
                 type = case[1].type.underlying.element
-                first, second = case[3]
-                self.round_value(first, type, self.read(prepared[at][1], type))
-                self.round_value(second, t.BOOL, received)
+                self.round_values(case[3], (type, t.BOOL), (self.read(prepared[at][1], type), received))
             self.block(body)
             self.jump(done)
         self.start(done)

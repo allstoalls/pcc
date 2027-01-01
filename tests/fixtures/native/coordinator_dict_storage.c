@@ -23,11 +23,10 @@ static int64_t *bucket(int64_t *out, int64_t capacity) {
 static int delta(int64_t *before, int64_t *after, PyObject *d) {
     int64_t capacity = *(int64_t *)((char *)d + 24);
     void *indices = *(void **)((char *)d + 32);
-    void *entries = *(void **)((char *)d + 40);
     int64_t *old = bucket(before, capacity), *now = bucket(after, capacity);
-    return now[0] - old[0] == 1 && now[1] - old[1] == 2
+    return now[0] - old[0] == 1 && now[1] - old[1] == 1
         && now[2] - old[2] == capacity * 32
-        && now[3] - old[3] == malloc_usable_size(indices) + malloc_usable_size(entries);
+        && now[3] - old[3] == malloc_usable_size(indices);
 }
 
 /* Race the cold walk with live dictionary construction, grow, clear, and
@@ -58,7 +57,7 @@ static int consistent(int64_t *out) {
     int64_t capacity = 4;
     for (int lane = 0; lane < 56; lane++) {
         int64_t *b = out + lane * 4;
-        if (b[0] < 0 || b[1] != b[0] * 2
+        if (b[0] < 0 || b[1] != b[0]
                 || (b[0] != 0 && b[2] != capacity * 32 * b[0]) || b[3] < b[2]) return 0;
         capacity *= 2;
     }
@@ -71,8 +70,12 @@ int main(void) {
     int64_t before[224], after[224], final[224];
     pcc_gc_frame_enter(map, roots);
     if (pcc_gc_collect(1) < 0 || !snapshot(before)) return 1;
-    roots[0] = py_dict_new_presized(2);
+    /* An empty dict has no tables of its own. */
     roots[1] = py_dict_new();
+    if (!roots[1] || !snapshot(after)) return 2;
+    for (int i = 0; i < 224; i++) if (before[i] != after[i]) return 2;
+    py_dict_set(roots[1], py_int_from_i64(1), py_int_from_i64(2));
+    roots[0] = py_dict_new_presized(2);
     roots[2] = py_dict_new_presized(342);
     if (!roots[0] || !roots[1] || !roots[2]) return 2;
     int64_t live = pcc_allocator_live_requested_bytes();

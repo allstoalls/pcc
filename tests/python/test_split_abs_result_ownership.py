@@ -215,7 +215,9 @@ def test_real_abs_lowerer_reloads_result_after_moving_operand_disposal(sink, ali
 
 @pytest.mark.parametrize('annotation, expression, callee', [
     ('float', 'abs(value)', 'llvm.fabs.f64'),
-    ('bool', 'abs(value)', None),
+    # A bool parameter can hold any object; a test gives one bit.
+    ('bool', 'abs(value)', 'py_obj_abs'),
+    ('', 'abs(value is None)', None),
     ('int', 'float(abs(value))', 'py_obj_abs'),
     ('', 'float(abs(value))', 'py_obj_abs'),
 ])

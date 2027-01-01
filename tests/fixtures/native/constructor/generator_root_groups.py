@@ -56,104 +56,110 @@ def consume(value, acknowledgement, fail_at):
     return value.label
 
 
+def last(*values):
+    return values[-1]
+
+
 def grouped(stop, resurrect_at, fail_at):
     if stop == 0:
         return
     # Each first argument remains owned while its later argument suspends.
+    # Statements share the cells that earlier ones are done with, so the
+    # lists in front of a call keep the cells before its own.
     yield consume(Witness(1, resurrect_at), (yield 1), fail_at)
     if stop == 1:
         return
-    yield consume(Witness(2, resurrect_at), (yield 2), fail_at)
+    yield last([0], consume(Witness(2, resurrect_at), (yield 2), fail_at))
     if stop == 2:
         return
-    yield consume(Witness(3, resurrect_at), (yield 3), fail_at)
+    yield last([0], [0], consume(Witness(3, resurrect_at), (yield 3), fail_at))
     if stop == 3:
         return
-    yield consume(Witness(4, resurrect_at), (yield 4), fail_at)
+    yield last([0], [0], [0], consume(Witness(4, resurrect_at), (yield 4), fail_at))
     if stop == 4:
         return
-    yield consume(Witness(5, resurrect_at), (yield 5), fail_at)
+    yield last([0], [0], [0], [0], consume(Witness(5, resurrect_at), (yield 5), fail_at))
     if stop == 5:
         return
-    yield consume(Witness(6, resurrect_at), (yield 6), fail_at)
+    yield last([0], [0], [0], [0], [0], consume(Witness(6, resurrect_at), (yield 6), fail_at))
     if stop == 6:
         return
-    yield consume(Witness(7, resurrect_at), (yield 7), fail_at)
+    yield last([0], [0], [0], [0], [0], [0], consume(Witness(7, resurrect_at), (yield 7), fail_at))
     if stop == 7:
         return
-    yield consume(Witness(8, resurrect_at), (yield 8), fail_at)
+    yield last([0], [0], [0], [0], [0], [0], [0], consume(Witness(8, resurrect_at), (yield 8), fail_at))
     if stop == 8:
         return
-    yield consume(Witness(9, resurrect_at), (yield 9), fail_at)
+    yield last([0], [0], [0], [0], [0], [0], [0], [0], consume(Witness(9, resurrect_at), (yield 9), fail_at))
     if stop == 9:
         return
-    yield consume(Witness(10, resurrect_at), (yield 10), fail_at)
+    yield last([0], [0], [0], [0], [0], [0], [0], [0], [0], consume(Witness(10, resurrect_at), (yield 10), fail_at))
     if stop == 10:
         return
-    yield consume(Witness(11, resurrect_at), (yield 11), fail_at)
+    yield last([0], [0], [0], [0], [0], [0], [0], [0], [0], [0], consume(Witness(11, resurrect_at), (yield 11), fail_at))
     if stop == 11:
         return
-    yield consume(Witness(12, resurrect_at), (yield 12), fail_at)
+    yield last([0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], consume(Witness(12, resurrect_at), (yield 12), fail_at))
     if stop == 12:
         return
-    yield consume(Witness(13, resurrect_at), (yield 13), fail_at)
+    yield last([0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], consume(Witness(13, resurrect_at), (yield 13), fail_at))
     if stop == 13:
         return
-    yield consume(Witness(14, resurrect_at), (yield 14), fail_at)
+    yield last([0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], consume(Witness(14, resurrect_at), (yield 14), fail_at))
     if stop == 14:
         return
-    yield consume(Witness(15, resurrect_at), (yield 15), fail_at)
+    yield last([0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], consume(Witness(15, resurrect_at), (yield 15), fail_at))
     if stop == 15:
         return
-    yield consume(Witness(16, resurrect_at), (yield 16), fail_at)
+    yield last([0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], consume(Witness(16, resurrect_at), (yield 16), fail_at))
     if stop == 16:
         return
-    yield consume(Witness(17, resurrect_at), (yield 17), fail_at)
+    yield last([0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], consume(Witness(17, resurrect_at), (yield 17), fail_at))
     if stop == 17:
         return
-    yield consume(Witness(18, resurrect_at), (yield 18), fail_at)
+    yield last([0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], consume(Witness(18, resurrect_at), (yield 18), fail_at))
     if stop == 18:
         return
-    yield consume(Witness(19, resurrect_at), (yield 19), fail_at)
+    yield last([0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], consume(Witness(19, resurrect_at), (yield 19), fail_at))
     if stop == 19:
         return
-    yield consume(Witness(20, resurrect_at), (yield 20), fail_at)
+    yield last([0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], consume(Witness(20, resurrect_at), (yield 20), fail_at))
     if stop == 20:
         return
-    yield consume(Witness(21, resurrect_at), (yield 21), fail_at)
+    yield last([0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], consume(Witness(21, resurrect_at), (yield 21), fail_at))
     if stop == 21:
         return
-    yield consume(Witness(22, resurrect_at), (yield 22), fail_at)
+    yield last([0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], consume(Witness(22, resurrect_at), (yield 22), fail_at))
     if stop == 22:
         return
-    yield consume(Witness(23, resurrect_at), (yield 23), fail_at)
+    yield last([0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], consume(Witness(23, resurrect_at), (yield 23), fail_at))
     if stop == 23:
         return
-    yield consume(Witness(24, resurrect_at), (yield 24), fail_at)
+    yield last([0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], consume(Witness(24, resurrect_at), (yield 24), fail_at))
     if stop == 24:
         return
-    yield consume(Witness(25, resurrect_at), (yield 25), fail_at)
+    yield last([0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], consume(Witness(25, resurrect_at), (yield 25), fail_at))
     if stop == 25:
         return
-    yield consume(Witness(26, resurrect_at), (yield 26), fail_at)
+    yield last([0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], consume(Witness(26, resurrect_at), (yield 26), fail_at))
     if stop == 26:
         return
-    yield consume(Witness(27, resurrect_at), (yield 27), fail_at)
+    yield last([0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], consume(Witness(27, resurrect_at), (yield 27), fail_at))
     if stop == 27:
         return
-    yield consume(Witness(28, resurrect_at), (yield 28), fail_at)
+    yield last([0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], consume(Witness(28, resurrect_at), (yield 28), fail_at))
     if stop == 28:
         return
-    yield consume(Witness(29, resurrect_at), (yield 29), fail_at)
+    yield last([0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], consume(Witness(29, resurrect_at), (yield 29), fail_at))
     if stop == 29:
         return
-    yield consume(Witness(30, resurrect_at), (yield 30), fail_at)
+    yield last([0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], consume(Witness(30, resurrect_at), (yield 30), fail_at))
     if stop == 30:
         return
-    yield consume(Witness(31, resurrect_at), (yield 31), fail_at)
+    yield last([0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], consume(Witness(31, resurrect_at), (yield 31), fail_at))
     if stop == 31:
         return
-    yield consume(Witness(32, resurrect_at), (yield 32), fail_at)
+    yield last([0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], [0], consume(Witness(32, resurrect_at), (yield 32), fail_at))
 
 
 def small():

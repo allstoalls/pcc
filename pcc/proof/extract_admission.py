@@ -18,6 +18,8 @@ import glob
 import os
 import sys
 
+from pcc.proof.long_ways import long_way
+
 RUNTIME = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime", "py")
 LOG, IDENTITY = "pcc_tls_young_log_chunk", "pcc_tls_thread_id_py"
 NOTE, EXIT = "pcc_gc_young_log_note", "pcc_thread_unregister_current"
@@ -177,14 +179,16 @@ def translate(root=RUNTIME):
     runtime = Runtime(root)
     for name in ("py_gc_track", "py_gc_untrack"):
         key, = runtime.exported[name]
-        guards = [item for item in runtime.bodies[key].body if isinstance(item, ast.If) and "pcc_current_thread_id" in ast.unparse(item.test)]
+        # The quick way finds the log of its thread, which has one only after it was admitted: lone_tracking.py.
+        whole = long_way({name: body for (module, name), body in runtime.bodies.items() if module == key[0]}, name)
+        guards = [item for item in whole.body if isinstance(item, ast.If) and "pcc_current_thread_id" in ast.unparse(item.test)]
         if [ast.unparse(item.test) for item in guards] != [GUARD] or ast.unparse(guards[0].body[0]) != "pcc_platform_abort()":
             raise ValueError(f"{name} admits a thread in another way")
     noting = {key for key, body in runtime.bodies.items() if any(
         isinstance(call, ast.Call) and runtime.exported[NOTE][0] in runtime.named(key[0], getattr(call.func, "id", ""))
         for call in ast.walk(body)
     )} - {runtime.exported[NOTE][0]}  # it may call itself: that is the same thread
-    if {name for _, name in noting} != {"py_gc_track"}:
+    if {name for _, name in noting} != {"_track_shared"}:
         raise ValueError(f"objects are logged by {sorted(noting)}")
     for name, reads, known in (
         (LOG, READS_LOG, {runtime.exported[NOTE][0][1], runtime.exported["pcc_gc_young_log_thread_exit"][0][1]}),

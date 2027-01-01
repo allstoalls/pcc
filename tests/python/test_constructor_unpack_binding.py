@@ -315,11 +315,10 @@ def test_constructor_unpack_owned_ir(tmp_path, monkeypatch, name):
     compile_python(str(source), str(output), emit_llvm_only=True, backend="self",
                    ir_scaffold_mode="on", target_triple="x86_64-unknown-linux-gnu")
     text = output.read_text()
-    assert "ctor.unpack.call" in text
+    assert re.search(r"%ctor\.unpack\.invoke\.unpacked[^\n]* = call i64[^\n]*@py_obj_call_unpacked_roots\(", text)
     assert "name '*' is not defined" not in text
     assert "name '**' is not defined" not in text
-    assert "ctor.unpack.args" in text and "ctor.unpack.result" in text
-    assert re.search(r"call i64[^\n]*@py_obj_call_slots\(", text)
+    assert "ctor.unpack.result" in text
     if name == "captures":
         # Box's methods are closures: the class statement publishes function
         # objects that carry the enclosing captures (ac063182a).

@@ -13,10 +13,12 @@ from pcc.backend.self_backend_ir import (
     PARSED_INSTRUCTION_KIND_BR_COND,
 )
 from pcc.backend.self_backend_literals import const_int_from_value
+from pcc.backend.self_backend_kernel import IndexedFunctionSeed
 from pcc.backend.self_backend_value_arena import CompilerInt2, CompilerInt4
+from pcc.ir.direct_indexed_kernel import DirectIndexedFunctionBuilder
 
 
-def _joins(function, builder, live, ends, phi_kind: int) -> dict[int, int]:
+def _joins(function, builder: DirectIndexedFunctionBuilder, live, ends, phi_kind: int) -> dict[int, int]:
     """The blocks that only branch on their one phi, by that value."""
     found: dict[int, int] = {}
     for block_id in live:
@@ -48,7 +50,7 @@ def _joins(function, builder, live, ends, phi_kind: int) -> dict[int, int]:
     return found
 
 
-def _ways_in(function, builder, ends, name_to_old, edges, block_id: int, phi_id: int):
+def _ways_in(function, builder: DirectIndexedFunctionBuilder, ends, name_to_old, edges, block_id: int, phi_id: int):
     """The blocks that go to a join, with the answer of each; None if one
     does not only go there, or has no answer that is known when it runs."""
     phi: CompilerInt4 = builder.phi_scalars.get4_unchecked(phi_id)
@@ -68,7 +70,7 @@ def _ways_in(function, builder, ends, name_to_old, edges, block_id: int, phi_id:
     return ways
 
 
-def _phis(function, builder, block_id: int, phi_kind: int) -> list[int]:
+def _phis(function, builder: DirectIndexedFunctionBuilder, block_id: int, phi_kind: int) -> list[int]:
     found: list[int] = []
     for record in function.blocks[block_id]._instrs:
         meta: CompilerInt4 = builder.record_metadata.get4_unchecked(record._direct_record_id)
@@ -78,7 +80,7 @@ def _phis(function, builder, block_id: int, phi_kind: int) -> list[int]:
     return found
 
 
-def _incoming_from(builder, phi_id: int, name_id: int) -> int:
+def _incoming_from(builder: DirectIndexedFunctionBuilder, phi_id: int, name_id: int) -> int:
     phi: CompilerInt4 = builder.phi_scalars.get4_unchecked(phi_id)
     for index in range(phi.third, phi.third + phi.fourth):
         incoming: CompilerInt2 = builder.phi_incoming_scalars.get2_unchecked(index)
@@ -87,7 +89,7 @@ def _incoming_from(builder, phi_id: int, name_id: int) -> int:
     return -1
 
 
-def _come_from(builder, phi_id: int, value: int, name_id: int) -> None:
+def _come_from(builder: DirectIndexedFunctionBuilder, phi_id: int, value: int, name_id: int) -> None:
     from pcc.ir.direct_indexed_kernel import _open_pair_span
 
     phi: CompilerInt4 = builder.phi_scalars.get4_unchecked(phi_id)
@@ -97,10 +99,10 @@ def _come_from(builder, phi_id: int, value: int, name_id: int) -> None:
     builder.phi_scalars.set_unchecked(phi_id * 4 + 3, phi.fourth + 1)
 
 
-def thread_joins(function, builder, live, ends, name_to_old, edges, phi_kind: int) -> bool:
+def thread_joins(function, builder: DirectIndexedFunctionBuilder, live, ends, name_to_old, edges, phi_kind: int) -> bool:
     """Let each way to a join branch itself; whether a join was left out."""
     changed = False
-    seed = builder.seed
+    seed: IndexedFunctionSeed = builder.seed
     scalars = builder.terminator_scalars
     for value, block_id in _joins(function, builder, live, ends, phi_kind).items():
         records = function.blocks[block_id]._instrs

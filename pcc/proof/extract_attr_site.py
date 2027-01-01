@@ -154,7 +154,7 @@ if ptr_is_null(getter) == 0:
     py_decref(o)
     if load_i64(handled, 0) != 0:
         return result
-return pcc_obj_getattr_by_record(o, name, site)
+return _descriptor_read_at(o, name, site)
 ''',
     "_property_store_at": '''
 setter = _property_function_at(site, PYPROPERTYOBJECT_FSET_OFFSET)

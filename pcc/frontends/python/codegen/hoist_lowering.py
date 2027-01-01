@@ -824,6 +824,9 @@ class _HoistLoweringPass:
         same_name_functions = same_name_function_groups(module_definitions)
 
         hoisted_class_names = []
+        # The functions whose bodies are being hoisted: a function inside one
+        # can have its name.
+        open_function_names = []
 
         def existing_top_or_hoisted_names(include_classes=False):
             out = []
@@ -1840,10 +1843,12 @@ class _HoistLoweringPass:
                     hoist_name = f"__nested_{st.name}"
                     suffix = 0
                     existing = existing_top_or_hoisted_names(False)
+                    extend_names_once(existing, open_function_names)
                     final_name = hoist_name
                     while name_in(existing, final_name):
                         suffix += 1
                         final_name = f"{hoist_name}_{suffix}"
+                    open_function_names.append(final_name)
                     free_names = filter_self_capture_names(
                         free_names,
                         "" if binds_cell else st.name,
@@ -2036,6 +2041,7 @@ class _HoistLoweringPass:
                         )
                         new_stmts.extend(decorator_statements)
                     hoisted.append(hoisted_fd)
+                    open_function_names.remove(final_name)
                     if binds_cell:
                         new_stmts.append(_Assign(
                             span=st.span,

@@ -18,7 +18,7 @@ FILES={
         '_subtract_value': 'b69491b12869a2e168e96afdb047dbef5e240346038500a3db3c82ba269dd157',
         '_group_value': 'f5d3e0c098f6202ea3602b26c8fcbb656e3910bcea7d0d022c1877f62fe2dfee',
         '_mark_value': '466d0029decca3a56089876c5efb63c282224528a415c82b882a990e34a1e651',
-        '_scan': '5cb39f74410fa69270a055aa8611f26d710dcbb0c930318dc62ae3851ac4fcc9',
+        '_scan': 'f38e0d9422473dab7977aadec49e255e2a1537d730cb70501d1e26386b9393a4',
         '_scan_requires_stop': '4b99c3e4babbfe38f610d5f75577a08a3135be13de1a934384092938dba5857c',
         '_subtract': 'cc280dde1ddb4f6c656cec693972113e184886c7688ec64e2d814c12273537af',
         '_reach': '835561af9f23522db0b7f4a2731ce96d8d9f58947e7b323b66ce28fe138b7146',
@@ -55,7 +55,7 @@ FILES={
     },
     'freestanding_gc_described_layout.py': {
         '_visit_counted_slots': '72347b62f9db5ed82c10095369f8d3e89117264fcaa823bb4bacf9672ecb96a1',
-        'pcc_gc_described_visit_slots_slice': 'cf7d4d3c4f10340a6743c0104d51631111290aa51587d7989a4dd1cdd09761fe',
+        'pcc_gc_described_visit_slots_slice': '81eb124efc3f46b942cdfa55cd06e6dc96e0185ad75c181a989a4346713c5751',
     },
     'freestanding_allocator.py': {
         'pcc_allocator_object_cells_enumerate_slice': 'e817bf94b6567457551fb9827dd2e71eb2f58fd5bd015431d616e4a1b918d037',
@@ -64,7 +64,7 @@ FILES={
         'pcc_gc_managed_pointer_index_enumerate_slice': '445b69bc8165fa58998cefb8c3daa93648a5107ecda0557bd3842f635ab6bfc7',
     },
     'freestanding_gc_tracking.py': {
-        '_young_log_allocate': '68aaac4c3763dec68030158a433810bb639c6a87c0cddb6c17190233dc1552d1',
+        '_young_log_allocate': 'e88b06ac78eb63203af0687f83fead2cb440a0737277d970a91af61f8640c041',
         '_young_log_sweep': 'ec45c67cd32f49288324fd6e6c34f9f2cf21b6e3eb5ff93c70435f56bd53e4f6',
         '_young_log_note': '77ad8507743208703911f73ec99a62440ff6c32acdefc6fd6be9f37ed0b1933f',
         '_visit_young_log': '37dbec70a3079f470c8f0d08b94334412c54347842f2baae6e4c3e2217c0c836',
@@ -180,7 +180,12 @@ verdict cannot be bounded by the configured budget alone.
 Young input cost counts recorded hints (not distinct live objects),
 handover addresses and optional middle hints. Complete log has at
 most {y["_YOUNG_LOG_MAX_CHUNKS"]} chunks of {y["_YOUNG_CHUNK_CAPACITY"]}
-entries; blocks for middle and handover are additional. Successful
+entries, or one more than the tracked population divided by four
+chunks' entries when that is more: _young_log_allocate reads the
+population and ``quotient`` below is that division. A full log then
+holds more than a quarter as many hints as objects are tracked, and
+the limit of a small heap is the fixed one.
+Blocks for middle and handover are additional. Successful
 single-carrier log compaction removes at least half the entries, which
 pays for the entry scan; failed sweep marks the log lost and selects
 whole allocator/index enumeration. Sieve and exact verdict each
@@ -230,8 +235,12 @@ def chunk_entries() -> Nat:
     return {y["_YOUNG_CHUNK_CAPACITY"]}
 
 
-def chunk_count_limit() -> Nat:
+def chunk_count_floor() -> Nat:
     return {y["_YOUNG_LOG_MAX_CHUNKS"]}
+
+
+def chunk_count_limit(quotient: Nat) -> Nat:
+    return chunk_count_floor() if quotient+1<chunk_count_floor() else quotient+1
 
 
 def chunk_bytes() -> Nat:
@@ -291,12 +300,12 @@ def discarded_hints(entries: Nat,kept: Nat) -> Nat:
     return monus(entries,kept)
 
 
-def young_log_capacity() -> Nat:
-    return chunk_entries()*chunk_count_limit()
+def young_log_capacity(quotient: Nat) -> Nat:
+    return chunk_entries()*chunk_count_limit(quotient)
 
 
-def young_log_bytes() -> Nat:
-    return chunk_bytes()*chunk_count_limit()
+def young_log_bytes(quotient: Nat) -> Nat:
+    return chunk_bytes()*chunk_count_limit(quotient)
 
 
 def piece_after_group(prefix: Nat,group: Nat) -> Nat:

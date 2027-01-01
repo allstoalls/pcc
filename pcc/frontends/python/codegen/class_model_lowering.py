@@ -8,6 +8,7 @@ from pcc.ir.compat import ir
 
 from pcc.frontends.python.py_ast import Attr, Call, ClassDef, ClassType, Expr, FuncDef, ImportFrom, ListExpr, Name, Return, StrLit, TupleExpr, TupleType
 from pcc.frontends.python.codegen import marshal
+from pcc.frontends.python.codegen.builtin_exceptions import means_builtin_class
 from pcc.frontends.python.codegen.class_override_index import CLASS_ATTRIBUTE_NAMES
 from pcc.frontends.python.pipeline_closed_world import resolve_class_base_export
 from pcc.frontends.python.symbol_names import identifier_symbol
@@ -41,6 +42,8 @@ def _class_type_like(ty) -> Optional[ClassType]:
 
 
 def _first_mro_class_export(native_table, cname):
+    if means_builtin_class(cname):
+        return None
     for mod_name, mod_exports in native_table.items():
         c_info = mod_exports.get(cname)
         if not c_info and "." in cname:
@@ -148,6 +151,8 @@ class ClassModelLoweringMixin:
             info = exports.get(class_name)
             if isinstance(info, dict) and info.get("kind") == "class":
                 return ((module_name, info),)
+            return ()
+        if means_builtin_class(class_name):
             return ()
 
         cached_source = getattr(self, "_native_class_export_index_source", None)

@@ -25,7 +25,7 @@ CODEGEN_ABI = alloc.CODEGEN_ABI
 ROSTER_SOURCE = alloc.ROSTER_SOURCE
 PRIOR = Path(extract.__file__).with_name("fixed_func_alloc_source.py")
 HEADER_MAP_SOURCE = Path(extract_counted.__file__)
-PRIOR_SHA256 = "70bc5f95c3a82e292d49afd563ca38e9fc6512fd956dd52164bdfa0140bc983c"
+PRIOR_SHA256 = "0c133129fe9eda1d530b5ef73447d78205024a54d622c9a4720c80a63d838ee5"
 MASK_MAP = {"PY_FLAG_IMMORTAL":0,"PY_FLAG_GC_TRACKED":1,"PY_FLAG_GC_DEALLOCATING":2}
 MASK_FUNCTIONS = (("PY_FLAG_IMMORTAL","full_immortal_mask"), ("PY_FLAG_GC_TRACKED","full_tracked_mask"),
                   ("PY_FLAG_GC_DEALLOCATING","full_deallocating_mask"))
@@ -103,9 +103,9 @@ def translate(objects=OBJECTS,func=FUNC,allocator=ALLOCATOR,abi=ABI,codegen=CODE
     expected_map=actual_header_map(header_map)
     ot,ft,bt=(ast.parse(Path(p).read_text()) for p in (objects,func,abi))
     values=alloc.constants(bt)
-    real=alloc.functions(ot)["pcc_gc_alloc"]
+    real=alloc.long_way(alloc.functions(ot)["pcc_gc_alloc"])
     ctor=alloc.functions(ft)["_func_new"]
-    selected=alloc.long_way(real)
+    selected=copy.deepcopy(real)
     exact_full_word_source(selected,ctor,values)
     require(all(values[k]>0 and values[k]&(values[k]-1)==0 for k in expected_map),
             "actual semantic masks are positive single bits")

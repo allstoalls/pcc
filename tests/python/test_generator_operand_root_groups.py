@@ -524,13 +524,22 @@ entry:
 def _source_with_repeated_generator_exits(suspending=False):
     # The normal source frontend fixture selects production operand ownership;
     # no alternate compiler/module identity is installed for this test.
-    first = "[[0], (yield 0)]" if suspending else "[0]"
-    lines = ["def probe(choice):", "    value = slot_operand_probe(" + first + ")",
-             "    if choice == 0:", "        return value", "    yield value"]
-    for index in range(1, 19):
-        operand = f"[[{index}], (yield {index})]" if suspending else f"[{index}]"
-        lines.extend([f"    value = slot_operand_probe({operand})",
-                      f"    if choice == {index}:", "        return value"])
+    # A suspending statement keeps one list for each level of its call until
+    # the yield is over, and a later statement has a level more: statements
+    # share the cells that are free again, so only a deeper one adds a cell.
+    lines = ["def probe(choice):"]
+    for index in range(19):
+        operand = f"[{index}]"
+        if suspending:
+            operand = f"(yield {index})"
+            for level in range(index + 1):
+                operand = f"[[{level}], slot_operand_probe({operand})]"
+        lines.append(f"    value = slot_operand_probe({operand})")
+        if index:
+            lines.append(f"    if choice == {index}:")
+            lines.append("        return value")
+        else:
+            lines.extend(["    if choice == 0:", "        return value", "    yield value"])
     lines.extend(["    yield value", "    return value"])
     return "\n".join(lines) + "\n"
 

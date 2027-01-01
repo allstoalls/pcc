@@ -36,6 +36,7 @@ __all__ = [
 _mark_pattern_kind = extern("py_class_mark_pattern_kind", (c_obj, c_int64), c_void)
 # An item of a tuple or of an instance of a subclass, which this asks nothing.
 _tuple_field = extern("py_tuple_field", (c_obj, c_int64), c_obj)
+_note_tuple_getter = extern("py_class_note_tuple_getter", (c_obj,), c_void)
 _namedtuple_values = extern("py_namedtuple_values", (c_obj, c_obj, c_obj, c_obj), c_obj)
 _namedtuple_wrap = extern("py_namedtuple_wrap", (c_obj, c_obj), c_obj)
 _namedtuple_changes = extern("py_namedtuple_changes", (c_obj, c_obj, c_obj, c_obj, c_obj), c_obj)
@@ -1124,6 +1125,10 @@ class _tuplegetter:
 
     def __reduce__(self):
         return _tuplegetter, (self._index, self.__doc__)
+
+
+if _sys.implementation.name == "pcc":
+    _note_tuple_getter(_tuplegetter)
 
 
 def _namedtuple_arguments(typename, fields, defaults, args, kwargs):

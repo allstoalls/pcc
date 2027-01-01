@@ -16,7 +16,7 @@ from pcc.frontends.python.codegen.freestanding_abi_constants import ABI_CONSTANT
 ROOT = Path(extract.RUNTIME)
 PINS = {
     "freestanding_gc_cycle_incremental.py": {
-        "_scan": "5cb39f74410fa69270a055aa8611f26d710dcbb0c930318dc62ae3851ac4fcc9",
+        "_scan": "f38e0d9422473dab7977aadec49e255e2a1537d730cb70501d1e26386b9393a4",
         "_hold": "8b10767435d65b07d06988209fd92af542a7edb7d5162e1fa55f86b27809df8f",
         "_release": "c3f577513dc14e7decc6ff96ab4739ea857361c513d763b4c80def1968e6fa75",
         "_stop": "c4f79411f619abf9a4bb981ec7948c9d967d1faa238df7de3a764ced104cb991",
@@ -41,7 +41,7 @@ PINS = {
         "pcc_capi_is_cext_type_tag": "72729bbc8a38a38e34081b8b45a5c1f59b09228ed257a13e81d157fd2d7dfe7b",
     },
     "freestanding_gc_described_layout.py": {
-        "pcc_gc_described_visit_slots_slice": "cf7d4d3c4f10340a6743c0104d51631111290aa51587d7989a4dd1cdd09761fe",
+        "pcc_gc_described_visit_slots_slice": "81eb124efc3f46b942cdfa55cd06e6dc96e0185ad75c181a989a4346713c5751",
         "_visit_counted_slots": "72347b62f9db5ed82c10095369f8d3e89117264fcaa823bb4bacf9672ecb96a1",
     },
 }
@@ -122,7 +122,9 @@ Route 0: no visit; 1: request the stopped turn; 2: graph-locked visit;
 or 2 (immortal). Callers have acquired the real graph/world lease and
 excluded a materialized exact collection; the stipulated held value is
 the result of the actual shard-locked admission. Unknown/malformed
-objects are not proved valid by the route; this is a control projection.
+objects are not proved valid by the route; this is a control projection. The route below is the pre-alias
+admission; a raw writable instance dict has an additional post-stripe
+admission in gc_instance_dict_alias_source.
 """
 from __future__ import annotations
 from pcc.proof.runtime import Bool, Nat

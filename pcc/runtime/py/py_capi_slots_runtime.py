@@ -359,8 +359,8 @@ def PyABIInfo_Check(info, module_name) -> int:
     """Whether an extension with this PyABIInfo fits: 0, or -1 with an
     ImportError. The struct has abiinfo_major_version@0 and a minor one@1
     (u8), flags@2 (u16), build_version@4 and abi_version@8 (u32). The stable
-    ABI is that of Python 3.15. pcc's Python.h calls itself 3.14, so both
-    versions name the full API. pcc has no GIL and compiled the extension
+    ABI is that of Python 3.15. Older PCC headers advertised 3.14, so keep
+    accepting existing PCC images. PCC has no GIL and compiled the extension
     itself, so the flags for one or none do not matter."""
     if ptr_is_null(info):
         return _system_error(cstr("NULL PyABIInfo"))

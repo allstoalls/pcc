@@ -1213,7 +1213,7 @@ def shell_quote_arg(text: str) -> str:
     return output + "'"
 
 
-def run_worker_commands(commands, max_parallel=None, stage2_checkpoint=None) -> None:
+def run_worker_commands(commands, max_parallel=None, stage2_checkpoint=None, finished=None) -> None:
     commands = list(commands)
     if not commands:
         return
@@ -1249,7 +1249,7 @@ def run_worker_commands(commands, max_parallel=None, stage2_checkpoint=None) -> 
             return
     if stage2_checkpoint is not None:
         raise FrontendWorkerContractError("Stage2 checkpoint requires resource-admitted workers")
-    run_worker_processes(commands, max_parallel)
+    run_worker_processes(commands, max_parallel, finished)
 
 
 def run_weighted_worker_commands(commands, reservations, max_parallel,

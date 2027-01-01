@@ -72,7 +72,7 @@ CALLS = [
     'provider.Required(1, 2, **{"c": 3}, **{"c": 4})',
     'provider.Required(1, 2, c=3, **{"c": 4})',
 ]
-# Expand a real mapping on the same calls to exercise the tuple binder.
+# Expand a real mapping on the same calls to exercise the unpacking call.
 UNPACKED = [expr[:-1] + ', **{})' for expr in CALLS if '*' not in expr]
 
 
@@ -82,7 +82,7 @@ def test_imported_constructor_uses_one_published_binder(tmp_path, monkeypatch, e
     body = _body(text)
     call = ast.parse(expression, mode='eval').body
     if any(kw.arg is None for kw in call.keywords):
-        binder = 'py_obj_call_slots'
+        binder = 'py_obj_call_unpacked_roots'
     elif call.keywords:
         binder = 'py_obj_call_keywords_borrowed_roots'
     else:
@@ -102,26 +102,35 @@ def test_imported_constructor_uses_one_published_binder(tmp_path, monkeypatch, e
         return value
 
     slots = [root_slot(value) for value in re.findall(r'ptr (%[^,\s]+)', calls[0].group(1))]
-    if binder == 'py_obj_call_slots':
-        roles = ['callable', 'args', 'kwargs', 'result']
-    else:
-        # The ABI points to an array of owning cells followed by keyword
-        # names. Follow the actual stores, including each literal's cell.
-        target, sources, result = slots
-        count = len(call.args) + len(call.keywords)
-        packed = len(call.args) + 256 * len(call.keywords)
-        assert f', i64 {packed}, ptr ' in calls[0][0]
-        addresses = re.findall(
-            r'(%[\w.]+) = getelementptr \[\d+ x ptr\], ptr ' + re.escape(sources)
-            + r', i32 0, i32 (\d+)', body[:calls[0].start()])
-        assert [int(i) for _, i in addresses] == list(range(count + len(call.keywords)))
-        items = []
-        for addr, _ in addresses[:count]:
-            value, = re.findall(r'store ptr (%[\w.]+), ptr ' + re.escape(addr) + r'\s',
-                                body[:calls[0].start()])
-            items.append(root_slot(value))
-        slots = [target, *items, result]
-        roles = ['callable', *(['item'] * count), 'result']
+    # The ABI points to an array of owning cells followed by keyword
+    # names. Follow the actual stores, including each literal's cell.
+    target, sources, result = slots
+    # A mapping that is followed by more than constants is merged in place.
+    merged = any(kw.arg is None and not all(isinstance(later.value, ast.Constant) for later in call.keywords[i + 1:])
+                 for i, kw in enumerate(call.keywords))
+    named = 1 if merged else len(call.keywords)
+    count = len(call.args) + named
+    packed = len(call.args) + 256 * named
+    packed += sum(65536 << i for i, arg in enumerate(call.args) if isinstance(arg, ast.Starred))
+    assert f', i64 {packed}, ptr ' in calls[0][0]
+    addresses = re.findall(
+        r'(%[\w.]+) = getelementptr \[\d+ x ptr\], ptr ' + re.escape(sources)
+        + r', i32 0, i32 (\d+)', body[:calls[0].start()])
+    assert [int(i) for _, i in addresses] == list(range(count + named))
+    items = []
+    for addr, _ in addresses[:count]:
+        value, = re.findall(r'store ptr (%[\w.]+), ptr ' + re.escape(addr) + r'\s',
+                            body[:calls[0].start()])
+        items.append(root_slot(value))
+    roles = ['item'] * count
+    if merged:
+        roles[-1] = 'kwargs'
+    # What holds a constant needs no owner.
+    constants = [slot for slot in items if '.item.constant.' in slot]
+    assert all(re.search(re.escape(slot) + r' = alloca ptr\b', body) for slot in constants)
+    owned = [(role, slot) for role, slot in zip(roles, items) if slot not in constants]
+    roles = ['callable', *(role for role, _ in owned), 'result']
+    slots = [target, *(slot for _, slot in owned), result]
     assert len(slots) == len(set(slots)) == len(roles)
     class_name = expression.split('provider.', 1)[1].split('(', 1)[0]
     registrations = list(re.finditer(

@@ -190,8 +190,12 @@ Capability 5, universe levels as parameters, exists since 2026-12-22:
 - A level is a number, a parameter, `u + 1` or `max(u, v)`. Each level has one
   spelling, so the kernel decides equality and order for every choice of the
   parameters.
-- A use never writes its levels; the elaborator finds them. A declaration is
-  checked once and refers to itself at its own levels only.
+- A fully applied family, alias or constructor can give all its levels first,
+  in declaration order. For example, `Carrier[s]`, `List[1, Type]` and
+  `Holds[1](Type, Nat)` use the same level expressions as `Type[s]`.
+  The extra arguments distinguish a level from an ordinary numeric index.
+  With the ordinary arity or a partial application the elaborator infers the
+  levels as before. A declaration refers to itself at its own levels only.
 - The prelude's `Eq`, `List`, `And`, `Exists` and the rest take levels, so
   `Eq[Nat, Bool]`, `List[Type]` and transport along an equation between types
   need no family of their own.
@@ -216,6 +220,37 @@ opt-in the default. Not implemented yet.
 
 Today neither holds: the range proof for raw integers asks the kernel only
 when `PCC_PYTHON_BOUNDED_INT_CERTIFICATE` is set.
+
+## What three more modules of the edition showed
+
+On 2027-01-01 `LambdaNormalization`, `WeakHeadExamples` and `AbstractLob` of the
+Agda edition were written in the Python edition (58 declarations). Two went
+through as they stand in Agda, apart from the known idioms: a derivation does
+not store its terms, and a refutation that needs a `match` is a function with a
+name, six of them in `lambda_normalization`. A recursion on a part that the
+pattern names only piece by piece, `App(g, b)` under `App(App(g, b), a)`, is
+accepted as written.
+
+`AbstractLob` showed three things:
+
+| Observed | Effect | What the port does |
+| --- | --- | --- |
+| A universe level that no argument fixes became zero, and nothing was reported | The record had its sentences as a field, `Sen: Type[s]`, as in Agda. Every theorem declared `s` and `t` and was accepted, and was then a theorem about the lowest universe only. The first sign was the example whose sentences are the types: `Type1` where `Type` is required | The functions name both levels in their signatures |
+| A family used to have no place for its levels | `ProvabilitySystem[s, t]` used to be refused as two arguments too many | `Sen` and `Thm` are now record fields. The example uses `ProvabilitySystem[1, 0]` |
+| A module with a parameter has no counterpart | The fourteen declarations of `For`, which Agda opens once for a system, each take a system at its two levels | Written out |
+
+The first is the one that matters for what a statement means: a declaration
+could name a level that nothing in it determined, and the statement that was
+checked was then narrower than the one that was read. Since 2027-01-01 a
+function or an alias whose declared level does not occur in its statement is
+refused, with the level named and the remark that it would be 0. A level
+left open by omitting the prefix and unconstrained by the arguments is
+still taken to be 0. The explicit prefix lets a record field live at a
+declared level even when no ordinary parameter fixes it.
+
+Not tried: fields with implicit arguments (`mp` is used with its two sentences
+written out), and any module of the edition outside the lambda calculus and
+this one.
 
 ## Not checked
 

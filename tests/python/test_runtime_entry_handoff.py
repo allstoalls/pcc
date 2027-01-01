@@ -281,6 +281,7 @@ class SpecialCallModel(HandoffModel):
             py_class_init_is_assigned=lambda cls: 0,
             _number_constructor=lambda cls: 0,
             pcc_gc_counts_alone=lambda: 1,
+            pcc_is_bound_method=lambda value: 0,
             function_addr=lambda name: name,
             global_addr=lambda name: name,
             pcc_gc_frame_enter=lambda frame_map, roots: self.frames.append(roots),

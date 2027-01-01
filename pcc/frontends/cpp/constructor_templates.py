@@ -79,7 +79,7 @@ def parse(parser, definition, parameters):
         declare(parser, symbol)
         return
     retain_tokens(parser, definition, symbol, parameter_symbols, collect_definition(parser))
-    symbol.defined = True
+    symbol.defined = symbol.in_class_body = True
 
 
 def define(parser, parameters):

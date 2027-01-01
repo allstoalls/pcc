@@ -10,6 +10,7 @@ from pcc.ir.compat import ir
 from pcc.ir.optimization.text_tokens import SAFEPOINT_POLL_LOAD_ORDERING
 from pcc.frontends.python.class_body_statements import BLOCK_NAME_PREFIX
 from pcc.frontends.python.private_names import source_name as _source_name
+from pcc.frontends.python.replaced_builtins import live_name
 from pcc.runtime.py.py_abi_constants import C_POINTER_SIZE, PYTUPLEOBJECT_ITEMS_OFFSET
 from pcc.frontends.python.symbol_names import identifier_symbol
 from pcc.frontends.python.codegen.runtime_call_effects import (
@@ -2775,56 +2776,25 @@ class UserFunctionLoweringMixin:
                 return output
 
             key = self._emit_slot_call_operand(
-                StrLit(span=expr.span, ty=StrType(name="str"), value=binding[1]),
+                StrLit(span=expr.span, ty=StrType(name="str"), value=live_name(binding[1]) or binding[1]),
                 label + ".class.key",
             )
-            cleanup = self._slot_call_cleanup_block((output, key), target)
-            lookup_error = self.current_function.append_basic_block(
-                self._fresh("class.name.lookup.error"),
-            )
-            done = self.current_function.append_basic_block(self._fresh("class.name.done"))
-            self._try_err_block = lookup_error
-            self._cpy_operand_cleanup_block = lookup_error
-            # LOAD_NAME is the mapping's own subscript: an exact dict miss
-            # raises KeyError like any other mapping. py_obj_getitem's silent
-            # NULL would reach the KeyError match below with no exception.
+            self._try_err_block = self._slot_call_cleanup_block((output, key), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            # LOAD_NAME asks the namespace and takes its KeyError as no answer.
             self._slot_call_runtime_call(
-                "py_obj_subscript", (namespace_root, key),
+                "py_class_namespace_find", (namespace_root, key),
                 result_slot=output, span=expr.span,
             )
-            self._guard_cpy_value_not_null(self.builder.load(output))
             self._release_slot_call_roots((key,))
-            self.builder.branch(done)
-
-            self.builder.position_at_end(lookup_error)
-            self._try_err_block = cleanup
-            self._cpy_operand_cleanup_block = cleanup
-            # This is an implementation catch of builtin KeyError, not a
-            # user-written except expression subject to lexical shadowing.
-            missing = object()
-            saved_key_env = self.env.pop("KeyError", missing)
-            saved_key_global = self._module_globals.pop("KeyError", missing)
-            try:
-                matches = self._emit_exception_class_match(
-                    Name(span=expr.span, ty=DynType(name="dyn"), ident="KeyError"),
-                )
-            finally:
-                if saved_key_env is not missing:
-                    self.env["KeyError"] = saved_key_env
-                if saved_key_global is not missing:
-                    self._module_globals["KeyError"] = saved_key_global
+            done = self.current_function.append_basic_block(self._fresh("class.name.done"))
             fallback = self.current_function.append_basic_block(self._fresh("class.name.fallback"))
+            found = self.builder.load(output, name=self._fresh("class.name.found"))
             self.builder.cbranch(
-                self.builder.icmp_signed("!=", matches, ir.Constant(_I64, 0)),
-                fallback, cleanup,
+                self.builder.icmp_unsigned("!=", found, ir.Constant(_CSTR, None)), done, fallback,
             )
             self.builder.position_at_end(fallback)
-            self.builder.call(self.runtime["py_clear_exception"], [])
-            self.builder.call(
-                self.runtime["pcc_gc_store_root"],
-                [self._as_gc_ptr(output), ir.Constant(_CSTR, None)],
-            )
-            self._release_slot_call_roots((key,))
+            missing = object()
             self._try_err_block = output_cleanup
             self._cpy_operand_cleanup_block = output_cleanup
             saved_binding = self.env.pop(expr.ident, missing)
@@ -2857,26 +2827,8 @@ class UserFunctionLoweringMixin:
                     self._release_slot_call_roots((value,))
                 else:
                     # Unknown module names still perform the ordinary dynamic
-                    # global lookup, but publish its NEW owner before checking.
-                    class_name_module = self.ast_module.name or "__main__"
-                    value = self._emit_module_attr_get(
-                        class_name_module,
-                        expr.ident,
-                        self._pooled_cstr_ptr(class_name_module, ".class.name.module"),
-                        self._attr_name_ptr(expr.ident),
-                    )
-                    self._publish_slot_call_owned(output, value, label="class name global lookup")
-                    absent = self.builder.icmp_unsigned(
-                        "==", self.builder.load(output), ir.Constant(_CSTR, None),
-                    )
-                    missing_name = self.current_function.append_basic_block(self._fresh("class.name.missing"))
-                    found = self.current_function.append_basic_block(self._fresh("class.name.global.found"))
-                    self.builder.cbranch(absent, missing_name, found)
-                    self.builder.position_at_end(missing_name)
-                    self._emit_builtin_exception_and_branch(
-                        "NameError", "name '" + expr.ident + "' is not defined", expr.span, about=expr.ident,
-                    )
-                    self.builder.position_at_end(found)
+                    # global lookup.
+                    self._emit_module_name_lookup_into(expr, output)
             finally:
                 self._class_namespace_context = saved_context
                 if saved_binding is missing:
@@ -3790,52 +3742,6 @@ class UserFunctionLoweringMixin:
             )
         self.module.source_span = definition_span
         return fn_obj
-
-    def _emit_decorated_user_function_call(
-        self,
-        *,
-        name: str,
-        fn: ir.Function,
-        ast_func_def: FuncDef,
-        args: tuple[Expr, ...],
-        kwargs: tuple[tuple[str, Expr], ...],
-        call_expr=None,
-    ) -> ir.Value:
-        # The definition applied the decorators once and published the result
-        # as the module binding; a call uses that binding. Decorating again at
-        # every call ran each decorator once per call and gave stateful ones a
-        # fresh state each time.
-        fn_obj = self._emit_published_function_binding(name, ast_func_def.span)
-        kwdict_unpack = self._split_starstar_kwargs_unpack(args)
-        arg_exprs = args
-        kwargs_expr = None
-        if kwdict_unpack is not None:
-            arg_exprs, kwargs_expr = kwdict_unpack
-        args_tuple = self._emit_dynamic_call_args_tuple(arg_exprs)
-        kwargs_obj = self._emit_dynamic_call_kwargs_object(
-            kwargs,
-            kwargs_expr,
-            ast_func_def.span,
-        )
-        result = self.builder.call(
-            self.runtime["py_obj_call"],
-            [fn_obj, args_tuple, kwargs_obj],
-            name=self._fresh(f"{name}.decorated.call"),
-        )
-        # An operand root waiting for this result (an argument of a slot
-        # call) takes it before the releases and the error check below can
-        # park or collect.
-        sink = None if call_expr is None else self._slot_call_result_sink(call_expr)
-        if sink is not None:
-            self._publish_slot_call_owned(sink, result, label="decorated call")
-        self._gc_release(args_tuple)
-        if kwargs:
-            self._gc_release(kwargs_obj)
-        self._gc_release(fn_obj)
-        self._emit_post_call_err_check(ast_func_def.span)
-        if sink is not None:
-            return self.builder.load(sink, name=self._fresh(f"{name}.decorated.current"))
-        return result
 
     def _emit_published_function_binding(self, name: str, span) -> ir.Value:
         """A NEW reference to the module's current binding for ``name``.

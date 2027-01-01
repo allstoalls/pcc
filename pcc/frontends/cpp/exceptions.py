@@ -7,7 +7,7 @@ runtime of pcc.frontends.cpp.exception_runtime to raise and match exceptions.
 type_information.py makes the records of the types that are thrown or caught.
 
 Not implemented: function-try-blocks of constructors and destructors,
-over-aligned exception objects, std::exception_ptr and dynamic exception
+over-aligned exception objects and dynamic exception
 specifications.
 """
 from pcc.frontends.c.ast import c_ast
@@ -282,7 +282,12 @@ def _exception_declaration(parser, coord):
     if isinstance(dtype, ReferenceType):
         if dtype.rvalue:
             raise CppDiagnostic("cpp.invalid-exception-type", "a handler cannot catch by rvalue reference", coord)
-        _object_type(parser, dtype.referent, coord, "caught")
+        if is_class_type(dtype.referent):
+            # [except.handle]/2: a reference binds the complete base
+            # subobject. No instance of the abstract class is created.
+            require_complete(dtype.referent, coord)
+        else:
+            _object_type(parser, dtype.referent, coord, "caught")
     else:
         _object_type(parser, dtype, coord, "caught")
     return name, dtype

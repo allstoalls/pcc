@@ -474,6 +474,29 @@ def test_an_edit_compiles_one_module_to_the_same_program(tmp_path):
 
 
 @pytest.mark.integration
+def test_a_compile_that_fails_keeps_the_objects_it_finished(tmp_path):
+    """One module is refused; the next compile makes that one and few others."""
+    refused = tmp_path / "small.py"
+    refused.write_text("from pcc.unsafe import cstr\nclass Row:\n    size = 2\ndef word(text):\n    return cstr(text)\n")
+    app = tmp_path / "app.py"
+    app.write_text("import textwrap, small\nprint(textwrap.fill('one two', 4), small.Row().size)\n")
+    env = dict(os.environ, PCC_NO_AUTO_PCC1="1", PYTHONPATH=str(ROOT),
+               PCC_MODULE_OBJECT_CACHE_DIR=str(tmp_path / "objects"))
+    for name in ("PCC_WORKER_TREE_STATE_PATH", "PCC_SELF_BACKEND_OBJECT_CACHE_IDENTITY"):
+        env.pop(name, None)
+    command = [sys.executable, "-m", "pcc", "--backend", "self", str(app), "-o", str(tmp_path / "app")]
+    failed = subprocess.run(command, env=env, capture_output=True, text=True, timeout=300)
+    assert failed.returncode and "string literal" in failed.stderr, failed.stderr
+    kept = len(list((tmp_path / "objects").rglob("*.pcm")))
+    refused.write_text("class Row:\n    size = 2\n")
+    done = subprocess.run(command, env=env, capture_output=True, text=True, timeout=300)
+    assert done.returncode == 0, done.stderr
+    assert subprocess.run([tmp_path / "app"], capture_output=True, text=True, timeout=30).stdout == "one\ntwo 2\n"
+    modules = len({path.parent for path in (tmp_path / "objects").rglob("*.pcm")})
+    assert modules > 20 and kept > modules // 2, (kept, modules)
+
+
+@pytest.mark.integration
 def test_a_kept_module_follows_what_others_do_to_it(tmp_path):
     """Another module assigns a kept module's function, and a star import
     reads a kept module's names."""

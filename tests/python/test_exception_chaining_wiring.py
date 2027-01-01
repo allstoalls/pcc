@@ -268,7 +268,7 @@ def test_c_extension_pointer_slots_guard_silent_null_at_the_callback_boundary():
     # getattr owns the temporary name object.  Attribute callbacks must be
     # checked before that cleanup can run arbitrary deallocators and obscure
     # the original silent-NULL contract violation.
-    for source, call, cleanup in ((port, "result = call_ptr2(getattro, o, name_obj)", "py_decref(name_obj)"),):
+    for source, call, cleanup in ((port, "result = pcc_extension_call_ptr2(getattro, o, name_obj)", "py_decref(name_obj)"),):
         call_pos = source.index(call)
         guard_pos = source.index(
             "tp_getattro returned NULL without setting an exception", call_pos
@@ -384,7 +384,7 @@ def test_class_descriptor_callbacks_guard_silent_null_before_cleanup():
 
     for source, call, guard, cleanup in ((
             class_py,
-            "out = py_obj_call(fget, args, global_load_ptr(\"py_None\"))",
+            "out = py_obj_call(function, args, global_load_ptr(\"py_None\"))",
             "_class_require_result(",
             "py_decref(args)",
         ),):

@@ -10,6 +10,7 @@ from . import objects
 from . import types as t
 from .checker import Checker, E, has_calls
 from .emission import Image, Writer, at_offset, instance_shape
+from .ordering import early
 from .tokens import GoError
 from .values import direct, mangled, plain_memory, scalars, shape, zeros
 
@@ -42,8 +43,28 @@ class Operations(Writer):
         self.context = None
         self.old = self.parts = self.passed = None
         self.wants_context, self.package = False, None
+        self.ready, self.quiet = {}, False
+
+    def order(self, expressions, more=False):
+        """Find what comes first in expressions that are needed together; `value` gives it later. With `more`, a call
+        follows that is none of them."""
+        found = []
+        early(expressions, found)
+        if not more:
+            while found and not found[-1][1]:
+                found.pop()
+            if len(found) == 1 and len(expressions) == 1 and found[0][0] is expressions[0]:
+                return
+        for e, _ in found:
+            if e not in self.ready:
+                value = self.value(e)
+                self.ready[e] = value if e.op == "call" else self.held(e.type, value)
 
     def value(self, e):
+        if self.ready:
+            found = self.ready.pop(e, None)
+            if found is not None:
+                return found
         self.pos = e.pos
         return _VALUES[e.op](self, e)
 
@@ -128,7 +149,7 @@ class Operations(Writer):
 
     def into(self, e, address, fresh=False):
         """Put the value of an expression into memory. `fresh` memory has nothing that the expression could read."""
-        if scalars(e.type) is None:
+        if scalars(e.type) is None and e not in self.ready:
             if fresh and e.op == "composite":
                 self.fill(e, address, False)
                 return
@@ -223,6 +244,9 @@ class Operations(Writer):
         return [found], offsets[1:]
 
     def allocate(self, size, pointers):
+        if self.quiet:
+            raise GoError("internal error: this function can run while another thread has the program, and allocates",
+                          None, self.pos)
         return self.runtime("allocate", [("i64", str(size))], [("i1", "false" if pointers else "true")])[0][0]
 
     def new_memory(self, type):
@@ -302,13 +326,16 @@ class Operations(Writer):
     def call_expression(self, e):
         """The values of a call, one for each result."""
         function, arguments = e.x, e.y
-        target = self.prepared(function)
         if isinstance(arguments, E):  # f(g())
+            self.order(self.needed(function), True)
             before, self.parts = self.parts, [self.held(type, one) for type, one in zip(
                 arguments.x.type.elements, self.values(arguments.x))]
+            target = self.prepared(function)
             given = [self.value(one) for one in arguments.y]
             self.parts = before
         else:
+            self.order([*self.needed(function), *arguments], True)
+            target = self.prepared(function)
             given = self.evaluated(arguments)
             self.passed = arguments
         self.pos = e.pos
@@ -317,17 +344,19 @@ class Operations(Writer):
         return found
 
     def evaluated(self, arguments):
-        found = []
-        last = max((n for n, one in enumerate(arguments) if has_calls(one)), default=-1)
-        for number, one in enumerate(arguments):
-            value = self.value(one)
-            if one.op in ("local", "global", "deref", "field", "index") or number < last:
-                value = self.held(one.type, value)
-            found.append(value)
-        return found
+        """The values of arguments, which nothing changes until the end of the statement. `order` comes before."""
+        return [value if one.op in _FRESH else self.held(one.type, value)
+                for one, value in [(one, self.value(one)) for one in arguments]]
+
+    @staticmethod
+    def needed(function):
+        """The expressions that have to be found for a function that is called."""
+        op = function.op
+        return [] if op in ("function", "literal") else [function.x if op in ("method", "interface method")
+                                                          else function]
 
     def prepared(self, function):
-        """What has to be known of the function before the arguments: the receiver, or the value of type `func`."""
+        """What has to be known of the function: the receiver, or the value of type `func`."""
         op = function.op
         if op in ("function", "literal"):
             return None
@@ -712,10 +741,12 @@ class Operations(Writer):
 
     def logic(self, e):
         slot, more, done = self.room("i1")[1], self.label(), self.label()
+        self.order([e.x])
         first = self.part(e.x)
         self.emit("store i1 " + first[1] + ", ptr " + slot)
         self.choose(first, *((more, done) if e.z == "&&" else (done, more)))
         self.start(more)
+        self.order([e.y])
         self.emit("store i1 " + self.part(e.y)[1] + ", ptr " + slot)
         self.jump(done)
         self.start(done)
@@ -733,6 +764,7 @@ class Operations(Writer):
         elif e.op == "same" and e.type.underlying is t.BOOL:
             self.branch(e.x, yes, no)
         else:
+            self.order([e])
             self.choose(self.part(e), yes, no)
 
     def comparison(self, e):
@@ -754,8 +786,6 @@ class Operations(Writer):
             length = self.first(y if x.op == "const" else x, 2)[1]
             return [self.give("i1", "icmp " + ("eq" if operator == "==" else "ne") + " i64 " + length[1] + ", 0")]
         a = self.value(x)
-        if has_calls(y):
-            a = self.held(type, a)
         found = self.equal(type, a, self.value(y), operator == "!=")
         return [found]
 
@@ -908,6 +938,8 @@ class Operations(Writer):
 
     def new(self, e):
         type = e.type.underlying.element
+        if e.x is not None:
+            self.order([e.x])
         found = self.new_memory(type)
         if e.x is not None:
             self.into(e.x, found, True)
@@ -965,7 +997,7 @@ class Operations(Writer):
                 target = self.add(address, t.layout(type)[2][index])
             else:
                 target = self.add(address, index * t.size(under.element))
-            if one.op == "composite" and scalars(one.type) is None:
+            if one.op == "composite" and scalars(one.type) is None and one not in self.ready:
                 self.fill(one, target, cleared)
             elif one.op == "nil" and cleared:
                 continue
@@ -1002,6 +1034,7 @@ class Operations(Writer):
                 return [found]
         for key, value in rows:
             mark = len(self.used)
+            self.order([key, value])
             inner = self.held(under.key, self.value(key))
             given = self.held(under.element, self.value(value))
             self.write(self.map_place(e.type, found, inner), under.element, given)
@@ -1174,6 +1207,7 @@ class Operations(Writer):
         return self.receive_from(e, True)
 
     def receive_from(self, e, second):
+        self.order([e.x])
         channel, type = self.part(e.x), e.x.type.underlying.element
         place = self.scratch(t.size(type))
         found = self.runtime("chanrecv2" if second else "chanrecv1", [channel], [place])
@@ -1181,6 +1215,7 @@ class Operations(Writer):
 
     def made(self, e):
         under = e.type.underlying
+        self.order(e.x)
         sizes = [self.extended(one) for one in e.x]
         if isinstance(under, t.SliceType):
             length, capacity = sizes[0], sizes[-1]
@@ -1196,6 +1231,7 @@ class Operations(Writer):
 
     def builtin(self, e):
         if e.z is None:
+            self.order(e.y)
             return _BUILTINS[e.x](self, e, e.y)
         before, self.parts = self.parts, [self.held(type, one) for type, one in zip(
             e.z.type.elements, self.values(e.z))]
@@ -1374,6 +1410,8 @@ class Operations(Writer):
         return self.first(arguments[0], 1)
 
 
+# What gives a value in memory of its own.
+_FRESH = frozenset(("call", "composite", "const", "receive", "assert"))
 _VALUES = {
     "const": Operations.constant, "variable": Operations.made_variable, "nil": Operations.nil,
     "local": Operations.variable, "global": Operations.variable, "deref": Operations.variable,

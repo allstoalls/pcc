@@ -233,7 +233,7 @@ class MkTwo[u: Level, v: Level, A: Type[u], B: Type[v + 1]](Two[A, B]):
         ("def f(F: Fn[Type1, Nat]) -> Fn[Type, Nat]:\n    return F\n", "required"),
         ("def f(l: List[Type]) -> List[Type1]:\n    return l\n", "required"),
         ("def f[A: Type, u: Level](x: A) -> A:\n    return x\n", "must come first"),
-        ("def f[u: Level](x: Nat) -> Nat:\n    return u\n", "u is a universe level"),
+        ("def f[u: Level](A: Type[u]) -> Nat:\n    return u\n", "u is a universe level"),
         ("def f(A: Type[n]) -> Nat:\n    return 0\n", "a universe level is"),
         ("def f[u: Level](A: Type[u * 2]) -> Nat:\n    return 0\n", "a universe level is"),
         ("def f(u: Level) -> Nat:\n    return 0\n", "only declares a level parameter"),
@@ -254,6 +254,117 @@ class MkTwo[u: Level, v: Level, A: Type[u], B: Type[v + 1]](Two[A, B]):
 )
 def test_universe_mistakes_are_rejected(tmp_path, source, message):
     rejects(tmp_path, IMPORT + source, message)
+
+
+CARRIER = """
+class Carrier[s: Level](Data):
+    pass
+
+@dataclass(frozen=True)
+class Holds[s: Level](Carrier):
+    Sen: Type[s]
+    point: Sen
+
+"""
+
+
+@pytest.mark.parametrize(
+    ("source", "level", "name"),
+    [
+        ("def f[u: Level](x: Nat) -> Nat:\n    return x\n", "u", "f"),
+        ("def f[u: Level, v: Level, A: Type[u]](x: A) -> A:\n    return x\n", "v", "f"),
+        ("type Numbers[u: Level] = List[Nat]\n", "u", "Numbers"),
+        # The carrier is a field, so no argument says which universe it is in.
+        (CARRIER + "def point_of[s: Level](T: Carrier) -> T.Sen:\n    return T.point\n", "s", "point_of"),
+        (
+            "def g[u: Level, A: Type](x: A) -> A:\n    return x\n\n"
+            "def f[u: Level, A: Type[u]](x: A) -> A:\n    return x\n",
+            "u",
+            "g",
+        ),
+    ],
+)
+def test_a_level_that_nothing_fixes_is_refused(tmp_path, source, level, name):
+    """Such a level would be 0, and the statement one about the lowest universe only."""
+    error = rejects(tmp_path, IMPORT + source, f"the level {level} is declared, but nothing in the statement of {name}")
+    assert "is taken to be 0" in str(error)
+
+
+def test_a_record_with_its_carrier_as_a_field_is_in_the_lowest_universe(tmp_path):
+    """What the refusal is for: without the level the function is accepted, and says what it can say."""
+    source = IMPORT + CARRIER + "def point_of(T: Carrier) -> T.Sen:\n    return T.point\n\n"
+    session = check(tmp_path, source + "numbers: Carrier = Holds(Nat, 3)\n")
+    assert session.kernel.sig.type_of("sample.point_of").domain == Const("sample.Carrier", (0,))
+    rejects(tmp_path, source + "types: Carrier = Holds(Type, Nat)\n", "has type Type1 but Type is required", name="higher")
+
+
+def test_explicit_family_levels_for_a_carrier_field(tmp_path):
+    source = IMPORT + CARRIER + """
+type At[s: Level] = Carrier[s]
+
+def point_of[s: Level](T: Carrier[s]) -> T.Sen:
+    return T.point
+
+def keep[s: Level](T: At[s]) -> Carrier[s]:
+    return T
+
+numbers: At[0] = Holds[0](Nat, 3)
+types: Carrier[1] = Holds[1](Type, Nat)
+small: Nat = point_of(keep(numbers))
+large: Type = point_of(keep(types))
+"""
+    session = check(tmp_path, source)
+    assert session.kernel.sig.type_of("sample.point_of", (U,)).domain == Const("sample.Carrier", (U,))
+    assert session.kernel.sig.type_of("sample.types") == Const("sample.Carrier", (1,))
+    assert normal_form(session, "sample", "small") == "3"
+    assert normal_form(session, "sample", "large") == "Nat"
+    spec = importlib.util.spec_from_file_location("carrier_example", tmp_path / "sample.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.small == 3 and module.large is int
+
+
+def test_levels_precede_ordinary_parameters_and_indices(tmp_path):
+    source = IMPORT + """
+class Boxed[u: Level, A: Type[u], n: Nat](Data):
+    pass
+
+@dataclass(frozen=True)
+class Box[u: Level, A: Type[u]](Boxed[u, A, 0]):
+    value: A
+
+type AtZero[u: Level, A: Type[u]] = Boxed[u, A, 0]
+
+def higher[u: Level, v: Level](x: Boxed[max(u + 1, v), Nat, 0]) -> Boxed[max(v, u + 1), Nat, 0]:
+    return x
+
+explicit: AtZero[1, Nat] = Box[1, Nat](3)
+inferred: Boxed[Nat, 0] = Box[Nat](4)
+"""
+    session = check(tmp_path, source)
+    assert session.kernel.sig.type_of("sample.explicit").fn == Const("sample.AtZero", (1,))
+    assert session.kernel.sig.type_of("sample.inferred").fn.fn == Const("sample.Boxed", (0,))
+    assert session.kernel.sig.type_of("sample.higher", (U, V)).domain.fn.fn == Const("sample.Boxed", (level_max(level_add(U, 1), V),))
+
+
+@pytest.mark.parametrize(
+    ("source", "message"),
+    [
+        ("bad: Carrier[0] = Holds[1](Nat, 3)\n", "required|universe"),
+        ("bad: Carrier[0] = Holds[0](Type, Nat)\n", "required|universe"),
+        ("bad: Carrier[Nat] = Holds(Nat, 0)\n", "a universe level"),
+        ("bad: Carrier[0, 1] = Holds(Nat, 0)\n", "takes 0 arguments"),
+        ("def f(s: Nat, t: Carrier[s]) -> Nat:\n    return s\n", "a universe level"),
+        ("def f[s: Level](x: Carrier[0]) -> Carrier[0]:\n    return x\n", "nothing in the statement"),
+        (
+            "class Chain[u: Level](Data):\n    pass\n\n@dataclass(frozen=True)\n"
+            "class Link[u: Level](Chain[u + 1]):\n    x: Nat\n",
+            "own levels",
+        ),
+    ],
+)
+def test_explicit_family_levels_are_checked(tmp_path, source, message):
+    rejects(tmp_path, IMPORT + CARRIER + source, message)
 
 
 def test_the_russell_family_has_no_universe(tmp_path):

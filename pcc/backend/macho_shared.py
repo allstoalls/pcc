@@ -2,7 +2,7 @@
 
 Reuse the owned linker's relocation, import, TLS and section layout, then
 publish that layout as MH_DYLIB with a dyld export trie and a fresh signature.
-Imports bind to libSystem, explicitly requested system frameworks or an
+Imports bind to libSystem, requested frameworks and image libraries or an
 explicit main-executable inventory. No runtime archive is linked here.
 """
 
@@ -21,6 +21,7 @@ from pcc.unsafe import (
 from . import BackendUnavailable, macho_spec as spec
 from .macho_codesign import _signature_size, build_signature, parse_signature
 from .macho_exec import (
+    DARWIN_ZLIB,
     FRAMEWORKS,
     LIBSYSTEM,
     PAGE,
@@ -30,6 +31,7 @@ from .macho_exec import (
     _libsystem_exports_symbol,
     _validated_symbol_inventory,
     framework_path,
+    image_library_prefix,
     link_executable,
     prepare_executable_object,
 )
@@ -51,7 +53,7 @@ def validate_target(target):
 
 
 def validate_link_args(link_args):
-    """Admit libSystem constituents and named system frameworks. Return those frameworks in order."""
+    """Return the explicitly requested providers in command-line order."""
     framework, frameworks = False, []
     for argument in link_args:
         if framework:
@@ -63,6 +65,11 @@ def validate_link_args(link_args):
             continue
         if argument == "-framework":
             framework = True
+            continue
+        if argument == "-lz" or image_library_prefix(argument):
+            provider = DARWIN_ZLIB if argument == "-lz" else argument
+            if provider not in frameworks:
+                frameworks.append(provider)
             continue
         if argument.startswith("-l") and argument[2:] in _LIBSYSTEM_NAMES:
             continue
@@ -102,6 +109,21 @@ def _native_framework_exports(framework, names):
     return found
 
 
+def _image_library_exports(path, names, prefix):
+    """Read direct public definitions without loading the caller's code
+    into the compiler. Imports, private externs and debug rows never bind."""
+    try:
+        with open(path, "rb") as stream:
+            obj = spec.parse_object(stream.read())
+        if obj.header["filetype"] != spec.MH_DYLIB or obj.header["cputype"] != spec.CPU_TYPE_ARM64:
+            raise BackendUnavailable("expected an arm64 Mach-O dylib: " + path)
+        requested = {name for name in names if name.startswith(prefix)}
+        return {row["name"] for row in obj.symbols()
+                if row["n_type"] == (spec.N_SECT | spec.N_EXT) and row["name"] in requested}
+    except (OSError, spec.MachOFormatError, struct.error) as exc:
+        raise BackendUnavailable("cannot read Darwin library " + path + ": " + str(exc)) from exc
+
+
 def framework_imports(names, link_args):
     """The requested framework that exports each of these exact Mach-O names, by name.
 
@@ -113,7 +135,15 @@ def framework_imports(names, link_args):
     names = [s for s in names if s.startswith("_") and s.isascii() and "\0" not in s]
     for framework in validate_link_args(link_args):
         missing = [name for name in names if name not in found]
-        for name in _framework_exports(framework, missing):
+        prefix = image_library_prefix(framework)
+        if prefix:
+            exports = _image_library_exports(framework, missing, prefix)
+        else:
+            if framework == DARWIN_ZLIB:
+                missing = [name for name in missing if name.startswith(("_inflate", "_deflate", "_zlib"))
+                           or name in ("_adler32", "_crc32", "_compress", "_compress2", "_uncompress")]
+            exports = _framework_exports(framework, missing)
+        for name in exports:
             found[name] = framework
     return found
 
@@ -208,7 +238,7 @@ def link_shared_library(objects, *, target, identity, link_args=(), host_import_
     exports, as an extension module does with its initialization function.
     """
     validate_target(target)
-    validate_link_args(link_args)
+    providers = validate_link_args(link_args)
     host_import_symbols = _validated_symbol_inventory(host_import_symbols, "host import symbols")
     export_symbols = _validated_symbol_inventory(export_symbols, "export symbols")
     extension = any(name.startswith(("_PyInit_", "_PyModExport_")) for name in export_symbols)
@@ -222,7 +252,7 @@ def link_shared_library(objects, *, target, identity, link_args=(), host_import_
         raise BackendUnavailable("owned shared library requires at least one concrete definition")
     merged, entry = _with_text_entry(merged, host_import_symbols)
     framework_symbols = {}
-    if "-framework" in link_args:
+    if providers:
         candidates = [s.name for s in merged.symbols if not s.section_index
                       and s.name not in host_import_symbols and not _libsystem_exports_symbol(s.name)]
         framework_symbols = framework_imports(candidates, link_args)

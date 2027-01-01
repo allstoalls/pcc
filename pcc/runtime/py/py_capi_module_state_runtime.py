@@ -403,9 +403,9 @@ def _module_create_function(def_obj) -> c_ptr:
 
 
 @c_abi_typed_export("pcc_capi_module_from_def", "ptr", ("ptr", "ptr", "ptr"))
-def pcc_capi_module_from_def(def_as_obj, name, path) -> c_ptr:
-    """PyModule_FromDefAndSpec for the module ``name`` loaded from ``path``;
-    a NULL name takes the definition's own."""
+def pcc_capi_module_from_def(def_as_obj, name, spec) -> c_ptr:
+    """Borrow the importer's spec for Py_mod_create. Direct callers without
+    a spec use the definition's own name and have no file origin."""
     if ptr_is_null(def_as_obj):
         return null()
     if ptr_is_null(name):
@@ -421,11 +421,14 @@ def pcc_capi_module_from_def(def_as_obj, name, path) -> c_ptr:
         module = PyModule_NewObject(text)
         py_decref(text)
     else:
-        spec = _module_spec(name, path)
         if ptr_is_null(spec):
-            return null()
-        module = pcc_extension_call_ptr2(create, spec, def_as_obj)
-        py_decref(spec)
+            local_spec = _module_spec(name, null())
+            if ptr_is_null(local_spec):
+                return null()
+            module = pcc_extension_call_ptr2(create, local_spec, def_as_obj)
+            py_decref(local_spec)
+        else:
+            module = pcc_extension_call_ptr2(create, spec, def_as_obj)
         if ptr_is_null(module) and py_err_occurred() == 0:
             _system_error(cstr("creation of the module failed without setting an exception"))
         elif not ptr_is_null(module) and py_isinstance(module, pcc_runtime_module_class()) == 0:

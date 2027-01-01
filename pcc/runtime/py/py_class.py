@@ -20,6 +20,7 @@ from pcc import i64
 from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_int64, c_void
 from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_CLASS_ATTRS_EXPOSED,
+    PY_FLAG_INSTANCE_DICT_EXPOSED,
     PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS,
     PY_FLAG_CLASS_DICT_SUBCLASS,
     PY_FLAG_CLASS_SLOTS_ONLY,
@@ -29,6 +30,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_NONE,
     PYSTROBJECT_BYTE_LEN_OFFSET,
     PYTUPLEOBJECT_ITEMS_OFFSET,
+    PYTUPLEOBJECT_LEN_OFFSET,
     C_POINTER_SIZE,
     PYCLASSMETHOD_FUNC_OFFSET,
     PYCLASSMETHOD_NAME_HASH_OFFSET,
@@ -112,6 +114,7 @@ from pcc.unsafe import (
     global_store_ptr,
     int_to_ptr,
     is_tagged_int,
+    untag_int,
     load_i32,
     load_i64,
     load_i8,
@@ -190,6 +193,8 @@ pcc_is_slot_member = extern("pcc_is_slot_member", (c_ptr,), c_int64)
 pcc_slot_descriptor_access = extern("pcc_slot_descriptor_access", (c_ptr, c_ptr, c_ptr, c_int64), c_ptr)
 pcc_slot_descriptor_kind = extern("pcc_slot_descriptor_kind", (c_ptr,), c_int64)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
+py_obj_getitem = extern("py_obj_getitem", (c_ptr, c_ptr), c_ptr)
+py_obj_subscript = extern("py_obj_subscript", (c_ptr, c_ptr), c_ptr)
 pcc_dict_get_name_bytes = extern("pcc_dict_get_name_bytes", (c_ptr, c_ptr, c_int64, c_ptr), c_int64)
 py_dict_len = extern("py_dict_len", (c_ptr,), c_int64)
 py_dict_entry_step = extern("py_dict_entry_step", (c_ptr, c_int64, c_int64, c_ptr, c_ptr), c_int64)
@@ -279,6 +284,7 @@ pcc_attribute_error_context = extern("pcc_attribute_error_context", (c_ptr, c_pt
 pcc_func_call_one = extern("pcc_func_call_one", (c_ptr, c_ptr, c_ptr), c_ptr)
 pcc_func_call_two = extern("pcc_func_call_two", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 pcc_obj_getattr_by_record = extern("pcc_obj_getattr_by_record", (c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_attribute_error_context = extern("pcc_attribute_error_context", (c_ptr, c_ptr), c_void)
 pcc_obj_load_method_by_record = extern("pcc_obj_load_method_by_record", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 pcc_obj_method_has_native_entry_by_record = extern(
     "pcc_obj_method_has_native_entry_by_record", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64
@@ -1649,7 +1655,7 @@ def _property_read_at(o, name, site):
         py_decref(o)
         if load_i64(handled, 0) != 0:
             return result
-    return pcc_obj_getattr_by_record(o, name, site)
+    return _descriptor_read_at(o, name, site)
 
 
 def _property_store_at(o, name, value, site) -> int:
@@ -1669,6 +1675,66 @@ def _property_store_at(o, name, value, site) -> int:
             py_decref(result)
             return 0
     return pcc_obj_setattr_by_record(o, name, value, site)
+
+
+# collections._tuplegetter, the descriptor of a field of a namedtuple.
+define_global_ptr_null("pcc_tuple_getter_class")
+
+
+@c_abi_export("py_class_note_tuple_getter")
+def py_class_note_tuple_getter(cls) -> None:
+    """The first field of an instance of `cls` is a number, and its
+    ``__get__`` gives the item with this number of the tuple that it is
+    asked for."""
+    py_incref(cls)
+    global_store_ptr("pcc_tuple_getter_class", cls)
+
+
+def _tuple_item_alone(o, getter):
+    """A new reference to the item of the tuple `o`, an instance of a subclass,
+    that a tuple getter names; NULL when its ``__get__`` has to say what is
+    wrong, and then nothing has happened."""
+    items = py_tuple_payload(o)
+    number = load_ptr(getter, PYINSTANCEOBJECT_FIELDS_OFFSET)
+    if ptr_is_null(items) != 0 or is_tagged_int(number) == 0:
+        return null()
+    index: int = untag_int(number)
+    if index < 0 or index >= load_i64(items, PYTUPLEOBJECT_LEN_OFFSET):
+        return null()
+    item = load_ptr(items, PYTUPLEOBJECT_ITEMS_OFFSET + index * C_POINTER_SIZE)
+    return item if is_tagged_int(item) != 0 or pcc_gc_retain_alone(item) != 0 else null()
+
+
+def _is_tuple_getter(descriptor) -> int:
+    tag: int = load_i32(descriptor, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag != PY_TYPE_INSTANCE and (tag < PY_TYPE_USER_CLASS_START or tag >= PY_TYPE_CEXT_TAG_BASE):
+        return 0
+    return ptr_eq(load_ptr(descriptor, PYINSTANCEOBJECT_CLS_OFFSET), global_load_ptr("pcc_tuple_getter_class"))
+
+
+def _descriptor_read_at(o, name, site):
+    """`o.name` where the site has a data descriptor of the class: what
+    `_instance_getattr_default_body` gives for the record, after all that a
+    lookup asks before it. pcc/proof/descriptor_read.py."""
+    if _is_tuple_getter(load_ptr(site, 16)) != 0:
+        item = _tuple_item_alone(o, load_ptr(site, 16))
+        if ptr_is_null(item) == 0:
+            return item
+    cls = load_ptr(site, 0)
+    descriptor = _attr_res_hold(site)
+    if ptr_is_null(descriptor) != 0:
+        return pcc_obj_getattr_by_record(o, name, site)
+    value = _descriptor_call_get(descriptor, o, cls)
+    py_decref(descriptor)
+    if ptr_is_null(value) == 0:
+        return value
+    if py_err_occurred() == 0:
+        # It only answers for stores: the lookup goes on without it.
+        return pcc_obj_getattr_by_record(o, name, site)
+    result = _descriptor_read_failed(o, cls, name, null(), null())
+    if ptr_is_null(result) != 0:
+        pcc_attribute_error_context(o, name)
+    return result
 
 
 @c_abi_export("py_obj_getattr_at")
@@ -2647,6 +2713,25 @@ def _class_keeps_fields_out_of_dict(cls) -> int:
     instance `__dict__`."""
     flags: int = load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET)
     return 1 if (flags & _SLOT_FIELDS_CLASS_FLAG) != 0 else 0
+
+
+@c_abi_export("pcc_class_materialized_dict_slot")
+def _materialized_dict_slot(inst):
+    """Borrow the owning field with the same contents as instance.__dict__.
+
+    Do not dispatch __getattribute__ or return the address of a snapshot.
+    An instance whose fixed fields move into the dict must publish those
+    fields before a C extension can see or replace the dictionary.
+    """
+    if ptr_is_null(_dynamic_attr_slot(inst)) or ptr_is_null(_instance_materialize_dict(inst)):
+        return null()
+    # A raw C alias can outlive this call and bypass the ordinary field
+    # transaction. Publish the sticky exposure while holding the scanner's
+    # owner stripe, before making the writable address visible to the caller.
+    pcc_container_lock(inst)
+    atomic_rmw_i32("or", inst, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_INSTANCE_DICT_EXPOSED, "release")
+    pcc_container_unlock(inst)
+    return _dynamic_attr_slot(inst)
 
 
 def _instance_materialize_dict(inst):
@@ -3829,6 +3914,25 @@ def _classmethod_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     return pcc_descriptor_new(PY_TYPE_CLASSMETHOD, args)
 
 
+def _bool_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    """``bool.__new__(cls, x=False)``, where ``cls`` is bool: nothing derives from it."""
+    cls = py_tuple_get(args, 0)
+    positional = py_tuple_get(args, 1)
+    keywords = py_tuple_get(args, 2)
+    result = null()
+    if ptr_is_null(cls) == 0 and ptr_is_null(positional) == 0 and ptr_is_null(keywords) == 0:
+        if not _ptr_is_class(cls):
+            _new_receiver_error(cstr("bool"), cls, 0)
+        elif py_builtin_type_class_tag(cls) != PY_TYPE_BOOL:
+            _new_receiver_error(cstr("bool"), cls, 1)
+        else:
+            result = py_obj_call(cls, positional, keywords)
+    py_decref(keywords)
+    py_decref(positional)
+    py_decref(cls)
+    return result
+
+
 def _frozenset_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     """``frozenset.__new__(cls, iterable=())``: the frozen set itself, or a
     new ``cls`` instance that holds it."""
@@ -3999,12 +4103,12 @@ def _exception_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
 @c_abi_export("pcc_class_has_cached_new")
 def _has_cached_new(owner) -> int:
     """Whether ``owner`` is a builtin class whose ``__new__`` is made when
-    something first asks for it: object, type, str, dict, list, set, frozenset,
+    something first asks for it: object, type, bool, str, dict, list, set, frozenset,
     property, staticmethod, classmethod and the exceptions."""
     if ptr_eq(owner, global_load_ptr("py_object_root_cache")) != 0:
         return 1
     tag: int = py_builtin_type_class_tag(owner)
-    if tag == PY_TYPE_STR or tag == PY_TYPE_CLASS:
+    if tag == PY_TYPE_STR or tag == PY_TYPE_CLASS or tag == PY_TYPE_BOOL:
         return 1
     if tag == PY_TYPE_DICT or tag == PY_TYPE_LIST or tag == PY_TYPE_SET or tag == _FROZENSET_CLASS_TAG:
         return 1
@@ -4032,6 +4136,8 @@ def _object_new_cache_fill(root, result_slot) -> None:
                     function = py_func_new_bound(_exception_new_entry, captures, cstr("__new__"), null())
                 elif tag == PY_TYPE_STR:
                     function = py_func_new_bound(_str_new_entry, captures, cstr("__new__"), null())
+                elif tag == PY_TYPE_BOOL:
+                    function = py_func_new_bound(_bool_new_entry, captures, cstr("__new__"), null())
                 elif tag == PY_TYPE_CLASS:
                     function = py_func_new_bound(_type_new_entry, captures, cstr("__new__"), null())
                 elif tag == PY_TYPE_DICT:
@@ -5348,6 +5454,25 @@ def py_class_record_orig_bases(namespace, bases, written) -> int:
     if status != 0 or py_err_occurred() != 0:
         return -1
     return 0
+
+
+@c_abi_export("py_class_namespace_find")
+def py_class_namespace_find(namespace, key):
+    """What the class body with ``namespace`` binds ``key`` to, a new reference.
+
+    NULL without an exception when it has no such name: a KeyError of the
+    namespace's own ``__getitem__`` says that too, as LOAD_NAME takes it."""
+    if is_tagged_int(namespace) == 0 and load_i32(
+            namespace, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_DICT:
+        # A plain dict says so without an exception.
+        return py_obj_getitem(namespace, key)
+    found = py_obj_subscript(namespace, key)
+    if ptr_is_null(found) == 0:
+        return found
+    if (py_err_occurred() != 0
+            and py_exc_matches(py_current_exception(), py_exc_builtin_class(4)) != 0):  # KeyError
+        py_clear_exception()
+    return null()
 
 
 # Class statement metaclass selection owns the resolved tuple, keywords and
@@ -7573,6 +7698,7 @@ def _module_getattr(module, name):
     return pcc_gc_take_slot(output)
 
 
+@c_abi_export("pcc_class_new_unsafe_error")
 def _new_unsafe_error(owner, cls, other) -> c_ptr:
     """CPython's error for ``owner.__new__(cls)`` when only the allocator of
     ``other`` can make a ``cls``."""

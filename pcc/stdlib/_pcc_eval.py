@@ -58,7 +58,7 @@ _source_variable: "extern" = extern("py_source_cell_variable", (c_obj,), c_obj)
 # The functions that count toward the recursion limit: one in every cycle of calls.
 __pcc_recursion_counts__ = (
     "function", "_build_class", "_generate", "_generate_async", "_await", "eval_code", "_handle", "resolve",
-    "_evaluate_arguments", "_add_leaves", "_fake_globals",
+    "_evaluate_arguments", "_run_module", "_add_leaves", "_fake_globals",
 )
 
 _FILENAME = "<string>"
@@ -2135,6 +2135,11 @@ _OPERATIONS = [
 # ------------------------------------------------------------------ builtins
 
 
+# What these names are in compiled code when it does not call them directly:
+# functions that raise where they would need the local names of their caller.
+_compiled_readers = {"globals": globals, "locals": locals, "vars": vars, "dir": dir}
+
+
 def _caller(name):
     frame = _frames.active()
     if frame is None:
@@ -2143,6 +2148,8 @@ def _caller(name):
 
 
 def _globals():
+    if _frames.active() is None:
+        return _compiled_readers["globals"]()
     return _caller("globals").global_names
 
 
@@ -2224,7 +2231,9 @@ def _builtins():
                "compile": _compile, "eval": _eval, "exec": _exec}
         if _NATIVE:
             for name in own:
-                names.setdefault(name, own[name])
+                # A program that replaced one of them keeps its own.
+                if name not in names or names[name] is _compiled_readers.get(name):
+                    names[name] = own[name]
         else:
             for name in own:
                 _readers[id(names[name])] = name
@@ -2469,6 +2478,18 @@ def _needs_globals(name):
         "pass the namespaces")
 
 
+def _module_that_calls(name):
+    """The globals of the compiled module whose body calls eval or exec as a
+    value, ``getattr(builtins, "exec")(source)``. A compiled function does not
+    have its local names."""
+    frame = sys._getframe(0)
+    while frame is not None and frame.f_globals is globals():
+        frame = frame.f_back
+    if frame is None or frame.f_code.co_name != "<module>":
+        _needs_globals(name)
+    return frame.f_globals
+
+
 def _is_closed(code):
     """Whether an expression can run without namespaces: it names nothing and
     calls nothing that could look at its caller."""
@@ -2509,6 +2530,8 @@ def _evaluate_arguments(name, values, inherited=0, frame=None):
             global_names = frame.global_names
             if local_names is None:
                 local_names = _snapshot(frame)
+        elif name == "exec":
+            global_names = _module_that_calls(name)
     if type(global_names) is not dict or (local_names is not None and type(local_names) is not dict):
         _check_namespaces(name, global_names, local_names)
     if type(global_names) is dict:
@@ -2532,8 +2555,7 @@ def _evaluate_arguments(name, values, inherited=0, frame=None):
             raise TypeError("code object requires a closure of exactly length " + str(len(code._freevars)))
         else:
             cells = [_variable(cell) for cell in closure]
-        if global_names is None:
-            _needs_globals(name)
+        closed = False
     else:
         if closure is not None:
             raise TypeError("closure can only be used when source is a code object")
@@ -2543,10 +2565,13 @@ def _evaluate_arguments(name, values, inherited=0, frame=None):
         module = None if global_names is None else _direct(global_names, "__name__")
         code = _compiled(source, _FILENAME, name, inherited,
                          module=module if isinstance(module, str) else None)
-        if global_names is None:
-            if not _is_closed(code):
-                _needs_globals("eval")
-            global_names = {}
+        closed = global_names is None and _is_closed(code)
+    if closed:
+        global_names = {}
+    elif global_names is None:
+        global_names = _module_that_calls(name)
+        if "__builtins__" not in global_names:
+            global_names["__builtins__"] = _builtins()
     result = eval_code(code, global_names, local_names, cells)
     return result if name == "eval" else None
 

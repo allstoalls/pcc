@@ -38,8 +38,15 @@ extern void PyGILState_Release(PyGILState_STATE state);
 extern void *PyEval_SaveThread(void);
 extern void PyEval_RestoreThread(void *state);
 extern int64_t pcc_thread_registered(void);
+extern void *PyThreadState_Get(void);
+extern void *PyThreadState_GetUnchecked(void);
+extern void *PyGILState_GetThisThreadState(void);
+extern void *PyInterpreterState_Main(void);
+extern PyObject *PyInterpreterState_GetDict(void *);
 
 static PyObject *shared;
+static void *main_state;
+static PyObject *shared_dict;
 static atomic_int main_waiting;
 
 static void *worker(void *unused) {
@@ -50,8 +57,14 @@ static void *worker(void *unused) {
     }
     usleep(20000);
     if (pcc_thread_registered() != 0) return (void *)1;
+    if (PyThreadState_GetUnchecked() != NULL) return (void *)6;
+    if (PyGILState_GetThisThreadState() != NULL) return (void *)10;
     PyGILState_STATE outer = PyGILState_Ensure();
     if (pcc_thread_registered() != 1) return (void *)2;
+    void *state = PyThreadState_GetUnchecked();
+    if (!state || state == main_state || state != PyThreadState_Get()) return (void *)7;
+    if (*(void **)state != PyInterpreterState_Main() ||
+        PyInterpreterState_GetDict(*(void **)state) != shared_dict) return (void *)8;
     PyGILState_STATE inner = PyGILState_Ensure();
     for (int64_t i = 0; i < 20000; i++) {
         py_list_append(shared, py_int_from_i64(i));
@@ -63,11 +76,16 @@ static void *worker(void *unused) {
     if (pcc_thread_registered() != 1) return (void *)4;
     PyGILState_Release(outer);
     if (pcc_thread_registered() != 0) return (void *)5;
+    if (PyThreadState_GetUnchecked() != NULL) return (void *)9;
     return 0;
 }
 
 int main(void) {
     if (pcc_current_thread_id() <= 0) return 2;
+    main_state = PyThreadState_GetUnchecked();
+    if (!main_state || main_state != PyThreadState_Get()) return 20;
+    shared_dict = PyInterpreterState_GetDict(PyInterpreterState_Main());
+    if (!shared_dict || PyInterpreterState_GetDict(NULL)) return 21;
     shared = py_list_new(0);
     if (shared == 0) return 3;
     pcc_gc_pin(shared);
@@ -85,6 +103,8 @@ int main(void) {
     }
     atomic_store_explicit(&main_waiting, 1, memory_order_release);
     void *saved = PyEval_SaveThread();
+    if (PyThreadState_GetUnchecked() != NULL) return 22;
+    if (PyGILState_GetThisThreadState() != main_state) return 24;
     /* A contended PyMutex in this region must leave the caller detached.
      * A second exit would replace its frame and count it twice. */
     int64_t nested = pcc_thread_blocking_enter(__builtin_frame_address(0));
@@ -93,6 +113,7 @@ int main(void) {
     void *result = 0;
     int joined = pthread_join(thread, &result);
     PyEval_RestoreThread(saved);
+    if (PyThreadState_GetUnchecked() != main_state) return 23;
     if (joined != 0) return 7;
     if (result != 0) return 10 + (int)(intptr_t)result;
     if (py_list_len(shared) != 40000) return 8;

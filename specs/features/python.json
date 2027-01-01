@@ -686,6 +686,11 @@
       "id": "expressions.power",
       "title": "The power operator",
       "url": "https://docs.python.org/3.15/reference/expressions.html#the-power-operator"
+    },
+    {
+      "id": "library.functools",
+      "title": "functools: Higher-order functions and operations on callable objects",
+      "url": "https://docs.python.org/3.15/library/functools.html"
     }
   ],
   "features": [
@@ -6300,6 +6305,368 @@
           {
             "path": "pcc/frontends/python/method_decorators.py",
             "sha256": "7ca358f3eae75686e5bd961f044edcc1dd48eedd533f19aeba5c22346dcdab56"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.imports.functions-as-values",
+      "title": "Functions that an import statement of a function gives as values",
+      "chapter_ids": [
+        "statements.local-import"
+      ],
+      "scope": "A name that a from-import inside a function binds to a function of another compiled module is that module's one function object wherever the importing function uses it as a value: it has the same identity, attributes, defaults and module name everywhere. A name that is only called keeps its direct call. Runtime ports and freestanding modules are left out.",
+      "tests": [
+        "tests/python/test_imported_functions_as_values.py::test_the_value_is_the_object_of_the_module"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:a820a2b8c76d3cf58ad422ec69b612a314f48e9e2e40328883aa844e7b27a5fd",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/hoist_boxing.py",
+            "sha256": "86d0074bb3f307d4a19f1be86fb45e61d162a4d1254d3e764a88b3bf102f523e"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/native_modules.py",
+            "sha256": "b8cea32dd2ed83781bd03122c20a23d2d5a35996277de16eadf03e414f45ca7c"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.imports.type-checking-value",
+      "title": "TYPE_CHECKING as a value",
+      "chapter_ids": [
+        "statements.local-import"
+      ],
+      "scope": "typing.TYPE_CHECKING is false wherever a program reads it: in and, or and not, as an argument or a default, in a class body, a comprehension, a lambda and a formatted string, under another name, and as an attribute of the module.",
+      "tests": [
+        "tests/python/test_type_checking_as_a_value.py::test_the_constant_in_expressions"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:b1c3e3c24f17d3f4f5f527291f2f73de438e1249a0d61bfe70adfa2982cfbb5e",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/name_lowering.py",
+            "sha256": "c781d610dc112566467bd78cd3a8af6dd828bdde63f368e601ef20af4f908994"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.types.annotations-of-packages",
+      "title": "Annotations of installed packages",
+      "chapter_ids": [
+        "simple.annotated-assignment"
+      ],
+      "scope": "In a module of a package site, and with PCC_ANNOTATIONS=hints in every module of the application, an annotation that names a builtin type compares and converts no value: parameters, results, variables and fields hold the object that they are given. A module that imports pcc, pcc's own library and, by default, the user's own modules keep their contracts.",
+      "tests": [
+        "tests/python/test_annotations_of_packages.py::test_an_installed_package_gets_the_objects_that_it_is_given",
+        "tests/python/test_annotations_of_packages.py::test_a_program_can_take_its_own_annotations_as_hints",
+        "tests/python/test_annotations_of_packages.py::test_other_annotations_stay_contracts"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:22b1a36c7f5e6006c3cb77a597648d80a3f193e26bf99546b262ecb90bd92ba4",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/module_export_cache.py",
+            "sha256": "aebb838a293c5e6d7bb223f3da5214e8e308c04e1e9b3a00879286d70d31f38d"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_closed_world.py",
+            "sha256": "33c611e1361988d2adee8297ff78e3bab478a212046e42667ad53a6d8de36e27"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_packages.py",
+            "sha256": "daa244891171251b5573f79cda3892a4d280a09e35aa1a0b7bb58f3c4fff740c"
+          },
+          {
+            "path": "pcc/frontends/python/program_annotations.py",
+            "sha256": "38538559bdbe302b6faa2a2c226b1dc767f66e300a32009b149e9075fe3d99ff"
+          },
+          {
+            "path": "pcc/frontends/python/py_lift.py",
+            "sha256": "505cd880a5490df0b803b3c2c3f30fb584260af4a012efbbcc7d117a064e9a71"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.functions.nested-same-name",
+      "title": "Functions inside one of the same name",
+      "chapter_ids": [
+        "compound.function-definitions"
+      ],
+      "scope": "A function whose body defines a function of its own name, at any depth and also through a parameter, a method or a decorator factory, keeps its own code and captured variables.",
+      "tests": [
+        "tests/python/test_repeated_definitions.py::test_a_function_inside_one_of_its_name"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:1142b1d22bc5a33ce45035052ed5ca9c5ead4937ebb9fb7e938d7fe29dacd162",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/hoist_lowering.py",
+            "sha256": "10a73c42619103ef55e7e348e5413aa76cf700d16ddf8b96072a314c351bc1a3"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.classes.dataclass-run-time-options",
+      "title": "Dataclass options that the running program knows",
+      "chapter_ids": [
+        "library.dataclasses"
+      ],
+      "scope": "dataclass(...) with unpacked options or an option that is an expression gets its methods from the dataclasses module when the class statement runs; frozen and slots can be given together.",
+      "tests": [
+        "tests/python/test_dataclass_runtime_bases.py::test_programs_print_what_cpython_prints"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:be2bd6a0a7196bc8a867c26be6d9c42e2e0fca6965028895f5f00c5468362bde",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/dataclass_bases.py",
+            "sha256": "19809628a5423bef2ad9dd5e8136ff902bf2de51665a42fd45f031bcd8155e74"
+          },
+          {
+            "path": "pcc/stdlib/dataclasses.py",
+            "sha256": "4b8a3282dbd14a247dd64909af145c651e0db30650a9c3edf20c39a5aee7207d"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.functions.class-hook-annotations",
+      "title": "Annotations of __init_subclass__ and __class_getitem__",
+      "chapter_ids": [
+        "compound.function-definitions"
+      ],
+      "scope": "__init_subclass__ and __class_getitem__ have their annotations with and without an explicit classmethod decorator.",
+      "tests": [
+        "tests/python/test_function_annotations_runtime.py::test_annotation_reads_execute_like_cpython"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:52e21d7373f19f2f7d90d72e634642999d0ddede7761e25f639e44eb858dc923",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/function_annotations.py",
+            "sha256": "46f2684483b5bd8dc6fccc063e7c99b90aaa195c6e1d648cfbc805b459bb7fd8"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.builtins.exec-as-a-value",
+      "title": "exec and eval as values in a module body",
+      "chapter_ids": [
+        "library.builtins"
+      ],
+      "scope": "exec and eval that a module body reaches as values (getattr(builtins, 'exec')) use the namespace of that module when no globals are given. In a function they answer NotImplementedError, since a compiled function does not have its local names.",
+      "tests": [
+        "tests/python/test_native_eval_exec.py::test_native_module_body_calls_exec_as_a_value"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:3975505d5dd3a6eff74dbf7756e59a22552ef679f49e97eac2d0e5b678b3bd43",
+        "sources": [
+          {
+            "path": "pcc/stdlib/_pcc_eval.py",
+            "sha256": "49eaa0d06bc408413f605f3bb6ef67b887b23e413768896b712e45ee1a6fdded"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.classes.body-names",
+      "title": "Names and annotations of a class body before the class exists",
+      "chapter_ids": [
+        "datamodel.class-creation"
+      ],
+      "scope": "A metaclass can evaluate the annotations of a class before type.__new__ makes it, also conditional ones and ones that name a binding of the class body. A class body made by a metaclass reads a builtin that the program replaces from the builtins module.",
+      "tests": [
+        "tests/python/test_namespace_class_methods.py::test_class_bodies_read_their_names"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:154dd3aba3f7e1f3215a67b3500ae818e8f0f351a381d0ff7c9ed07c6f5f4b13",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/class_annotations.py",
+            "sha256": "53a6fabb6adcdb1a29cd2f629b496f29d5550e9299d2bc12e7702ab711e301b3"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/closure_cell_lowering.py",
+            "sha256": "b2a33236792eb38928f4c12d06b5fb342464e9ed983190aede5bfc1c85671806"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/hoist_boxing.py",
+            "sha256": "df5c75ca876512e8b387563225e1118821d0dbb102d045f21720a2043929181d"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/hoist_free_names.py",
+            "sha256": "21e9f8f37cfbff1e4929d6f5d6f5ec59470355a1e3f7c1115a1ea4ec3c9eecce"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/namespace_class_lowering.py",
+            "sha256": "34c743f88e4354f3110185a619af00fd892a184ada50acc6c6bd2218f0398611"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/user_function_lowering.py",
+            "sha256": "039691bf6bb46af8000da1aff2375ff42aa29bffce76eb7d46b0ebc1a0e98c52"
+          },
+          {
+            "path": "pcc/runtime/py/py_class_create.py",
+            "sha256": "a358c052570f095e30410dd12145a0c849a954ee1188ec71ff8269f233b82b76"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.classes.exception-reduction",
+      "title": "__reduce__ and __setstate__ of exceptions",
+      "chapter_ids": [
+        "stdlib.copy.deepcopy"
+      ],
+      "scope": "BaseException, OSError, ImportError and AttributeError have the reduction and state methods of CPython as class attributes, which a class body can bind; copy and pickle use an exception class's own __reduce__.",
+      "tests": [
+        "tests/python/test_exception_reduction.py::test_programs_print_what_cpython_prints"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:c3307bd570e1800f85d9152cd4056405e20ded8a429d55050bce57da3156d05a",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_class_members.py",
+            "sha256": "adcef1396131033479690cfd4a1ff05dfba172ee1061418004aca6e0bb491e03"
+          },
+          {
+            "path": "pcc/runtime/py/py_pickle_copy_runtime.py",
+            "sha256": "1696f2963ca53d4f23892ca7d02cc36c6bb25457c917f27c4eb3fda735608d10"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.stdlib.functools-cache-parts",
+      "title": "functools._make_key and _CacheInfo",
+      "chapter_ids": [
+        "library.functools"
+      ],
+      "scope": "The key of a cached call and the named tuple of its counters, which packages with a cache of their own import.",
+      "tests": [
+        "tests/python/test_owned_functools_cache_provider.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:85c3804893ab30e31a30ec2e5814fddac92ee5df838b8ece925201b6e7d81d01",
+        "sources": [
+          {
+            "path": "pcc/stdlib/functools.py",
+            "sha256": "e0db4234501d17d52c212f6fc83d9840d15a1e503555226ab9c8788ffce44c2e"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.statements.import-typing-shared-name",
+      "title": "import typing under a name with other bindings",
+      "chapter_ids": [
+        "library.typing",
+        "statements.local-import"
+      ],
+      "scope": "An import of typing binds its name at run time if its scope also binds that name to something else.",
+      "tests": [
+        "tests/python/test_typing_runtime_values.py::test_an_import_binds_a_name_that_something_else_binds_too"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:f726c4c99dde219bdb0b6a067ec5d99fd33f912d784b0355d3bc017f13808299",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/typing_values.py",
+            "sha256": "201fe2b59e93c5f68519bd7b5045ea3c20b67def30fb206f46bec9f2d901e7f5"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.calls.operand-places",
+      "title": "Places for the operands of an expression",
+      "chapter_ids": [
+        "expressions.calls",
+        "expressions.list-displays",
+        "expressions.dictionary-displays"
+      ],
+      "scope": "The value of an operand lives until the call, operator or display that reads it is done, and leaves in the order of CPython 3.15. Its place on the stack is free after that and serves the next expression.",
+      "tests": [
+        "tests/python/test_operand_cell_reuse.py",
+        "tests/python/test_await_frame_places.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:d8f274956dd98aa610dd38a5e6e035addf368069e782901de16ca3f308030680",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/call_object_lowering.py",
+            "sha256": "8c7041e85169d1bf516d597bbd910113c7bf1e36404541b45a8ae2aa2612a011"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/generator_lowering.py",
+            "sha256": "30f4efb95974f2032f8808c8d5faa9f8ac6c474fa6a3d64b689b9632f3c038ea"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/layer1_entrypoints.py",
+            "sha256": "1eb9e90ea64f33832c624fcd3b0e447c3b35e5b2d31fb8aee7f7095c718f5fab"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/literal_lowering.py",
+            "sha256": "21e9648762ed42aca3196e4d2997df9aaf3382c785e94abdba3575302d376c95"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/operand_cells.py",
+            "sha256": "b92e1e16c1d46c7462a06748b0b28dc6b12eb9bb484b8e4b29b02ae6cd363fea"
           }
         ]
       },

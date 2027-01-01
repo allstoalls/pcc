@@ -50,7 +50,7 @@ def test_real_production_tables_have_static_values_and_registration(real_tables)
 @pytest.mark.parametrize('mutation', [
     'opcode', 'key', 'tag', 'flags', 'owner', 'length', 'nul', 'registration',
     'registration-call', 'constructor', 'size', 'entry', 'duplicate-key',
-    'swapped-value', 'tuple-key', 'store', 'initialized', 'publish', 'declaration',
+    'swapped-value', 'tuple-key', 'tuple-registration', 'store', 'initialized', 'publish', 'declaration',
     'dormant-registration', 'wrong-source', 'publish-suffix', 'publish-before-store',
 ])
 def test_corruption_does_not_satisfy_x87_contract(real_tables, mutation):
@@ -91,7 +91,9 @@ def test_corruption_does_not_satisfy_x87_contract(real_tables, mutation):
         else: new = new.replace(first[3], second[3])
         section = section[:first.start()] + new + section[first.end():]
     elif mutation == 'tuple-key':
-        section = re.sub(r'(@.pcc.static.tuple.\d+ = internal constant) \[2 x ptr\]', r'\1 [3 x ptr]', section, count=1)
+        section = re.sub(r'(@.pytuple.obj.\d+ = internal global \{ i64, i32, i32, i64,) \[2 x ptr\]', r'\1 [3 x ptr]', section, count=1)
+    elif mutation == 'tuple-registration':
+        section = re.sub(r'@pcc_gc_pointer_register_static_literal\(ptr (@.pytuple.obj.\d+)\)', r'@other( ptr \1)', section, count=1)
     elif mutation == 'store':
         section = section.replace('@pcc_gc_store_root(ptr @.modvar.pcc_backend_x86_64_encode._X87_FIXED,',
                                   '@other(ptr @.modvar.pcc_backend_x86_64_encode._X87_FIXED,', 1)

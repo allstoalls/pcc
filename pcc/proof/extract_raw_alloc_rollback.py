@@ -10,7 +10,7 @@ from pcc.proof import extract_managed_pointer_insert
 
 ROOT = Path(extract.RUNTIME)
 PINS = {
-    ('py_obj.py', 'pcc_gc_alloc'): 'a8672d602bdee45b85f5506d9c82f6db95cdce69480b06a5bafa23abd231eb82',
+    ('py_obj.py', 'pcc_gc_alloc'): '18570384dfcca6009e96de458570868056767005e32edb255e7a752d2db707e2',
     ('freestanding_allocator.py', 'pcc_allocator_alloc_object'): '7807d2a9d15f442e4b22fed311dfebe36e3ebfe6c8947d6f1237464846e50cfd',
     ('freestanding_allocator.py', 'pcc_allocator_object_publish_fresh'): '5ee512a0550449c1e5455fa15ce482d63e095c4fd1259e22c0045ee32bf762a3',
     ('freestanding_allocator.py', 'pcc_gc_granule_object_publish'): '48d51425db39fd42b358ff070699022f2fd00a810cac5b501ca82c9e2306dbeb',

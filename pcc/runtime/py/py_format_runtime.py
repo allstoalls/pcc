@@ -33,7 +33,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_USER_CLASS_START,
 )
 
-from pcc.extern import c_abi_export, c_double, c_int32, c_int64, c_ptr, c_void, extern
+from pcc.extern import c_abi_export, c_abi_typed_export, c_double, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     atomic_load_i64,
     atomic_store_i64,
@@ -65,6 +65,7 @@ from pcc.unsafe import (
     stack_alloc,
     store_f64,
     store_i8,
+    store_i32,
     store_i64,
     store_ptr,
     strlen,
@@ -2417,6 +2418,49 @@ def _float_text(state, value: float, code: int, precision: int, always_sign: int
     )
 
 
+PyMem_Malloc = extern("PyMem_Malloc", (c_int64,), c_ptr)
+PyErr_NoMemory = extern("PyErr_NoMemory", (), c_ptr)
+PyErr_BadInternalCall = extern("PyErr_BadInternalCall", (), c_void)
+
+
+@c_abi_typed_export("PyOS_double_to_string", "ptr", ("f64", "i8", "i32", "i32", "ptr"))
+def PyOS_double_to_string(value: float, code: int, precision: int, flags: int, kind) -> c_ptr:
+    """Return an independent PyMem buffer using the Python float formatter."""
+    if code == 114:
+        if precision != 0:
+            PyErr_BadInternalCall()
+            return null()
+    elif code != 101 and code != 69 and code != 102 and code != 70 and code != 103 and code != 71:
+        PyErr_BadInternalCall()
+        return null()
+    if not ptr_is_null(kind):
+        category: int = 0
+        if value != value:
+            category = 2
+        elif value != 0.0 and value == value * 2.0:
+            category = 1
+        store_i32(kind, 0, category)
+    state = stack_alloc(384)
+    _buffer_begin(state, 384)
+    # A finite double needs at most 309 digits before its decimal point.
+    # Reserve the full result before writing any of the individual pieces.
+    if precision > 0 and _buffer_reserve(state, precision + 320) != 0:
+        _buffer_end(state)
+        return PyErr_NoMemory()
+    status: int = _float_text(state, value, code, precision, flags & 1, flags & 2, flags & 4, flags & 8)
+    if status != 0:
+        _buffer_end(state)
+        return PyErr_NoMemory()
+    size: int = load_i64(state, 8) + 1
+    result = PyMem_Malloc(size)
+    if ptr_is_null(result):
+        _buffer_end(state)
+        return PyErr_NoMemory()
+    memcpy(result, load_ptr(state, 0), size)
+    _buffer_end(state)
+    return result
+
+
 def _format_float_parsed(value: float, parsed, spec):
     # CPython format_float_internal on an already-parsed spec.
     code: int = load_i64(parsed, _SPEC_TYPE)
@@ -4670,13 +4714,20 @@ def _fields_first(frame, data, start: int, split: int):
     if ptr_is_null(args) != 0:
         # format_map has no positional arguments.
         return _raise_format_error(cstr("Format string contains positional fields"))
-    if index >= py_tuple_len(args):
+    return py_format_item(args, index, 0)
+
+
+@c_abi_export("py_format_item")
+def py_format_item(items, index: int, before: int):
+    """What field number ``index`` formats, NEW: an item of the tuple
+    ``items``, whose first one has the number ``before``."""
+    if index - before >= py_tuple_len(items):
         message = _buffer_new(96)
         _buffer_cstr(message, cstr("Replacement index "))
         _buffer_decimal(message, index)
         _buffer_cstr(message, cstr(" out of range for positional args tuple"))
         return _raise_buffer_error(message, 5)  # IndexError
-    return py_tuple_get(args, index)
+    return py_tuple_get(items, index - before)
 
 
 def _fields_object(frame, data, start: int, end: int):

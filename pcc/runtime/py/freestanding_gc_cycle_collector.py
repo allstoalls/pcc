@@ -17,6 +17,7 @@ from pcc.unsafe import (
     atomic_load_i64,
     atomic_store_i32,
     abi_constant,
+    define_global_i32,
     define_thread_local_ptr_null,
     free,
     global_addr,
@@ -923,6 +924,10 @@ def _release_survivor(obj, marks, index: i64) -> i64:
 # table-owned phases. It points into the current collector frame, never
 # into the heap or another thread's storage.
 define_thread_local_ptr_null("pcc_gc_deferred_drop_scope")
+# 1 while such a scope is open. Its thread has stopped the others, so this is
+# its own answer to whether pcc_gc_defer_last_drop would take an owner now,
+# and the only thread asks here instead of finding its thread-local word.
+define_global_i32("pcc_last_drops_deferred", 0)
 
 
 @c_abi_export("pcc_gc_cycle_open_deferred_drops")
@@ -933,6 +938,7 @@ def _open_deferred_drops(pending) -> None:
         pcc_platform_abort()
         return
     global_store_ptr("pcc_gc_deferred_drop_scope", pending)
+    store_i32(global_addr("pcc_last_drops_deferred"), 0, 1)
 
 
 @c_abi_export("pcc_gc_cycle_close_deferred_drops")
@@ -941,12 +947,7 @@ def _close_deferred_drops(pending) -> None:
         pcc_platform_abort()
         return
     global_store_ptr("pcc_gc_deferred_drop_scope", null())
-
-
-@c_abi_export("pcc_gc_defers_last_drops")
-def pcc_gc_defers_last_drops() -> i64:
-    """Whether pcc_gc_defer_last_drop would take an owner now."""
-    return 0 if ptr_is_null(global_load_ptr("pcc_gc_deferred_drop_scope")) != 0 else 1
+    store_i32(global_addr("pcc_last_drops_deferred"), 0, 0)
 
 
 @c_abi_export("pcc_gc_defer_last_drop")

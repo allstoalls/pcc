@@ -503,7 +503,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--only", default="")
     parser.add_argument("--json", default="")
     parser.add_argument("--python", default=str(REPO_ROOT / ".venv" / "bin" / "python"))
-    parser.add_argument("--statements", choices=("language", "builtins", "library"))
+    parser.add_argument("--statements", choices=("language", "builtins", "library", "unpacking"))
     parser.add_argument("--image", default="", help="an already compiled program of the chosen statements")
     parser.add_argument("--budget", type=float, default=1e9, help="instructions to spend on a statement")
     parser.add_argument("--workers", type=int, default=4)

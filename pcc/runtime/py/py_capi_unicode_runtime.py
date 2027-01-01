@@ -685,6 +685,15 @@ def PyUnicode_DecodeLatin1(text, size: int, errors) -> c_ptr:
 
 @c_abi_typed_export("PyUnicode_DecodeUTF16", "ptr", ("ptr", "i64", "ptr", "ptr"))
 def PyUnicode_DecodeUTF16(text, size: int, errors, byteorder) -> c_ptr:
+    return _decode_wide(text, size, errors, byteorder, 2)
+
+
+@c_abi_typed_export("PyUnicode_DecodeUTF32", "ptr", ("ptr", "i64", "ptr", "ptr"))
+def PyUnicode_DecodeUTF32(text, size: int, errors, byteorder) -> c_ptr:
+    return _decode_wide(text, size, errors, byteorder, 4)
+
+
+def _decode_wide(text, size: int, errors, byteorder, width: int) -> c_ptr:
     """``*byteorder`` is -1 for little and 1 for big endian. 0, or NULL, is the
     native order unless the text starts with a byte order mark, which is left
     out of the result. ``*byteorder`` receives the order in use at the end."""
@@ -692,15 +701,20 @@ def PyUnicode_DecodeUTF16(text, size: int, errors, byteorder) -> c_ptr:
     if not ptr_is_null(byteorder):
         order = load_i32(byteorder, 0)
     marked: int = 0
-    if order == 0 and size >= 2:
+    if order == 0 and size >= width and not ptr_is_null(text):
         mark: int = (load_i8(text, 0) & 0xFF) | ((load_i8(text, 1) & 0xFF) << 8)
+        if width == 4:
+            mark = mark | ((load_i8(text, 2) & 255) << 16) | ((load_i8(text, 3) & 255) << 24)
         if mark == 0xFEFF:
             order = -1
-        elif mark == 0xFFFE:
+        elif mark == (0xFFFE if width == 2 else 0xFFFE0000):
             order = 1
         marked = 0 if order == 0 else 1
     # Every target is little-endian.
-    result = _decode(text, size, cstr("utf-16-be") if order > 0 else cstr("utf-16-le"), errors)
+    encoding = cstr("utf-16-be") if order > 0 else cstr("utf-16-le")
+    if width == 4:
+        encoding = cstr("utf-32-be") if order > 0 else cstr("utf-32-le")
+    result = _decode(text, size, encoding, errors)
     if ptr_is_null(result):
         return null()
     if marked != 0:

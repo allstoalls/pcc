@@ -19,8 +19,12 @@ def finish_return(parser, expression, coord):
     from pcc.frontends.cpp.conversion_functions import converted as converted_class
     expression = converted_class(parser, expression, dtype, coord)
     if unqualified(expression.dtype) is not dtype:
+        from pcc.frontends.cpp.inheritance import derived_to_base
         expression = as_rvalue(parser, expression, dtype, coord)
-        if not takes(expression, dtype, parser.types):
+        # [dcl.init] The derived operand is distinct from the base result.
+        # constructor_call binds the selected parameter to the base
+        # subobject, materializing a temporary only for a prvalue.
+        if not derived_to_base(expression.dtype, dtype) and not takes(expression, dtype, parser.types):
             raise CppDiagnostic('cpp.unsupported.class-result-prvalue',
                                 'a converted class result needs separate ownership', coord)
         expression = converted(parser, dtype, [parser._decay_array(expression)], coord, copy_initialization=True)

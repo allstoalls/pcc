@@ -14,7 +14,7 @@ import ast
 import sys
 
 from pcc.proof.ways import (
-    RUNTIME, Unsupported, Ways, assigned, events, functions_of, laid, statements, written,
+    RUNTIME, Unsupported, Ways, assigned, events, functions_of, laid, statements, without, written,
 )
 
 FILES = ("py_obj.py", "freestanding_allocator.py")
@@ -22,9 +22,9 @@ LOG = "load_i32(global_addr('pcc_diagnostics_runtime_log_fast_state'), 0)"
 FROZEN = "load_i32(global_addr('pcc_gc_backend_frozen'), 0)"
 RETIRED = "ptr_is_null(global_load_ptr('pcc_py_gc_index_retired_tables'))"
 #: The short way, which ``pcc_gc_alloc`` asks first. The proofs about the way after it leave it out.
+#: It finds the cache in a word that ``pcc_allocator_find_alone_magazine`` sets once the collector is fixed.
 SHORT = """
-if (pcc_gc_counts_alone() != 0 and load_i32(global_addr("pcc_gc_backend_frozen"), 0) != 0
-        and ptr_is_null(global_load_ptr("pcc_py_gc_index_retired_tables")) != 0):
+if pcc_gc_counts_alone() != 0 and ptr_is_null(global_load_ptr("pcc_py_gc_index_retired_tables")) != 0:
     fresh = pcc_allocator_alloc_live_alone(size, type_tag, flags)
     if ptr_is_null(fresh) == 0:
         return fresh
@@ -38,40 +38,70 @@ HEADER_OF = {
 }
 
 
-def place(functions):
+def place(functions, name="pcc_allocator_alloc_live_alone"):
     """The statements of the short way that choose the list of the cache."""
-    body = statements(functions["pcc_allocator_alloc_live_alone"])
+    body = statements(functions[name])
     start = next(index for index, item in enumerate(body) if ast.unparse(item).startswith("place"))
     return body[start:start + 2]
+
+
+def zeros(functions):
+    """The statement of the short way that clears the cell after the header."""
+    (found,) = (item for item in statements(functions["pcc_allocator_alloc_live_alone"]) if ast.unparse(item).startswith("if size > 16:"))
+    return found
+
+
+def cleared(statement):
+    """Up to where the cell is clear, as an expression of ``n``: two more words where the size is above ``at``, from 16 on."""
+    at, ends = 16, []
+    while True:
+        first, second, *rest = map(ast.unparse, statement.body)
+        if statement.orelse or ast.unparse(statement.test) != f"size > {at}" or [first, second] != [
+                f"store_i64(cell, {at}, 0)", f"store_i64(cell, {at + 8}, 0)"]:
+            raise Unsupported(ast.unparse(statement))
+        ends, at = [*ends, at], at + 16
+        if len(rest) != 1:
+            break
+        statement = statement.body[2]
+    if rest != [f"offset: i64 = {at}", "while offset < size:\n    store_i64(cell, offset, 0)\n    store_i64(cell, offset + 8, 0)\n    offset = offset + 16"]:
+        raise Unsupported(rest)
+    text = "128"
+    for end in reversed([*ends, *range(at, 128, 16)]):
+        text = f"({end} if n <= {end} else {text})"
+    return text
 
 
 def birth(functions):
     """``pcc_gc_alloc`` with its short way, and as if it had none."""
     short = Ways(functions, {
-        **KNOWN, **ORIGIN, "pcc_gc_counts_alone()": True, FROZEN: True, RETIRED: True,
+        **KNOWN, **ORIGIN, "pcc_gc_counts_alone()": True, RETIRED: True,
         "size > 128": "(not small)", "ptr_is_null(magazine)": "(not magazine)", "ptr_is_null(load_ptr(magazine, MAGAZINE_TRACE))": "(not traced)",
         "ptr_is_null(cell)": "(not filled)", "ptr_is_null(null())": True, "origin != COMPACT_OBJECT_MARKER": "(not compact)",
     }, {
-        "store_ptr(magazine, OBJECT_MAGAZINE_HEADS + place, load_ptr(cell, 0))": "Take()",
-        "store_i64(magazine, OBJECT_MAGAZINE_COUNTS + place, load_i64(magazine, OBJECT_MAGAZINE_COUNTS + place) - 1)": "Fewer()",
+        "store_ptr(list_of_cells, OBJECT_MAGAZINE_HEADS, following)": "Take()", "store_i64(list_of_cells, OBJECT_MAGAZINE_COUNTS, left)": "Fewer()",
         "store_i64(cell, GRANULE_REQUESTED_SIZE_OFFSET, size)": "Size()",
-        "_magazine_account(magazine, size, load_i64(cell, GRANULE_USABLE_SIZE_OFFSET))": "Account()",
-        "store_i64(magazine, MAGAZINE_STAT_OBJECT_ALLOCATIONS, load_i64(magazine, MAGAZINE_STAT_OBJECT_ALLOCATIONS) + 1)": "Count()",
-        # The header, which is written next, is the first 16 bytes. zeros_fit is about the words after the size.
-        "while offset < size:\n    store_i64(cell, offset, 0)\n    store_i64(cell, offset + 8, 0)\n    offset = offset + 16": "Zeros()",
+        # The other word of _magazine_account is below.
+        "store_i64(magazine, MAGAZINE_STAT_USABLE, in_use)": "Account()", "store_i64(magazine, MAGAZINE_STAT_OBJECT_ALLOCATIONS, allocations)": "Count()",
+        # The header, which is written next, is the first 16 bytes. all_cleared and zeros_fit are about the rest.
+        ast.unparse(zeros(functions)): "Zeros()",
         "store_i64(cell, 0, 1)": "One()", "store_i32(cell, 8, type_tag)": "Kind()", "store_i32(cell, 12, flags)": "Flags()",
         "store_i64(cell, COMPACT_STATE_OFFSET, GC_STATE_LIVE)": "LiveAtMinus8()", "store_i64(cell, GRANULE_STATE_OFFSET, GC_STATE_LIVE)": "LiveAtMinus48()",
         "store_i64(global_addr('pcc_allocator_exact_object_cache'), cache_slot, cell_bits)": "Near()",
         "store_i64(global_addr('pcc_allocator_legacy_exact_object_cache'), cache_slot & 2040, cell_bits)": "Legacy()",
     }, quiet=(
-        "magazine = global_load_ptr('pcc_allocator_object_magazine')", "cell = load_ptr(magazine, OBJECT_MAGAZINE_HEADS + place)",
-        "origin: i64 = load_i64(cell, GRANULE_MAPPING_SIZE_OFFSET)", "offset: i64 = 16", "cell_bits: i64 = ptr_diff(cell, null())",
+        "magazine = global_load_ptr('pcc_allocator_alone_magazine')", "list_of_cells = ptr_add(magazine, place)",
+        "cell = load_ptr(list_of_cells, OBJECT_MAGAZINE_HEADS)", "following = load_ptr(cell, 0)",
+        "left: i64 = load_i64(list_of_cells, OBJECT_MAGAZINE_COUNTS) - 1",
+        "requested: i64 = load_i64(magazine, MAGAZINE_STAT_REQUESTED) + size", "store_i64(magazine, MAGAZINE_STAT_REQUESTED, requested)",
+        "in_use: i64 = load_i64(magazine, MAGAZINE_STAT_USABLE) + load_i64(cell, GRANULE_USABLE_SIZE_OFFSET)",
+        "allocations: i64 = load_i64(magazine, MAGAZINE_STAT_OBJECT_ALLOCATIONS) + 1",
+        "origin: i64 = load_i64(cell, GRANULE_MAPPING_SIZE_OFFSET)", "cell_bits: i64 = ptr_diff(cell, null())",
         "cache_slot: i64 = ((logical_shift_right_i64(cell_bits, 4) ^ logical_shift_right_i64(cell_bits, 12)) & 8191) * 8",
         # place_of and place_as_before are about these.
         *(ast.unparse(statement) for statement in place(functions)),
     ), into=("pcc_allocator_alloc_live_alone",), stops={"pcc_gc_alloc: pcc_thread_safepoint()": ("declined", None)})
-    whole = Ways(functions, {
-        **KNOWN, "pcc_gc_counts_alone()": False, LOG: False, f"atomic_{FROZEN[:-1]}, 'acquire')": True, RETIRED: True,
+    whole = Ways({**functions, "pcc_gc_alloc": without(functions["pcc_gc_alloc"], SHORT)}, {
+        **KNOWN, "pcc_gc_counts_alone()": True, LOG: False, f"atomic_{FROZEN[:-1]}, 'acquire')": True, RETIRED: True,
         "load_i32(global_addr('pcc_debug_runtime_enabled_cache'), 0)": False,
         "size < 0": False, "usable != 0": True, "ptr_is_null(magazine)": False, "ptr_is_null(cell)": False,
         "load_i64(cell, GRANULE_MAPPING_SIZE_OFFSET) == COMPACT_OBJECT_MARKER": "compact", "ptr_is_null(trace)": "(not traced)",
@@ -90,6 +120,8 @@ def birth(functions):
     }, quiet=(
         # With one thread nothing waits for it to poll, and the settings were read.
         "pcc_thread_safepoint()", "pcc_gc_note_alloc(size)",
+        # The next object finds the cache at once: one_magazine in lone_tracking.py.
+        "pcc_allocator_find_alone_magazine()",
         "magazine = _object_magazine_current()", "index: i64 = _object_magazine_class(usable)", "head_offset: i64 = OBJECT_MAGAZINE_HEADS + index * 8",
         "usable: i64 = pcc_allocator_object_size_class(size)", "usable = load_i64(cell, GRANULE_USABLE_SIZE_OFFSET)",
         "count_offset: i64 = OBJECT_MAGAZINE_COUNTS + index * 8", "cell = load_ptr(magazine, head_offset)",
@@ -132,6 +164,14 @@ def number(title, about, text):
     return f'\n\ndef {title}(n: Nat) -> Nat:\n    """{about}"""\n    return {laid(ast.parse(text, mode="eval").body, 4)}\n'
 
 
+def small_limit(root):
+    """The constant that the quick way back compares the length of a list with."""
+    with open(f"{root}/{FILES[1]}", encoding="utf-8") as source:
+        (found,) = (node.value.value for node in ast.parse(source.read()).body
+                    if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "OBJECT_MAGAZINE_SMALL_LIMIT")
+    return found
+
+
 QUESTIONS = ("small", "magazine", "traced", "filled", "compact")
 
 
@@ -151,6 +191,15 @@ def translate(root=RUNTIME):
         "place", "The list of the cache in ``pcc_allocator_alloc_live_alone``, as its offset, for a size.",
         chosen(place(functions), "size", destination="place"),
     ) + number(
+        "place_back", "The list that ``pcc_allocator_free_small_alone`` gives a cell to, as its offset, for the bytes of the cell.",
+        chosen(place(functions, "pcc_allocator_free_small_alone"), "usable", destination="place"),
+    ) + number(
+        "most", "``_object_magazine_limit`` up to 128 bytes, the length at which a list gives cells to the other threads. Above that, where it divides, 0.",
+        chosen(statements(functions["_object_magazine_limit"])[:1], "usable", "0"),
+    ) + f"\n\ndef most_small() -> Nat:\n    \"\"\"``OBJECT_MAGAZINE_SMALL_LIMIT``, where ``pcc_allocator_free_small_alone`` stops.\"\"\"\n    return {small_limit(root)}\n" + number(
+        "cleared", "Up to where ``pcc_allocator_alloc_live_alone`` clears the cell, for a size. The header is the first 16 bytes.",
+        cleared(zeros(functions)),
+    ) + number(
         "size_class", "``pcc_allocator_object_size_class``.", chosen(statements(functions["pcc_allocator_object_size_class"]), "size"),
     ) + number(
         "magazine_class", "``_object_magazine_class``. The offset of its list is 8 times that.", chosen(statements(functions["_object_magazine_class"]), "usable"),
@@ -166,7 +215,8 @@ function answers whether there is an object, with the list of what was done.
 RESERVED, which the long way writes into the word of a cell before LIVE, is
 left out: nobody reads it between. The questions:
 
-``small``: at most 128 bytes; ``magazine``: the thread has a cache of cells;
+``small``: at most 128 bytes; ``magazine``: the thread has a cache of cells,
+which the word for the only thread has too;
 ``traced``: allocations are traced; ``filled``: the list for the size has a
 cell; ``compact``: which of the two layouts the cell has.
 """

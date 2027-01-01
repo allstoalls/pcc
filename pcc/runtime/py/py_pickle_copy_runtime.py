@@ -1058,7 +1058,7 @@ def _copy_instance(obj, memo, deep: int):
         return null()
     if ptr_eq(cls, int_to_ptr(atomic_load_i64(global_addr("pcc_runtime_module_class_cache"), 0, "acquire"))) != 0:
         return py_raise_type_named_error(cstr("cannot pickle '"), obj, cstr("' object"))
-    if _is_exception_instance(obj) != 0:
+    if _is_exception_instance(obj) != 0 and _defines_reduction(obj) == 0:
         out = _copy_exception_new(obj, cls, memo, deep)
         if ptr_is_null(out) != 0:
             return null()

@@ -11,13 +11,13 @@ Returned by: PyClassObject*. Recursive on parent chain.
 
 __pcc_runtime_port__ = True
 
-from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_void
-from pcc.runtime.py.py_abi_constants import C_POINTER_SIZE, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_IMMORTAL
+from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_int64, c_void
+from pcc.runtime.py.py_abi_constants import C_POINTER_SIZE
 from pcc.unsafe import (
-    atomic_cas_i64,
+    atomic_store_i64,
     atomic_load_i64,
-    atomic_rmw_i32,
     define_global_i32,
+    cstr,
     free,
     global_addr,
     int_to_ptr,
@@ -31,11 +31,14 @@ from pcc.unsafe import (
     store_ptr,
 )
 
-py_class_new_builtin = extern(
-    "py_class_new_builtin",
-    (c_ptr, c_ptr, c_int32, c_ptr, c_int32),
-    c_ptr,
+pcc_class_new_cache_candidate = extern(
+    "pcc_class_new_cache_candidate", (c_ptr, c_ptr, c_int32, c_ptr, c_int32), c_ptr
 )
+pcc_class_publish_cache_candidate = extern("pcc_class_publish_cache_candidate", (c_ptr,), c_int64)
+pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
+pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
+py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
+py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
 pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
@@ -62,34 +65,23 @@ def _exc_cache_get(tag: int):
 
 
 def _exc_cache_publish(tag: int, candidate_slot):
-    # Strong CAS transfers the completed immortal candidate's owner to the
-    # existing mapped cache slot. Every reader acquires that publication;
-    # recursively building parents holds no lock and returns canonical bases.
-    # The caller registers this owner before calling us: even the compiler's
-    # implicit function-entry poll must see the candidate in a traced slot.
-    cls = pcc_gc_load_ptr(null(), candidate_slot)
-    atomic_rmw_i32(
-        "or", cls, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_IMMORTAL, "relaxed"
-    )
-    observed: int = atomic_cas_i64(
-        global_addr("py_exc_classes"), tag * C_POINTER_SIZE, 0,
-        ptr_to_int(cls), "acq_rel", "acquire",
-    )
-    if observed == 0:
-        # The CAS transferred this sole owner to the mapped cache. Raw clear
-        # transfers the owner instead of releasing it a second time.
-        store_ptr(candidate_slot, 0, null())
-    else:
-        # The candidate can move at any runtime call. Drop immortality on
-        # the current slot value, then release that owning slot normally.
+    cache = global_addr("py_exc_classes")
+    off: int = tag * C_POINTER_SIZE
+    failed: int = 0
+    pcc_py_gc_minor_graph_lock()
+    if atomic_load_i64(cache, off, "acquire") == 0:
         cls = pcc_gc_load_ptr(null(), candidate_slot)
-        atomic_rmw_i32(
-            "and", cls, PYOBJECTHEADER_FLAGS_OFFSET, ~PY_FLAG_IMMORTAL, "relaxed"
-        )
-        pcc_gc_store_root(candidate_slot, null())
+        if pcc_class_publish_cache_candidate(cls) != 0:
+            failed = 1
+        else:
+            atomic_store_i64(cache, off, ptr_to_int(cls), "release")
+            store_ptr(candidate_slot, 0, null())
+    pcc_py_gc_minor_graph_unlock()
+    pcc_gc_store_root(candidate_slot, null())
     pcc_gc_frame_leave(candidate_slot)
-    # Both disposal and frame leave may relocate the winner. Its raw CAS
-    # address is only a publication result, never a surviving borrowed value.
+    if failed != 0:
+        py_raise_owned(py_exc_new(19, cstr("class list allocation failed")))
+        return null()
     return _exc_cache_get(tag)
 
 
@@ -127,7 +119,7 @@ def py_exc_builtin_class(tag: int):
         n_bases = 1
 
     name_cstr = _exc_name(tag)
-    cls = py_class_new_builtin(name_cstr, bases_ptr, n_bases, null(), 0)
+    cls = pcc_class_new_cache_candidate(name_cstr, bases_ptr, n_bases, null(), 0)
 
     if not ptr_is_null(cls):
         # Register before temp-array free or publication entry can safepoint.

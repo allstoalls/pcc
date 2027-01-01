@@ -350,9 +350,10 @@ def complete_class(parser, definition):
     Defaulted constructors are bound after completion, so a defaulted or
     implicit default constructor stores the table pointers there.
     """
-    from pcc.frontends.cpp.virtual_tables import build, complete_destructor, groups
+    from pcc.frontends.cpp.virtual_tables import build, complete_destructor, declared, tables_from_caller
     coord, destructor = definition.dtype.coord, definition.destructor
     definition.virtual_tables = build(definition)
+    definition.tables_from_caller = tables_from_caller(definition)
     entries = definition.virtual_entries = definition.virtual_tables[0].entries
     for symbol in definition.virtual_functions:
         symbol.virtual_index = next(index for index, entry in enumerate(entries) if entry.overrider is symbol)
@@ -377,7 +378,7 @@ def complete_class(parser, definition):
             "empty", [], c_ast.IdentifierType(["long"], coord), coord), None, None, coord))
     table = c_ast.Decl(None, [], [], [], c_ast.Struct(table_tag(definition.dtype), fields, coord), None, None, coord)
     awaiting = _awaiting_declarations(parser, definition, coord)
-    declarations, thunks = groups(parser, definition)
+    declarations, thunks = declared(parser, definition)
     return [table, *awaiting, *(deepcopy(function.decl) for function in functions), *declarations, *implicit,
             *functions, *thunks]
 

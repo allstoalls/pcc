@@ -18,11 +18,11 @@ header fields and table reads are from that descriptor. The accepted binding
 uses the computed extent (not a caller-provided successful extent).
 For the visitor total == fixed_refs and cursor < total excludes the repeated
 branch. A positive remaining budget corresponds to examined < limit.
-The V1 validator excludes the counted V2 version; the dispatch guard is
-projected from the actual visitor and its false result on the same immutable
-validated version is proved separately. The repeat-count word is the very
+The V1 validator excludes the counted V2 and the deferred V3 version; both
+dispatch guards are projected from the actual visitor and their false results
+on the same immutable validated version are proved separately. The repeat-count word is the very
 owner+24 value written by the private binder; it is not a descriptor field.
-The projection does not admit V2 objects or prove the V2 helper.
+The projection does not admit V2 or V3 objects or prove their helpers.
 
 Read is the immutable descriptor's aligned word read, not an arbitrary
 mutable memory operation. The binding trace has ordered writes only; its
@@ -53,7 +53,7 @@ CONSTANTS = {
 # and lifetime remain outside them; their source is still locked to reject
 # unknown changes.
 EXPECTED = r"""from pcc import i64
-from pcc.extern import c_abi_export
+from pcc.extern import c_abi_export, c_int64, c_ptr, extern
 from pcc.unsafe import call_void_ptr_i64_ptr, load_i64, load_ptr, ptr_add, ptr_is_null, store_i64, store_ptr
 __pcc_freestanding__ = True
 _DESC_VERSION = 1
@@ -61,11 +61,13 @@ _COUNTED_VERSION = 2
 _COUNTED_START = 24
 _COUNTED_SLOTS = 32
 _COUNTED_ELEMENT_SLOTS = 40
+_DEFERRED_VERSION = 3
 _DESC_HEADER_BYTES = 40
 _OBJECT_DESCRIPTOR_OFFSET = 16
 _OBJECT_REPEAT_COUNT_OFFSET = 24
 _OBJECT_FIELDS_OFFSET = 32
 _MAX_I64 = 9223372036854775807
+pcc_gc_deferred_visit_slots_slice = extern("pcc_gc_deferred_visit_slots_slice", (c_ptr, c_int64, c_int64, c_ptr, c_ptr, c_ptr), c_int64)
 
 @c_abi_export('pcc_gc_described_extent')
 def pcc_gc_described_extent(descriptor, descriptor_bytes: i64, repeat_count: i64) -> i64:
@@ -172,6 +174,8 @@ def pcc_gc_described_visit_slots_slice(owner, cursor: i64, limit: i64, visitor, 
         return 0
     if load_i64(descriptor, 0) == _COUNTED_VERSION:
         return _visit_counted_slots(owner, descriptor, cursor, limit, visitor, context, state_out)
+    if load_i64(descriptor, 0) == _DEFERRED_VERSION:
+        return pcc_gc_deferred_visit_slots_slice(owner, cursor, limit, visitor, context, state_out)
     prefix: i64 = load_i64(descriptor, 8)
     stride: i64 = load_i64(descriptor, 16)
     fixed_refs: i64 = load_i64(descriptor, 24)
@@ -256,8 +260,9 @@ def _recognized(source):
 def _v1_visitor_inputs(tree, visitor):
     """Read the version dispatch and repeat word from the locked runtime."""
     tests = [node.test for node in visitor.body if isinstance(node, ast.If)]
-    guard, = [test for test in tests if ast.unparse(test) ==
-              "load_i64(descriptor, 0) == _COUNTED_VERSION"]
+    guards = [test for test in tests if ast.unparse(test).startswith("load_i64(descriptor, 0) == ")]
+    if [guard.comparators[0].id for guard in guards] != ["_COUNTED_VERSION", "_DEFERRED_VERSION"]:
+        raise ValueError("unsupported described version dispatch")
     total = next(n.value for n in visitor.body if isinstance(n, ast.AnnAssign)
                  and n.target.id == "total")
     repeat = total.right.right
@@ -268,12 +273,15 @@ def _v1_visitor_inputs(tree, visitor):
             or ast.unparse(repeat_store) != "store_i64(owner, _OBJECT_REPEAT_COUNT_OFFSET, repeat_count)"):
         raise ValueError("unsupported described repeat word binding")
     expression = ast.unparse(total).replace(ast.unparse(repeat), "repeats")
-    counted, = [n.value for n in tree.body if isinstance(n, ast.Assign)
-                and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name)
-                and n.targets[0].id == guard.comparators[0].id]
-    if not isinstance(counted, ast.Constant) or type(counted.value) is not int or counted.value < 0:
-        raise ValueError("unsupported described counted version")
-    return counted.value, expression
+    versions = []
+    for guard in guards:
+        version, = [n.value for n in tree.body if isinstance(n, ast.Assign)
+                    and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name)
+                    and n.targets[0].id == guard.comparators[0].id]
+        if not isinstance(version, ast.Constant) or type(version.value) is not int or version.value < 0:
+            raise ValueError("unsupported described version")
+        versions.append(version.value)
+    return versions, expression
 
 
 def translate(source=SOURCE):
@@ -281,7 +289,7 @@ def translate(source=SOURCE):
     visitor, = [node for node in tree.body if isinstance(node, ast.FunctionDef)
                 and node.name == "pcc_gc_described_visit_slots_slice"]
     loop, = [node for node in visitor.body if isinstance(node, ast.While)]
-    counted_version, _ = _v1_visitor_inputs(tree, visitor)
+    (counted_version, deferred_version), _ = _v1_visitor_inputs(tree, visitor)
     # Read the fixed-branch offset expression, callback role, loop guard and
     # cursor advance from the recognized source rather than a second formula.
     fixed_read = loop.body[1].body[0].value.args[1]
@@ -329,6 +337,10 @@ from pcc.proof.runtime import Bool, Data, Fn, Int, Nat, nonneg, negsuc
 
 def described_counted_branch(version: Nat) -> Bool:
     return version == {counted_version}
+
+
+def described_deferred_branch(version: Nat) -> Bool:
+    return version == {deferred_version}
 
 
 def fixed_visit(read: Fn[Nat, Nat], owner: Nat, total: Nat, cursor: Nat, budget: Nat) -> List[Slot]:

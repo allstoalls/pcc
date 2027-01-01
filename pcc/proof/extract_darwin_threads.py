@@ -31,6 +31,8 @@ LIFECYCLE = os.path.join("frontends", "python", "codegen", "module_lifecycle_low
 SPEAKER = os.path.join("frontends", "python", "codegen", "process_threads.py")
 START = ("freestanding_darwin_posix.py", "pcc_os_thread_create")
 EXTENSION = ("py_extension_loader_runtime.py", "_native_extension_import_into")
+#: What it calls to open one, and nobody else does.
+OPENS_ONE = "_open_retained_extension_image"
 CURL = ("py_http_runtime.py", "_open_system_libcurl")
 #: Files of other systems. Their names of the loader's and the thread functions are their own definitions.
 ELSEWHERE = ("freestanding_linux_", "freestanding_windows", "freestanding_c_linux_", "freestanding_wasm64_")
@@ -157,7 +159,10 @@ def runtime_announces(trees):
     if gate not in text or "init = linked_init" not in text or text.index(gate) > text.index("init = linked_init"):
         return False
     after = text[text.index(gate):]
-    if sum("dynamic_library_open" in statement for statement in text) != sum("dynamic_library_open" in statement for statement in after):
+    if any("dynamic_library_open" in statement for statement in text):
+        return False
+    calls = [node for statement in after for node in called(ast.parse(statement), OPENS_ONE)]
+    if not calls or len(calls) != sum(len(called(tree, OPENS_ONE)) for tree in trees.values()):
         return False
     for name, tree in trees.items():
         opened = [node for node in ast.walk(tree) if is_open(node)]
@@ -180,7 +185,7 @@ def runtime_announces(trees):
                 if statements.index(guard) >= statements.index(lookup):
                     return False
         if name == EXTENSION[0]:
-            if len(opened) != len([node for node in ast.walk(extension) if is_open(node)]):
+            if len(opened) != len([node for node in ast.walk(functions(tree)[OPENS_ONE]) if is_open(node)]):
                 return False
         elif name == CURL[0]:
             darwin = functions(tree)[CURL[1]].body[1]

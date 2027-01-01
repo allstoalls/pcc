@@ -16,13 +16,22 @@ LIBRARY = TRAPPING_LIBRARY
 PROGRAMS = (
     ('type-index', 42, r'''
 #include <typeindex>
+#include <array>
 #include <unordered_map>
 #include <cstring>
 struct Base { virtual ~Base() {} };
 struct Derived : Base {};
+template<class... T> struct Sig {
+  static constexpr std::array<const std::type_info *, sizeof...(T) + 1> types() {
+    return {{&typeid(T)..., nullptr}};
+  }
+  static constexpr auto rows = types();
+};
 int cpp_test_entry() {
   Derived d;
   Base &b = d;
+  auto &rows = Sig<Base, Derived, const Derived>::rows;
+  if (rows[0] != &typeid(Base) || *rows[1] != typeid(b) || rows[1] != rows[2] || rows[3]) return 8;
   std::type_index first = typeid(b);
   std::type_index second(typeid(Base));
   std::type_index copy = second;

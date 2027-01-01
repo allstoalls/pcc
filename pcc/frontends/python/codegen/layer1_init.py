@@ -175,10 +175,8 @@ class Layer1InitMixin:
         self._exact_list_parameter_guards: dict = {}
         self._slot_call_cleanup_function: Optional[ir.Function] = None
         self._slot_call_cleanup_blocks: dict[tuple, tuple] = {}
-        self._operand_scratch_function: Optional[ir.Function] = None
-        self._operand_scratch_entry: Optional[ir.Block] = None
-        self._operand_scratch_slots: list = []
-        self._operand_scratch_cursor = -1
+        # fn.name -> the operand cells that its statements share: operand_cells.
+        self._operand_cells: dict = {}
         self._slot_call_result_sinks: list = []
         # Whether each open comprehension is a generator expression.
         self._comprehension_generators: list = []
@@ -254,6 +252,8 @@ class Layer1InitMixin:
         # target) reads a payload index; the module tables below map that
         # index to the raise site's (line, source text).
         self._direct_frame_landings: dict[int, dict[str, tuple]] = {}
+        # id(fn) -> the cell that has the index of the edge being taken.
+        self._direct_frame_index_cells: dict = {}
         # One reusable exception-selection slot per (function, label).
         self._selection_slots_by_function: dict[int, dict[str, tuple]] = {}
         self._tb_index_lines: list[int] = []
@@ -336,6 +336,8 @@ class Layer1InitMixin:
         self._str_obj_pool: dict[str, ir.GlobalVariable] = {}
         # Static immortal bytes objects for bytes literals.
         self._bytes_obj_pool: dict[bytes, ir.GlobalVariable] = {}
+        # Tuples of constants (constant_tuples.py), each after those in it.
+        self._tuple_obj_pool: dict = {}
         # Static immortal int objects for literals outside the tagged lane.
         self._int_obj_pool: dict = {}
         self._static_literal_init_fn = None

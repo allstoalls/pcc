@@ -24,7 +24,7 @@ FILES = {
     "py_capi_cext_runtime.py": {
         # A deallocator may keep the body or queue the object. A queued object
         # leaves the watch at 0, so its hold is not counted as completed here.
-        "pcc_capi_dealloc_cext_object": "80a9e1e9d5fcf9f96caa85d1b97eec5ab92c037d7f73e63b9adf586b072423cf",
+        "pcc_capi_dealloc_cext_object": "3e372a3f6fb65b4bc2514121da7467d5c1f3b413ddbef3b961a374dbba0baf67",
         "pcc_capi_cext_release_hold": "bb7ceb952d7eb7b77aaafcee829e19cee2effa6d66ea69073083d058bc8e9802",
         "_cext_terminal_result": "76abe758e67d4c83d35293a2ed355bc9b9de7a152784d9117307c943509556ae",
     },

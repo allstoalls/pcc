@@ -41,6 +41,9 @@ def package_code(program, package):
                     continue
             zero += own
             dynamic.append((own, function))
+    for file in {file.path: file for file, _, _ in package.variables}.values():
+        if '"embed"' in file.text and any(not used for _, _, used in getattr(file, "embeds", ())):
+            raise GoError("go:embed without a variable that it applies to in " + file.path)
     for variable in zero:
         if variable.name != "_" and not (variable.linkname and program.definition(variable.symbol()) not in (
                 None, variable)):
@@ -197,7 +200,8 @@ _GAP = re.compile(r"(?:\s|//[^\n]*\n)*(?:var\b[\s(]*)?(?:\s|//[^\n]*\n)*")
 
 def _embedded(program, package, file, node, variables):
     patterns = []
-    for start, words in getattr(file, "embeds", ()):
+    for row in getattr(file, "embeds", ()):
+        start, words, _ = row
         if start < node.pos and not patterns or patterns:
             end = file.text.find("\n", start) + 1
             gap = file.text[end:node.names[0].pos]
@@ -205,14 +209,15 @@ def _embedded(program, package, file, node, variables):
                 lexer = shlex.shlex(words, posix=True)
                 lexer.whitespace_split, lexer.quotes, lexer.escape = True, '"`', ""
                 patterns += list(lexer)
+                row[2] = True
     if not patterns or node.values:
         return None
     variable, type = variables[0], variables[0].type
     files = _matching(package.directory, patterns)
-    module = Module(program, "e%d_" % node.pos)
+    module = Module(program, mangled(variable.symbol()) + ".")
     image = Image(t.size(type))
     if type.underlying is t.STRING or isinstance(type.underlying, t.SliceType):
-        with open(files[0][1], "rb") as stream:
+        with open(next(path for _, path in files if path is not None), "rb") as stream:
             data = stream.read()
         if data:
             if type.underlying is t.STRING:

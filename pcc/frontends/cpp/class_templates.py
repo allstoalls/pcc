@@ -70,6 +70,7 @@ class ClassTemplatePattern:
         self.variadic, self.pack_name, self.pack_type = False, None, None
         self.expansions = {}  # The definition for each number of elements.
         self.pack_elements = frozenset()  # The parameters of a partial specialization that a pack stands for.
+        self.pack_body_error = None
         self.constant_redeclarations = []
         self.alignment = ()  # The tokens of `alignas(...)` before the name.
         self.pack_limit = 0  # Of `#pragma pack`, at the definition.
@@ -968,6 +969,8 @@ def substitute_member(dtype, arguments, instance, coord, parser=None):
 
 def complete_layout(parser, dtype, pattern, arguments, coord):
     from pcc.frontends.cpp.retained_class_templates import instantiate
+    if pattern.pack_body_error is not None:
+        raise pattern.pack_body_error
     if dtype.layout_state == 'incomplete' and pattern.members is None:
         raise CppDiagnostic('cpp.incomplete-class', 'class template definition is unavailable', coord)
     complete_with(parser, dtype, coord, lambda: instantiate(parser, dtype, pattern, arguments, coord))

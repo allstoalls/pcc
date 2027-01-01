@@ -24,7 +24,7 @@ from pcc.frontends.python.module_object_cache import (
     _bytes_digest, _digest, _file_digest, _keep_newest, installed, limit_size, open_shared, portable,
     program_settings,
 )
-from pcc.frontends.python.program_annotations import program_question
+from pcc.frontends.python.program_annotations import annotations_are_hints, program_question
 
 _SCHEMA = "pcc.module-exports.v2"
 _SUFFIX = ".pcx"
@@ -69,6 +69,7 @@ class ProgramExports:
                 # classes, for a reader in another module. A library module
                 # does not ask (program_annotations).
                 "" if place.startswith(LIBRARY + "/") else program_question(),
+                "hints" if annotations_are_hints(self._names[index], path) else "",
                 self._replaced.get(index, ""),
             ]))
             self._keys[(index, common)] = key

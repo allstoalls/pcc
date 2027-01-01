@@ -25,6 +25,7 @@ from .self_backend_ir import (
     PARSED_INSTRUCTION_KIND_UNREACHABLE as UNREACHABLE,
     _interned_operands,
 )
+from .self_backend_kernel import IndexedFunctionKernel
 from .self_backend_value_arena import CompilerInt4
 
 # What runs only when something failed, when a thread has to stop, or for an
@@ -36,7 +37,7 @@ _COLD_CALLS = (
 _COLD_CALL_PREFIXES = ("py_raise", "py_exc_append_", "py_exc_new", "py_cleanup_")
 
 
-def _calls_the_unlikely(kernel, block) -> bool:
+def _calls_the_unlikely(kernel: IndexedFunctionKernel, block) -> bool:
     for operation in block.instructions:
         if operation.kind != CALL:
             continue
@@ -61,7 +62,7 @@ _ENDING_CALLS = (
 _ENDING_CALL_PREFIXES = ("py_cleanup_",)
 
 
-def ending_blocks(kernel, blocks) -> list[bool]:
+def ending_blocks(kernel: IndexedFunctionKernel, blocks) -> list[bool]:
     """Which blocks have nothing ahead but the end of the function.
 
     From there it runs none of the program's code but the finalizers of what
@@ -81,7 +82,7 @@ def ending_blocks(kernel, blocks) -> list[bool]:
     return ending
 
 
-def _calls_only_to_end(kernel, block) -> bool:
+def _calls_only_to_end(kernel: IndexedFunctionKernel, block) -> bool:
     for operation in block.instructions:
         if operation.kind == SYSCALL:
             return False
@@ -97,7 +98,7 @@ def _calls_only_to_end(kernel, block) -> bool:
     return True
 
 
-def unlikely_blocks(kernel, blocks) -> list[bool]:
+def unlikely_blocks(kernel: IndexedFunctionKernel, blocks) -> list[bool]:
     """Which blocks a normal run does not enter.
 
     A block is unlikely when its name says so, when it calls something that
@@ -132,7 +133,7 @@ _GOES_ON, _RETURNS, _CALLS_SLOW_PATH = 0, 1, 2
 _FEW = 3
 
 
-def _ways_out(kernel, blocks) -> list[int]:
+def _ways_out(kernel: IndexedFunctionKernel, blocks) -> list[int]:
     """For each block, whether it does next to nothing but return, leave the work to another function, or call an outlined slow path."""
     ways = [_GOES_ON] * len(blocks)
     for block in blocks:
@@ -157,7 +158,7 @@ def _ways_out(kernel, blocks) -> list[int]:
     return ways
 
 
-def _condition(kernel, block):
+def _condition(kernel: IndexedFunctionKernel, block):
     """The comparison that a block ends with, and the operation in the block that gives its left side."""
     for position in range(len(block.instructions) - 1, -1, -1):
         operation = block.instructions[position]
@@ -174,7 +175,7 @@ def _condition(kernel, block):
     return None, None
 
 
-def _likely_way(kernel, test, value) -> int:
+def _likely_way(kernel: IndexedFunctionKernel, test, value) -> int:
     """Which way a branch on ``test`` is likely to go: 0 if it holds, 1 if not, -1 if nothing says so."""
     if test is None:
         return -1
@@ -200,7 +201,7 @@ def _likely_way(kernel, test, value) -> int:
     return {"slt": 0, "sle": 0, "ult": 0, "ule": 0, "eq": 1, "sgt": 1, "sge": 1, "ugt": 1, "uge": 1, "ne": 0}[predicate]
 
 
-def _seldom(kernel, blocks) -> list[int]:
+def _seldom(kernel: IndexedFunctionKernel, blocks) -> list[int]:
     """The successor of each two-way branch that a run seldom takes, or -1.
 
     Nobody has run the program, so this goes by what programs do: an outlined
@@ -226,7 +227,7 @@ def _seldom(kernel, blocks) -> list[int]:
     return seldom
 
 
-def ordered_blocks(kernel, blocks) -> list:
+def ordered_blocks(kernel: IndexedFunctionKernel, blocks) -> list:
     """The blocks of a function, those of a normal run first. The first block stays the first."""
     count = len(blocks)
     unlikely = unlikely_blocks(kernel, blocks)

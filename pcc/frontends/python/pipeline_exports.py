@@ -2632,7 +2632,48 @@ def _read_indexed_native_exports_wire(text: str, root_module: str = ""):
     return _indexed_native_export_view(metadata, module_payloads, module_order, root_module)
 
 
-def _indexed_native_export_view(metadata, module_payloads, module_order, root_module: str):
+# A process that forks workers decodes an exports file once for all of them:
+# what file that was, and by module its exports and the modules they refer to.
+_shared_exports_file = ()
+_shared_exports = {}
+
+
+def _exports_file_identity(path: str) -> tuple:
+    state = os.stat(path)
+    return (os.path.abspath(path), state.st_ino, state.st_size, state.st_mtime_ns)
+
+
+def share_native_exports(path: str) -> None:
+    """Decode every module of an exports file for the workers that this
+    process forks from now on, or forget the last file for the path ""."""
+    global _shared_exports_file, _shared_exports
+
+    _shared_exports_file = ()
+    _shared_exports = {}
+    if not path:
+        return
+    identity = _exports_file_identity(path)
+    decoded = {}
+    with open(path, "rb") as stream:
+        placed = _placed_native_export_rows(stream)
+        if placed is None:
+            return
+        rows = placed[1]
+        known_modules = set(placed[2])
+        for module_name in placed[2]:
+            referenced = []
+            module_exports = _row_module_references(
+                _load_export_json(_indexed_module_row_payload(rows[module_name])), known_modules, referenced,
+            )
+            if isinstance(module_exports, dict):
+                decoded[module_name] = (module_exports, referenced)
+    _shared_exports_file = identity
+    _shared_exports = decoded
+
+
+def _indexed_native_export_view(metadata, module_payloads, module_order, root_module: str, shared=None):
+    """The exports that the module ``root_module`` sees. ``shared`` has
+    decoded modules; each is taken out, since its reader may change it."""
     derived_class_map = _indexed_native_export_metadata(metadata, "D")
     function_object_uses = _indexed_native_export_metadata(metadata, "F")
     module_dependencies = _indexed_native_export_metadata(metadata, "P")
@@ -2679,20 +2720,24 @@ def _indexed_native_export_view(metadata, module_payloads, module_order, root_mo
         module_name = pending.pop()
         if module_name in selected:
             continue
-        row = module_payloads.get(module_name)
-        if row is None:
-            raise ValueError(
-                "indexed frontend native exports reference missing module"
-            )
-        referenced = []
-        try:
-            module_exports = _row_module_references(
-                _load_export_json(_indexed_module_row_payload(row)), known_modules, referenced,
-            )
-        except Exception as exc:
-            raise ValueError(
-                "invalid indexed frontend native export module payload"
-            ) from exc
+        found = shared.pop(module_name, None) if shared else None
+        if found is not None:
+            module_exports, referenced = found
+        else:
+            row = module_payloads.get(module_name)
+            if row is None:
+                raise ValueError(
+                    "indexed frontend native exports reference missing module"
+                )
+            referenced = []
+            try:
+                module_exports = _row_module_references(
+                    _load_export_json(_indexed_module_row_payload(row)), known_modules, referenced,
+                )
+            except Exception as exc:
+                raise ValueError(
+                    "invalid indexed frontend native export module payload"
+                ) from exc
         if not isinstance(module_exports, dict):
             raise ValueError(
                 "invalid indexed frontend native export module payload"
@@ -2852,8 +2897,11 @@ def _read_native_exports_wire_for_module(path: str, module_name: str):
         try:
             placed = _placed_native_export_rows(stream)
             if placed is not None:
+                shared = None
+                if _shared_exports and _shared_exports_file == _exports_file_identity(path):
+                    shared = _shared_exports
                 native_exports, derived_class_map, _uses = _indexed_native_export_view(
-                    placed[0], placed[1], placed[2], module_name,
+                    placed[0], placed[1], placed[2], module_name, shared,
                 )
                 return native_exports, derived_class_map, None, True
         except ValueError:

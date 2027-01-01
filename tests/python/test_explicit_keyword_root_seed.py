@@ -13,20 +13,22 @@ from tests.owned_ir_validation import verify_ir_text
 
 @pytest.mark.parametrize("arguments, merges", (
     ("second=2, first=1", 0),
-    ("first=1, **extra", 1),
-    ("first=1, **extra, last=3", 2),
-    ("**extra", 1),
-    ("**extra, last=3", 2),
+    # Nothing that follows the mapping can change it, so the call merges it.
+    ("first=1, **extra", 0),
+    ("first=1, **extra, last=3", 0),
+    ("**extra", 0),
+    ("first=1, **extra, last=later()", 2),
+    ("**extra, last=later()", 2),
 ))
 def test_first_explicit_keyword_group_needs_no_empty_merge(arguments, merges):
     text = _emit("def target(**values):\n    return values\n"
-                 "def probe(extra):\n    return target(" + arguments + ")\n")
+                 "def probe(extra, later):\n    return target(" + arguments + ")\n")
     verify_ir_text(text)
     body = _function(text)
     calls = re.findall(r"\bcall\b[^\n]*@py_call_merge_kwargs_for_call\(", body)
     assert len(calls) == merges
     # Names known here go with the slots of their values, without a mapping.
-    entry = "py_obj_call_slots" if merges else "py_obj_call_keywords_borrowed_roots"
+    entry = "py_obj_call_unpacked_roots" if "**" in arguments else "py_obj_call_keywords_borrowed_roots"
     assert re.search(r"\bcall\b[^\n]*@" + entry + r"\(", body)
 
 

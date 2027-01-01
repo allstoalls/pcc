@@ -2239,6 +2239,33 @@ def _signature_error(fn, sig, nargs: int, kwargs):
     return null()
 
 
+def _sig_posonly_passed(names, kinds, keywords):
+    """The names of the positional-only parameters that are among the
+    ``keywords``, in the order of the signature: a NEW ``'a, b'`` with its
+    quotes, or NULL when there is none."""
+    listing = null()
+    i: int = 0
+    while i < py_tuple_len(names) and _sig_kind(kinds, i) == 1:
+        formal = py_tuple_get(names, i)
+        k: int = 0
+        while k < py_list_len(keywords):
+            key = py_list_get(keywords, k)
+            if py_str_eq(formal, py_str_payload(key)) != 0:
+                if ptr_is_null(listing) != 0:
+                    listing = _sig_lit(cstr("'"))
+                else:
+                    listing = _sig_cat(listing, _sig_lit(cstr(", ")))
+                py_incref(formal)
+                listing = _sig_cat(listing, formal)
+            py_decref(key)
+            k = k + 1
+        py_decref(formal)
+        i = i + 1
+    if ptr_is_null(listing) == 0:
+        listing = _sig_cat(listing, _sig_lit(cstr("'")))
+    return listing
+
+
 def _signature_error_unbound(fn, sig, nargs: int, kwargs):
     """Raise the TypeError CPython gives when ``nargs`` positional arguments
     and ``kwargs`` do not bind to ``sig``, checked in CPython's order: keyword problems, too many
@@ -2276,18 +2303,21 @@ def _signature_error_unbound(fn, sig, nargs: int, kwargs):
         kw_keys = py_dict_keys(kwargs)
     # 1. keyword problems, in keyword order.
     if ptr_is_null(kw_keys) == 0:
-        posonly_as_kw = py_list_new(0)
         k: int = 0
         nkw: int = py_list_len(kw_keys)
-        while k < nkw and ptr_is_null(result):
+        while k < nkw:
             key = py_list_get(kw_keys, k)
-            if ptr_is_null(py_str_payload(key)) != 0:
-                if ptr_is_null(key) == 0:
-                    py_decref(key)
-                py_decref(posonly_as_kw)
+            named: int = 1 if ptr_is_null(py_str_payload(key)) == 0 else 0
+            if ptr_is_null(key) == 0:
+                py_decref(key)
+            if named == 0:
                 py_decref(kw_keys)
                 _cleanup_signature_parts(names, kinds, has_defaults, null())
                 return _func_type_error(cstr("keywords must be strings"))
+            k = k + 1
+        k = 0
+        while k < nkw and ptr_is_null(result):
+            key = py_list_get(kw_keys, k)
             match: int = -1
             match_kind: int = -1
             j: int = 0
@@ -2299,23 +2329,27 @@ def _signature_error_unbound(fn, sig, nargs: int, kwargs):
                         match_kind = _sig_kind(kinds, j)
                     py_decref(formal)
                 j = j + 1
-            if match < 0 or match_kind == 3 or match_kind == 4:
+            if match < 0 or match_kind == 3 or match_kind == 4 or match_kind == 1:
                 if has_varkw == 0:
-                    tail = _sig_lit(cstr("got an unexpected keyword argument "))
-                    result = _sig_raise(fn, _sig_cat(tail, _sig_quoted(key)))
+                    # The first name that no parameter takes: positional-only
+                    # ones are all told, in place of this one.
+                    listing = _sig_posonly_passed(names, kinds, kw_keys)
+                    if ptr_is_null(listing) == 0:
+                        tail = _sig_lit(
+                            cstr("got some positional-only arguments passed as keyword arguments: ")
+                        )
+                    else:
+                        tail = _sig_lit(cstr("got an unexpected keyword argument "))
+                        listing = _sig_quoted(key)
+                    result = _sig_raise(fn, _sig_cat(tail, listing))
                     py_decref(key)
-                    py_decref(posonly_as_kw)
                     py_decref(kw_keys)
                     _cleanup_signature_parts(names, kinds, has_defaults, null())
                     return result
-            elif match_kind == 1:
-                if has_varkw == 0:
-                    py_list_append(posonly_as_kw, key)
             elif match_kind == 0 and match < nargs:
                 tail = _sig_lit(cstr("got multiple values for argument "))
                 result = _sig_raise(fn, _sig_cat(tail, _sig_quoted(key)))
                 py_decref(key)
-                py_decref(posonly_as_kw)
                 py_decref(kw_keys)
                 _cleanup_signature_parts(names, kinds, has_defaults, null())
                 return result
@@ -2323,32 +2357,6 @@ def _signature_error_unbound(fn, sig, nargs: int, kwargs):
                 nkwonly_given = nkwonly_given + 1
             py_decref(key)
             k = k + 1
-        if py_list_len(posonly_as_kw) > 0:
-            tail = _sig_lit(
-                cstr("got some positional-only arguments passed as keyword arguments: ")
-            )
-            quoted = py_list_new(0)
-            q: int = 0
-            while q < py_list_len(posonly_as_kw):
-                item = py_list_get(posonly_as_kw, q)
-                py_list_append(quoted, item)
-                py_decref(item)
-                q = q + 1
-            listing = _sig_lit(cstr(""))
-            q = 0
-            while q < py_list_len(quoted):
-                if q > 0:
-                    listing = _sig_cat(listing, _sig_lit(cstr(", ")))
-                item = py_list_get(quoted, q)
-                listing = _sig_cat(listing, _sig_quoted(item))
-                py_decref(item)
-                q = q + 1
-            py_decref(quoted)
-            py_decref(posonly_as_kw)
-            py_decref(kw_keys)
-            _cleanup_signature_parts(names, kinds, has_defaults, null())
-            return _sig_raise(fn, _sig_cat(tail, listing))
-        py_decref(posonly_as_kw)
     # 2. too many positional arguments.
     if has_varargs == 0 and nargs > npos:
         tail = _sig_lit(cstr("takes "))
@@ -3076,7 +3084,8 @@ def py_instance_bind_method(method, receiver, name):
     an object or the address of a C function, and ``name`` is static."""
     if ptr_is_null(method) != 0 or ptr_is_null(receiver) != 0:
         return null()
-    if pcc_gc_pointer_is_managed(method) != 0:
+    # A small int is an object without an address of its own.
+    if is_tagged_int(method) != 0 or pcc_gc_pointer_is_managed(method) != 0:
         return pcc_bind_object(method, receiver, name)
     bound = _new_method(function_addr("pcc_bound_address_entry"), null(), receiver, name)
     if ptr_is_null(bound) == 0:

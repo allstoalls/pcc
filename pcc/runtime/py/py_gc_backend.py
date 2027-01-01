@@ -163,6 +163,7 @@ pcc_gc_tracked_count_flush = extern("pcc_gc_tracked_count_flush", (), c_void)
 py_gc_untrack = extern("py_gc_untrack", (c_ptr,), c_void)
 pcc_gc_counts_alone = extern("pcc_gc_counts_alone", (), c_int64)
 pcc_allocator_free_live_alone = extern("pcc_allocator_free_live_alone", (c_ptr,), c_int64)
+pcc_allocator_free_small_alone = extern("pcc_allocator_free_small_alone", (c_ptr,), c_int64)
 pcc_gc_young_log_thread_exit = extern("pcc_gc_young_log_thread_exit", (), c_void)
 
 
@@ -455,7 +456,7 @@ def _free_alone(o) -> int:
     0 with nothing done. pcc/proof/lone_death.py."""
     if pcc_gc_frees_unnoted() == 0 or load_i64(o, 0) != 0 or (load_i32(o, 12) & 524288) == 0:
         return 0
-    return pcc_allocator_free_live_alone(o)
+    return 1 if pcc_allocator_free_small_alone(o) != 0 else pcc_allocator_free_live_alone(o)
 
 
 @c_abi_export("pcc_gc_free_terminal_leaf")

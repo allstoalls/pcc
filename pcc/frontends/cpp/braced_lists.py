@@ -430,6 +430,23 @@ def _backed(parser, dtype, element, clauses, coord):
     return _object(parser, dtype, statements, c_ast.ID(name, coord), count, coord)
 
 
+def array_prvalue(parser, dtype, initializer, coord):
+    """[expr.type.conv] Materialize a list-initialized array of scalars.
+
+    Each occurrence of an incomplete array alias deduces its own bound.
+    The stores for a braced list run in clause order, including when the
+    array is immediately discarded after a pack expansion.
+    """
+    from pcc.frontends.cpp.arrays import deduce_list_bound
+    if array_type(dtype.element) or is_class_type(dtype.element):
+        unsupported(coord, "an array prvalue with aggregate elements is not implemented")
+    if dtype.bound is None:
+        dtype = deduce_list_bound(dtype, initializer, parser.types)
+    if len(initializer.clauses) > dtype.bound:
+        raise CppDiagnostic("cpp.too-many-initializers", "too many array initializer clauses", coord)
+    return _array(parser, dtype, initializer.clauses, coord)
+
+
 def _array(parser, dtype, clauses, coord):
     """[dcl.init.list]/3.10: the temporary array that a reference parameter binds to."""
     from pcc.frontends.cpp.parser import Expression

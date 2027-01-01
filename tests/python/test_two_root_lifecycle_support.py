@@ -117,20 +117,20 @@ def test_native_probe_observes_postconditions_before_caller_retirement():
 
 
 EDGE_IR = '''@map = internal constant i32 1
-define ptr @user_case_probe(ptr %callee) {
+define ptr @user_case_probe() {
 entry:
-  %call.args.operand.0 = alloca ptr
-  %call.args.item.operand.0 = alloca ptr
-  call void @pcc_gc_frame_enter_lifo_local(ptr @map, ptr %call.args.operand.0)
-  call void @pcc_gc_frame_enter_lifo_local(ptr @map, ptr %call.args.item.operand.0)
+  %call.result.operand.0 = alloca ptr
+  %call.callable.operand.0 = alloca ptr
+  call void @pcc_gc_frame_enter_lifo_local(ptr @map, ptr %call.result.operand.0)
+  call void @pcc_gc_frame_enter_lifo_local(ptr @map, ptr %call.callable.operand.0)
   %value = call ptr () @user_case_fail()
   %pending = call i64 () @py_err_occurred()
   %failed = icmp ne i64 %pending, 0
   br i1 %failed, label %cleanup, label %done
 cleanup:
-  call void @py_cleanup_two_roots_preserving_exception(ptr %call.args.operand.0, ptr %call.args.item.operand.0)
-  call void @pcc_gc_frame_leave_lifo_local(ptr %call.args.item.operand.0)
-  call void @pcc_gc_frame_leave_lifo_local(ptr %call.args.operand.0)
+  call void @py_cleanup_two_roots_preserving_exception(ptr %call.result.operand.0, ptr %call.callable.operand.0)
+  call void @pcc_gc_frame_leave_lifo_local(ptr %call.callable.operand.0)
+  call void @pcc_gc_frame_leave_lifo_local(ptr %call.result.operand.0)
   br label %done
 done:
   ret ptr null
@@ -156,9 +156,9 @@ def test_executable_ir_checker_follows_actual_pending_error_to_two_roots(monkeyp
     elif mutation == "wrong-leave":
         text = text.replace("@pcc_gc_frame_leave_lifo_local", "@pcc_gc_frame_leave_lifo")
     elif mutation == "extra-leave":
-        text = text.replace("  br label %done", "  call void @pcc_gc_frame_leave_lifo(ptr %call.args.operand.0)\n  br label %done")
+        text = text.replace("  br label %done", "  call void @pcc_gc_frame_leave_lifo(ptr %call.result.operand.0)\n  br label %done")
     elif mutation == "inline-tls":
-        text = text.replace("  br label %done", "  call void @py_tls_exc_swap_slot(ptr %call.args.operand.0)\n  br label %done")
+        text = text.replace("  br label %done", "  call void @py_tls_exc_swap_slot(ptr %call.result.operand.0)\n  br label %done")
     if mutation is None:
         lifecycle.assert_compiler_two_root_error_edge([text])
     else:
@@ -266,7 +266,7 @@ def test_explicit_native_fixture_forwards_only_typed_objects_with_original_budge
         assert command == ["selected-pcc1", "--backend", "self", "--ir-scaffold", "on",
                            "source.py", "-o", str(output)] + [part for path in objects
                                                              for part in ("--link-arg", os.fspath(path))]
-        assert options["timeout"] == 400
+        assert options["timeout"] == 900
         assert options["env"]["PCC_HOST_PYTHON"] == "/usr/bin/false"
     else:
         with pytest.raises((AssertionError, TypeError)):

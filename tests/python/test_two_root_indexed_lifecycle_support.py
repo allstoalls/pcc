@@ -64,8 +64,8 @@ def _module(monkeypatch, *, inline=True, mapped=False, landing=False,
     bridge = function.append_basic_block("bridge") if fault in ("diversion", "loop") else None
     landing_block = function.append_basic_block("landing") if landing else None
     builder = ir.IRBuilder(entry)
-    first = builder.alloca(ptr, name="x.args.operand.0")
-    second = builder.alloca(ptr, name="x.args.item.operand.1")
+    first = builder.alloca(ptr, name="x.result.operand.0")
+    second = builder.alloca(ptr, name="x.callable.operand.1")
     builder.store(null, first)
     builder.store(null, second)
     payload_slot = builder.alloca(i32, name="payload.slot") if landing else None
@@ -162,7 +162,7 @@ def _module(monkeypatch, *, inline=True, mapped=False, landing=False,
         sources.linkage = "internal"
         sources.global_constant = True
         source_values = []
-        data = b"return callee(make(), fail(), **{})\0"
+        data = b"return make()(fail())\0"
         for name in ("first", "second"):
             source_type = ir.ArrayType(ir.IntType(8), len(data))
             source = ir.GlobalVariable(module, source_type, name="traceback.source." + name)
@@ -177,7 +177,7 @@ def _module(monkeypatch, *, inline=True, mapped=False, landing=False,
         carets.global_constant = True
         # Two sites on the same line with distinct spans for fail() and make().
         carets.initializer = ir.Constant(carets_type, [
-            ir.Constant(i64, 0x0002_0004_0016), ir.Constant(i64, 0x0002_0004_000e),
+            ir.Constant(i64, 0x0002_0004_000e), ir.Constant(i64, 0x0002_0004_0007),
         ])
         site_type = ir.LiteralStructType([ptr] * 5)
         site = ir.GlobalVariable(module, site_type, name="traceback.site")
@@ -237,7 +237,7 @@ def _fixture_operand_root(graph):
     call = _fixture_call(graph, _HELPER)
     root = graph.local(call.args[0][1])
     graph.alloca(root, "ptr")
-    assert ".args.operand." in graph.kernel.value_name(root)
+    assert ".result.operand." in graph.kernel.value_name(root)
     return root
 
 
@@ -375,7 +375,7 @@ def test_shared_landing_rejects_wrong_site_payload(tmp_path, monkeypatch, fault)
     elif fault == "source_line":
         kernel.error_edge_scalars.set_unchecked(4, 43)
     elif fault == "slot":
-        kernel.error_landing_scalars.set_unchecked(1, kernel.value_id("x.args.operand.0"))
+        kernel.error_landing_scalars.set_unchecked(1, kernel.value_id("x.result.operand.0"))
     with pytest.raises(AssertionError):
         _assert_probe(_Graph(module, module.functions[0]))
     with pytest.raises(_REJECTED):
@@ -487,12 +487,12 @@ _ALIAS_SOURCE = '''target triple = "x86_64-unknown-linux-gnu"
 @map = internal constant i32 1
 define i64 @witness_probe() {
 entry:
-  %x.args.operand.0 = alloca ptr
-  %x.args.item.operand.1 = alloca ptr
-  store ptr null, ptr %x.args.operand.0
-  store ptr null, ptr %x.args.item.operand.1
-  %first.alias = bitcast ptr %x.args.operand.0 to ptr
-  %second.alias = bitcast ptr %x.args.item.operand.1 to ptr
+  %x.result.operand.0 = alloca ptr
+  %x.callable.operand.1 = alloca ptr
+  store ptr null, ptr %x.result.operand.0
+  store ptr null, ptr %x.callable.operand.1
+  %first.alias = bitcast ptr %x.result.operand.0 to ptr
+  %second.alias = bitcast ptr %x.callable.operand.1 to ptr
   call void (ptr, ptr) @pcc_gc_frame_enter_lifo_local(ptr @map, ptr %first.alias)
   call void (ptr, ptr) @pcc_gc_frame_enter_lifo_local(ptr @map, ptr %second.alias)
   %result = call i64 () @witness_fail()
@@ -521,14 +521,14 @@ def test_typed_alias_resolution_is_only_pointer_bitcasts(tmp_path, fault):
     # older indexed receipts and external explicit inputs can contain them.
     source = _ALIAS_SOURCE
     if fault == "cycle":
-        source = source.replace("bitcast ptr %x.args.operand.0 to ptr", "bitcast ptr %second.alias to ptr")
-        source = source.replace("bitcast ptr %x.args.item.operand.1 to ptr", "bitcast ptr %first.alias to ptr")
+        source = source.replace("bitcast ptr %x.result.operand.0 to ptr", "bitcast ptr %second.alias to ptr")
+        source = source.replace("bitcast ptr %x.callable.operand.1 to ptr", "bitcast ptr %first.alias to ptr")
     elif fault == "integer_roundtrip":
-        source = source.replace("%first.alias = bitcast ptr %x.args.operand.0 to ptr",
-                                "%integer = ptrtoint ptr %x.args.operand.0 to i64\n"
+        source = source.replace("%first.alias = bitcast ptr %x.result.operand.0 to ptr",
+                                "%integer = ptrtoint ptr %x.result.operand.0 to i64\n"
                                 "  %first.alias = inttoptr i64 %integer to ptr")
     elif fault == "wrong_root":
-        source = source.replace("%first.alias = bitcast ptr %x.args.operand.0 to ptr",
+        source = source.replace("%first.alias = bitcast ptr %x.result.operand.0 to ptr",
                                 "%unrelated = alloca ptr\n"
                                 "  store ptr null, ptr %unrelated\n"
                                 "  %first.alias = bitcast ptr %unrelated to ptr")
@@ -545,7 +545,7 @@ def test_typed_alias_resolution_is_only_pointer_bitcasts(tmp_path, fault):
             assert_indexed_compiler_two_root_error_edge([_raw(tmp_path, module)])
 
 
-@pytest.mark.parametrize("slot_name", ["x.args.operand.0", "spare.payload"])
+@pytest.mark.parametrize("slot_name", ["x.result.operand.0", "spare.payload"])
 def test_cleanup_cannot_double_as_inline_landing(tmp_path, monkeypatch, slot_name):
     from pcc.backend.self_backend_verify import verify_parsed_module
 
@@ -553,7 +553,7 @@ def test_cleanup_cannot_double_as_inline_landing(tmp_path, monkeypatch, slot_nam
     function = module.functions[0]
     kernel = get_indexed_function_kernel(function)
     graph = _Graph(module, function)
-    if slot_name == "x.args.operand.0":
+    if slot_name == "x.result.operand.0":
         slot = _fixture_operand_root(graph)
     else:
         slots = [index for index, name in enumerate(kernel.value_names)

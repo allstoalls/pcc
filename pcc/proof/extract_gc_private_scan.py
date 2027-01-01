@@ -108,7 +108,7 @@ PINS={'py_gen.py': {'_frame_list_raw': '6a0ed38f702f0ff855b5363a85e0205be75f0a0c
                                   'py_class_set_metaclass': '237b04e97023d1107b19344fc30cb42461efec3c5f4344458859b0e279783002',
                                   'py_class_add_method': '0106c6f747e21a97d8c5dadbbadecd6ae94e4ce5059686e5f512bf52ae488774',
                                   'py_class_setattr': '60524516e15ea2269437a21437dab04c2a61690128d7c1686d19b3a393c63a96'},
- 'py_class_create.py': {'py_class_new': '54f6a571a813d0749b2249e64b599630dc9f0d9a565604627604b8c6d03f0291'},
+ 'py_class_create.py': {'py_class_new': '8c4fca6285a8316546070f35d3f25a11b63edc4fb536d064a87b6d41a6a9d337', '_class_new_body': '392568ca0d22914e6b9498c78498a11680e2fc9762143c1ae90df48e5e6e3e6d'},
  'py_tuple.py': {'py_tuple_new': '1a4fc3f030e19a837042e34a3f3ee9640d64761297fd098a6d230a91960467ef',
                                   'py_tuple_set_item': 'e6b5e8fce6769de618ab4c1cab940e97390c66a2d24b2afda169bfc91cf7a491',
                                   'py_tuple_from_owned_roots': '5a37865770509d87ac0e3d7fff0a4b6b7032ca38511fe124c26c2b5673dfc949',
@@ -117,15 +117,15 @@ PINS={'py_gen.py': {'_frame_list_raw': '6a0ed38f702f0ff855b5363a85e0205be75f0a0c
  'py_capi_collections_runtime.py': {'PyTuple_New': '729e791cd130bc908e9ae00443479ee04996b1c75757576c4238ef5bb73136c5',
                                   'PyTuple_SetItem': 'e09df645ef6cc14bfbe27f8f3488eadf048363b064791a47fa0476e70878ec2d'},
  'py_obj.py': {'pcc_gc_store_field_ptr': '96dffc62aca59ec8499f702be81c03898055aeff2d1a675e3ecda70468046978',
-               'pcc_gc_alloc': 'a8672d602bdee45b85f5506d9c82f6db95cdce69480b06a5bafa23abd231eb82',
+               'pcc_gc_alloc': '18570384dfcca6009e96de458570868056767005e32edb255e7a752d2db707e2',
                'pcc_gc_store_ptr': '6acb125c44804a62ed807fc328596e7ed6545c92c005d666433e7db02fd5bb7b'},
- 'freestanding_allocator.py': {'pcc_allocator_alloc_live_alone': '2a9217189ef93714eec6f3560184b95fcb2686d562809db7aa74e2cbbc7e37d1'},
+ 'freestanding_allocator.py': {'pcc_allocator_alloc_live_alone': 'b34b80f9d4836c748b0c284841b503b1f4f1dbba7535c6311b28c6846039283a'},
  'freestanding_gc_tracking.py': {'py_gc_track': 'b1910cf03239fef210f28dafa25e00e7f394cb6e7a748d41aabdc596253ad159',
                                  'py_gc_untrack': '7760cdb822d89c92ad1073737410585cfaf172cf43974e522f4b3f185e580fae',
                                  '_release_tracked_view': '5507b596046203f058eaa4c2a4dccfcc5a9b37ef19bef4622e4013f97da76605',
                                  'pcc_gc_tracking_enter_flag_mode': 'a8ba2868fe71d37cc938aaf268c2677f06a5042c855e48c806fb26d5a300b5fa'},
  'freestanding_gc_cycle_incremental.py': {'_scan_requires_stop': '4b99c3e4babbfe38f610d5f75577a08a3135be13de1a934384092938dba5857c',
-                                             '_scan': '5cb39f74410fa69270a055aa8611f26d710dcbb0c930318dc62ae3851ac4fcc9',
+                                             '_scan': 'f38e0d9422473dab7977aadec49e255e2a1537d730cb70501d1e26386b9393a4',
                                              '_stop': 'c4f79411f619abf9a4bb981ec7948c9d967d1faa238df7de3a764ced104cb991',
                                              '_concurrent_batch': 'b36a7193dcc00302fd72851956bc310fe27e586a5c3ab25dbebdc29b522795d2',
                                              '_demote': '10ec559c5b6d411df06f241d0a2144f8ec537dab2e0fc5ddfcbb228996c5d794'},
@@ -230,7 +230,8 @@ Object/flag
 identity, a successful stop and the existing exact disposition proof are
 premises. The Done value below is only the absence of a request in this
 projection, not a completed physical visit. No statement about other
-object families is made here.
+object families is made here. A raw writable instance dictionary alias has a
+separate post-stripe admission in gc_instance_dict_alias_source.
 """
 from __future__ import annotations
 from pcc.proof.runtime import Bool, Nat

@@ -277,6 +277,13 @@ class C:
     def __class_getitem__(cls, item: int): return item
 for v in (C.m, C.s, C.c, C.p.fget, C.p.fset, C.Inner.deep, C.__init__, C._C__private, C.__new__, C.__init_subclass__, C.__class_getitem__, C(1).m):
     print(v.__name__, v.__annotations__)
+class D:
+    @classmethod
+    def __init_subclass__(cls, tag: str = "t") -> None: cls.tag = tag
+    @classmethod
+    def __class_getitem__(cls, item: int) -> str: return cls.tag * item
+class E(D, tag="e"): pass
+print(D.__init_subclass__.__annotations__, D.__class_getitem__.__func__.__annotations__, E[2], E.tag)
 print(get_type_hints(C.m), get_type_hints(C.c), inspect.signature(C), inspect.signature(C(1).m), C.c(3).a, C(1).p)
 """
 

@@ -23,7 +23,7 @@ PINS={'py_module_attrs_runtime.py': {'_module_attrs_mutex': '2012fc3cac88c822791
                                 '_name_entry_retire': 'b61bc28d5cd11c5b7d94a31966db20393e97019514dfc53db92ba3846c7e93ab',
                                 '_name_table_grow': 'b4f273e02216f0ae1c12c0db3da5bf83cd31158a6fab9d29a2c6d1f363fc3589'},
  'py_dict.py': {'py_dict_setdefault_slots': '5e1506ddd1781ac4f652d8bab8501a8889ff4a792bf760ace6a5ed3e370777d1',
-                '_dict_set_gc0_locked': 'e8da975a9401a05e0804f6ed7c59b5e365e36bb6b8d4d76d89ecb290f614d80b',
+                '_dict_set_gc0_locked': 'ad34848225237b4fcbf7f78a226827e249142c73c3d0e0367b4ef0986c64660b',
                 '_dict_slot_set_bound': '17e0647bcef39457a2a43d57eae299f8da639ebb1470cb7fb25bfe9941ea7449',
                 '_dict_slot_set_core': 'fd19e17c38fd8e7672687871860cc6a49837d98551033259ad5910ee3f84d70c',
                 '_dict_insert_rooted_slot': '3c2b96980e20db7528b727063bd4590b330f93aaaf11f979b1d9efe78032e936',

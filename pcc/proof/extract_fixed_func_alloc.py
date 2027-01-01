@@ -14,11 +14,11 @@ from pathlib import Path
 import re
 import sys
 
-from pcc.proof import extract, extract_lone_birth
+from pcc.proof import extract
 from pcc.proof.extract_counted import Counted, HEADER_FLAGS
 from pcc.proof.extract_root_transfer import normalized, expression, validate_bindings
 from pcc.proof.extract_described_copy import functions
-from pcc.proof.ways import without
+from pcc.proof.long_ways import answered_no
 
 RUNTIME = Path(extract.RUNTIME)
 OBJECTS = RUNTIME / 'py_obj.py'
@@ -53,7 +53,7 @@ def require(ok, what):
 def long_way(node):
     # What only the one thread of a process does first is what follows, in
     # the same order: lone_birth.py.
-    return without(node,extract_lone_birth.SHORT)
+    return answered_no(node)
 
 
 def declaration(tree,text):
@@ -168,7 +168,7 @@ def translate(objects=OBJECTS,func=FUNC,allocator=ALLOCATOR,abi=ABI,codegen=CODE
                   ('object.header.refcount_offset','PYOBJECTHEADER_REFCOUNT_OFFSET'),('object.header.type_tag_offset','PYOBJECTHEADER_TYPE_TAG_OFFSET'),('object.header.flags_offset','PYOBJECTHEADER_FLAGS_OFFSET')]:
         require(cabi[key]==values[n],'runtime/codegen ABI '+key)
     of,ff,af=functions(ot),functions(ft),functions(at)
-    actual=of['pcc_gc_alloc'];ctor=ff['_func_new'];selector=af['pcc_allocator_object_size_class']
+    actual=long_way(of['pcc_gc_alloc']);ctor=ff['_func_new'];selector=af['pcc_allocator_object_size_class']
     require([a.arg for a in actual.args.args]==['size','type_tag','flags'] and all(normalized(a.annotation)==expression('int') for a in actual.args.args)
             and actual.returns is None and not any((actual.args.posonlyargs,actual.args.kwonlyargs,actual.args.vararg,actual.args.kwarg,actual.args.defaults))
             and [normalized(d) for d in actual.decorator_list]==[expression('c_abi_export("pcc_gc_alloc")')],'ordinary allocator signature')
@@ -182,7 +182,6 @@ def translate(objects=OBJECTS,func=FUNC,allocator=ALLOCATOR,abi=ABI,codegen=CODE
         require([normalized(d) for d in af[name].decorator_list]==[expression(f'c_abi_export({name!r})')],'allocator boundary export '+name)
     require(sum(normalized(n)==expression('pcc_allocator_object_size_class(size)') for n in ast.walk(af['pcc_allocator_alloc_object']))==1,'actual selector call')
     require(sum(normalized(n)==expression('store_i64(user, GRANULE_REQUESTED_SIZE_OFFSET, size)') for n in ast.walk(af['pcc_allocator_alloc_object']))==1,'actual requested size write')
-    actual=long_way(actual)
     size,tag,flags=fixed_call(ctor,values);positions=source_order(actual)
     atomics=[n for n in ast.walk(actual) if isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id=='atomic_load_i32']
     require(len(atomics)==1 and normalized(atomics[0])==expression('atomic_load_i32(global_addr("pcc_gc_backend_frozen"),0,"acquire")'),'actual frozen acquire')

@@ -75,7 +75,9 @@ def test_actual_resume_and_coroutine_readers_at_the_state_boundaries():
     read = coro["py_coroutine_async_yielded"]
     token = object()
     for line in (0, 1, (1 << 20) - 1):
-        host = SimpleNamespace(module=SimpleNamespace(source_span=SimpleNamespace(line=line)))
+        host = SimpleNamespace(
+            module=SimpleNamespace(source_span=SimpleNamespace(line=line)), _stands_for_c_code=lambda: False,
+        )
         for resume in (1, (1 << 21) - 1):
             marked = _state_word(host, resume, yield_layout=list(LAYOUT))
             assert 0 < marked < 1 << 63

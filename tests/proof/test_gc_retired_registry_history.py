@@ -16,7 +16,7 @@ def test_current_retirement_and_history_sources():
 
 def test_independent_retired_registry_history(tmp_path):
     certificate = tmp_path / "retired-registry-history.cert"
-    for command in (["-m", "pcc.proof", "export", str(certificate), str(PROOF / "gc_retired_registry_history.py")],
+    for command in (["-m", "pcc.proof", "export", str(certificate), str(PROOF / "gc_retired_registry_history.py"),str(PROOF / "gc_disposal_slot_registry_frame.py")],
                     ["-m", "pcc.proof.recheck", str(certificate)]):
         result = subprocess.run([sys.executable, *command], capture_output=True, text=True, timeout=1800)
         assert result.returncode == 0, (result.stdout, result.stderr)

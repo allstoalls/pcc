@@ -23,6 +23,9 @@ MAKEFILE = RUNTIME_DIR / "Makefile"
 
 PUBLIC_SYMBOLS = {"py_gc_track", "py_gc_untrack"}
 INTERNAL_SYMBOLS = {
+    # Where py_gc_track and py_gc_untrack go on, unless the only thread is done.
+    "pcc_gc_track_shared",
+    "pcc_gc_untrack_shared",
     # Per-thread batches of the flag-mode tracked count.
     "pcc_gc_tracked_count_note",
     "pcc_gc_tracked_count_flush",
@@ -355,7 +358,7 @@ def test_gc_tracking_has_one_strict_source_owner_and_one_unlink_rule():
     assert "pcc_thread_no_park_exit()" in tracking
     assert "_POOL_LIMIT: i64 = 4096" in tracking
     assert "count >= _POOL_LIMIT" in tracking
-    for name in ("py_gc_track", "py_gc_untrack"):
+    for name in ("_track_shared", "_untrack_shared"):
         port_body = tracking.split("def " + name, 1)[1].split("\n\n@", 1)[0]
         assert "_tracked_table_owned_by_current()" in port_body
         assert "_tracked_shard_lock(index)" in port_body
@@ -395,6 +398,8 @@ def test_gc_tracking_object_has_exact_raw_closure_and_atomic_lock(
     assert defined == PUBLIC_SYMBOLS | INTERNAL_SYMBOLS | {
         "pcc_tls_tracked_delta", "pcc_tls_young_log_chunk", "pcc_tls_young_log_unbuffered",
         "pcc_gc_cycle_young_request",
+        # The log of the only thread.
+        "pcc_alone_young_log",
     }
     assert "cmpxchg ptr" in ir_text
     assert "acq_rel acquire" in ir_text

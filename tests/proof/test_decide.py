@@ -3,18 +3,20 @@
 from __future__ import annotations
 
 import random
+from itertools import product
 from pathlib import Path
 
 import pytest
 
-from pcc.proof import rules_check, rules_decide, rules_normal
+from pcc.proof import rules_check, rules_decide, rules_normal, rules_syntax
 from pcc.proof.kernel import Context, KernelError
-from pcc.proof.prelude import Cons, Inl, Nil
+from pcc.proof.prelude import Cons, Inl, Just, Nil
 from pcc.proof.rules_falsity import finished
 from pcc.proof.rules_typing import Empty_, More
 from pcc.proof.session import CheckError, Session
 from tests.proof.test_rules import (
-    CONTEXTS, NUMBER_CONTEXTS, A, L, N, P, S, V, Z, from_core, kernel_with_numbers, terms_of_size, terms_with_numbers, to_core,
+    ARROWS, CONTEXTS, FIRST_CASES, FUEL, MOTIVES, NUMBER_CONTEXTS, NUMBERS, RECURSION_CONTEXTS, STEPS, A, L, N, P, R, S, V, Z, from_core,
+    kernel_with_numbers, numeral, terms_of_size, terms_with_numbers, to_core,
 )
 
 #: The theorems as they are to be read. Each states its claim again, so a weaker theorem fails here.
@@ -72,13 +74,20 @@ MUTANTS = {
     "a successor is typed whatever its part reduces to": (
         "OfSucc(Convert(p, 0, dp, Same(alike_reduct(p, r)), OfNum()))", "OfSucc(Convert(p, 0, dp, Same(alike_reduct(p, run)), OfNum()))",
     ),
+    "a recursion is a successor": ("        case Rec(_, _, _, _):\n            return 8", "        case Rec(_, _, _, _):\n            return 7"),
+    "the first case of a recursion is checked as a number": (
+        "checked(norm, ctx, z, App(p, Zero()), level, valid, motive_at(ctx, p, Zero(), level, dp, OfZero()), zero)",
+        "checked(norm, ctx, z, Num(), 0, valid, OfNum(), zero)",
+    ),
 }
 
 
 @pytest.mark.parametrize("name", MUTANTS)
 def test_a_wrong_decision_is_refused(name):
     old, new = MUTANTS[name]
-    text = Path(rules_decide.__file__).read_text("utf-8")
+    syntax = ("terms of two kinds are the same", "zero is the type of numbers", "a recursion is a successor")
+    source = rules_syntax if name in syntax else rules_decide
+    text = Path(source.__file__).read_text("utf-8")
     assert text.count(old) == 1
     with pytest.raises(CheckError):
         Session()._check_source("<mutant>", "mutant", text.replace(old, new))
@@ -150,6 +159,23 @@ def test_the_kernel_agrees_on_numbers(name, norm):
     leaves = [V(index) for index in range(4)] + [S(0), N(), Z()]
     accepted = sum(pair.compare(term) for size in (1, 2, 3, 4) for term in terms_with_numbers(size, leaves, known))
     assert accepted > 20
+
+
+@pytest.mark.parametrize("name", RECURSION_CONTEXTS)
+def test_the_kernel_agrees_on_recursion(name, norm):
+    # Every second of each kind of part: the decision takes about a second for a recursion that it accepts.
+    pair = Pair(norm, *RECURSION_CONTEXTS[name])
+    accepted = sum(pair.compare(R(*parts)) for parts in product(MOTIVES[:4], FIRST_CASES[::2], STEPS[::2], NUMBERS[::2]))
+    assert accepted > 3
+
+
+def test_a_recursion_in_a_type_is_reduced_without_a_bound(norm):
+    """``ARROWS 2`` reduces in five steps. ``infer`` with three does not find the function type; the decision has no bound."""
+    pair = Pair(norm)
+    term = L(A(ARROWS, numeral(2)), A(A(V(0), Z()), Z()))
+    assert pair.compare(term) and pair.decided_type(term) == P(P(N(), P(N(), N())), N())
+    assert not isinstance(rules_check.infer(3, Nil(), term, Empty_()), Just)
+    assert isinstance(rules_check.infer(FUEL, Nil(), term, Empty_()), Just)
 
 
 def test_the_kernel_agrees_on_terms_with_redexes(norm):

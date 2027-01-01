@@ -28,7 +28,9 @@ def geometry_namespace():
         assert words is not None and offset >= 0 and offset % 8 == 0
         assert offset // 8 < len(words), 'descriptor table read outside supplied memory'
         return words[offset // 8]
-    ns = {'i64': int, 'c_abi_export': lambda _: lambda f: f,
+    def extern(name, arguments, result):  # version 3 has tests of its own (test_deferred_counts_native)
+        return lambda *values: pytest.fail(name + ' is not for these descriptors')
+    ns = {'i64': int, 'extern': extern, 'c_ptr': None, 'c_int64': None, 'c_abi_export': lambda _: lambda f: f,
           'ptr_is_null': lambda p: int(p is None), 'load_i64': checked_load,
           'load_ptr': checked_load,
           'store_ptr': lambda p, off, val: p.__setitem__(off // 8, val),
@@ -506,10 +508,12 @@ def test_descriptor_geometry_emits_owned_64_bit_cross_target_objects(tmp_path, m
     if 'windows' in target:
         from pcc.backend.coff_x86_64 import parse_object
         symbols = parse_object(image).symbols
-        assert [s.name for s in symbols if s.name and s.section == 0] == []
+        assert [s.name for s in symbols if s.name and s.section == 0] == ['pcc_gc_deferred_visit_slots_slice']
         defined = {s.name for s in symbols if s.section > 0}
     else:
-        assert object_symbols(obj, undefined=True).stdout == ''
+        # The collector's visitor for objects that count references from memory only.
+        assert object_symbols(obj, undefined=True).stdout.split()[-1].lstrip('_') == 'pcc_gc_deferred_visit_slots_slice'
+        assert len(object_symbols(obj, undefined=True).stdout.splitlines()) == 1
         defined = {line.split()[-1].lstrip('_') for line in object_symbols(obj).stdout.splitlines()}
     assert {'pcc_gc_described_extent', 'pcc_gc_described_slot_count', 'pcc_gc_described_slot_offset',
             'pcc_gc_described_initialize_private','pcc_gc_described_visit_slots_slice'} <= defined

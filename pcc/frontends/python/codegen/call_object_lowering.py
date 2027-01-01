@@ -42,6 +42,7 @@ from pcc.frontends.python.py_ast import (
 )
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.call_resolution_lowering import _static_default_literal
+from pcc.frontends.python.codegen.constant_tuples import constant_tuple
 from pcc.frontends.python.codegen.class_body_scope import class_frame_follows
 from pcc.frontends.python.codegen.class_model_lowering import _class_type_like
 from pcc.frontends.python.codegen.name_lowering import check_class_bound
@@ -57,10 +58,17 @@ from pcc.frontends.python.codegen.static_object_operands import (
 )
 from pcc.frontends.python.codegen.errors import CPythonValueRequired, L1CodegenError
 from pcc.frontends.python.codegen.hoist_boxing import closure_boxed_parameters
-from pcc.frontends.python.codegen.local_bound_lowering import check_local_bound, is_unpublished_def
+from pcc.frontends.python.codegen.local_bound_lowering import check_local_bound, is_bound_here, is_unpublished_def
 from pcc.frontends.python.codegen.ownership_lowering import operand_just_emptied
 from pcc.frontends.python.codegen.cpy_import_state import (
     live_import_name_slot,
+)
+from pcc.frontends.python.codegen.operand_cells import (
+    ErrorExitCells,
+    call_words_array,
+    shared_place,
+    check_reused_cell,
+    operand_cells,
 )
 from pcc.frontends.python.codegen.operand_owner import PLAIN_OPERANDS
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
@@ -452,6 +460,18 @@ def name_keeps_operand(host, expr, later) -> bool:
     return True
 
 
+def _operand_is_quiet(host, expr) -> bool:
+    """Whether evaluating ``expr`` runs nothing and cannot fail: a constant or
+    a local that is bound. What was evaluated before it is the same after."""
+    if not isinstance(expr, PLAIN_OPERANDS):
+        return False
+    if not isinstance(expr, Name):
+        return True
+    context = getattr(host, "_class_namespace_context", None)
+    return (expr.ident in host.env and is_bound_here(host, expr)
+            and (context is None or context[0] is not host.current_function))
+
+
 # A direct user call passes object arguments as raw pointers. The callee
 # stores them in its borrowed parameter frame before its first application
 # gate, and a moving collector relocates only while every mutator is parked at
@@ -466,6 +486,8 @@ _ROOTS_CLEANUP_HELPERS = {
     4: "py_cleanup_four_roots_preserving_exception",
     5: "py_cleanup_five_roots_preserving_exception",
 }
+# What the shape of a call with unpacked operands has room for.
+_UNPACKED_OPERANDS = 16
 # Root names of a runtime call's operands, and how many parts of an f-string
 # py_str_concat_parts joins at once.
 _OPERAND_LABELS = (".left", ".right", ".third", ".fourth", ".fifth", ".sixth")
@@ -700,14 +722,11 @@ class CallObjectLoweringMixin:
         # statements. Each activation still enters a fresh frame. Both
         # take/release and every exceptional cleanup empty the slot before
         # the next statement can execute.
-        cursor = getattr(self, "_operand_scratch_cursor", -1)
-        reuse = (cursor >= 0 and not generator_resume
-                 and self._operand_scratch_function is self.current_function
-                 and self._operand_scratch_entry is self._current_entry_block)
-        if reuse:
-            self._operand_scratch_cursor = cursor + 1
-            if cursor < len(self._operand_scratch_slots):
-                slot = self._operand_scratch_slots[cursor]
+        cells = operand_cells(self) if lifo else None
+        if cells is not None:
+            slot = cells.take()
+            if slot is not None:
+                check_reused_cell(self, slot)
                 self._emit_current_gc_frame_enter_lifo(self._gc_one_slot_frame_map(), slot)
                 return slot
         name = self._fresh(label + ".operand")
@@ -716,9 +735,13 @@ class CallObjectLoweringMixin:
             self._emit_current_gc_frame_enter_lifo(self._gc_one_slot_frame_map(), slot)
         else:
             from pcc.frontends.python.codegen.generator_lowering import (
-                bind_generator_operand_root,
+                bind_generator_operand_root, note_generator_operand, take_generator_operand,
             )
+            slot = take_generator_operand(self)
+            if slot is not None:
+                return slot
             slot, flag = bind_generator_operand_root(self, name)
+            note_generator_operand(generator_contexts[-1], slot)
         if not hasattr(self, "_slot_call_root_records"):
             self._slot_call_root_records = []
         record = (slot, flag, lifo)
@@ -727,8 +750,8 @@ class CallObjectLoweringMixin:
         if not hasattr(self, "_slot_call_root_record_index"):
             self._slot_call_root_record_index = {}
         self._slot_call_root_record_index[id(slot)] = (record_index, record)
-        if reuse:
-            self._operand_scratch_slots.append(slot)
+        if cells is not None:
+            cells.add(slot)
         return slot
 
     def _slot_call_root_is_registered(self, slot) -> bool:
@@ -856,6 +879,7 @@ class CallObjectLoweringMixin:
             if self._value_is_never_gc_object(slot) or self._slot_call_only_reads(slot):
                 continue
             _slot, flag, lifo = self._slot_call_root_record(slot)
+            self._note_operand_end(slot)
             emptied = operand_just_emptied(self, slot)
             if flag is not None:
                 self.builder.store(ir.Constant(_I1, 0), flag)
@@ -868,6 +892,12 @@ class CallObjectLoweringMixin:
                 )
             if lifo:
                 self._emit_gc_frame_leave_lifo_for_slot(slot)
+
+    def _note_operand_end(self, slot) -> None:
+        """The code being written ends the owner in ``slot``."""
+        cells = operand_cells(self)
+        if cells is not None:
+            cells.note_end(slot)
 
     def _slot_call_only_reads(self, slot) -> bool:
         """Whether an operand's ``slot`` keeps its object after the operation:
@@ -1043,14 +1073,23 @@ class CallObjectLoweringMixin:
         """Let the function's error exit empty ``slot``, before the cells and
         names that were there earlier, as the edges' own programs do."""
         function = self.current_function
-        emptied = self._fn_err_exit_operands.setdefault(function.name, {})
-        if id(slot) in emptied:
+        emptied = self._fn_err_exit_operands.get(function.name)
+        if emptied is None:
+            emptied = ErrorExitCells()
+            self._fn_err_exit_operands[function.name] = emptied
+        if id(slot) in emptied.members:
             return
-        emptied[id(slot)] = slot
+        emptied.members[id(slot)] = slot
+        cells = operand_cells(self)
+        place = cells.place(slot) if cells is not None else -1
+        index, offset = emptied.position_for(place)
+        exit_block = self._fn_err_exit_blocks[function.name]
+        written = len(exit_block._instrs)
         saved_block = self.builder._block
         saved_position = self.builder._pos
-        self.builder.position_before(self._fn_err_exit_blocks[function.name]._instrs[0])
+        self.builder.position_before(exit_block._instrs[offset])
         self.builder.call(self._roots_cleanup_helper(1), [self._as_gc_ptr(slot)])
+        emptied.order.insert(index, (place, len(exit_block._instrs) - written))
         self.builder.position_at_end(saved_block)
         self.builder._pos = saved_position
 
@@ -1379,14 +1418,20 @@ class CallObjectLoweringMixin:
         span = getattr(expr, "span", None)
         if span is not None:
             self.module.source_span = span
+        cells = operand_cells(self)
+        taken = cells.cursor if cells is not None else 0
+        output = None
         try:
             if later is not None:
                 kept = self._slot_call_name_operand(expr, later)
                 if kept is not None:
                     return kept
                 borrow_stable = True
-            return self._emit_slot_call_operand_lowered(expr, label, borrow_stable, callee)
+            output = self._emit_slot_call_operand_lowered(expr, label, borrow_stable, callee)
+            return output
         finally:
+            if cells is not None:
+                cells.give_back(taken, output)
             self.module.source_span = previous_span
 
     def _slot_call_name_operand(self, expr: Expr, later):
@@ -1411,7 +1456,11 @@ class CallObjectLoweringMixin:
         if not getattr(self, "_generator_ctx_stack", ()):
             constant = emit_nonmoving_literal_operand(self, expr)
             if constant is not None:
-                slot = self._alloca_in_entry(_CSTR, name=self._fresh(label + ".constant"))
+                # The place of one constant never has another word, so all its
+                # uses in a function have that place.
+                slot = shared_place(
+                    self, (type(expr).__name__, getattr(expr, "value", None)), _CSTR, label + ".constant",
+                )
                 self.builder.store(constant, slot)
                 self._slot_call_read_operands[id(slot)] = slot
                 return slot
@@ -1497,13 +1546,14 @@ class CallObjectLoweringMixin:
                 )
             # An explicit machine lane retains its pre-existing lowering and
             # ownership boundary; it never enters the exact-int producer.
-        if (isinstance(expr, TupleExpr) and 1 <= len(expr.elems) <= 8
+        constant = constant_tuple(self, expr)
+        if (constant is None and isinstance(expr, TupleExpr) and 1 <= len(expr.elems) <= 8
                 and not getattr(self, "_generator_ctx_stack", ())):
             # Fixed synchronous literals share the call-argument retaining
             # protocol. The helper keeps splats on the streaming list path;
             # empty/wide tuples and suspension keep their existing lowering.
             return self._emit_slot_call_args_tuple(expr.elems, label, display=True)
-        if isinstance(expr, (TupleExpr, ListExpr)):
+        if constant is None and isinstance(expr, (TupleExpr, ListExpr)):
             return self._emit_slot_call_sequence(expr.elems, label, isinstance(expr, TupleExpr))
         if isinstance(expr, DictExpr):
             return self._emit_slot_call_dict(expr.pairs, expr.span, label)
@@ -2257,6 +2307,7 @@ class CallObjectLoweringMixin:
                         return ir.Constant(_CSTR, None)
                     break
         _slot, flag, lifo = self._slot_call_root_record(slot)
+        self._note_operand_end(slot)
         if lifo:
             self._emit_gc_frame_leave_lifo_for_slot(slot)
         if flag is not None:
@@ -2373,6 +2424,8 @@ class CallObjectLoweringMixin:
                 name=self._fresh("call.slot.list"),
             )
             self._publish_slot_call_owned(sequence, value, label="argument list")
+            cells = operand_cells(self)
+            taken = cells.cursor if cells is not None else 0
             for elem in elems:
                 splat = (isinstance(elem, Call) and isinstance(elem.func, Name)
                          and elem.func.ident in ("*", "__starred__") and len(elem.args) == 1)
@@ -2396,6 +2449,8 @@ class CallObjectLoweringMixin:
                     (sequence, item), span=source.span,
                 )
                 self._release_slot_call_roots((item,))
+                if cells is not None:
+                    cells.give_back(taken)
                 roots.pop()
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
@@ -2429,7 +2484,8 @@ class CallObjectLoweringMixin:
         It is ``output`` for a classmethod: that root, empty until the call,
         owns the class while the arguments are evaluated. Who cleans up after
         the call already has it. pcc/proof/method_roots.py."""
-        first = self._alloca_in_entry(_CSTR, self._fresh(label + ".first"), init_null=True)
+        # The runtime writes it on every way, and it is read right after.
+        first = shared_place(self, "method.first", _CSTR, label + ".first")
         self._publish_slot_call_owned(method, self.builder.call(
             self.runtime["py_load_method_roots"],
             [self._as_gc_ptr(receiver), name_ptr, self._as_gc_ptr(first), self._as_gc_ptr(output),
@@ -2544,6 +2600,15 @@ class CallObjectLoweringMixin:
         # CPython locates LOAD_ATTR and CALL.
         load_span = attr_span if attr_span is not None else span
         keyword_sources = self._can_call_keyword_sources(positional, keywords)
+        if (self._can_call_unpacked(positional, keywords) and self.builder._direct_indexed_no_text
+                and not self._value_is_never_gc_object(receiver)):
+            first = self._emit_method_load_of_roots(
+                receiver, self._attr_name_ptr(attr_name), attr_name, method, output, load_span, label,
+            )
+            self._emit_slot_call_unpacked(
+                positional, keywords, branch_roots, target, label, span, output, method, first, receiver,
+            )
+            return tuple(branch_roots[len(roots):])
         if ((keyword_sources or not keywords)
                 and self._loads_method_of_roots(_call_operands(positional, keywords), receiver)):
             first = self._emit_method_load_of_roots(
@@ -2709,9 +2774,7 @@ class CallObjectLoweringMixin:
             # Every captured owner remains in its registered slot across
             # allocation, collection and generated suspension/continuation.
             if items and not getattr(self, "_generator_ctx_stack", ()):
-                sources = self._alloca_in_entry(
-                    ir.ArrayType(_CSTR, len(items)), name=self._fresh(label + ".sources"),
-                )
+                sources = call_words_array(self, len(items), label + ".sources")
                 for index, item in enumerate(items):
                     address = self.builder.gep(
                         sources, [ir.Constant(_I32, 0), ir.Constant(_I32, index)],
@@ -2730,6 +2793,7 @@ class CallObjectLoweringMixin:
                 # executing another retaining store against an empty slot.
                 for item in reversed(items):
                     _slot, flag, lifo = self._slot_call_root_record(item)
+                    self._note_operand_end(item)
                     if flag is not None:
                         self.builder.store(ir.Constant(_I1, 0), flag)
                     if lifo:
@@ -2915,7 +2979,7 @@ class CallObjectLoweringMixin:
         """The addresses of ``sources`` side by side, or NULL for none."""
         if not sources:
             return ir.Constant(_CSTR, None)
-        array = self._alloca_in_entry(ir.ArrayType(_CSTR, len(sources)), name=self._fresh(name))
+        array = call_words_array(self, len(sources), name)
         for index, source in enumerate(sources):
             address = self.builder.gep(array, [ir.Constant(_I32, 0), ir.Constant(_I32, index)])
             self.builder.store(self._as_gc_ptr(source), address)
@@ -2998,9 +3062,7 @@ class CallObjectLoweringMixin:
         if plan is not None:
             words = [words[i] for i in plan.order]
             counts = plan.counts
-        array = self._alloca_in_entry(
-            ir.ArrayType(_CSTR, len(words)), name=self._fresh(label + ".keyword.sources"),
-        )
+        array = call_words_array(self, len(words), label + ".keyword.sources")
         for index, word in enumerate(words):
             address = self.builder.gep(array, [ir.Constant(_I32, 0), ir.Constant(_I32, index)])
             self.builder.store(word, address)
@@ -3013,6 +3075,103 @@ class CallObjectLoweringMixin:
         )
         self._slot_call_note_published(output)
         self._slot_call_check_status(status, "keyword call", span)
+        self._emit_post_call_err_check(span)
+
+    def _can_call_unpacked(self, positional, keywords):
+        """Whether the runtime can unpack the operands of a call from their slots."""
+        if (not self._has_unpacked_operands(positional, keywords)
+                or len(positional) + len(keywords) > _UNPACKED_OPERANDS
+                or getattr(self, "_generator_ctx_stack", ())
+                or getattr(self, "_async_body_depth", 0)
+                or getattr(self, "_runtime_port_module", False)
+                or getattr(self, "_freestanding_module", False)):
+            return False
+        return not any(self._expr_returns_unsafe_raw_pointer(self._slot_call_deferred_star((operand,)) or operand)
+                       for operand in _call_operands(positional, keywords))
+
+    def _emit_hold_star(self, slot, span, label):
+        """Make the operand of ``*x`` in ``slot`` the tuple of its items."""
+        status = self.builder.call(
+            self.runtime["py_call_hold_star"], [self._as_gc_ptr(slot)], name=self._fresh(label + ".star"),
+        )
+        self._slot_call_check_status(status, "argument unpacking", span)
+        self._emit_post_call_err_check(span)
+
+    def _emit_slot_call_unpacked(self, positional, keywords, roots, target, label, span, output,
+                                 callable_root, bound_self=None, receiver=None):
+        """Call with ``*`` and ``**`` operands, which the runtime unpacks from
+        the slots that hold them (py_obj_call_unpacked_roots).
+
+        Python iterates ``*x`` before it evaluates the next operand, but the
+        only positional operand after the keywords, and merges ``**m`` before
+        the next one. So an operand stays as it is only when those that follow
+        it are quiet. Otherwise it is made a tuple, or the keywords a dict,
+        where it stands. ``bound_self`` and ``receiver`` are those of
+        _emit_slot_call_keyword_sources.
+        """
+        excluded = (output, callable_root, bound_self, receiver)
+        operands = []
+        for operand in positional:
+            operands.append(self._slot_call_deferred_star((operand,)) or operand)
+        merges = False
+        for index, (name, _) in enumerate(keywords):
+            if name == "**" and not all(_operand_is_quiet(self, value) for _, value in keywords[index + 1:]):
+                merges = True
+        for _, value in keywords:
+            operands.append(value)
+        words = []
+        names = []
+        stars = 0
+        for index, operand in enumerate(operands):
+            named = index >= len(positional)
+            if named and merges:
+                break
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            later = tuple(operands[index + 1:])
+            star = not named and operand is not positional[index]
+            hold = (star and len(positional) > 1 and not isinstance(operand, (StrLit, BytesLit))
+                    and not all(_operand_is_quiet(self, value) for value in later))
+            if (hold or isinstance(operand, Name) and operand.ident in self.env
+                    and any(slot is self.env[operand.ident][0] for slot in excluded)):
+                later = None
+            source = self._emit_slot_call_read_operand(operand, label + ".item", later)
+            roots.append(source)
+            if hold:
+                self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                self._cpy_operand_cleanup_block = self._try_err_block
+                self._emit_hold_star(source, operand.span, label)
+            if star:
+                stars |= 1 << index
+            words.append(self._as_gc_ptr(source))
+            if named:
+                name = keywords[index - len(positional)][0]
+                names.append(ir.Constant(_CSTR, None) if name == "**"
+                             else self._emit_str_literal(name).bitcast(_CSTR))
+        self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+        self._cpy_operand_cleanup_block = self._try_err_block
+        if merges:
+            source = self._emit_slot_call_kwargs_object(keywords, None, span, label + ".kwargs", callable_root)
+            roots.append(source)
+            words.append(self._as_gc_ptr(source))
+            names.append(ir.Constant(_CSTR, None))
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+        words.extend(names)
+        array = call_words_array(self, len(words), label + ".unpacked.sources")
+        for index, word in enumerate(words):
+            address = self.builder.gep(array, [ir.Constant(_I32, 0), ir.Constant(_I32, index)])
+            self.builder.store(word, address)
+        status = self.builder.call(
+            self.runtime["py_obj_call_unpacked_roots"],
+            [self._as_gc_ptr(callable_root),
+             self._as_gc_ptr(bound_self) if bound_self is not None else ir.Constant(_CSTR, None),
+             self._as_gc_ptr(array), ir.Constant(_I64, len(positional) + 256 * len(names) + 65536 * stars),
+             self._as_gc_ptr(output)],
+            name=self._fresh(label + ".invoke.unpacked"),
+        )
+        self._slot_call_note_published(output)
+        self._slot_call_check_status(status, "unpacked call", span)
         self._emit_post_call_err_check(span)
 
     def _emit_checked_allocator_call(self, expr, positional, keywords, roots, target, label,
@@ -3096,7 +3255,8 @@ class CallObjectLoweringMixin:
             if loaded_positional_method:
                 if (receiver_slot is not None or module_name is not None
                         or not isinstance(expr.func, Attr)
-                        or self._has_unpacked_operands(expr.args, expr.kwargs)):
+                        or self._has_unpacked_operands(expr.args, expr.kwargs)
+                        and not self._calls_method_of_roots(expr)):
                     raise L1CodegenError("invalid loaded method request")
                 callable_root = self._emit_slot_attribute_projection(expr.func, label + ".callable")
                 if callable_root is not None:
@@ -3185,6 +3345,11 @@ class CallObjectLoweringMixin:
                 self._slot_call_note_published(output)
                 self._slot_call_check_status(status, "object call", expr.span)
                 self._emit_post_call_err_check(expr.span)
+            elif self._can_call_unpacked(positional, keywords):
+                self._emit_slot_call_unpacked(
+                    positional, keywords, roots, target, label, expr.span, output,
+                    callable_root, bound_self, receiver,
+                )
             else:
                 args, kwargs = emit_slot_call_packs(
                     self, positional, keywords, roots, target, label, expr.span, callable_root,
@@ -3653,6 +3818,8 @@ class CallObjectLoweringMixin:
 
     def _emit_slot_call_dict(self, pairs, span, label):
         output = self._new_slot_call_root(label)
+        cells = operand_cells(self)
+        taken = cells.cursor if cells is not None else 0
         previous = self._current_try_err_block()
         target = previous if previous is not None else self._ensure_fn_err_exit()
         saved_cpy = self._cpy_operand_cleanup_block
@@ -3703,6 +3870,8 @@ class CallObjectLoweringMixin:
                     self._cpy_operand_cleanup_block = self._try_err_block
                     self._slot_call_runtime_call("py_dict_set", (output, key, item), span=span)
                 self._release_slot_call_roots(tuple(roots[1:]))
+                if cells is not None:
+                    cells.give_back(taken)
                 roots = [output]
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
@@ -3965,6 +4134,8 @@ class CallObjectLoweringMixin:
         _emit_slot_call_method_of_roots: the slots of all its operands then
         go to the call."""
         positional, keywords = self._slot_call_split_operands(expr)
+        if self._can_call_unpacked(positional, keywords):
+            return self.builder._direct_indexed_no_text
         return ((self._can_call_keyword_sources(positional, keywords) or not keywords)
                 and self._loads_method_of_roots(_call_operands(positional, keywords), None))
 

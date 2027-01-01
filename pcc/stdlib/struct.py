@@ -26,10 +26,9 @@ except ImportError:
 import operator as _operator
 import sys as _sys
 
-from pcc.extern import c_int64, c_obj, c_rawptr, extern
+from pcc.extern import c_int64, c_obj, extern
 from pcc.unsafe import (
     abi_constant, load_i8, load_i32, load_i64, null, ptr_is_null,
-    store_i8, store_i32, store_i64,
 )
 
 
@@ -64,8 +63,10 @@ def _native_payload_reads_available() -> bool:
 
 _NATIVE_PAYLOAD_READS = _native_payload_reads_available()
 
-# A fresh, unshared bytes object; the data operand may be null.
-_py_bytes_new: "extern" = extern("py_bytes_new", (c_rawptr, c_int64), c_obj)
+# A record of only ints, in one step of the runtime (py_int_convert.py).
+_pack_ints = extern("py_struct_pack_ints", (c_obj, c_int64, c_obj), c_obj)
+_unpack_ints = extern("py_struct_unpack_ints", (c_obj, c_int64, c_obj, c_int64), c_obj)
+_LONGEST_RECORD = 1 << 20
 
 
 _SIZES = {
@@ -543,44 +544,6 @@ def _unpack_native_little(
     return tuple(values)
 
 
-def _unpack_native_int_record(shape, raw, offset: int) -> tuple:
-    """Decode one ``_int_record_shape`` record from a ``bytes`` payload.
-
-    The caller bounds-checked the whole record. ``raw`` is re-read from its
-    rooted local on every load, as in ``_unpack_native_little``.
-    """
-    values = []
-    cursor: int = abi_constant("object.bytes.data_offset") + offset
-    for code in shape:
-        field: int = code
-        if field < 0:
-            cursor -= field
-            continue
-        width: int = field >> 1
-        if width == 4:
-            word: int = load_i32(raw, cursor)
-            if not field & 1:
-                word &= 0xFFFFFFFF
-            values.append(word)
-        elif width == 8:
-            numeric = load_i64(raw, cursor)
-            if not field & 1 and numeric < 0:
-                numeric = numeric + 0x10000000000000000
-            values.append(numeric)
-        elif width == 2:
-            half: int = (load_i8(raw, cursor + 1) << 8) | (load_i8(raw, cursor) & 0xFF)
-            if not field & 1:
-                half &= 0xFFFF
-            values.append(half)
-        else:
-            byte: int = load_i8(raw, cursor)
-            if not field & 1:
-                byte &= 0xFF
-            values.append(byte)
-        cursor += width
-    return tuple(values)
-
-
 def _unpack_plan(byteorder: str, plan, size: int, buffer, offset: int) -> tuple:
     # Bytes and bytearray buffers are read in place. Copying either made every
     # unpack_from O(len(buffer)) -- the self-backend stack-map validator calls
@@ -610,170 +573,30 @@ def _plan_has_float(plan) -> bool:
     return False
 
 
-def _single_int_shape(plan, byteorder: str):
-    """``(width, byteorder, sign_bit, modulus)`` for a one-integer format.
+def _int_record_codes(plan, byteorder: str, size: int):
+    """The fields of a plan of only integers and pad bytes, as the runtime
+    reads them (py_struct_pack_ints), or None.
 
-    ``"<Q"``/``"<I"``/``"<i"`` and friends are nearly every call the compiled
-    linker makes: the Mach-O relocation reader and the stack-map validator do
-    nothing else, tens of thousands of times per link.  Reading the bytes is
-    not what costs -- 200k compiled ``<Q`` reads take 0.197s through
-    ``int.from_bytes`` and 1.724s through the generic plan -- so the plan walk,
-    its values list and its result tuple are the 8.8x.
-
-    ``sign_bit``/``modulus`` are precomputed because ``int.from_bytes`` cannot
-    take ``signed=`` here: that keyword leaves a ``py_cpy_*`` call in the IR and
-    the native pipeline then replaces the whole function with a
-    fail-closed stub.  A literal or dynamic ``byteorder`` argument stays native.
+    Bytes, chars, bools and floats keep the plan walk. The codes must cover
+    all ``size`` bytes: the record is written into an uninitialised payload.
     """
-    if len(plan) != 1:
+    if size > _LONGEST_RECORD:
         return None
-    kind, width, signed, count = plan[0]
-    if kind != _KIND_INT or count != 1:
-        return None
-    if signed != 0:
-        return (width, byteorder, 1 << (width * 8 - 1), 1 << (width * 8))
-    return (width, byteorder, 0, 1 << (width * 8))
-
-
-def _int_record_shape(plan, byteorder: str, size: int):
-    """Field codes of a little-endian plan of only integers and pad bytes.
-
-    ``width * 2 + signed`` per integer value and ``-count`` per pad run.
-    Bytes, chars, bools, floats and big-endian layouts keep the plan walk.
-    The codes must cover all ``size`` bytes: the record is written into an
-    uninitialised payload.
-    """
-    if byteorder != "little":
-        return None
-    shape = []
+    codes = bytearray()
     covered = 0
     for kind, width, signed, count in plan:
         if kind == _KIND_PAD:
-            if count > 0:
-                shape.append(-count)
-                covered += count
+            covered += count
+            while count > 0:
+                run = count if count < 127 else 127
+                codes.append(128 + run)
+                count -= run
         elif kind == _KIND_INT:
-            code = width * 2 + signed
-            item = 0
-            while item < count:
-                shape.append(code)
-                item += 1
+            codes.extend(bytes((width + 16 * signed + (32 if byteorder == "big" else 0),)) * count)
             covered += width * count
         else:
             return None
-    if covered != size:
-        return None
-    return shape
-
-
-def _pack_native_int_record(shape, size: int, values):
-    """Write each integer into one fresh bytes payload, or return None.
-
-    The plan walk builds a bytes object per field and joins them; this
-    allocates only the result. Only exact ints take this route, so the
-    conversion and its errors stay with ``_pack_plan``. Range checks and
-    messages are ``_pack_int``'s, in value order; 8-byte unsigned values
-    are written as two 32-bit halves so no bigint reaches a 64-bit store.
-    """
-    for value in values:
-        if type(value) is not int:
-            return None
-    result = _py_bytes_new(null(), size)
-    cursor = abi_constant("object.bytes.data_offset")
-    value_index = 0
-    for code in shape:
-        if code < 0:
-            pad = 0
-            while pad < -code:
-                store_i8(result, cursor + pad, 0)
-                pad += 1
-            cursor = cursor - code
-            continue
-        width = code >> 1
-        numeric = values[value_index]
-        value_index += 1
-        if width == 8:
-            top = numeric >> 63
-            if code & 1:
-                if top != 0 and top != -1:
-                    raise error("argument out of range")
-                store_i64(result, cursor, numeric)
-            else:
-                if numeric < 0 or top > 1:
-                    raise error("argument out of range")
-                store_i32(result, cursor, numeric & 0xFFFFFFFF)
-                store_i32(result, cursor + 4, (numeric >> 32) & 0xFFFFFFFF)
-        else:
-            bits = width * 8
-            if code & 1:
-                limit = 1 << (bits - 1)
-                if numeric < -limit or numeric >= limit:
-                    raise error("argument out of range")
-            elif numeric < 0 or numeric >= (1 << bits):
-                raise error("argument out of range")
-            if width == 4:
-                store_i32(result, cursor, numeric)
-            elif width == 2:
-                store_i8(result, cursor, numeric & 0xFF)
-                store_i8(result, cursor + 1, (numeric >> 8) & 0xFF)
-            else:
-                store_i8(result, cursor, numeric)
-        cursor += width
-    return result
-
-
-def _qword_record_shape(plan, byteorder: str):
-    """A fixed record of two to four consecutive little-endian 64-bit integers.
-
-    Compute the arity and signed fields once, for any equivalent format
-    spelling. Padding, other widths, floats and larger records keep their
-    original plan, rather than guessing at a buffer layout.
-    """
-    if byteorder != "little":
-        return None
-    count = 0
-    signed_mask = 0
-    for kind, width, signed, repeat in plan:
-        if kind != _KIND_INT or width != 8 or repeat < 1 or count + repeat > 4:
-            return None
-        if signed:
-            signed_mask = signed_mask | (((1 << repeat) - 1) << count)
-        count += repeat
-    if count < 2:
-        return None
-    return (count, signed_mask)
-
-
-def _unpack_native_qword_record(raw: bytes, start: int, count: int, signed_mask: int) -> tuple:
-    """Read a bounds-checked immutable payload without a plan loop or list.
-
-    Each intrinsic receives the rooted bytes object, never a retained interior
-    pointer. Unsigned conversion matches the ordinary native field decoder.
-    """
-    # The private plan is not a trusted memory capability: check the actual
-    # immutable object and the exact arity before any payload read.
-    if (type(raw) is not bytes or type(start) is not int or type(count) is not int
-            or count < 2 or count > 4 or type(signed_mask) is not int
-            or start < 0 or start > len(raw) - count * 8):
-        raise error("fixed integer record is outside its buffer")
-    cursor = abi_constant("object.bytes.data_offset") + start
-    first = load_i64(raw, cursor)
-    if signed_mask & 1 == 0 and first < 0:
-        first = first + 0x10000000000000000
-    second = load_i64(raw, cursor + 8)
-    if signed_mask & 2 == 0 and second < 0:
-        second = second + 0x10000000000000000
-    if count == 2:
-        return (first, second)
-    third = load_i64(raw, cursor + 16)
-    if signed_mask & 4 == 0 and third < 0:
-        third = third + 0x10000000000000000
-    if count == 3:
-        return (first, second, third)
-    fourth = load_i64(raw, cursor + 24)
-    if signed_mask & 8 == 0 and fourth < 0:
-        fourth = fourth + 0x10000000000000000
-    return (first, second, third, fourth)
+    return bytes(codes) if covered == size else None
 
 
 class Struct:
@@ -784,21 +607,14 @@ class Struct:
         self.size = _format_size(self._fields)
         self._plan = _build_plan(self._fields)
         self._value_count = _plan_value_count(self._plan)
-        self._single_int = _single_int_shape(self._plan, self._byteorder)
-        self._qword_record = _qword_record_shape(self._plan, self._byteorder)
-        # The host oracle has no native stores; it keeps the plan walk.
+        # The host oracle has no runtime of pcc; it keeps the plan walk.
         self._int_record = (
-            _int_record_shape(self._plan, self._byteorder, self.size)
+            _int_record_codes(self._plan, self._byteorder, self.size)
             if _NATIVE_PAYLOAD_READS else None
         )
 
     def pack(self, *values) -> bytes:
-        shape = self._int_record
-        if shape is not None and len(values) == self._value_count:
-            packed = _pack_native_int_record(shape, self.size, values)
-            if packed is not None:
-                return packed
-        return _pack_plan(self._byteorder, self._plan, self._value_count, values)
+        return _packed(self, values)
 
     def unpack(self, buffer) -> tuple:
         raw = _buffer_argument(buffer)
@@ -808,56 +624,19 @@ class Struct:
             raise error(
                 "unpack requires a buffer of " + str(self.size) + " bytes"
             )
-        fixed = self._qword_record
-        if fixed is not None and _NATIVE_PAYLOAD_READS and type(raw) is bytes:
-            count, signed_mask = fixed
-            return _unpack_native_qword_record(raw, 0, count, signed_mask)
+        record = self._int_record
+        if record is not None:
+            return _unpack_ints(record, self._value_count, raw, 0)
         return _unpack_plan(self._byteorder, self._plan, self.size, raw, 0)
 
     def unpack_from(self, buffer, offset: int = 0) -> tuple:
-        shape = self._single_int
-        if shape is not None:
-            width, byteorder, sign_bit, modulus = shape
-            raw = _buffer_argument(buffer)
-            start = _normalize_offset(len(raw), offset)
-            if start + width > len(raw):
-                raise _short_buffer("unpack_from", "unpacking", start, width, len(raw))
-            if (_NATIVE_PAYLOAD_READS and byteorder == "little" and type(raw) is bytes
-                    and type(width) is int
-                    and (width == 1 or width == 2 or width == 4 or width == 8)):
-                cursor = abi_constant("object.bytes.data_offset") + start
-                if width == 8:
-                    value = load_i64(raw, cursor)
-                elif width == 4:
-                    value = load_i32(raw, cursor)
-                elif width == 2:
-                    value = (load_i8(raw, cursor + 1) << 8) | (load_i8(raw, cursor) & 0xFF)
-                else:
-                    value = load_i8(raw, cursor)
-                # The native reads are sign-extended. Unsigned fields keep
-                # their exact Python integer, including the 64-bit high bit.
-                if not sign_bit and value < 0:
-                    value = value + modulus
-                return (value,)
-            value = int.from_bytes(raw[start : start + width], byteorder)
-            if sign_bit and value >= sign_bit:
-                value = value - modulus
-            return (value,)
-        fixed = self._qword_record
-        if fixed is not None and _NATIVE_PAYLOAD_READS and type(buffer) is bytes:
-            count, signed_mask = fixed
-            start = _normalize_offset(len(buffer), offset)
-            if start + self.size > len(buffer):
-                raise _short_buffer(
-                    "unpack_from", "unpacking", start, self.size, len(buffer))
-            return _unpack_native_qword_record(buffer, start, count, signed_mask)
         record = self._int_record
         if record is not None and type(buffer) is bytes:
             start = _normalize_offset(len(buffer), offset)
             if start + self.size > len(buffer):
                 raise _short_buffer(
                     "unpack_from", "unpacking", start, self.size, len(buffer))
-            return _unpack_native_int_record(record, buffer, start)
+            return _unpack_ints(record, self._value_count, buffer, start)
         return _unpack_plan(
             self._byteorder, self._plan, self.size, buffer, offset
         )
@@ -887,18 +666,12 @@ class Struct:
 
     def _iter_unpack_chunks(self, buffer, total: int):
         offset = 0
-        fixed = self._qword_record
-        if fixed is not None and _NATIVE_PAYLOAD_READS and type(buffer) is bytes:
-            # iter_unpack already checked that this immutable input consists
-            # of complete records. Use the same owned decoder without a new
-            # field plan, conversion, or bounds check at every iteration.
-            count, signed_mask = fixed
-            if type(count) is not int or count < 2 or count > 4 or self.size != count * 8:
-                raise error("invalid fixed integer record size")
-            stride = count * 8
+        record = self._int_record
+        if record is not None and type(buffer) is bytes:
+            # The input is whole records, and it cannot change.
             while offset < total:
-                yield _unpack_native_qword_record(buffer, offset, count, signed_mask)
-                offset += stride
+                yield _unpack_ints(record, self._value_count, buffer, offset)
+                offset += self.size
             return
         while offset < total:
             yield _unpack_plan(
@@ -917,7 +690,7 @@ class Struct:
                 + " must be read-write bytes-like object, not "
                 + ("None" if buffer is None else type(buffer).__name__)
             )
-        payload = self.pack(*values)
+        payload = _packed(self, values)
         offset = _normalize_offset(len(target), offset)
         if offset + len(payload) > len(target):
             raise _short_buffer(
@@ -926,6 +699,15 @@ class Struct:
 
 
 _FORMAT_CACHE = {}
+
+
+def _packed(layout: Struct, values: tuple) -> bytes:
+    record = layout._int_record
+    if record is not None and len(values) == layout._value_count:
+        packed = _pack_ints(record, layout.size, values)
+        if packed is not None:
+            return packed
+    return _pack_plan(layout._byteorder, layout._plan, layout._value_count, values)
 
 
 def _cached_struct(fmt) -> Struct:
@@ -953,7 +735,7 @@ def calcsize(fmt) -> int:
 
 
 def pack(fmt, *values) -> bytes:
-    return _cached_struct(fmt).pack(*values)
+    return _packed(_cached_struct(fmt), values)
 
 
 def unpack(fmt, buffer) -> tuple:

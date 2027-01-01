@@ -483,6 +483,22 @@ class Scope:
             scope = scope.parent
         return None
 
+    def _names_bound_template(self, name, symbol):
+        """Is this the parameter name, as opposed to the original member?
+
+        [temp.arg.template] The binding retains the argument's canonical
+        declaration. Access to the declaration was checked where the
+        argument was named. Only the parameter is named inside its user.
+        """
+        if symbol is None or symbol.kind not in ("class-template", "alias-template"):
+            return False
+        scope = self
+        while scope is not None:
+            if name in scope.names:
+                return name in scope.template_names and scope.names[name] is symbol
+            scope = scope.parent
+        return False
+
     def resolve_name(self, name, namespace_only=False, qualifier_only=False,
                      elaborated_type=False):
         """Resolve a parsed path without replacing it by a flattened spelling."""
@@ -513,7 +529,8 @@ class Scope:
                     symbol = injected_base(definition, part, name.coord, qualified=True)
             naming = (getattr(scope, "class_type", None) if index or name.global_scope
                       else getattr(symbol, "found_through", None))
-            self.check_named_member_access(symbol, name.coord, naming)
+            if index or name.global_scope or not self._names_bound_template(part, symbol):
+                self.check_named_member_access(symbol, name.coord, naming)
             if symbol is not None and symbol.used_member is not None and symbol.kind not in ("function", "member"):
                 symbol = symbol.used_member
             if index != len(name.parts) - 1:

@@ -8,21 +8,23 @@ from typing import Optional
 
 from pcc.diagnostics import DiagnosticSpan
 from pcc.ir.compat import ir
-from pcc.ir.ir import IRBuilder_can_inline_error_edge
 
-from pcc.frontends.python.py_ast import Assign, AugAssign, Expr, ExprStmt, Module, Return, Stmt
+from pcc.frontends.python.py_ast import Expr, Module, Stmt
 from pcc.frontends.python.codegen.expr_dispatch_lowering import ExprDispatchLoweringMixin
 from pcc.frontends.python.codegen.errors import CodegenDiagnosticError, L1CodegenError
 from pcc.frontends.python.codegen.generation_lowering import GenerationLoweringMixin
 from pcc.frontends.python.codegen.generator_lowering import (
     begin_generator_statement_spills,
+    begin_statement_operands,
     emit_generator_spilled_inplace,
+    end_statement_operands,
     finish_generator_statement_spills,
     plan_generator_statement_spills,
     synchronous_generator_statement_context,
     unbind_generator_statement_spills,
 )
 from pcc.frontends.python.codegen.layer1_init import Layer1InitMixin
+from pcc.frontends.python.codegen.operand_cells import operand_cells
 from pcc.frontends.python.codegen.stmt_dispatch_lowering import StmtDispatchLoweringMixin
 
 
@@ -393,24 +395,11 @@ class L1CodeGenEntrypointMixin:
         previous_error_span = self.module.source_span
         if _sp is not None:
             self.module.source_span = _sp
-        # Only ordinary, non-suspending leaf statements retire every lexical
-        # call operand before their successor. Keep the cursor monotonic
-        # through nested evaluation, including both arms of a conditional.
-        # A compound statement may retain an operand across its body.
-        saved_cursor = self._operand_scratch_cursor
-        if saved_cursor != -1:
-            # A synthesized statement nested inside an operand must not
-            # reset its parent's cursor, even through further recursion.
-            self._operand_scratch_cursor = -2
-        elif (not payload_scope and not self._generator_ctx_stack
-                and isinstance(stmt, (Assign, AugAssign, ExprStmt, Return))
-                and IRBuilder_can_inline_error_edge(self.builder)):
-            if (self._operand_scratch_function is not scope_function
-                    or self._operand_scratch_entry is not self._current_entry_block):
-                self._operand_scratch_function = scope_function
-                self._operand_scratch_entry = self._current_entry_block
-                self._operand_scratch_slots = []
-            self._operand_scratch_cursor = 0
+        # The roots of a payload are released below, after the statement.
+        cells = None if payload_scope else operand_cells(self)
+        taken = cells.cursor if cells is not None else 0
+        rooted = len(cells.roots) if cells is not None else 0
+        operand_context = None if payload_scope else begin_statement_operands(self, stmt)
         try:
             spill = plan_generator_statement_spills(self, stmt)
             if spill is None:
@@ -437,7 +426,10 @@ class L1CodeGenEntrypointMixin:
             self._codegen_trace_dump(exc)
             raise
         finally:
-            self._operand_scratch_cursor = saved_cursor
+            if operand_context is not None:
+                end_statement_operands(self, operand_context)
+            if cells is not None:
+                cells.end_statement(taken, rooted)
             self.module.source_span = previous_error_span
             if lexical_context is not None:
                 lexical_context["lexical_slot_operands"] = previous_lexical
@@ -477,12 +469,16 @@ class L1CodeGenEntrypointMixin:
         span = getattr(expr, "span", None)
         if span is not None:
             self.module.source_span = span
+        cells = operand_cells(self)
+        taken = cells.cursor if cells is not None else 0
         try:
             return ExprDispatchLoweringMixin._emit_expr_impl(self, expr)
         except BaseException as exc:
             self._codegen_trace_dump(exc)
             raise
         finally:
+            if cells is not None:
+                cells.give_back(taken)
             self.module.source_span = previous_span
 
 

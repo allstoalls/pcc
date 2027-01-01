@@ -16,6 +16,23 @@ from tests.cpp.owned_execution import TRAPPING_LIBRARY as LIBRARY, compile_host_
 from tests.cpp.test_cpp_owned_execution import owned_only
 
 PROGRAMS = [
+    ('derived-xvalue-and-local-result', 213, r'''
+struct A {
+    int v;
+    A(int x) : v(x) {}
+    A(const A &o) : v(o.v + 10) {}
+    A(A &&o) : v(o.v + 100) {}
+    ~A() {}
+};
+struct B : A { B(int x) : A(x) {} };
+A f(B &b) { return static_cast<B &&>(b); }
+A local() { B b(1); return b; }
+A copy(B &b) { return b; }
+int cpp_test_entry() {
+    B b(1);
+    return f(b).v + local().v + copy(b).v;
+}
+'''),
     ('move-constructor-takes-the-pointer', 42, '''
 int pool[8],used,freed;
 static int*take(int v){pool[used]=v;return &pool[used++];}
@@ -233,9 +250,6 @@ INVALID = [
     ('int g(int&&){return 1;}int main(){const int a=1;return g(static_cast<const int&&>(a));}', 'cpp.no-viable-overload'),
     ('int main(){const int a=1;int&&r=static_cast<const int&&>(a);return r;}', 'cpp.invalid-reference-binding'),
 ]
-GAPS = [
-    ('struct A{int v;A(int x):v(x){}A(const A&o):v(o.v+10){}A(A&&o):v(o.v+100){}~A(){}};struct B:A{B(int x):A(x){}};A f(B&b){return static_cast<B&&>(b);}int main(){B b(1);return f(b).v-101;}', 'cpp.unsupported.class-result-prvalue'),
-]
 
 
 def units(source, target='arm64-apple-darwin'):
@@ -264,14 +278,14 @@ def test_reference_compiler_returns_the_same_value(name, expected, source, tmp_p
     assert run_reference_cpp((('unit.cpp', source),), tmp_path) == expected
 
 
-@pytest.mark.parametrize('source,code', INVALID + GAPS)
+@pytest.mark.parametrize('source,code', INVALID)
 def test_rejected_programs_name_their_diagnostic(source, code):
     with pytest.raises(CppDiagnostic) as error:
         CppParser(target_triple='arm64-apple-darwin').parse(units(source)[0][1], 'unit.cpp')
     assert error.value.code == code
 
 
-@pytest.mark.parametrize('source,valid', [(source, True) for source, _ in GAPS] + [(source, False) for source, _ in INVALID])
+@pytest.mark.parametrize('source,valid', [(source, False) for source, _ in INVALID])
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):

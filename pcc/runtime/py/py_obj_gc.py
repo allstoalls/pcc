@@ -97,6 +97,11 @@ pcc_allocator_live_object_size_snapshot_stopped = extern(
 )
 
 
+# The capacity of a dict without tables of its own (pcc_dict_no_tables of
+# py_dict.py).
+_DICT_NO_TABLES = 1
+
+
 def _dict_storage_snapshot_add(obj, out) -> int:
     if load_i32(obj, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_DICT:
         return 0
@@ -109,20 +114,18 @@ def _dict_storage_snapshot_add(obj, out) -> int:
     if (flags & PY_FLAG_IMMORTAL) == 0 and load_i64(obj, PYOBJECTHEADER_REFCOUNT_OFFSET) <= 0:
         return 0
     capacity: int = load_i64(obj, PYDICTOBJECT_CAPACITY_OFFSET)
+    if capacity == _DICT_NO_TABLES:
+        return 0
     if capacity < 4 or capacity > 144115188075855872 or (capacity & (capacity - 1)) != 0:
         return -1
     indices = load_ptr(obj, PYDICTOBJECT_INDICES_OFFSET)
     entries = load_ptr(obj, PYDICTOBJECT_ENTRIES_OFFSET)
-    # The current dictionary storage ABI owns two separate raw bases.
-    # Reject an interior entries address before reading its allocator header
-    # if a future layout changes that contract.
-    if (ptr_is_null(indices) != 0 or ptr_is_null(entries) != 0
-            or ptr_eq(indices, entries) != 0
-            or ptr_eq(ptr_add(indices, capacity * 8), entries) != 0):
+    # The tables are one raw piece: the index slots, the generation and the
+    # entries. Reject another layout before reading an allocator header.
+    if ptr_is_null(indices) != 0 or ptr_eq(ptr_add(indices, capacity * 8 + 8), entries) == 0:
         return -1
-    index_usable: int = malloc_usable_size(indices)
-    entry_usable: int = malloc_usable_size(entries)
-    if index_usable < capacity * 8 or entry_usable < capacity * DICTENTRY_SIZE:
+    usable: int = malloc_usable_size(indices)
+    if usable < capacity * (8 + DICTENTRY_SIZE) + 8:
         return -1
     lane: int = 0
     size: int = capacity
@@ -131,9 +134,9 @@ def _dict_storage_snapshot_add(obj, out) -> int:
         lane = lane + 1
     off: int = lane * 32
     store_i64(out, off, load_i64(out, off) + 1)
-    store_i64(out, off + 8, load_i64(out, off + 8) + 2)
+    store_i64(out, off + 8, load_i64(out, off + 8) + 1)
     store_i64(out, off + 16, load_i64(out, off + 16) + capacity * (8 + DICTENTRY_SIZE))
-    store_i64(out, off + 24, load_i64(out, off + 24) + index_usable + entry_usable)
+    store_i64(out, off + 24, load_i64(out, off + 24) + usable)
     return 0
 
 
@@ -173,6 +176,7 @@ def pcc_gc_live_dict_storage_snapshot(output_address: int) -> int:
     requested bytes and allocator user-usable bytes. No allocation, root
     retention, collection, materialization, or address publication in the
     walk. The caller discards the entire result on -1; this is not RSS.
+    An empty dict without tables of its own is in no bin.
     """
     if output_address == 0:
         return -1

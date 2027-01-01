@@ -2038,25 +2038,15 @@ def _find_every_imported_name(source: str, package: list[str]) -> list[str]:
     return list(seen)
 
 
+# An artifact can have a hundred megabytes, so its bytes are only searched by
+# compiled patterns.
+_NAME_TOKEN = re.compile(rb"[A-Za-z0-9_.]+")
+_C_STRING_NAME = re.compile(rb"\x00([A-Za-z_][A-Za-z0-9_.]{0,511})(?=\x00)")
+_MODULE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
+
+
 def _is_ascii_module_candidate(text: str) -> bool:
-    if not text or len(text) > 512:
-        return False
-    parts = text.split(".")
-    for part in parts:
-        if not part:
-            return False
-        first = part[0]
-        if not (first == "_" or ("a" <= first <= "z") or ("A" <= first <= "Z")):
-            return False
-        for ch in part[1:]:
-            if not (
-                ch == "_"
-                or ("a" <= ch <= "z")
-                or ("A" <= ch <= "Z")
-                or ("0" <= ch <= "9")
-            ):
-                return False
-    return True
+    return len(text) <= 512 and _MODULE_NAME.fullmatch(text) is not None
 
 
 def _packed_string_table_names(data: bytes) -> list[str]:
@@ -2088,7 +2078,7 @@ def _packed_string_table_names(data: bytes) -> list[str]:
         except zlib.error:
             text = b""
         if b"__name__" in text:
-            for entry in _split_by_length_words(data, text) or _split_at_known_names(data, text):
+            for entry in _split_at_known_names(data, text) or _split_by_length_words(data, text):
                 name = entry.decode("latin-1")
                 if _is_ascii_module_candidate(name):
                     out.append(name)
@@ -2247,33 +2237,16 @@ def _native_extension_literal_module_candidates(path: str) -> list[str]:
 
     out: list[str] = []
     seen: set[str] = set()
-    token_chars: list[str] = []
-    token_too_long = False
-    i = 0
-    while i <= len(data):
-        byte = data[i] if i < len(data) else 0
-        is_token_byte = (
-            byte == 46
-            or byte == 95
-            or 48 <= byte <= 57
-            or 65 <= byte <= 90
-            or 97 <= byte <= 122
-        )
-        if is_token_byte:
-            if len(token_chars) < 512:
-                token_chars.append(chr(byte))
-            else:
-                token_too_long = True
-            i += 1
+    tokens: set[bytes] = set()
+    for match in _NAME_TOKEN.finditer(data):
+        token = match.group()
+        if token in tokens:
             continue
-        if token_chars and not token_too_long:
-            candidate = "".join(token_chars)
-            if candidate not in seen and _is_ascii_module_candidate(candidate):
-                seen.add(candidate)
-                out.append(candidate)
-        token_chars = []
-        token_too_long = False
-        i += 1
+        tokens.add(token)
+        candidate = token.decode("ascii")
+        if _is_ascii_module_candidate(candidate):
+            seen.add(candidate)
+            out.append(candidate)
     for candidate in _packed_string_table_names(data):
         if candidate not in seen:
             seen.add(candidate)
@@ -2292,31 +2265,16 @@ def _native_extension_c_string_names(path: str) -> set[str]:
     except OSError:
         return set()
     out: set[str] = set()
-    start = 0
-    i = 0
-    while i < len(data):
-        if data[i] == 0:
-            if 0 < i - start <= 512:
-                piece = data[start:i]
-                ok = True
-                for byte in piece:
-                    if not (
-                        byte == 46
-                        or byte == 95
-                        or 48 <= byte <= 57
-                        or 65 <= byte <= 90
-                        or 97 <= byte <= 122
-                    ):
-                        ok = False
-                        break
-                if ok:
-                    text = piece.decode("ascii")
-                    if _is_ascii_module_candidate(text):
-                        out.add(text)
-            start = i + 1
-        i += 1
+    for piece in set(_C_STRING_NAME.findall(b"\0" + data)):
+        text = piece.decode("ascii")
+        if _is_ascii_module_candidate(text):
+            out.add(text)
     out.update(_packed_string_table_names(data))
     return out
+
+
+def _c_string_names_of_extension(path: str) -> set[str]:
+    return set(_module_lookup.look("strings of an extension", path, _native_extension_c_string_names))
 
 
 def _path_spelled_exactly(path: str, root: str) -> bool:
@@ -2349,6 +2307,12 @@ def _admit_native_extension_stdlib_port(
     package parents.  Modules the compiler lowers itself (sys, os, enum, ...)
     are left to the explicit-import rule below."""
     if module_name.split(".", 1)[0] in _NATIVE_BUILTIN_IMPORTS:
+        return False
+    top = provider_file_name(module_name).split(".", 1)[0]
+    for folder in _pcc_package_dir_candidates():
+        if top in _module_names_in(os.path.join(folder, "stdlib")):
+            break
+    else:
         return False
     provider = _locate_native_stdlib_module_source(module_name)
     stdlib_root = None if provider is None else _native_stdlib_root_for_path(provider)
@@ -2416,11 +2380,28 @@ def _names_bound_at_the_margin(path: str) -> frozenset[str]:
     return frozenset(names)
 
 
+def _module_names_in(folder: str) -> frozenset[str]:
+    """The names that the files and folders of ``folder`` can give a module.
+    An extension can have a quarter of a million names, nearly all of them of
+    no module, which a look at the files of each would find out slowly."""
+    return _module_lookup.look("module names in a folder", folder, _list_module_names)
+
+
+def _list_module_names(folder: str) -> frozenset[str]:
+    try:
+        entries = os.listdir(folder)
+    except OSError:
+        return frozenset()
+    return frozenset([entry.split(".", 1)[0] for entry in entries])
+
+
 def _sibling_of_extension(extension_path: str, name: str) -> Optional[tuple[str, str]]:
     """The module ``name`` of the package that contains an extension, as its
     dotted name and its source or artifact, or None.
 
     The binary of ``from . import name`` has the undotted name alone."""
+    if name not in _module_names_in(str(os.path.dirname(extension_path))):
+        return None
     for site_root in _package_site_roots():
         root = str(os.path.abspath(site_root))
         if not extension_path.startswith(root + os.sep):
@@ -2473,11 +2454,12 @@ def _expand_native_extension_module_object_ports(
         extension_path = extension_paths[scanned]
         scanned += 1
         c_string_names: Optional[set[str]] = None
-        candidates = _native_extension_literal_module_candidates(extension_path)
+        candidates = list(_module_lookup.look(
+            "words of an extension", extension_path, _native_extension_literal_module_candidates))
         if "PyCapsule_Import" in candidates or "_PyCapsule_Import" in candidates:
             # Its argument, such as "datetime.datetime_CAPI", names an
             # attribute of the module that it imports.
-            c_string_names = _native_extension_c_string_names(extension_path)
+            c_string_names = _c_string_names_of_extension(extension_path)
             owners = {name.rpartition(".")[0] for name in c_string_names if "." in name}
             c_string_names |= owners
             candidates.extend(sorted(owners.difference(candidates)))
@@ -2510,14 +2492,18 @@ def _expand_native_extension_module_object_ports(
                 if "_contextvars" not in seen:
                     _admit_native_extension_stdlib_port("_contextvars", ordered_srcs, ordered_mods, seen)
                 continue
+            if module_name.lstrip("_") == "PyImport_ReloadModule":
+                if "importlib" not in seen:
+                    _admit_native_extension_stdlib_port("importlib", ordered_srcs, ordered_mods, seen)
+                continue
             # PyEval_GetBuiltins and PyImport_AddModule("builtins") give the
             # compiled builtins module, which the compiler otherwise lowers
             # by name.
-            if module_name in ("PyEval_GetBuiltins", "_PyEval_GetBuiltins", "builtins"):
+            if module_name == "builtins" or module_name.lstrip("_") in ("PyEval_GetBuiltins", "PyEval_GetFrameBuiltins"):
                 if "builtins" not in seen:
                     if module_name == "builtins":
                         if c_string_names is None:
-                            c_string_names = _native_extension_c_string_names(extension_path)
+                            c_string_names = _c_string_names_of_extension(extension_path)
                         if module_name not in c_string_names:
                             continue
                     _admit_builtin_module_port("builtins", ordered_srcs, ordered_mods, seen)
@@ -2529,7 +2515,7 @@ def _expand_native_extension_module_object_ports(
                                "PySys_GetObject", "_PySys_GetObject"):
                 if module_name in ("PySys_GetObject", "_PySys_GetObject"):
                     if c_string_names is None:
-                        c_string_names = _native_extension_c_string_names(extension_path)
+                        c_string_names = _c_string_names_of_extension(extension_path)
                     for provider_name in _sys_providers_of_names(c_string_names):
                         if provider_name not in seen:
                             _admit_builtin_module_port(provider_name, ordered_srcs, ordered_mods, seen)
@@ -2546,7 +2532,7 @@ def _expand_native_extension_module_object_ports(
             # (``PyImport_ImportModule("collections")``).
             if "." not in module_name:
                 if c_string_names is None:
-                    c_string_names = _native_extension_c_string_names(extension_path)
+                    c_string_names = _c_string_names_of_extension(extension_path)
                 sibling = _sibling_of_extension(extension_path, module_name) if module_name in c_string_names else None
                 if sibling is not None:
                     sibling_name, sibling_path = sibling
@@ -2569,13 +2555,15 @@ def _expand_native_extension_module_object_ports(
                     )
                 continue
             provider = None
-            for site_root in _package_site_roots():
+            top = module_name.split(".", 1)[0]
+            site_roots = [site_root for site_root in _package_site_roots() if top in _module_names_in(site_root)]
+            for site_root in site_roots:
                 provider = _resolve_module_src(site_root, module_name)
                 if provider is not None:
                     break
             if provider is None:
                 # An extension that only another extension imports.
-                imported = _resolve_pcc_native_extension_path(module_name)
+                imported = _resolve_pcc_native_extension_path(module_name) if site_roots else None
                 if imported is not None:
                     if imported not in seen_extension_paths:
                         seen_extension_paths.add(imported)
@@ -2612,8 +2600,13 @@ def _expand_native_extension_module_object_ports(
             ordered_mods.append(target_mod)
             package_queue.append((target_src, target_mod))
 
+    mentions = _import_of_absent_builtin_port(seen)
+    if mentions is None:
+        return
     seed_srcs = list(ordered_srcs)
     for src_path in seed_srcs:
+        if mentions.search(_source_text(src_path)) is None:
+            continue
         for module_name in _stdlib_absolute_imports_in(src_path):
             top = module_name.split(".", 1)[0]
             if module_name in seen or top not in _NATIVE_BUILTIN_IMPORTS:
@@ -2625,6 +2618,29 @@ def _expand_native_extension_module_object_ports(
             seen[module_name] = provider
             ordered_srcs.append(provider)
             ordered_mods.append(module_name)
+            mentions = _import_of_absent_builtin_port(seen)
+        if mentions is None:
+            return
+
+
+def _import_of_absent_builtin_port(seen: dict[str, str]):
+    """A pattern that each import of a builtin module's port, or of a module
+    in it, matches if ``seen`` has not got it yet; None if it has them all.
+
+    Few sources match it, and only what a parser makes of one tells what
+    runs when the module is imported."""
+    names: list[str] = []
+    for name in sorted(_NATIVE_BUILTIN_IMPORTS):
+        provider = _locate_native_stdlib_module_source(name)
+        if provider is None:
+            continue
+        if name not in seen:
+            names.append(re.escape(name) + r"\b")
+        elif os.path.basename(provider) == "__init__.py":
+            names.append(re.escape(name) + r"\s*\.")
+    if not names:
+        return None
+    return re.compile(r"\b(?:import|from)\b[^\n]*(?:\\\r?\n[^\n]*)*\b(?:" + "|".join(names) + ")")
 
 
 def _stdlib_absolute_imports_in(
@@ -3301,6 +3317,24 @@ def _admit_program_parts(os_links, rare_links, seen, admit, dispatched=()) -> bo
     return len(seen) > before
 
 
+def _admit_namespace_packages(seen, admit) -> bool:
+    """Add the import system when the program uses the module of a package
+    without a file, which nothing else makes; whether that is new."""
+    provider = None if "_imp" in seen else _locate_native_stdlib_module_source("_imp")
+    if provider is None:
+        return False
+    packages = {name for name in _pipeline_import_links.namespace_packages(seen)
+                if name.split(".", 1)[0] != "pcc" and _locate_native_stdlib_module_source(name) is None}
+    if not packages:
+        return False
+    for path in list(seen.values()):
+        if (_native_stdlib_root_for_path(path) is None
+                and _pipeline_import_links.binds_namespace_package(_source_text(path), packages, seen)):
+            admit("_imp", provider)
+            return True
+    return False
+
+
 def _admit_dataclasses(paths, modules, seen, admit) -> bool:
     """Add the dataclasses module when a dataclass of the program gets its
     methods from it (dataclass_bases.py); whether that is new."""
@@ -3359,7 +3393,8 @@ def _expand_recursive_stdlib(
     rare_links = _pipeline_rare_links.RareLinks()
     dispatched = set()
     while (queue or _admit_program_parts(os_links, rare_links, seen, admit_provider, dispatched)
-           or _admit_dataclasses(ordered_srcs, ordered_mods, seen, admit_provider)):
+           or _admit_dataclasses(ordered_srcs, ordered_mods, seen, admit_provider)
+           or _admit_namespace_packages(seen, admit_provider)):
         cur_mod = queue.pop(0)
         cur_src = seen.get(cur_mod)
         if cur_src is None:
@@ -3494,7 +3529,8 @@ def _expand_required_native_builtin_providers(
     os_links = _pipeline_os_links.OsLinks(_library_source)
     rare_links = _pipeline_rare_links.RareLinks()
     dispatched = set()
-    while queue_i < len(queue) or _admit_program_parts(os_links, rare_links, seen, admit, dispatched):
+    while (queue_i < len(queue) or _admit_program_parts(os_links, rare_links, seen, admit, dispatched)
+           or _admit_namespace_packages(seen, admit)):
         src_path, mod_name = queue[queue_i]
         queue_i += 1
         try:

@@ -74,22 +74,24 @@ def own(parser, construction, symbol):
 
 def through_object(parser, expression, coord, use):
     """`use` the object of a class prvalue inside its full-expression."""
-    from pcc.frontends.cpp.class_result_calls import CallResultPlan
     held, construction = materialize(parser, expression, coord)
     held.rvalue_object = True
     if expression.constant_object:
         held.dtype = ConstType(held.dtype)
-    result = use(held)
-    if isinstance(result.node, CallResultPlan):
-        result.node.preparation.insert(0, construction)
-        return result
-    if pending_node(result.node):
-        unsupported(coord, "this use of a class temporary is not implemented")
-    return after(parser, construction, result, coord)
+    return after(parser, construction, use(held), coord)
 
 
 def after(parser, statement, result, coord):
     """`result`, evaluated after `statement`, which constructs the object it uses."""
+    from pcc.frontends.cpp.class_result_calls import CallResultPlan
+    # Both a temporary receiver and a captured right operand can precede
+    # a call returning a class. Preserve the destination and cleanup plan
+    # until the full-expression supplies storage for the returned object.
+    if isinstance(result.node, CallResultPlan):
+        result.node.preparation.insert(0, statement)
+        return result
+    if pending_node(result.node):
+        unsupported(coord, "this use of a class temporary is not implemented")
     from pcc.frontends.cpp.assignment_results import lvalue
     from pcc.frontends.cpp.constants import unmodeled
     from pcc.frontends.cpp.parser import Expression

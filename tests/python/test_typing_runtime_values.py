@@ -131,6 +131,47 @@ def test_programs_match_cpython(tmp_path, program):
     assert (result.returncode, result.stdout, result.stderr) == (0, expected.stdout, "")
 
 
+SHARED = """
+import json as module
+print(module.__name__)
+import typing as module
+print(module.__name__, hasattr(module, "Optional"))
+import os, typing as first, json as second
+first = [first]
+print(first[0].__name__, second.__name__)
+
+
+def chosen(flag):
+    if flag:
+        import json as found
+    else:
+        import typing as found
+    return found.__name__
+
+
+def rebinds():
+    global module
+    import typing as module
+
+
+def hides(typing, json):
+    return typing, json
+
+
+print(chosen(True), chosen(False), hides(1, 2))
+import typing
+print(typing.cast("int", 3))
+module = None
+rebinds()
+print(module.__name__)
+"""
+
+
+@pytest.mark.integration
+def test_an_import_binds_a_name_that_something_else_binds_too(tmp_path):
+    test_programs_match_cpython(tmp_path, SHARED)
+
+
 @pytest.mark.parametrize("source, modules", [
     ("from typing import Optional\nx: Optional[int] = None\n", set()),
     ("from typing import Optional\ndef f(x: Optional[int]) -> Optional[int]: return x\n", set()),

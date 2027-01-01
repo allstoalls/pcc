@@ -148,6 +148,7 @@ def test_landing_slot_reads_the_current_first_complete_pair():
     from pcc.backend.self_backend_value_arena import CompilerIntArena
 
     kernel = IndexedFunctionKernel.__new__(IndexedFunctionKernel)
+    kernel.error_landing_slots_known = False
     landings = kernel.error_landing_scalars = CompilerIntArena()
     try:
         landings.extend_list([8, 13, 7, -1, 8, 27, 5])
@@ -161,11 +162,29 @@ def test_landing_slot_reads_the_current_first_complete_pair():
         landings.close()
 
 
+def test_landings_of_a_finished_function_are_found_without_reading_the_pairs(monkeypatch):
+    from pcc.backend.self_backend_kernel import IndexedFunctionKernel
+    from pcc.backend.self_backend_value_arena import CompilerIntArena
+
+    kernel = IndexedFunctionKernel.__new__(IndexedFunctionKernel)
+    kernel.error_landing_slots_known = False
+    landings = kernel.error_landing_scalars = CompilerIntArena()
+    try:
+        landings.extend_list([8, 13, 7, -1, 8, 27, 5])
+        kernel.index_error_landings()
+        monkeypatch.setattr(CompilerIntArena, "first_pair_value", None)
+        monkeypatch.setattr(CompilerIntArena, "get2_unchecked", None)
+        assert [kernel.inline_error_landing_slot(block) for block in (8, 7, 5, 9)] == [13, -1, -1, -1]
+    finally:
+        landings.close()
+
+
 def test_landing_slot_preserves_observed_pair_reads(monkeypatch):
     from pcc.backend.self_backend_kernel import IndexedFunctionKernel
     from pcc.backend.self_backend_value_arena import CompilerInt2, CompilerIntArena
 
     kernel = IndexedFunctionKernel.__new__(IndexedFunctionKernel)
+    kernel.error_landing_slots_known = False
     kernel.error_landing_scalars = CompilerIntArena()
     try:
         kernel.error_landing_scalars.append2(8, 13)
@@ -225,6 +244,7 @@ def test_native_pair_scan_borrows_one_base_and_loads_only_the_hit(monkeypatch):
     from pcc.backend.self_backend_kernel import IndexedFunctionKernel
 
     kernel = IndexedFunctionKernel.__new__(IndexedFunctionKernel)
+    kernel.error_landing_slots_known = False
     arena = kernel.error_landing_scalars = storage.CompilerIntArena()
     bases, reads, data = [], [], []
 

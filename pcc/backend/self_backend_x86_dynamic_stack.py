@@ -3,12 +3,13 @@
 from . import BackendUnavailable
 from .self_backend_call_flags import CALL_FLAG_FRAME_PROTOCOL, CALL_FLAG_INDIRECT
 from .self_backend_dynamic_alloca import STACK_RESTORE_INTRINSIC, STACK_SAVE_INTRINSIC, X86_DYNAMIC_ARRAY
+from .self_backend_kernel import IndexedFunctionKernel
 
 
 _DYNAMIC_STACK_CALLEES = (X86_DYNAMIC_ARRAY, STACK_SAVE_INTRINSIC, STACK_RESTORE_INTRINSIC)
 
 
-def has_checked_dynamic_stack(func, kernel):
+def has_checked_dynamic_stack(func, kernel: IndexedFunctionKernel):
     if (X86_DYNAMIC_ARRAY not in kernel.call_texts and STACK_SAVE_INTRINSIC not in kernel.call_texts
             and STACK_RESTORE_INTRINSIC not in kernel.call_texts):
         return False

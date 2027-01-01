@@ -981,7 +981,7 @@ class OwnershipLoweringMixin:
             return True
         if isinstance(expr.ty, (IntType, BoolType)) and (
             isinstance(expr, BinOp)
-            or (isinstance(expr, UnaryOp) and expr.op in ("-", "~"))
+            or (isinstance(expr, UnaryOp) and expr.op in ("-", "~", "+"))
         ):
             # These operations can promote to fresh boxed integers even in
             # a module whose usual integer lane is raw i64. Pointer-aware

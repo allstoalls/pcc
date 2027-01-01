@@ -256,6 +256,7 @@ class ClassDefinition:
         self.unnamed_type_count = 0
         self.constructors = Symbol(dtype.name, "function", dtype.coord)
         self.destructor = None
+        self.requires_destruction = None  # Of a complete class (member_initialization.py).
         self.trivial_destructor = False  # A public `~C() = default;` that destroys nothing.
         # Virtual members in declaration order: the table entry order.
         self.virtual_functions = []
@@ -267,6 +268,7 @@ class ClassDefinition:
         # The tables of a complete dynamic class (virtual_tables.py) and its layout (base_layout.py).
         self.virtual_tables, self.record = [], None
         self.pod, self.empty_subobjects = None, None  # Of a complete class, for the layout of others (base_layout.py).
+        self.tables_from_caller = False  # Whether constructors get the tables from their callers (virtual_tables.py).
         self.uses_tables = False  # Whether a constructor or destructor of this unit stores their addresses.
         self.complete = False
         # The enclosing declaration provides the injected name for the current

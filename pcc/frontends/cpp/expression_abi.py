@@ -378,12 +378,32 @@ class _Reader:
         if token.value == "noexcept":
             parser.cursor.take()
             return _operator("nx", token.coord, (self._parentheses(self.conditional),), False)
+        if token.value == "new":
+            return self._new(parser.cursor.take())
         if token.value == "(":
             dtype = self._parenthesized_type()
             if dtype is not None:
                 return self._conversion(dtype, self.unary(), token.coord)
         first = parser.cursor.position
         return self.postfix(self.primary(), first)
+
+    def _new(self, token):
+        """Itanium ABI 5.1.6: a scalar new-expression without placement
+        arguments. Distinguish default, direct and list initialization."""
+        parser, coord = self.parser, token.coord
+        if parser._peek().value == "(":
+            _unsupported(coord, "placement new in a signature is not implemented")
+        dtype = parser._abstract_pointer_type(parser._type(check_lowering=False))
+        target = _type_node(dtype, coord)
+        opening = parser._peek().value
+        if opening == "[":
+            _unsupported(coord, "array new in a signature is not implemented")
+        if opening not in ("(", "{"):
+            return _Node("list", coord, "nw_", (target,), target.dependent, target.typed)
+        operands = self._operands(opening, ")" if opening == "(" else "}")
+        init = _Node("list", coord, "pi" if opening == "(" else "il", operands,
+                     any(item.dependent for item in operands))
+        return _operator("nw_", coord, (target, init), target.typed)
 
     def _parentheses(self, read):
         self.parser._expect("(")

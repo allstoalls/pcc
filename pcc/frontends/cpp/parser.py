@@ -311,6 +311,9 @@ class CppParser:
         self.lowered = LoweredUnit(self)
         self.completing_classes = 0  # The class template specializations that are being laid out now.
         self.class_template_declarations = []
+        # The classes with virtual bases by the names of their arrays of virtual tables, the
+        # tables that the unit has, and the functions that adjust the object (virtual_tables.py).
+        self.virtual_table_arrays, self.virtual_table_groups, self.virtual_thunks = {}, {}, {}
         # Whether a specialization can contain a class that is defined elsewhere.
         self.retained_class_records = False
         # Forward records of classes first named by an elaborated type.
@@ -1052,7 +1055,7 @@ class CppParser:
                 if qualified and index + 1 < len(chunks) and not member:
                     raise CppDiagnostic("cpp.invalid-function-type", "only a member function has cv-qualifiers or a "
                                         "ref-qualifier", chunk.coord)
-                if member and (chunk.ref_qualifier or "volatile" in chunk.qualifiers) or (
+                if member and "volatile" in chunk.qualifiers or (
                         qualified and not member and declaration.name is not None and not typedef):
                     raise CppDiagnostic("cpp.unsupported.function-declarators", "cv/ref-qualified function declarators "
                                         "are not implemented here", chunk.coord)
@@ -5272,7 +5275,10 @@ class CppParser:
         if contains_function(dtype) and (self.template_function is not None or not pointer_to_function(dtype)):
             raise CppDiagnostic("cpp.unsupported.function-pointers", "functional callback conversions are not implemented", coord)
         if array_type(dtype):
-            raise CppDiagnostic("cpp.invalid-array-conversion", "functional conversion to an array is not permitted", coord)
+            if self._peek().value != "{":
+                raise CppDiagnostic("cpp.invalid-array-conversion", "array conversion requires a braced list", coord)
+            from pcc.frontends.cpp.braced_lists import array_prvalue
+            return array_prvalue(self, dtype, parse_initializer_list(self), coord)
         if is_class_type(dtype):
             from pcc.frontends.cpp.template_id_members import class_expression
             return class_expression(self, unqualified(dtype), coord)

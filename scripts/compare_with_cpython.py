@@ -93,8 +93,9 @@ def compare(number: int, source: str, directory: Path, env: dict[str, str], arch
 
 def environment(cache: Path) -> dict[str, str]:
     from pcc.driver.bootstrap_cache_identity import bootstrap_object_cache_identity
+    path = os.pathsep.join(part for part in (str(ROOT), os.environ.get("PYTHONPATH", "")) if part)
     return dict(
-        os.environ, PYTHONPATH=str(ROOT), PCC_NO_AUTO_PCC1="1", PCC_TEST_NO_NATIVE_PROVISIONING="1",
+        os.environ, PYTHONPATH=path, PCC_NO_AUTO_PCC1="1", PCC_TEST_NO_NATIVE_PROVISIONING="1",
         PCC_SELF_LINK="pcc", PCC_PY_FRONTEND_JOBS="1",
         PCC_SELF_BACKEND_OBJECT_CACHE_DIR=str(cache),
         PCC_SELF_BACKEND_OBJECT_CACHE_IDENTITY=bootstrap_object_cache_identity(),

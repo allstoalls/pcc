@@ -41,6 +41,7 @@ py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
+pcc_capi_class_to_type = extern("pcc_capi_class_to_type", (c_ptr,), c_ptr)
 py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 Py_INCREF = extern("Py_INCREF", (c_ptr,), c_void)
@@ -166,7 +167,7 @@ def _constant(which: int) -> c_ptr:
     elif which == 4:
         found = global_load_ptr("py_NotImplemented")
     elif which == 5 or which == 6:
-        return py_int_from_i64(which - 5)
+        return pcc_capi_class_to_type(py_int_from_i64(which - 5))
     elif which == 7:
         return py_str_new(cstr(""), 0)
     elif which == 8:

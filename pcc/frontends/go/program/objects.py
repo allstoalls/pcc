@@ -424,6 +424,7 @@ _program = None
 def use_program(program):
     global _program
     _program = program
+    _locals.clear()  # The types inside of functions belong to the program before.
 
 
 def _find_package(path):

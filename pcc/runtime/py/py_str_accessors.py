@@ -1617,6 +1617,14 @@ def py_text_decode_codec_id(encoding) -> int:
         return -1
     codec: int = _encode_codec_id(encoding)
     if codec < 0:
+        if (_encode_codec_equal(encoding, cstr("utf_32_le"), 9)
+                or _encode_codec_equal(encoding, cstr("utf_32le"), 8)
+                or _encode_codec_equal(encoding, cstr("csutf32le"), 9)):
+            return 6
+        if (_encode_codec_equal(encoding, cstr("utf_32_be"), 9)
+                or _encode_codec_equal(encoding, cstr("utf_32be"), 8)
+                or _encode_codec_equal(encoding, cstr("csutf32be"), 9)):
+            return 7
         _codec_lookup_error(encoding, 2)
     return codec
 

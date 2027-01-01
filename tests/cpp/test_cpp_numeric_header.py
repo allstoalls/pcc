@@ -14,6 +14,26 @@ from tests.cpp.test_cpp_owned_execution import owned_only
 
 LIBRARY = TRAPPING_LIBRARY
 PROGRAMS = (
+    ('valarray-storage', 42, r'''
+#include <valarray>
+#include <utility>
+int cpp_test_entry() {
+    std::valarray<int> a;
+    if (std::begin(a) != std::end(a)) return 1;
+    a.resize(3);
+    if (a.sum() != 0) return 2;
+    a[1] = 10;
+    std::valarray<int> b(a);
+    a.resize(3, a[1]);
+    const std::valarray<int> c(std::move(b));
+    int n = 0;
+    for (int v : c) n += v;
+    std::valarray<bool> flags(false, 1);
+    bool &flag = flags[0];
+    flag = true;
+    return a.sum() + n + (flags[0] ? 2 : 0);
+}
+'''),
     ('sums-scans-and-divisors', 1702907024, r'''
 #include <numeric>
 #include <climits>

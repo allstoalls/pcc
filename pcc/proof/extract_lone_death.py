@@ -138,21 +138,22 @@ def at_once(functions):
         **{f"tag == PY_TYPE_{name}": f"is_{name.lower()}(tag)" for name in map(str.upper, LEAVES)},
         "load_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET) == 1": True,
         ast.unparse(ast.parse(f"load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET) & ({kept})")): "(immortal or weak or tracked or special)",
-        # The short way of a tuple or list is sequence_death.py; here it declines.
-        "tag == PY_TYPE_TUPLE": "is_tuple(tag)", "tag == PY_TYPE_LIST": "is_list(tag)",
-        **NOTHING_NOTED, **ALONE, **IN_THE_CELL,
+        # The short way of a tuple or list is sequence_death.py, that of a dict dict_death.py; here they decline.
+        "tag == PY_TYPE_TUPLE": "is_tuple(tag)", "tag == PY_TYPE_LIST": "is_list(tag)", "tag == PY_TYPE_DICT": "is_dict(tag)",
+        **NOTHING_NOTED, **ALONE, **IN_THE_CELL, **QUICK,
     }, {
-        **GIVES_BACK, "_py_decref_checked_tail(o)": "Whole()", "_end_sequence_alone(o, tag)": "Whole()",
+        **GIVES_BACK, **QUICKLY, "_py_decref_checked_tail(o)": "Whole()", "_end_sequence_alone(o, tag)": "Whole()", "_end_dict_alone(o)": "Whole()",
     }, quiet=(
-        "tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)", *CELL_QUIET,
-    ), into=("_leaf_ends_alone", "pcc_gc_frees_unnoted", "pcc_allocator_free_live_alone"))
+        "tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)", *CELL_QUIET, *QUICK_QUIET,
+    ), into=("_leaf_ends_alone", "pcc_gc_frees_unnoted", "pcc_allocator_free_small_alone", "pcc_allocator_free_live_alone"))
 
 
 def words_of_a_free_cell(functions):
     """Whether the free cell uses the words of the count and of the flags for itself: ``Put`` and ``Poison`` store over all of them."""
-    first = [ast.unparse(line) for line in functions["_object_magazine_put"].body if not isinstance(line, ast.If)]
+    first, quick = ([ast.unparse(line) for line in functions[name].body if not isinstance(line, ast.If)]
+                    for name in ("_object_magazine_put", "pcc_allocator_free_small_alone"))
     return (
-        "store_ptr(cell, 0, load_ptr(state, head_offset))" in first
+        "store_ptr(cell, 0, load_ptr(state, head_offset))" in first and "store_ptr(ptr, 0, following)" in quick
         and (py_abi_constants.PYOBJECTHEADER_REFCOUNT_OFFSET, py_abi_constants.PYOBJECTHEADER_FLAGS_OFFSET) == (0, 12)
     )
 
@@ -294,13 +295,45 @@ CELL_QUIET = (
     *WHERE, "magazine = global_load_ptr('pcc_allocator_object_magazine')", "usable: i64 = load_i64(o, GRANULE_USABLE_SIZE_OFFSET)",
     "trace = load_ptr(magazine, MAGAZINE_TRACE)",
 )
+#: What ``pcc_allocator_free_small_alone`` asks before that. Where it declines, the other has the same questions.
+#: That its list is the one of ``_object_magazine_put`` is ``back_as_before`` in lone_birth.py.
+QUICK = {
+    "object_bits == 0": False, "ptr_is_null(load_ptr(magazine, MAGAZINE_TRACE))": "(not traced)", "usable > 128": "large",
+    "state != GC_STATE_LIVE": "(not live)", "load_i64(o, 8) == poison": "poisoned", "count >= OBJECT_MAGAZINE_SMALL_LIMIT": "full",
+}
+QUICKLY = {
+    "store_i64(o, COMPACT_STATE_OFFSET, state - 1)": "Retire()", "store_i64(magazine, MAGAZINE_STAT_USABLE, in_use)": "Account()",
+    "store_i64(o, 8, poison)": "Poison()", "store_ptr(list_of_cells, OBJECT_MAGAZINE_HEADS, o)": "Put()",
+}
+QUICK_QUIET = (
+    "magazine = global_load_ptr('pcc_allocator_alone_magazine')", "state: i64 = load_i64(o, COMPACT_STATE_OFFSET)", "poison: i64 = FREE_LIST_POISON",
+    "place: i64 = 16",
+    "if usable <= 48:\n    place = 88\n    if usable <= 32:\n        place = 8\n        if usable <= 16:\n            place = 0\n"
+    "elif usable > 64:\n    place = 96\n    if usable > 80:\n        place = 24",
+    "list_of_cells = ptr_add(magazine, place)", "count: i64 = load_i64(list_of_cells, OBJECT_MAGAZINE_COUNTS) + 1",
+    # The other words of Put and of Account.
+    "store_i64(list_of_cells, OBJECT_MAGAZINE_COUNTS, count)", "following = load_ptr(list_of_cells, OBJECT_MAGAZINE_HEADS)", "store_ptr(o, 0, following)",
+    "requested: i64 = load_i64(magazine, MAGAZINE_STAT_REQUESTED) - load_i64(o, GRANULE_REQUESTED_SIZE_OFFSET)",
+    "store_i64(magazine, MAGAZINE_STAT_REQUESTED, requested)", "in_use: i64 = load_i64(magazine, MAGAZINE_STAT_USABLE) - usable",
+)
+
+
+def check_states(root):
+    """One less than the word of a cell in use is the word of a free one."""
+    with open(f"{root}/{MEMORY[1]}", encoding="utf-8") as source:
+        words = {ast.unparse(node.targets[0]): node.value.value for node in ast.parse(source.read()).body
+                 if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) in ("GC_STATE_LIVE", "GC_STATE_FREE")}
+    if words["GC_STATE_FREE"] != words["GC_STATE_LIVE"] - 1:
+        raise Unsupported("the words of a cell")
 
 
 def memory(functions):
     """``_free_alone``, and the same frees when it declines."""
     quick = Ways(functions, {
-        **NOTHING_NOTED, **ALONE, **NO_METADATA_ALONE, **IN_THE_CELL,
-    }, {**GIVES_BACK, "py_gc_untrack(o)": "Untrack()"}, quiet=CELL_QUIET, into=("pcc_gc_frees_unnoted", "_free_alone", "pcc_allocator_free_live_alone"), stops={
+        **NOTHING_NOTED, **ALONE, **NO_METADATA_ALONE, **IN_THE_CELL, **QUICK,
+    }, {**GIVES_BACK, **QUICKLY, "py_gc_untrack(o)": "Untrack()"}, quiet=(*CELL_QUIET, *QUICK_QUIET), into=(
+        "pcc_gc_frees_unnoted", "_free_alone", "pcc_allocator_free_small_alone", "pcc_allocator_free_live_alone",
+    ), stops={
         # Not the only thread, or something to note: as before.
         "pcc_gc_free_dead_instance: if _gc0_terminal_free_has_no_metadata(o) == 0:": "Other()",
     })
@@ -314,22 +347,27 @@ def memory(functions):
         "pcc_gc_note_object_freeing: _object_graph_lock()": "Note()",
         "pcc_free: pcc_allocator_lock_acquire()": "Other()", "pcc_free: pcc_allocator_account_free(requested, usable)": "Other()",
     })
-    return quick, steps
+    # As long as the word for the only thread has no cache, the first of the two frees nothing.
+    unfound = Ways(functions, {
+        **NOTHING_NOTED, **ALONE, **NO_METADATA_ALONE, **IN_THE_CELL, "pcc_allocator_free_small_alone(o)": False,
+    }, GIVES_BACK, quiet=CELL_QUIET, into=("pcc_gc_frees_unnoted", "pcc_allocator_free_live_alone"))
+    return quick, unfound, steps
 
 
 #: The questions of the two theorems, in the order that the functions take them.
 QUESTIONS = (
     "empty", "small", "immortal", "plain", "taken", "dead", "shared",
     "weak", "tracked", "special", "switching", "exact", "near", "legacy", "bound", "live", "frees", "deep", "outermost",
-    "references", "defers", "compact", "magazine", "traced", "poisoned",
+    "references", "defers", "compact", "magazine", "traced", "poisoned", "large", "full",
 )
 
 
 def translate(root=RUNTIME):
     functions = functions_of(root, *FILES, *MEMORY, ITEMS)
     short, whole = death(functions)
-    quick, steps = memory(functions)
+    quick, unfound, steps = memory(functions)
     check_tags()
+    check_states(root)
     check_leaves({**functions, **functions_of(root, EXTENSION)})
     last, still = last_reference(functions)
     alone, with_others = items(functions)
@@ -349,12 +387,13 @@ def translate(root=RUNTIME):
         ("item", "One round of the loop in ``pcc_gc_release_nonterminal_tail``.", with_others, "pcc_gc_release_nonterminal_tail",
          {"None": "True", "'break'": "False"}),
         ("frees_alone", "``_free_alone``.", quick, "_free_alone", answers),
+        ("frees_alone_unfound", "``_free_alone`` before the word for the only thread has its cache.", unfound, "_free_alone", answers),
         ("drops_alone", "``pcc_gc_free_dead_instance`` for the only thread.", quick, "pcc_gc_free_dead_instance", {**answers, "None": "False"}),
         ("notes", "``pcc_gc_note_object_freeing``.", steps, "pcc_gc_note_object_freeing", {"None": "True"}),
         ("frees_leaf", "``pcc_gc_free_terminal_leaf`` after ``_free_alone`` has declined.", steps, "pcc_gc_free_terminal_leaf", answers),
         ("frees_memory", "``pcc_gc_free_object_memory`` after ``_free_alone`` has declined.", steps, "pcc_gc_free_object_memory", {"None": "True"}),
     ))
-    for ways in (last, still, leaf, short, whole, alone, with_others, quick, steps):
+    for ways in (last, still, leaf, short, whole, alone, with_others, quick, unfound, steps):
         ways.nothing_left()
     return text + (
         '\n\ndef written_over() -> Bool:\n    """The free cell uses the words of the count and of the flags for itself."""\n'
@@ -385,7 +424,8 @@ of the cell says so; ``compact``: which of the two layouts it has.
 are open; ``defers``: this type waits for them; ``outermost``: none was open.
 ``references``: some weak reference was ever made. ``magazine``: the thread
 has a cache of cells; ``traced``: allocations are traced; ``poisoned``: the
-cell was freed before.
+cell was freed before; ``large``: it has more than 128 bytes; ``full``: its
+list in the cache has no room for one more.
 """
 from __future__ import annotations
 

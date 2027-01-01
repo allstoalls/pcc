@@ -126,6 +126,13 @@ class Record:
     base_alignment: int
     padding: dict  # The bytes in front of the C field at this position, or behind the last one.
 
+    def __post_init__(self):
+        # Each base by its class and whether it is virtual, but no empty one at the address of the object.
+        self.places = {}
+        for item in self.bases + self.empty_bases:
+            if item.name is not None or item.offset:
+                self.places.setdefault((id(item.dtype), item.virtual), item)
+
 
 def ordered_bases(definition):
     """(index of the declaration, specifier) of the bases that are not virtual, the primary one first."""
@@ -151,7 +158,8 @@ def record(dtype, types, coord):
     shared = virtual_bases(owner)
     names = {id(specifier.dtype): BASE_FIELD + (str(index) if index else "")
              for index, specifier in ordered_bases(definition)}
-    outer_names = [base for base in shared if not is_empty_class(base)]
+    shared_names = {id(base): VIRTUAL_FIELD + str(index)
+                    for index, base in enumerate([base for base in shared if not is_empty_class(base)])}
     declared = bit_fields.in_order(definition)
 
     def base_field(base):
@@ -191,7 +199,7 @@ def record(dtype, types, coord):
     def place_base(base, virtual):
         nonlocal extent
         if not is_empty_class(base):
-            name = VIRTUAL_FIELD + str([item is base for item in outer_names].index(True)) if virtual else names[id(base)]
+            name = (shared_names if virtual else names)[id(base)]
             bases.append(BaseStorage(base, name, len(fields), 0, 0, False, virtual))
             place(base_field(base), base)
             return
@@ -259,10 +267,8 @@ def data_size(dtype, types, coord):
 
 def storage(definition, base, *, virtual=False):
     """The BaseStorage of a direct or a virtual base, or None for an empty one at the address of the object."""
-    base = unqualified(base)
     found = record(definition.dtype, definition.layout_types, definition.dtype.coord)
-    return next((item for item in found.bases + found.empty_bases if item.dtype is base and item.virtual == virtual
-                 and (item.name is not None or item.offset)), None)
+    return found.places.get((id(unqualified(base)), bool(virtual)))
 
 
 def base_fields_of(definition):

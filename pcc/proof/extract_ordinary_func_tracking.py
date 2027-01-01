@@ -16,6 +16,7 @@ import sys
 
 from pcc.proof import extract, extract_fixed_func_alloc as alloc, extract_tracking_young_note as young
 from pcc.proof.extract_root_transfer import expression, fault, normalized, validate_bindings
+from pcc.proof.long_ways import long_way
 
 PROOF = Path(extract.__file__).parent
 MODE = "pcc_gc_tracking_flag_mode"
@@ -23,7 +24,7 @@ MATERIAL = "pcc_gc_tracking_materialized"
 EMPTY = "pcc_empty_tuple_storage"
 MODE_FN = "_flag_only_tracking"
 YOUNG_SHA = "79ef25867d40015470149e0501bc1f91b29bf0adf9686eba3d82f0b099dd99bd"
-FULL_SHA = "624ced84df836e0e923430e4126402741419b5ab6d6379049d5ab75d12296424"
+FULL_SHA = "07c7a98f71df23a5fb19d6eb7d956765b7a33159f1e428e09e59e88cc5a04dc9"
 MODE_AST = "6d108f801532840bc793c9228aee02b185e4496a45741795c386cfaa71c1bad5"
 CAS_AST = "22decd447a207f23c38e78d4dd929a6a143138cd32751618657ab818deb709e4"
 ADMIT_AST = "3e53b04bfb03b276c3632aae762476b649ded09bb56424a7fdcbdd36737d00d5"
@@ -41,7 +42,7 @@ def fp(node):
 def one(tree, name):
     found = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == name]
     require(len(found) == 1, "unique definition of " + name)
-    return found[0]
+    return long_way({node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}, name)
 
 
 def builtin(name):

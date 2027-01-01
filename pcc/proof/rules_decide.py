@@ -1,8 +1,8 @@
 """That the core rules can be decided where typed terms halt.
 
 Two terms with normal forms have a common reduct exactly when the normal forms
-are the same term, and one fits the other exactly when the normal forms do, which
-is read off their shape. So neither question needs a bound on the work.
+are the same term. Fitting compares their eta-short copies and permits
+universe growth along product results. Neither question needs a fuel bound.
 
 ``decide`` finds the least type of a term or shows that the term has none. It
 asks for the normal form of each type it meets, and so takes a proof that typed
@@ -14,162 +14,39 @@ than ``n`` universes, and where nothing is declined the answer is a decision.
 """
 from __future__ import annotations
 from dataclasses import dataclass
-from pcc.proof.prelude import And, Both, Cons, Dec, Empty, Eq, Exists, Inl, Inr, List, Nil, No, Or, Pair, Refl, Tt, Unit, Yes, cong, sym
+from pcc.proof.prelude import And, Both, Cons, Dec, Empty, Eq, Exists, Inl, Inr, List, Nil, No, Or, Pair, Refl, Tt, Unit, Yes, sym
 from pcc.proof.rules_check import (
-    Found, Least, app_least, argument, as_function_type, in_universe, lam_least, num_type, prod_least, sort_type, succ_part, succ_type,
+    Exposed, expose_prod, expose_sort, follow, grow, unshorten,
+    Found, Least, app_least, argument, as_function_type, in_universe, lam_least, num_type, prod_least, rec_type, sort_type, succ_type,
     universe_least, var_type, zero_type,
 )
 from pcc.proof.rules_consistent import height, second_part
+from pcc.proof.rules_erasure import Ext, ProdPath, beta, erase, product_path, sort_path
+from pcc.proof.rules_eta_lift import reaches_num, reaches_product, reaches_sort
+from pcc.proof.rules_extensional import turn
 from pcc.proof.rules_fits import (
-    Fits, Follow, Grow, IsBelow, Same, Small, alike_fits, below_num, below_prod, below_sort, fits_alike, larger, prod_fits, sort_fits,
+    Equivalent, ext_fits, fits_ext,
+    Fits, Follow, Grow, IsBelow, Same, Small, alike_fits, below_num, below_prod, below_sort, fits_alike, larger, prod_fits,
+    sort_fits,
 )
-from pcc.proof.rules_normal import Halts, NfNeutral, NfProd, Normal, Tower, first_part, halts_so_high, normal_pars, pars_normal, valid_height
+from pcc.proof.rules_normal import (
+    Halts, NfNeutral, NfProd, Normal, Tower, first_part, halts_so_high, normal_pars, pars_normal, pars_prod_left, pars_prod_right, valid_height,
+)
 from pcc.proof.rules_reduction import (
-    Alike, Meet, Pars, Part, Parts, Stay, alike_equal, alike_reduct, alike_then, alike_turn, num_stays, prod_stays, sort_stays,
+    Alike, Meet, Pars, Part, Parts, Stay, alike_equal, alike_reduct, alike_then, alike_turn, num_stays, pars_then, prod_stays, sort_stays,
 )
-from pcc.proof.rules_terms import App, Lam, Num, Prod, Sort, Succ, Term, Var, Zero, put_in, same_app, same_lam, same_prod, shift
+from pcc.proof.rules_short import short, shorter
+from pcc.proof.rules_short_normal import Canonical, canonical, canonical_eq, canonical_parts, canonical_path
+from pcc.proof.rules_syntax import same_term
+from pcc.proof.rules_terms import (
+    App, Lam, Num, Prod, Rec, Sort, Succ, Term, Var, Zero, put_in, shift, step_type,
+)
 from pcc.proof.rules_typing import (
-    At, Convert, Here, LamPart, More, OfApp, OfLam, OfNum, OfProd, OfSort, OfSucc, OfVar, OfZero, ProdPart, There, Typed, Valid, lam_parts,
-    prod_parts, type_sort,
+    At, Convert, Here, LamPart, More, OfApp, OfLam, OfNum, OfProd, OfRec, OfSort, OfSucc, OfVar, OfZero, ProdPart, RecPart, There, Typed, Valid,
+    lam_parts, motive_at, prod_parts, rec_parts, step_typed, succ_part, type_sort, typed_pars,
 )
 from pcc.proof.runtime import Data, Fn, Level, Nat, Pi, Type, impossible, suc
 from pcc.proof.terminate import same_number
-
-
-# -- whether two terms are the same ------------------------------------------
-
-
-def kind(t: Term) -> Nat:
-    match t:
-        case Var(_):
-            return 0
-        case Sort(_):
-            return 1
-        case Prod(_, _):
-            return 2
-        case Lam(_, _):
-            return 3
-        case App(_, _):
-            return 4
-        case Num():
-            return 5
-        case Zero():
-            return 6
-        case Succ(_):
-            return 7
-
-
-def in_var(x: Nat, y: Nat, e: Eq[Var(x), Var(y)]) -> Eq[x, y]:
-    match e:
-        case Refl():
-            return Refl()
-
-
-def in_sort(x: Nat, y: Nat, e: Eq[Sort(x), Sort(y)]) -> Eq[x, y]:
-    match e:
-        case Refl():
-            return Refl()
-
-
-def prod_left(a: Term, b: Term, c: Term, d: Term, e: Eq[Prod(a, b), Prod(c, d)]) -> Eq[a, c]:
-    match e:
-        case Refl():
-            return Refl()
-
-
-def prod_right(a: Term, b: Term, c: Term, d: Term, e: Eq[Prod(a, b), Prod(c, d)]) -> Eq[b, d]:
-    match e:
-        case Refl():
-            return Refl()
-
-
-def lam_left(a: Term, b: Term, c: Term, d: Term, e: Eq[Lam(a, b), Lam(c, d)]) -> Eq[a, c]:
-    match e:
-        case Refl():
-            return Refl()
-
-
-def lam_right(a: Term, b: Term, c: Term, d: Term, e: Eq[Lam(a, b), Lam(c, d)]) -> Eq[b, d]:
-    match e:
-        case Refl():
-            return Refl()
-
-
-def app_left(a: Term, b: Term, c: Term, d: Term, e: Eq[App(a, b), App(c, d)]) -> Eq[a, c]:
-    match e:
-        case Refl():
-            return Refl()
-
-
-def app_right(a: Term, b: Term, c: Term, d: Term, e: Eq[App(a, b), App(c, d)]) -> Eq[b, d]:
-    match e:
-        case Refl():
-            return Refl()
-
-
-def in_succ(a: Term, b: Term, e: Eq[Succ(a), Succ(b)]) -> Eq[a, b]:
-    match e:
-        case Refl():
-            return Refl()
-
-
-def same_term(t: Term, u: Term) -> Dec[Eq[t, u]]:
-    """Whether two terms are written alike."""
-    match same_number(kind(t), kind(u)):
-        case Yes(e):
-            return same_kind(t, u, e)
-        case No(apart):
-            return No(lambda e: apart(cong(kind, e)))
-
-
-def same_kind(t: Term, u: Term, same: Eq[kind(t), kind(u)]) -> Dec[Eq[t, u]]:
-    match t, u, same:
-        case (Var(x), Var(y), Refl()):
-            match same_number(x, y):
-                case Yes(e):
-                    return Yes(cong(Var, e))
-                case No(apart):
-                    return No(lambda e: apart(in_var(x, y, e)))
-        case (Sort(x), Sort(y), Refl()):
-            match same_number(x, y):
-                case Yes(e):
-                    return Yes(cong(Sort, e))
-                case No(apart):
-                    return No(lambda e: apart(in_sort(x, y, e)))
-        case (Prod(a, b), Prod(c, d), Refl()):
-            match same_term(a, c), same_term(b, d):
-                case (Yes(p), Yes(q)):
-                    return Yes(same_prod(p, q))
-                case (No(apart), _):
-                    return No(lambda e: apart(prod_left(a, b, c, d, e)))
-                case (_, No(apart)):
-                    return No(lambda e: apart(prod_right(a, b, c, d, e)))
-        case (Lam(a, b), Lam(c, d), Refl()):
-            match same_term(a, c), same_term(b, d):
-                case (Yes(p), Yes(q)):
-                    return Yes(same_lam(p, q))
-                case (No(apart), _):
-                    return No(lambda e: apart(lam_left(a, b, c, d, e)))
-                case (_, No(apart)):
-                    return No(lambda e: apart(lam_right(a, b, c, d, e)))
-        case (App(a, b), App(c, d), Refl()):
-            match same_term(a, c), same_term(b, d):
-                case (Yes(p), Yes(q)):
-                    return Yes(same_app(p, q))
-                case (No(apart), _):
-                    return No(lambda e: apart(app_left(a, b, c, d, e)))
-                case (_, No(apart)):
-                    return No(lambda e: apart(app_right(a, b, c, d, e)))
-        case (Num(), Num(), Refl()):
-            return Yes(Refl())
-        case (Zero(), Zero(), Refl()):
-            return Yes(Refl())
-        case (Succ(a), Succ(b), Refl()):
-            match same_term(a, b):
-                case Yes(e):
-                    return Yes(cong(Succ, e))
-                case No(apart):
-                    return No(lambda e: apart(in_succ(a, b, e)))
 
 
 # -- whether two terms have a common reduct ----------------------------------
@@ -228,13 +105,35 @@ def prod_is(k: Term, a: Term, b: Term, e: Eq[Prod(a, b), k]) -> is_prod(k):
             return Tt()
 
 
+def sort_head(k: Term, n: Nat, hk: Canonical[k], e: Ext[k, Sort(n)]) -> is_sort(k):
+    match e:
+        case Pair(u, Both(left, right)):
+            match sort_path(n, u, right):
+                case Refl():
+                    return sort_is(k, n, canonical_path(k, Sort(n), hk, left))
+
+
+def prod_head_at(k: Term, u: Term, a: Term, b: Term, h: ProdPath(a, b, u), e: Eq[u, k]) -> is_prod(k):
+    match u:
+        case Prod(c, d):
+            return prod_is(k, c, d, e)
+        case _:
+            return impossible(h)
+
+
+def prod_head(k: Term, a: Term, b: Term, hk: Canonical[k], e: Ext[k, Prod(a, b)]) -> is_prod(k):
+    match e:
+        case Pair(u, Both(left, right)):
+            return prod_head_at(k, u, erase(a), erase(b), product_path(erase(a), erase(b), u, right), canonical_path(k, u, hk, left))
+
+
 class FitsAs[k: Term, j: Term](Data):
-    """How one normal type fits another."""
+    """How one canonical type fits another."""
 
 
 @dataclass(frozen=True)
 class AsSame[k: Term, j: Term](FitsAs[k, j]):
-    alike: Alike[k, j]
+    equal: Eq[k, j]
 
 
 @dataclass(frozen=True)
@@ -249,23 +148,25 @@ class AsProds[k: Term, j: Term](FitsAs[k, j]):
     right: is_prod(j)
 
 
-def fits_as(k: Term, j: Term, hk: Normal[k], hj: Normal[j], e: Fits[k, j]) -> FitsAs[k, j]:
+def fits_as(k: Term, j: Term, hk: Canonical[k], hj: Canonical[j], e: Fits[k, j]) -> FitsAs[k, j]:
     match e:
         case Same(alike):
-            return AsSame(alike)
+            return AsSame(canonical_eq(k, j, hk, hj, beta(k, j, alike)))
+        case Equivalent(equal):
+            return AsSame(canonical_eq(k, j, hk, hj, equal))
         case Grow(n, m, left, right, _):
-            return AsSorts(sort_is(k, n, normal_pars(k, hk, left)), sort_is(j, m, normal_pars(j, hj, right)))
+            return AsSorts(sort_head(k, n, hk, left), sort_head(j, m, hj, right))
         case Follow(p, q, p1, q1, left, right, _, _):
-            return AsProds(prod_is(k, p, q, normal_pars(k, hk, left)), prod_is(j, p1, q1, normal_pars(j, hj, right)))
+            return AsProds(prod_head(k, p, q, hk, left), prod_head(j, p1, q1, hj, right))
 
 
 def not_alike(
-    k: Term, j: Term, hk: Normal[k], hj: Normal[j], apart: Fn[Eq[k, j], Empty], no_sorts: Fn[is_sort(k), is_sort(j), Empty],
+    k: Term, j: Term, hk: Canonical[k], hj: Canonical[j], apart: Fn[Eq[k, j], Empty], no_sorts: Fn[is_sort(k), is_sort(j), Empty],
     no_prods: Fn[is_prod(k), is_prod(j), Empty], e: Fits[k, j],
 ) -> Empty:
     match fits_as(k, j, hk, hj, e):
-        case AsSame(alike):
-            return apart(one_normal(k, j, hk, hj, alike))
+        case AsSame(equal):
+            return apart(equal)
         case AsSorts(left, right):
             return no_sorts(left)(right)
         case AsProds(left, right):
@@ -273,7 +174,7 @@ def not_alike(
 
 
 def only_alike(
-    k: Term, j: Term, hk: Normal[k], hj: Normal[j], no_sorts: Fn[is_sort(k), is_sort(j), Empty], no_prods: Fn[is_prod(k), is_prod(j), Empty],
+    k: Term, j: Term, hk: Canonical[k], hj: Canonical[j], no_sorts: Fn[is_sort(k), is_sort(j), Empty], no_prods: Fn[is_prod(k), is_prod(j), Empty],
 ) -> Dec[Fits[k, j]]:
     """Types that are not two universes or two function types fit when they are the same."""
     match same_term(k, j):
@@ -291,13 +192,13 @@ def prod_normal(a: Term, b: Term, h: Normal[Prod(a, b)]) -> And[Normal[a], Norma
             return Both(ha, hb)
 
 
-def normal_fits(k: Term, j: Term, hk: Normal[k], hj: Normal[j]) -> Dec[Fits[k, j]]:
-    """Whether one normal type fits another."""
+def canonical_fits(k: Term, j: Term, hk: Canonical[k], hj: Canonical[j]) -> Dec[Fits[k, j]]:
+    """Whether one canonical type fits another."""
     match k, j:
         case (Sort(n), Sort(m)):
             match same_number(larger(n, m), m):
                 case Yes(small):
-                    return Yes(Grow(n, m, Stay(), Stay(), small))
+                    return Yes(grow(n, m, small))
                 case No(apart):
                     return No(lambda e: apart(sort_fits(n, m, e)))
         case (Sort(_), Var(_)):
@@ -314,14 +215,16 @@ def normal_fits(k: Term, j: Term, hk: Normal[k], hj: Normal[j]) -> Dec[Fits[k, j
             return only_alike(k, j, hk, hj, lambda x: lambda y: y, lambda x: lambda y: x)
         case (Sort(_), Succ(_)):
             return only_alike(k, j, hk, hj, lambda x: lambda y: y, lambda x: lambda y: x)
+        case (Sort(_), Rec(_, _, _, _)):
+            return only_alike(k, j, hk, hj, lambda x: lambda y: y, lambda x: lambda y: x)
         case (Prod(a, b), Prod(c, d)):
-            match prod_normal(a, b, hk), prod_normal(c, d, hj):
+            match canonical_parts(a, b, hk), canonical_parts(c, d, hj):
                 case (Both(ha, hb), Both(hc, hd)):
-                    match same_term(a, c), normal_fits(b, d, hb, hd):
+                    match same_term(a, c), canonical_fits(b, d, hb, hd):
                         case (Yes(e), Yes(fits)):
-                            return Yes(Follow(a, b, c, d, Stay(), Stay(), alike_equal(a, c, e), fits))
+                            return Yes(follow(a, b, c, d, beta(a, c, alike_equal(a, c, e)), fits))
                         case (No(apart), _):
-                            return No(lambda e: apart(one_normal(a, c, ha, hc, first_part(prod_fits(a, b, c, d, e)))))
+                            return No(lambda e: apart(canonical_eq(a, c, ha, hc, first_part(prod_fits(a, b, c, d, e)))))
                         case (_, No(apart)):
                             return No(lambda e: apart(second_part(prod_fits(a, b, c, d, e))))
         case (Prod(_, _), Var(_)):
@@ -338,6 +241,8 @@ def normal_fits(k: Term, j: Term, hk: Normal[k], hj: Normal[j]) -> Dec[Fits[k, j
             return only_alike(k, j, hk, hj, lambda x: lambda y: x, lambda x: lambda y: y)
         case (Prod(_, _), Succ(_)):
             return only_alike(k, j, hk, hj, lambda x: lambda y: x, lambda x: lambda y: y)
+        case (Prod(_, _), Rec(_, _, _, _)):
+            return only_alike(k, j, hk, hj, lambda x: lambda y: x, lambda x: lambda y: y)
         case (Var(_), _):
             return only_alike(k, j, hk, hj, lambda x: lambda y: x, lambda x: lambda y: x)
         case (Lam(_, _), _):
@@ -350,6 +255,20 @@ def normal_fits(k: Term, j: Term, hk: Normal[k], hj: Normal[j]) -> Dec[Fits[k, j
             return only_alike(k, j, hk, hj, lambda x: lambda y: x, lambda x: lambda y: x)
         case (Succ(_), _):
             return only_alike(k, j, hk, hj, lambda x: lambda y: x, lambda x: lambda y: x)
+        case (Rec(_, _, _, _), _):
+            return only_alike(k, j, hk, hj, lambda x: lambda y: x, lambda x: lambda y: x)
+
+
+def shorten_fits(k: Term, j: Term, e: Fits[k, j]) -> Fits[short(k), short(j)]:
+    return ext_fits(short(k), k, short(j), turn(shorter(k)), fits_ext(k, j, short(j), e, shorter(j)))
+
+
+def normal_fits(k: Term, j: Term, hk: Normal[k], hj: Normal[j]) -> Dec[Fits[k, j]]:
+    match canonical_fits(short(k), short(j), canonical(k, hk), canonical(j, hj)):
+        case Yes(fits):
+            return Yes(unshorten(k, j, fits))
+        case No(apart):
+            return No(lambda e: apart(shorten_fits(k, j, e)))
 
 
 def fits_decided(a: Term, c: Term, ha: Halts[a], hc: Halts[c]) -> Dec[Fits[a, c]]:
@@ -429,6 +348,8 @@ def sort_form(p: Term, k: Term, run: Pars[p, k], normal: Normal[k]) -> Or[ToSort
             return Inr(lambda n: lambda r: sort_is(k, n, sym(sort_stays(n, pars_normal(p, Sort(n), k, normal, run, r)))))
         case Succ(_):
             return Inr(lambda n: lambda r: sort_is(k, n, sym(sort_stays(n, pars_normal(p, Sort(n), k, normal, run, r)))))
+        case Rec(_, _, _, _):
+            return Inr(lambda n: lambda r: sort_is(k, n, sym(sort_stays(n, pars_normal(p, Sort(n), k, normal, run, r)))))
 
 
 class ProdForm[p: Term](Data):
@@ -471,6 +392,8 @@ def prod_form(p: Term, k: Term, run: Pars[p, k], normal: Normal[k]) -> Or[ProdFo
             return Inr(lambda a: lambda b: lambda r: parts_are(a, b, k, prod_stays(a, b, pars_normal(p, Prod(a, b), k, normal, run, r))))
         case Succ(_):
             return Inr(lambda a: lambda b: lambda r: parts_are(a, b, k, prod_stays(a, b, pars_normal(p, Prod(a, b), k, normal, run, r))))
+        case Rec(_, _, _, _):
+            return Inr(lambda a: lambda b: lambda r: parts_are(a, b, k, prod_stays(a, b, pars_normal(p, Prod(a, b), k, normal, run, r))))
 
 
 def is_num(t: Term) -> Type:
@@ -509,6 +432,89 @@ def num_form(p: Term, k: Term, run: Pars[p, k], normal: Normal[k]) -> Or[Pars[p,
             return Inr(lambda r: num_is(k, sym(num_stays(pars_normal(p, Num(), k, normal, run, r)))))
         case Succ(_):
             return Inr(lambda r: num_is(k, sym(num_stays(pars_normal(p, Num(), k, normal, run, r)))))
+        case Rec(_, _, _, _):
+            return Inr(lambda r: num_is(k, sym(num_stays(pars_normal(p, Num(), k, normal, run, r)))))
+
+
+class MotiveForm[p: Term](Data):
+    pass
+
+
+@dataclass(frozen=True)
+class IsMotiveForm[p: Term](MotiveForm[p]):
+    level: Nat
+    run: Pars[p, Prod(Num(), Sort(level))]
+
+
+type NoMotive[p: Term] = Pi[List[Term], lambda ctx: Pi[Nat, lambda i: Fn[
+    Valid[ctx], Typed[ctx, p, Sort(i)], Pi[Nat, lambda n: Fn[Fits[p, Prod(Num(), Sort(n))], Empty]]
+]]]
+
+
+def never_prod(p: Term, k: Term, run: Pars[p, k], normal: Normal[k], plain: Fn[is_prod(k), Empty]) -> NoProd[p]:
+    return lambda a: lambda b: lambda r: plain(parts_are(a, b, k, prod_stays(a, b, pars_normal(p, Prod(a, b), k, normal, run, r))))
+
+
+def no_motive_prod(
+    ctx: List[Term], p: Term, i: Nat, valid: Valid[ctx], dp: Typed[ctx, p, Sort(i)],
+    none: NoProd[p], n: Nat, fits: Fits[p, Prod(Num(), Sort(n))],
+) -> Empty:
+    match below_prod(p, Num(), Sort(n), fits):
+        case IsBelow(a1, b1, r, _, _):
+            match reaches_product(ctx, valid, p, i, dp, a1, b1, r):
+                case Pair(a, Pair(b, by)):
+                    return none(a)(b)(by)
+
+
+def no_motive_domain(
+    ctx: List[Term], p: Term, i: Nat, valid: Valid[ctx], dp: Typed[ctx, p, Sort(i)],
+    a: Term, b: Term, run: Pars[p, Prod(a, b)], none: NoNum[a], n: Nat, fits: Fits[p, Prod(Num(), Sort(n))],
+) -> Empty:
+    match prod_fits(a, b, Num(), Sort(n), alike_fits(Prod(a, b), p, Prod(Num(), Sort(n)), alike_turn(alike_reduct(p, run)), fits)):
+        case Both(domain, _):
+            match prod_parts(ctx, a, b, Sort(i), typed_pars(ctx, p, Sort(i), valid, dp, run)):
+                case ProdPart(j, _, da, _):
+                    return none(reaches_num(ctx, valid, a, j, da, domain))
+
+
+def no_motive_result(
+    ctx: List[Term], p: Term, i: Nat, valid: Valid[ctx], dp: Typed[ctx, p, Sort(i)],
+    a: Term, b: Term, run: Pars[p, Prod(a, b)], none: NoSort[b], n: Nat, fits: Fits[p, Prod(Num(), Sort(n))],
+) -> Empty:
+    match prod_fits(a, b, Num(), Sort(n), alike_fits(Prod(a, b), p, Prod(Num(), Sort(n)), alike_turn(alike_reduct(p, run)), fits)):
+        case Both(_, result):
+            match prod_parts(ctx, a, b, Sort(i), typed_pars(ctx, p, Sort(i), valid, dp, run)), below_sort(b, n, result):
+                case (ProdPart(j, k, da, db), Pair(m, Both(e, _))):
+                    return none(m)(reaches_sort(Cons(a, ctx), More(j, valid, da), b, k, db, m, e))
+
+
+def motive_parts(
+    p: Term, a: Term, b: Term, run: Pars[p, Prod(a, b)], domain: Or[Pars[a, Num()], NoNum[a]], result: Or[ToSort[b], NoSort[b]],
+) -> Or[MotiveForm[p], NoMotive[p]]:
+    match domain, result:
+        case (Inl(ra), Inl(Pair(level, rb))):
+            return Inl(IsMotiveForm(level, pars_then(run, pars_then(pars_prod_left(b, ra), pars_prod_right(Num(), rb)))))
+        case (Inr(none), _):
+            return Inr(lambda ctx: lambda i: lambda valid: lambda dp: lambda n: lambda fits: no_motive_domain(
+                ctx, p, i, valid, dp, a, b, run, none, n, fits
+            ))
+        case (_, Inr(none)):
+            return Inr(lambda ctx: lambda i: lambda valid: lambda dp: lambda n: lambda fits: no_motive_result(
+                ctx, p, i, valid, dp, a, b, run, none, n, fits
+            ))
+
+
+def motive_form(p: Term, k: Term, run: Pars[p, k], normal: Normal[k]) -> Or[MotiveForm[p], NoMotive[p]]:
+    """Whether a type with normal form ``k`` fits the type of a motive: from numbers to a universe."""
+    match k:
+        case Prod(a, b):
+            match prod_normal(a, b, normal):
+                case Both(na, nb):
+                    return motive_parts(p, a, b, run, num_form(a, a, Stay(), na), sort_form(b, b, Stay(), nb))
+        case _:
+            return Inr(lambda ctx: lambda i: lambda valid: lambda dp: lambda n: lambda fits: no_motive_prod(
+                ctx, p, i, valid, dp, never_prod(p, k, run, normal, lambda x: x), n, fits
+            ))
 
 
 # -- what is said of a term --------------------------------------------------
@@ -561,8 +567,11 @@ class TypeDeclined[X: Type, ctx: List[Term], t: Term](AsType[X, ctx, t]):
     why: X
 
 
-def not_sort(ctx: List[Term], t: Term, p: Term, least: Least[ctx, t, p], none: NoSort[p], n: Nat, d: Typed[ctx, t, Sort(n)]) -> Empty:
-    match below_sort(p, n, least(Sort(n))(d)):
+def not_sort(
+    ctx: List[Term], t: Term, p: Term, valid: Valid[ctx], dp: Typed[ctx, t, p],
+    least: Least[ctx, t, p], none: NoSort[p], n: Nat, d: Typed[ctx, t, Sort(n)],
+) -> Empty:
+    match expose_sort(ctx, valid, t, p, dp, n, least(Sort(n))(d)):
         case Pair(m, Both(r, _)):
             return none(m)(r)
 
@@ -576,7 +585,7 @@ def as_type[X: Type](norm: Norm[X], ctx: List[Term], t: Term, valid: Valid[ctx],
                         case Inl(Pair(n, r)):
                             return IsType(p, n, dp, r, least)
                         case Inr(none):
-                            return NoType(lambda n: lambda d: not_sort(ctx, t, p, least, none, n, d))
+                            return NoType(lambda n: lambda d: not_sort(ctx, t, p, valid, dp, least, none, n, d))
                 case Inr(why):
                     return TypeDeclined(why)
         case HasNone(none):
@@ -610,9 +619,12 @@ class FunctionDeclined[X: Type, ctx: List[Term], t: Term](AsFunction[X, ctx, t])
     why: X
 
 
-def not_prod(ctx: List[Term], t: Term, p: Term, least: Least[ctx, t, p], none: NoProd[p], a: Term, b: Term, d: Typed[ctx, t, Prod(a, b)]) -> Empty:
-    match below_prod(p, a, b, least(Prod(a, b))(d)):
-        case IsBelow(a1, b1, r, _, _):
+def not_prod(
+    ctx: List[Term], t: Term, p: Term, valid: Valid[ctx], dp: Typed[ctx, t, p],
+    least: Least[ctx, t, p], none: NoProd[p], a: Term, b: Term, d: Typed[ctx, t, Prod(a, b)],
+) -> Empty:
+    match expose_prod(ctx, valid, t, p, dp, a, b, least(Prod(a, b))(d)):
+        case Exposed(a1, b1, r, _, _):
             return none(a1)(b1)(r)
 
 
@@ -625,13 +637,53 @@ def as_function[X: Type](norm: Norm[X], ctx: List[Term], t: Term, valid: Valid[c
                         case Inl(IsProdForm(a, b, r, na)):
                             return IsFunctionType(p, a, b, dp, r, na, least)
                         case Inr(none):
-                            return NoFunction(lambda a: lambda b: lambda d: not_prod(ctx, t, p, least, none, a, b, d))
+                            return NoFunction(lambda a: lambda b: lambda d: not_prod(ctx, t, p, valid, dp, least, none, a, b, d))
                 case Inr(why):
                     return FunctionDeclined(why)
         case HasNone(none):
             return NoFunction(lambda a: lambda b: lambda d: none(Prod(a, b))(d))
         case Declined(why):
             return FunctionDeclined(why)
+
+
+class AsMotive[X: Type, ctx: List[Term], t: Term](Data):
+    """Whether a term gives a type for each number."""
+
+
+@dataclass(frozen=True)
+class IsMotive[X: Type, ctx: List[Term], t: Term](AsMotive[X, ctx, t]):
+    level: Nat
+    typed: Typed[ctx, t, Prod(Num(), Sort(level))]
+
+
+@dataclass(frozen=True)
+class NotMotive[X: Type, ctx: List[Term], t: Term](AsMotive[X, ctx, t]):
+    none: Pi[Nat, lambda n: Fn[Typed[ctx, t, Prod(Num(), Sort(n))], Empty]]
+
+
+@dataclass(frozen=True)
+class MotiveDeclined[X: Type, ctx: List[Term], t: Term](AsMotive[X, ctx, t]):
+    why: X
+
+
+def as_motive[X: Type](norm: Norm[X], ctx: List[Term], t: Term, valid: Valid[ctx], found: Answer[X, ctx, t]) -> AsMotive[X, ctx, t]:
+    match found:
+        case Has(p, dp, least):
+            match norm(ctx)(t)(p)(valid)(dp):
+                case Inl(Both(_, Pair(k, Both(run, normal)))):
+                    match motive_form(p, k, run, normal):
+                        case Inl(IsMotiveForm(level, r)):
+                            return IsMotive(level, as_function_type(ctx, t, p, Num(), Sort(level), valid, dp, r))
+                        case Inr(none):
+                            match type_sort(ctx, t, p, valid, dp):
+                                case Pair(i, ds):
+                                    return NotMotive(lambda n: lambda d: none(ctx)(i)(valid)(ds)(n)(least(Prod(Num(), Sort(n)))(d)))
+                case Inr(why):
+                    return MotiveDeclined(why)
+        case HasNone(none):
+            return NotMotive(lambda n: lambda d: none(Prod(Num(), Sort(n)))(d))
+        case Declined(why):
+            return MotiveDeclined(why)
 
 
 # -- a variable --------------------------------------------------------------
@@ -759,7 +811,7 @@ def no_app_fits(
         case AppPart(a0, b0, df, dm):
             match prod_fits(a1, b1, a0, b0, alike_fits(Prod(a1, b1), p, Prod(a0, b0), alike_turn(alike_reduct(p, r)), least(Prod(a0, b0))(df))):
                 case Both(domain, _):
-                    return apart(fits_alike(c1, a0, a1, least_m(a0)(dm), alike_turn(domain)))
+                    return apart(fits_ext(c1, a0, a1, least_m(a0)(dm), turn(domain)))
 
 
 # -- the least type of a term, or that it has none ---------------------------
@@ -828,9 +880,14 @@ def no_succ_part(ctx: List[Term], m: Term, none: Untyped[ctx, m], c: Term, d: Ty
     return none(Num())(succ_part(ctx, m, c, d))
 
 
-def no_succ_num(ctx: List[Term], m: Term, p: Term, least: Least[ctx, m, p], none: NoNum[p], c: Term, d: Typed[ctx, Succ(m), c]) -> Empty:
+def no_succ_num(
+    ctx: List[Term], m: Term, p: Term, valid: Valid[ctx], dp: Typed[ctx, m, p],
+    least: Least[ctx, m, p], none: NoNum[p], c: Term, d: Typed[ctx, Succ(m), c],
+) -> Empty:
     """The least type of the term under a successor is not the type of numbers, so none of its types is."""
-    return none(below_num(p, least(Num())(succ_part(ctx, m, c, d))))
+    match type_sort(ctx, m, p, valid, dp):
+        case Pair(i, ds):
+            return none(reaches_num(ctx, valid, p, i, ds, below_num(p, least(Num())(succ_part(ctx, m, c, d)))))
 
 
 def succ_answer[X: Type](norm: Norm[X], ctx: List[Term], m: Term, valid: Valid[ctx], found: Answer[X, ctx, m]) -> Answer[X, ctx, Succ(m)]:
@@ -845,13 +902,127 @@ def succ_answer[X: Type](norm: Norm[X], ctx: List[Term], m: Term, valid: Valid[c
                                 lambda c: lambda dc: succ_type(ctx, m, c, dc),
                             )
                         case Inr(none):
-                            return HasNone(lambda c: lambda d: no_succ_num(ctx, m, p, least, none, c, d))
+                            return HasNone(lambda c: lambda d: no_succ_num(ctx, m, p, valid, dp, least, none, c, d))
                 case Inr(why):
                     return Declined(why)
         case HasNone(none):
             return HasNone(lambda c: lambda d: no_succ_part(ctx, m, none, c, d))
         case Declined(why):
             return Declined(why)
+
+
+class Checked[X: Type, ctx: List[Term], t: Term, a: Term](Data):
+    """Whether a term has a type, or why this was not found out."""
+
+
+@dataclass(frozen=True)
+class Checks[X: Type, ctx: List[Term], t: Term, a: Term](Checked[X, ctx, t, a]):
+    typed: Typed[ctx, t, a]
+
+
+@dataclass(frozen=True)
+class ChecksNot[X: Type, ctx: List[Term], t: Term, a: Term](Checked[X, ctx, t, a]):
+    none: Fn[Typed[ctx, t, a], Empty]
+
+
+@dataclass(frozen=True)
+class CheckDeclined[X: Type, ctx: List[Term], t: Term, a: Term](Checked[X, ctx, t, a]):
+    why: X
+
+
+def checked[X: Type](
+    norm: Norm[X], ctx: List[Term], t: Term, a: Term, n: Nat, valid: Valid[ctx], da: Typed[ctx, a, Sort(n)], found: Answer[X, ctx, t],
+) -> Checked[X, ctx, t, a]:
+    """From what was found out about ``t``, whether it has the type ``a``."""
+    match found:
+        case Has(p, dp, least):
+            match norm(ctx)(t)(p)(valid)(dp), norm(ctx)(a)(Sort(n))(valid)(da):
+                case (Inl(Both(_, hp)), Inl(Both(ha, _))):
+                    match fits_decided(p, a, hp, ha):
+                        case Yes(fits):
+                            return Checks(Convert(p, n, dp, fits, da))
+                        case No(apart):
+                            return ChecksNot(lambda d: apart(least(a)(d)))
+                case (Inr(why), _):
+                    return CheckDeclined(why)
+                case (_, Inr(why)):
+                    return CheckDeclined(why)
+        case HasNone(none):
+            return ChecksNot(lambda d: none(a)(d))
+        case Declined(why):
+            return CheckDeclined(why)
+
+
+def no_rec_motive(
+    ctx: List[Term], p: Term, z: Term, s: Term, n: Term, none: Pi[Nat, lambda k: Fn[Typed[ctx, p, Prod(Num(), Sort(k))], Empty]], c: Term,
+    d: Typed[ctx, Rec(p, z, s, n), c],
+) -> Empty:
+    match rec_parts(ctx, p, z, s, n, c, d):
+        case RecPart(level, dp, _, _, _):
+            return none(level)(dp)
+
+
+def no_rec_zero(
+    ctx: List[Term], p: Term, z: Term, s: Term, n: Term, none: Fn[Typed[ctx, z, App(p, Zero())], Empty], c: Term, d: Typed[ctx, Rec(p, z, s, n), c],
+) -> Empty:
+    match rec_parts(ctx, p, z, s, n, c, d):
+        case RecPart(_, _, dz, _, _):
+            return none(dz)
+
+
+def no_rec_step(
+    ctx: List[Term], p: Term, z: Term, s: Term, n: Term, none: Fn[Typed[ctx, s, step_type(p)], Empty], c: Term, d: Typed[ctx, Rec(p, z, s, n), c],
+) -> Empty:
+    match rec_parts(ctx, p, z, s, n, c, d):
+        case RecPart(_, _, _, ds, _):
+            return none(ds)
+
+
+def no_rec_number(
+    ctx: List[Term], p: Term, z: Term, s: Term, n: Term, none: Fn[Typed[ctx, n, Num()], Empty], c: Term, d: Typed[ctx, Rec(p, z, s, n), c],
+) -> Empty:
+    match rec_parts(ctx, p, z, s, n, c, d):
+        case RecPart(_, _, _, _, dn):
+            return none(dn)
+
+
+def rec_checked[X: Type](
+    ctx: List[Term], p: Term, z: Term, s: Term, n: Term, level: Nat, dp: Typed[ctx, p, Prod(Num(), Sort(level))],
+    zero: Checked[X, ctx, z, App(p, Zero())], step: Checked[X, ctx, s, step_type(p)], number: Checked[X, ctx, n, Num()],
+) -> Answer[X, ctx, Rec(p, z, s, n)]:
+    match zero, step, number:
+        case (CheckDeclined(why), _, _):
+            return Declined(why)
+        case (ChecksNot(none), _, _):
+            return HasNone(lambda c: lambda d: no_rec_zero(ctx, p, z, s, n, none, c, d))
+        case (Checks(_), CheckDeclined(why), _):
+            return Declined(why)
+        case (Checks(_), ChecksNot(none), _):
+            return HasNone(lambda c: lambda d: no_rec_step(ctx, p, z, s, n, none, c, d))
+        case (Checks(_), Checks(_), CheckDeclined(why)):
+            return Declined(why)
+        case (Checks(_), Checks(_), ChecksNot(none)):
+            return HasNone(lambda c: lambda d: no_rec_number(ctx, p, z, s, n, none, c, d))
+        case (Checks(dz), Checks(ds), Checks(dn)):
+            return Has(App(p, n), OfRec(level, p, dp, dz, ds, dn, Refl(), Refl()), lambda c: lambda dc: rec_type(ctx, p, z, s, n, c, dc))
+
+
+def rec_answer[X: Type](
+    norm: Norm[X], ctx: List[Term], p: Term, z: Term, s: Term, n: Term, valid: Valid[ctx], motive: AsMotive[X, ctx, p], zero: Answer[X, ctx, z],
+    step: Answer[X, ctx, s], number: Answer[X, ctx, n],
+) -> Answer[X, ctx, Rec(p, z, s, n)]:
+    """A recursion: its motive gives types for numbers, and its first case, its step and its number have the types it asks for."""
+    match motive:
+        case MotiveDeclined(why):
+            return Declined(why)
+        case NotMotive(none):
+            return HasNone(lambda c: lambda d: no_rec_motive(ctx, p, z, s, n, none, c, d))
+        case IsMotive(level, dp):
+            return rec_checked(
+                ctx, p, z, s, n, level, dp, checked(norm, ctx, z, App(p, Zero()), level, valid, motive_at(ctx, p, Zero(), level, dp, OfZero()), zero),
+                checked(norm, ctx, s, step_type(p), level, valid, step_typed(ctx, p, level, dp), step),
+                checked(norm, ctx, n, Num(), 0, valid, OfNum(), number),
+            )
 
 
 def decide[X: Type](norm: Norm[X], ctx: List[Term], t: Term, valid: Valid[ctx]) -> Answer[X, ctx, t]:
@@ -891,49 +1062,19 @@ def decide[X: Type](norm: Norm[X], ctx: List[Term], t: Term, valid: Valid[ctx]) 
             return Has(Num(), OfZero(), lambda k: lambda dk: zero_type(ctx, k, dk))
         case Succ(m):
             return succ_answer(norm, ctx, m, valid, decide(norm, ctx, m, valid))
+        case Rec(p, z, s, n):
+            return rec_answer(
+                norm, ctx, p, z, s, n, valid, as_motive(norm, ctx, p, valid, decide(norm, ctx, p, valid)), decide(norm, ctx, z, valid),
+                decide(norm, ctx, s, valid), decide(norm, ctx, n, valid),
+            )
 
 
 # -- whether a term has a given type -----------------------------------------
 
 
-class Checked[X: Type, ctx: List[Term], t: Term, a: Term](Data):
-    """Whether a term has a type, or why this was not found out."""
-
-
-@dataclass(frozen=True)
-class Checks[X: Type, ctx: List[Term], t: Term, a: Term](Checked[X, ctx, t, a]):
-    typed: Typed[ctx, t, a]
-
-
-@dataclass(frozen=True)
-class ChecksNot[X: Type, ctx: List[Term], t: Term, a: Term](Checked[X, ctx, t, a]):
-    none: Fn[Typed[ctx, t, a], Empty]
-
-
-@dataclass(frozen=True)
-class CheckDeclined[X: Type, ctx: List[Term], t: Term, a: Term](Checked[X, ctx, t, a]):
-    why: X
-
-
 def check[X: Type](norm: Norm[X], ctx: List[Term], t: Term, a: Term, n: Nat, valid: Valid[ctx], da: Typed[ctx, a, Sort(n)]) -> Checked[X, ctx, t, a]:
     """Whether ``t`` has the type ``a``: its least type must fit ``a``."""
-    match decide(norm, ctx, t, valid):
-        case Has(p, dp, least):
-            match norm(ctx)(t)(p)(valid)(dp), norm(ctx)(a)(Sort(n))(valid)(da):
-                case (Inl(Both(_, hp)), Inl(Both(ha, _))):
-                    match fits_decided(p, a, hp, ha):
-                        case Yes(fits):
-                            return Checks(Convert(p, n, dp, fits, da))
-                        case No(apart):
-                            return ChecksNot(lambda d: apart(least(a)(d)))
-                case (Inr(why), _):
-                    return CheckDeclined(why)
-                case (_, Inr(why)):
-                    return CheckDeclined(why)
-        case HasNone(none):
-            return ChecksNot(lambda d: none(a)(d))
-        case Declined(why):
-            return CheckDeclined(why)
+    return checked(norm, ctx, t, a, n, valid, da, decide(norm, ctx, t, valid))
 
 
 # -- where nothing is declined, these are decisions --------------------------

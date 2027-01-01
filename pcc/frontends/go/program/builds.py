@@ -31,6 +31,7 @@ LIBRARY_VERSION = "go1.27.5"  # The files in `library` take the place of some of
 _ERRORS, _WAY = 30, 20  # How many errors a message shows, and how many users of each.
 _BATCH = 40000  # Bytes of source that one process gets at a time.
 _TYPES = 1500  # Descriptors in one object.
+_ROWS = 1 << 12  # Functions in one piece of the table of functions. The library knows the number.
 
 _program = None
 
@@ -360,7 +361,7 @@ class Build:
         tables.numbers(module, "initial.go", first)
         module.define("main.go", "constant ptr " + module.external(mangled(self.main.names["main"].instance().symbol()))
                       + ", align 8")
-        self.function_table(module)
+        texts += self.function_table(module)
         module.functions.append("define i32 @main(i32 %count, ptr %arguments) {\nentry:\n  call void "
                                 + module.code(mangled("runtime.start"), shape((t.INT32, t.POINTER), ()))
                                 + "(i32 %count, ptr %arguments)\n  ret i32 0\n}")
@@ -374,19 +375,24 @@ class Build:
         texts.append(module.text())
         self.objects += each(_write, [(text, self.place()) for text in texts])
 
-    def function_table(self, module):
-        """{ code, name, file, line } of every function in Go, for what asks who called it."""
-        texts, files = [], {}
-        for name, symbol, file, line in self.functions:
-            where = files.get(file)
-            if where is None:
-                where = files[file] = module.string(file.encode("utf-8", "surrogateescape") + b"\0")[1]
-            text = module.string(symbol.encode("utf-8", "surrogateescape") + b"\0")[1]
-            texts.append("{ ptr, ptr, ptr, i64 } { ptr " + module.external(name) + ", ptr " + text + ", ptr " + where
-                         + ", i64 " + str(line) + " }")
-        kind = "[%d x { ptr, ptr, ptr, i64 }]" % len(texts)
-        module.define("functions.go", "constant { i64, " + kind + " } { i64 %d, " % len(texts) + kind + " ["
-                      + ", ".join(texts) + "] }, align 8")
+    def function_table(self, main):
+        """{ code, name, file, line } of every function in Go, for what asks who called it. The rows are in pieces, which
+        the back end can write at the same time; `main` gets their addresses. Gives the texts of the pieces."""
+        pieces, texts = [], []
+        for start in range(0, len(self.functions), _ROWS):
+            module, rows = Module(self.program), []
+            for name, symbol, file, line in self.functions[start:start + _ROWS]:
+                where = module.string(file.encode("utf-8", "surrogateescape") + b"\0")[1]
+                text = module.string(symbol.encode("utf-8", "surrogateescape") + b"\0")[1]
+                rows.append("{ ptr, ptr, ptr, i64 } { ptr " + module.external(name) + ", ptr " + text + ", ptr " + where
+                            + ", i64 " + str(line) + " }")
+            piece = "functions.go.%d" % len(pieces)
+            module.define(piece, "constant [%d x { ptr, ptr, ptr, i64 }] [" % len(rows) + ", ".join(rows) + "], align 8")
+            texts.append(module.text())
+            pieces.append("ptr " + main.external(piece))
+        main.define("functions.go", "constant { i64, [%d x ptr] } { i64 %d, [%d x ptr] [%s] }, align 8" % (
+            len(pieces), len(self.functions), len(pieces), ", ".join(pieces)))
+        return texts
 
 
 def _length(node):

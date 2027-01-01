@@ -10,7 +10,8 @@ import pytest
 
 from pcc.proof import extract_gc_scan_boundary as extract
 from pcc.proof import extract_gc_private_scan
-from pcc.proof.gc_scan_boundary_source import route, visits, takes_stripe, releases, opaque_fallback
+from pcc.proof.gc_scan_boundary_source import route, opaque_fallback
+from pcc.proof.gc_instance_dict_alias_source import after_lock,visits_alias,stripe_alias,release_alias,requests_alias
 from pcc.frontends.python.codegen.freestanding_abi_constants import ABI_CONSTANTS
 
 
@@ -26,13 +27,13 @@ def test_real_scan_order_and_all_declared_tag_routes():
     # the host doubles model successful/failed real holds and visitor results,
     # not native locks or the physical memory walk.
     tags = sorted(set(extract.ROSTER.values()) | {105, 499, 65535, 65537, 65538})
-    for tag, frame, present, concurrent, held, handled, marking in product(
+    for tag, frame, present, concurrent, held, handled, marking, exposure in product(
             tags, (False, True), (False, True), (False, True), (0, 1, 2),
-            (False, True), (0, 1, 2)):
+            (False, True), (0, 1, 2), (0, 1, 2)):
         # Registration has published exactly two extension tags.
         cext = 65536 <= tag < 65538
-        expected = route(tag, frame, cext, concurrent, present, held)
-        obj = {8: tag, 12: 4194304 if frame else 0}
+        expected = after_lock(route(tag, frame, cext, concurrent, present, held),tag,exposure!=0)
+        obj = {8: tag, 12: (4194304 if frame else 0) | (536870912 if exposure==1 else 0)}
         node = {0: obj if present else None}
         state = object()
         events = []
@@ -52,6 +53,9 @@ def test_real_scan_order_and_all_declared_tag_routes():
         def opaque(o, visitor, ctx):
             assert o is obj and visitor == expected_visitor + "_value" and ctx is None
             events.append("opaque")
+        def lock(o):
+            events.append("lock")
+            if exposure==2: o[12] |= 536870912
         ns = {
             "i64": int, "c_abi_export": lambda _: lambda fn: fn,
             "c_abi_typed_export": lambda *_: lambda fn: fn,
@@ -66,8 +70,9 @@ def test_real_scan_order_and_all_declared_tag_routes():
             "_NODE_OBJECT": 0, "_SLOT_DONE": -1, "_SLOT_NEEDS_STOP": -2,
             "_SLOT_SLICE_BYTES": 16, "_SLOT_BATCH": 128, "_SLOT_SLICE_CURSOR": 0,
             "PY_TYPE_CEXT_TAG_BASE": 65536,
+            "PY_FLAG_INSTANCE_DICT_EXPOSED":536870912,
             "_hold": hold, "_release": lambda _: events.append("release"),
-            "pcc_container_lock": lambda _: events.append("lock"),
+            "pcc_container_lock": lock,
             "pcc_container_unlock": lambda _: events.append("unlock"),
             "pcc_gc_visit_object_slots_slice": visit,
             "pcc_capi_visit_cext_object_edges": opaque,
@@ -80,18 +85,18 @@ def test_real_scan_order_and_all_declared_tag_routes():
         want = []
         if present and concurrent:
             want.append("hold")
-        if takes_stripe(expected):
+        if stripe_alias(expected):
             want.append("lock")
-        if visits(expected):
+        if visits_alias(expected):
             want.append("visit")
         if opaque_fallback(expected, handled):
             want.append("opaque")
-        if takes_stripe(expected):
+        if stripe_alias(expected):
             want.append("unlock")
-        if releases(expected, held):
+        if release_alias(expected, held):
             want.append("release")
         assert events == want, (tag, frame, present, concurrent, held, events, want)
-        assert result == (-2 if expected == 1 else 33 if visits(expected) and handled else -1)
+        assert result == (-2 if requests_alias(expected) else 33 if visits_alias(expected) and handled else -1)
 
 
 def code(path, names):

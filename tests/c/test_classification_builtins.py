@@ -78,6 +78,10 @@ def _ir(target, program):
 @pytest.mark.parametrize("target", TARGETS)
 def test_classification_queries_select_executable_operations(target):
     assert emit_owned_object(_ir(target, PROGRAM), target)
+    constants = '#include <math.h>\ndouble angle(double x) { return x * M_PI_2 * M_LOG2E; }'
+    if "windows" in target:
+        constants = "#define _USE_MATH_DEFINES\n" + constants
+    assert emit_owned_object(_ir(target, constants), target)
     source = """
 #define __builtin_isinf other
 #define OTHER __builtin_isinf

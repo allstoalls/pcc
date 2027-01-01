@@ -23,6 +23,13 @@ from pcc.runtime.py.py_abi_constants import (
     PYOBJECTHEADER_REFCOUNT_OFFSET,
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
     PYTUPLEOBJECT_ITEMS_OFFSET,
+    DICTENTRY_KEY_OFFSET,
+    DICTENTRY_SIZE,
+    DICTENTRY_VALUE_OFFSET,
+    PYDICTOBJECT_CAPACITY_OFFSET,
+    PYDICTOBJECT_ENTRIES_OFFSET,
+    PYDICTOBJECT_ENTRIES_USED_OFFSET,
+    PYDICTOBJECT_INDICES_OFFSET,
     PYTUPLEOBJECT_LEN_OFFSET,
     PY_FLAG_GC_DEALLOCATING,
     PY_FLAG_GC_PINNED,
@@ -123,7 +130,6 @@ pcc_gc_note_generation = extern(
 )
 py_gc_collect = extern("py_gc_collect", (), c_int64)
 py_gc_untrack = extern("py_gc_untrack", (c_ptr,), c_void)
-pcc_gc_defers_last_drops = extern("pcc_gc_defers_last_drops", (), c_int64)
 pcc_gc_release_nonterminal_alone = extern("pcc_gc_release_nonterminal_alone", (c_ptr, c_int64), c_int64)
 py_list_new = extern("py_list_new", (c_int64,), c_ptr)
 py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
@@ -170,6 +176,8 @@ pcc_gc_free_terminal_leaf = extern("pcc_gc_free_terminal_leaf", (c_ptr,), c_int6
 pcc_allocator_alloc_live_alone = extern("pcc_allocator_alloc_live_alone", (c_int64, c_int64, c_int64), c_ptr)
 pcc_gc_frees_unnoted = extern("pcc_gc_frees_unnoted", (), c_int64)
 pcc_allocator_free_live_alone = extern("pcc_allocator_free_live_alone", (c_ptr,), c_int64)
+pcc_allocator_free_small_alone = extern("pcc_allocator_free_small_alone", (c_ptr,), c_int64)
+pcc_allocator_find_alone_magazine = extern("pcc_allocator_find_alone_magazine", (), c_void)
 pcc_dealloc_alone = extern("pcc_dealloc_alone", (c_ptr, c_int64), c_int64)
 pcc_thread_owns_stopped_world = extern("pcc_thread_owns_stopped_world", (), c_int64)
 pcc_gc_defer_last_drop = extern("pcc_gc_defer_last_drop", (c_ptr,), c_int64)
@@ -346,10 +354,10 @@ def py_bool_from_bit(b: int):
 def pcc_gc_alloc(size: int, type_tag: int, flags: int):
     if size < 16 or type_tag == PY_TYPE_DESCRIBED_LAYOUT:
         return null()
-    if (pcc_gc_counts_alone() != 0 and load_i32(global_addr("pcc_gc_backend_frozen"), 0) != 0
-            and ptr_is_null(global_load_ptr("pcc_py_gc_index_retired_tables")) != 0):
+    if pcc_gc_counts_alone() != 0 and ptr_is_null(global_load_ptr("pcc_py_gc_index_retired_tables")) != 0:
         # Most objects of the only thread: nothing of what follows but the
-        # cell and its header. pcc/proof/lone_birth.py.
+        # cell and its header. There is none before the collector is fixed.
+        # pcc/proof/lone_birth.py.
         fresh = pcc_allocator_alloc_live_alone(size, type_tag, flags)
         if ptr_is_null(fresh) == 0:
             return fresh
@@ -360,6 +368,8 @@ def pcc_gc_alloc(size: int, type_tag: int, flags: int):
     # The first managed allocation fixes the collector before reading it.
     if atomic_load_i32(global_addr("pcc_gc_backend_frozen"), 0, "acquire") == 0:
         pcc_gc_fix_backend()
+    if pcc_gc_counts_alone() != 0:
+        pcc_allocator_find_alone_magazine()
     # Zero-filled like calloc: fresh objects are GC-visible before their
     # constructor fills the body; visitors must see NULL slots, not malloc
     # garbage.  Objects draw from the allocator's OBJECT slab family
@@ -2471,6 +2481,9 @@ def _end_alone(o) -> None:
     if tag == PY_TYPE_TUPLE or tag == PY_TYPE_LIST:
         _end_sequence_alone(o, tag)
         return
+    if tag == PY_TYPE_DICT:
+        _end_dict_alone(o)
+        return
     _py_decref_checked_tail(o)
 
 
@@ -2487,7 +2500,7 @@ def _leaf_ends_alone(o) -> int:
         )) == 0
         and pcc_gc_frees_unnoted() != 0
     ):
-        return pcc_allocator_free_live_alone(o)
+        return 1 if pcc_allocator_free_small_alone(o) != 0 else pcc_allocator_free_live_alone(o)
     return 0
 
 
@@ -2505,8 +2518,8 @@ def _end_sequence_alone(o, tag: int) -> None:
     if (
         load_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET) != 1
         or (flags & (PY_FLAG_IMMORTAL | PY_FLAG_WEAK_REFERENCED | 65536)) != 0
-        or pcc_gc_frees_unnoted() == 0
-        or pcc_gc_defers_last_drops() != 0
+        or load_i64(global_addr("pcc_gc_foreign_lease_active"), 0) < 0
+        or load_i32(global_addr("pcc_last_drops_deferred"), 0) != 0
     ):
         _py_decref_checked_tail(o)
         return
@@ -2531,8 +2544,80 @@ def _end_sequence_alone(o, tag: int) -> None:
     if tag == PY_TYPE_LIST and ptr_eq(items, ptr_add(o, PYLISTOBJECT_SIZE)) == 0:
         store_ptr(o, PYLISTOBJECT_ITEMS_OFFSET, null())
         free(items)
-    if pcc_allocator_free_live_alone(o) == 0:
+    if pcc_allocator_free_small_alone(o) == 0 and pcc_allocator_free_live_alone(o) == 0:
         _py_decref_checked_tail(o)
+
+
+# The capacity of a dict without tables of its own (pcc_dict_no_tables of
+# py_dict.py).
+_DICT_NO_TABLES = 1
+
+
+def _end_dict_alone(o) -> None:
+    """The end of a dict, for _end_alone, as _end_sequence_alone has it.
+
+    From the first entry on, the dict gives up keys and values that stay or
+    are leaves. At another one its entries begin there, with what is left of
+    that entry in the place of the key, and the long way takes it from here.
+    py_dealloc_dict lets go of a key and then of a value that is not NULL.
+    pcc/proof/dict_death.py.
+    """
+    flags: int = load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET)
+    if (
+        load_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET) != 1
+        or (flags & (PY_FLAG_IMMORTAL | PY_FLAG_WEAK_REFERENCED | 65536)) != 0
+        or load_i64(global_addr("pcc_gc_foreign_lease_active"), 0) < 0
+        or load_i32(global_addr("pcc_last_drops_deferred"), 0) != 0
+    ):
+        _py_decref_checked_tail(o)
+        return
+    if (flags & PY_FLAG_GC_TRACKED) != 0:
+        py_gc_untrack(o)
+    if load_i64(o, PYDICTOBJECT_CAPACITY_OFFSET) != _DICT_NO_TABLES:
+        entry = load_ptr(o, PYDICTOBJECT_ENTRIES_OFFSET)
+        left: int = load_i64(o, PYDICTOBJECT_ENTRIES_USED_OFFSET)
+        while left > 0:
+            key = load_ptr(entry, DICTENTRY_KEY_OFFSET)
+            # A removed entry has neither.
+            if ptr_is_null(key) == 0:
+                if _gives_up_alone(key) == 0:
+                    break
+                value = load_ptr(entry, DICTENTRY_VALUE_OFFSET)
+                if _gives_up_alone(value) == 0:
+                    store_ptr(entry, DICTENTRY_KEY_OFFSET, value)
+                    store_ptr(entry, DICTENTRY_VALUE_OFFSET, null())
+                    break
+            entry = ptr_add(entry, DICTENTRY_SIZE)
+            left = left - 1
+        if left > 0:
+            store_ptr(o, PYDICTOBJECT_ENTRIES_OFFSET, entry)
+            store_i64(o, PYDICTOBJECT_ENTRIES_USED_OFFSET, left)
+            _py_decref_checked_tail(o)
+            return
+        free(load_ptr(o, PYDICTOBJECT_INDICES_OFFSET))
+        store_i64(o, PYDICTOBJECT_CAPACITY_OFFSET, _DICT_NO_TABLES)
+    if pcc_allocator_free_small_alone(o) == 0 and pcc_allocator_free_live_alone(o) == 0:
+        _py_decref_checked_tail(o)
+
+
+def _gives_up_alone(item) -> int:
+    """_let_go_alone where that ends nothing but a leaf: 1, or 0 with nothing
+    done."""
+    if is_tagged_int(item) != 0 or ptr_is_null(item) != 0:
+        return 1
+    tag: int = load_i32(item, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if (
+        (tag >= PY_TYPE_NONE and tag < PY_TYPE_CONTINUATION)
+        or tag == PY_TYPE_CPY_HANDLE
+        or (tag >= PY_TYPE_USER and tag < PY_TYPE_CEXT_TAG_BASE)
+    ):
+        if (load_i32(item, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:
+            return 1
+        references: int = load_i64(item, PYOBJECTHEADER_REFCOUNT_OFFSET)
+        if references > 1:
+            store_i64(item, PYOBJECTHEADER_REFCOUNT_OFFSET, references - 1)
+            return 1
+    return _leaf_ends_alone(item)
 
 
 def _py_incref_checked_tail(o) -> None:

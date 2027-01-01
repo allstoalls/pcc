@@ -28,7 +28,9 @@ def changed(tmp_path, source, old, new):
 
 
 @pytest.mark.parametrize('source,arg,old,new', [
-    (extract.FUNC, 'func', 'fn = pcc_gc_alloc(96, PY_TYPE_FUNC, 0)', 'fn = pcc_gc_alloc(88, PY_TYPE_FUNC, 0)'),
+    # That of _func_new: a method object has an allocation of its own.
+    (extract.FUNC, 'func', '        return null()\n    fn = pcc_gc_alloc(96, PY_TYPE_FUNC, 0)',
+     '        return null()\n    fn = pcc_gc_alloc(88, PY_TYPE_FUNC, 0)'),
     (extract.OBJECTS, 'objects', 'store_i64(obj, PYOBJECTHEADER_REFCOUNT_OFFSET, 1)\n    store_i32(obj, PYOBJECTHEADER_TYPE_TAG_OFFSET, type_tag)',
      'store_i64(obj, PYOBJECTHEADER_REFCOUNT_OFFSET, 2)\n    store_i32(obj, PYOBJECTHEADER_TYPE_TAG_OFFSET, type_tag)'),
     (extract.OBJECTS, 'objects', '    memset(obj, 0, size)\n    store_i64(obj, PYOBJECTHEADER_REFCOUNT_OFFSET, 1)',

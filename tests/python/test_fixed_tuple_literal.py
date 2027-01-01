@@ -40,7 +40,11 @@ def test_tuple_operand_has_a_bounded_direct_shape(count):
     body = _probe_function(_emit(
         "def probe(value):\n    return slot_operand_probe((" + elements + "))\n"
     ))
-    if 1 <= count <= 8:
+    if count == 0:
+        # The one empty tuple.
+        assert "@pcc_empty_tuple_storage" in body
+        assert not _calls(body, "py_list_new") and not _calls(body, "py_tuple_new")
+    elif count <= 8:
         assert len(_calls(body, "py_tuple_from_owned_roots")) == 1
         assert not _calls(body, "py_tuple_new")
         assert not _calls(body, "py_tuple_set_item")
@@ -196,6 +200,7 @@ class TupleModel(CallObjectLoweringMixin):
         self.stack = []
         self._slot_call_root_records = []
         self._emptied_operand = None
+        self.current_function = None  # no cells to reuse
         self._slot_call_borrowed_operands = {}
         self._slot_call_read_operands = {}
         self._try_err_block = "outer"

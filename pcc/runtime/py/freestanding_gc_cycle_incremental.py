@@ -52,6 +52,7 @@ when the work done is behind what their allocation asks for
 
 from pcc import i64
 from pcc.extern import c_abi_export, c_int32, c_int64, c_ptr, c_void, extern
+from pcc.runtime.py.py_abi_constants import PY_FLAG_INSTANCE_DICT_EXPOSED
 from pcc.unsafe import (
     abi_constant,
     atomic_cas_i32,
@@ -574,6 +575,20 @@ def _scan(state, node, cursor: i64, marking: i64, concurrent: i64) -> i64:
         ):
             pcc_container_lock(obj)
             locked = 1
+            # Publication of a writable C __dict__ slot uses this same
+            # stripe. Check after acquisition, not before: an alias may
+            # have escaped while this scanner was waiting for the lock.
+            if (
+                (tag == abi_constant("object.type.instance")
+                 or (tag >= abi_constant("object.type.user_class_start")
+                     and tag < abi_constant("object.type.cext_tag_base")))
+                and (atomic_load_i32(obj, abi_constant("object.header.flags_offset"), "acquire")
+                     & PY_FLAG_INSTANCE_DICT_EXPOSED) != 0
+            ):
+                pcc_container_unlock(obj)
+                if held == 1:
+                    _release(obj)
+                return _SLOT_NEEDS_STOP
 
     visitor = function_addr("pcc_gc_cycle_full_subtract_slot")
     value_visitor = function_addr("pcc_gc_cycle_full_subtract_value")

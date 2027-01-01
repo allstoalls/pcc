@@ -67,6 +67,7 @@ from pcc.runtime.py.py_abi_constants import (
 from pcc.unsafe import (
     cstr,
     define_global_i32,
+    define_global_i64_array,
     free,
     global_addr,
     global_load_ptr,
@@ -230,15 +231,41 @@ def _is_typed_receiver(o) -> int:
     return 1 if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START else 0
 
 
-def _alloc_indices(capacity: int, generation: int):
-    """``capacity`` empty index slots, then the generation of the tables.
+# Every dict that has had no entry shares these tables and never changes them:
+# one index slot, empty, then the generation 0, then one entry, a removed one.
+# So a lookup finds nothing, as in any dict, and an insert finds no room, as in
+# any full one. It gets tables of the dict's own from _dict_first_tables, the
+# only way from these to others, and there is none back.
+# pcc/proof/dict_tables.py.
+define_global_i64_array("pcc_dict_no_tables", -1, 0, 0, 0, 0)
+# Their capacity. What gives back or counts tables asks for it.
+_DICT_NO_TABLES = 1
+# The capacity of the first tables that an insert gives a dict.
+_FIRST_CAPACITY = 8
+
+
+def _tables_entries(indices, capacity: int):
+    """The entries of the tables that start at ``indices``."""
+    return ptr_add(indices, capacity * 8 + 8)
+
+
+def _tables_room(capacity: int):
+    """Memory for tables of ``capacity``, which one free of their indices
+    gives back: the index slots, the generation and the entries. NULL when
+    there is none."""
+    return malloc(capacity * (8 + DICTENTRY_SIZE) + 8)
+
+
+def _alloc_tables(capacity: int, generation: int):
+    """Tables of ``capacity`` with empty index slots. Nothing reads an entry
+    past the used ones, so those stay as they are. NULL without memory.
 
     Whatever replaces a dict's tables or starts them again (_rehash,
     py_dict_clear) adds one to the generation. An operation that has released
     the lock can so tell the tables it read from later ones, also when the
-    allocator put those at the same address. NULL when there is no memory.
+    allocator put those at the same address.
     """
-    indices = malloc(capacity * 8 + 8)
+    indices = _tables_room(capacity)
     if ptr_is_null(indices) != 0:
         return indices
     i: int = 0
@@ -260,21 +287,29 @@ def _dict_same_tables_locked(d, indices, capacity: int, generation: int) -> int:
     return 1
 
 
-def _alloc_tables(d, capacity: int) -> int:
-    # Returns 0 on success, -1 on alloc failure.
-    indices = _alloc_indices(capacity, 0)
+def _dict_first_tables(d, capacity: int) -> int:
+    """Give ``d`` tables of its own with at least ``capacity`` places when it
+    has those that all empty dicts share: 0, or -1 without memory. They are
+    allocated outside the locks, so another carrier can be first."""
+    if capacity < _FIRST_CAPACITY:
+        capacity = _FIRST_CAPACITY
+    indices = _alloc_tables(capacity, 1)
     if ptr_is_null(indices) != 0:
         return -1
-    entries = malloc(capacity * DICTENTRY_SIZE)
-    if ptr_is_null(entries) != 0:
+    given: int = 0
+    alone: int = pcc_gc_counts_alone()
+    if alone == 0:
+        _dict_graph_table_lock(d)
+    if load_i64(d, PYDICTOBJECT_CAPACITY_OFFSET) == _DICT_NO_TABLES:
+        store_ptr(d, PYDICTOBJECT_INDICES_OFFSET, indices)
+        store_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET, _tables_entries(indices, capacity))
+        store_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET, 0)
+        store_i64(d, PYDICTOBJECT_CAPACITY_OFFSET, capacity)
+        given = 1
+    if alone == 0:
+        _dict_graph_table_unlock(d)
+    if given == 0:
         free(indices)
-        return -1
-    # entries[] is only read for 0..entries_used, so no init.
-    store_ptr(d, PYDICTOBJECT_INDICES_OFFSET, indices)
-    store_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET, entries)
-    store_i64(d, PYDICTOBJECT_CAPACITY_OFFSET, capacity)
-    store_i64(d, PYDICTOBJECT_ITEM_COUNT_OFFSET, 0)  # item count
-    store_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET, 0)  # entries_used
     return 0
 
 
@@ -1256,6 +1291,8 @@ def _rehash(d, new_capacity: int, more: int) -> int:
     room for ``more`` entries."""
     if ptr_is_null(d) != 0 or new_capacity <= 0:
         return -1
+    if load_i64(d, PYDICTOBJECT_CAPACITY_OFFSET) == _DICT_NO_TABLES:
+        return _dict_first_tables(d, new_capacity)
     owner_slot = stack_alloc(8)
     store_ptr(owner_slot, 0, d)
 
@@ -1289,13 +1326,10 @@ def _rehash(d, new_capacity: int, more: int) -> int:
         if old_size < 0 or old_size > new_capacity:
             break
 
-        new_indices = _alloc_indices(new_capacity, 0)
-        new_entries = malloc(new_capacity * DICTENTRY_SIZE)
-        if ptr_is_null(new_indices) != 0 or ptr_is_null(new_entries) != 0:
-            free(new_entries)
-            free(new_indices)
+        new_indices = _alloc_tables(new_capacity, 0)
+        if ptr_is_null(new_indices) != 0:
             break
-        memset(new_entries, 0, new_capacity * DICTENTRY_SIZE)
+        new_entries = _tables_entries(new_indices, new_capacity)
 
         pcc_py_gc_minor_graph_lock()
         # The copy and the installation are one table transaction: a set
@@ -1310,7 +1344,6 @@ def _rehash(d, new_capacity: int, more: int) -> int:
             or load_i64(d, PYDICTOBJECT_ITEM_COUNT_OFFSET) != old_size
         ):
             _dict_graph_table_unlock(d)
-            free(new_entries)
             free(new_indices)
             continue
 
@@ -1345,7 +1378,6 @@ def _rehash(d, new_capacity: int, more: int) -> int:
 
         if copy_valid == 0:
             _dict_graph_table_unlock(d)
-            free(new_entries)
             free(new_indices)
             break
         # A reader under the container lock sees the old tables or the new
@@ -1361,7 +1393,6 @@ def _rehash(d, new_capacity: int, more: int) -> int:
         _dict_table_unlock(d)
         pcc_py_gc_minor_graph_unlock()
         free(old_indices)
-        free(old_entries)
         return 0
 
     return -1
@@ -1380,25 +1411,34 @@ def _maybe_grow(d) -> int:
     return _rehash(d, new_cap, 0)
 
 
-def _dict_new_with_capacity(capacity: int):
+def _dict_with_tables(indices, entries, capacity: int, used: int):
+    """A new dict with no item and these tables. NULL without memory."""
     d = pcc_gc_alloc(PYDICTOBJECT_SIZE, PY_TYPE_DICT, 0)
     if ptr_is_null(d) != 0:
         return null()
-    store_i64(d, PYDICTOBJECT_ITEM_COUNT_OFFSET, 0)  # item count
-    store_i64(d, PYDICTOBJECT_CAPACITY_OFFSET, 0)  # capacity
-    store_ptr(d, PYDICTOBJECT_INDICES_OFFSET, null())  # indices
-    store_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET, null())  # entries
-    store_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET, 0)  # entries_used
-    if _alloc_tables(d, capacity) != 0:
-        py_decref(d)
-        return null()
+    store_i64(d, PYDICTOBJECT_ITEM_COUNT_OFFSET, 0)
+    store_i64(d, PYDICTOBJECT_CAPACITY_OFFSET, capacity)
+    store_ptr(d, PYDICTOBJECT_INDICES_OFFSET, indices)
+    store_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET, entries)
+    store_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET, used)
     py_gc_track(d)
+    return d
+
+
+def _dict_new_with_capacity(capacity: int):
+    indices = _alloc_tables(capacity, 0)
+    if ptr_is_null(indices) != 0:
+        return null()
+    d = _dict_with_tables(indices, _tables_entries(indices, capacity), capacity, 0)
+    if ptr_is_null(d) != 0:
+        free(indices)
     return d
 
 
 @c_abi_export("py_dict_new")
 def py_dict_new():
-    return _dict_new_with_capacity(8)
+    tables = global_addr("pcc_dict_no_tables")
+    return _dict_with_tables(tables, _tables_entries(tables, _DICT_NO_TABLES), _DICT_NO_TABLES, 1)
 
 
 @c_abi_export("py_dict_new_presized")
@@ -1411,6 +1451,8 @@ def py_dict_new_presized(expected_items: int):
     """
     if expected_items > 0x10000000000000:
         return null()
+    if expected_items <= 0:
+        return py_dict_new()
     capacity: int = 4
     while expected_items > (capacity * 2) // 3:
         capacity = capacity * 2
@@ -1484,6 +1526,9 @@ def _dict_set_gc0_locked(d, key, value, kind: int, kept, known_hash: int = 0) ->
     retained = stack_alloc(C_POINTER_SIZE)
     released = null()
     done: int = 0
+    if load_i64(d, PYDICTOBJECT_CAPACITY_OFFSET) == _DICT_NO_TABLES:
+        # Without memory the rooted operation raises the exception.
+        _dict_first_tables(d, _FIRST_CAPACITY)
     graph_locked: int = _dict_set_needs_graph_lock(d)
     if graph_locked != 0:
         pcc_py_gc_minor_graph_lock()
@@ -1723,10 +1768,8 @@ def py_dict_from_static_pairs(pairs, count: int):
         return null()
     if count <= 0:
         return d
-    # No pre-sizing: _alloc_tables overwrites the indices/entries pointers
-    # without freeing what py_dict_new already allocated.  Growth through the
-    # normal insert path is a startup-only cost; the win here is the ~18x
-    # drop in *emitted* calls, not in rehashing.
+    # No pre-sizing: growth through the normal insert path is a startup-only
+    # cost; the win here is the ~18x drop in *emitted* calls, not in rehashing.
     # The new dict is private until it is returned: insert unlocked.
     private0: int = 0
     private0 = 1
@@ -2179,6 +2222,8 @@ def _dict_clear_small_locked(d, taken) -> int:
     capacity: int = load_i64(d, PYDICTOBJECT_CAPACITY_OFFSET)
     if capacity > _DICT_CLEAR_SMALL_CAPACITY:
         return -1
+    if capacity == _DICT_NO_TABLES:
+        return 0
     used: int = load_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET)
     entries = load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET)
     indices = load_ptr(d, PYDICTOBJECT_INDICES_OFFSET)
@@ -2221,11 +2266,8 @@ def py_dict_clear(d) -> None:
     if used == 0:
         return
     # Empty tables take the place of the old ones.
-    indices = _alloc_indices(capacity, 0)
-    entries = malloc(capacity * DICTENTRY_SIZE)
-    if ptr_is_null(indices) != 0 or ptr_is_null(entries) != 0:
-        free(entries)
-        free(indices)
+    indices = _alloc_tables(capacity, 0)
+    if ptr_is_null(indices) != 0:
         py_raise_owned(py_exc_new(19, cstr("dictionary entry storage allocation failed")))
         return
     _dict_graph_table_lock(d)
@@ -2235,14 +2277,13 @@ def py_dict_clear(d) -> None:
     old_capacity: int = load_i64(d, PYDICTOBJECT_CAPACITY_OFFSET)
     store_i64(indices, capacity * 8, load_i64(old_indices, old_capacity * 8) + 1)
     store_ptr(d, PYDICTOBJECT_INDICES_OFFSET, indices)
-    store_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET, entries)
+    store_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET, _tables_entries(indices, capacity))
     store_i64(d, PYDICTOBJECT_CAPACITY_OFFSET, capacity)
     store_i64(d, PYDICTOBJECT_ITEM_COUNT_OFFSET, 0)
     store_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET, 0)
     _dict_graph_table_unlock(d)
-    free(old_indices)
     _dict_release_entries(old_entries, old_used)
-    free(old_entries)
+    free(old_indices)
 
 
 @c_abi_export("py_dict_len")
@@ -3237,12 +3278,10 @@ def _dict_keep_entries(source, kept) -> int:
         capacity: int = 8
         while size > (capacity * 2) // 3:
             capacity = capacity * 2
-        out = malloc(capacity * DICTENTRY_SIZE)
-        indices = malloc(capacity * 8 + 8)
-        if ptr_is_null(out) != 0 or ptr_is_null(indices) != 0:
-            free(out)
-            free(indices)
+        indices = _tables_room(capacity)
+        if ptr_is_null(indices) != 0:
             return 0
+        out = _tables_entries(indices, capacity)
         status: int = 0
         count: int = 0
         whole: int = 0
@@ -3266,7 +3305,6 @@ def _dict_keep_entries(source, kept) -> int:
             store_i64(kept, _KEPT_CAPACITY * 8, capacity)
             store_ptr(kept, _KEPT_INDICES * 8, indices)
             return 1
-        free(out)
         free(indices)
         if status == 0:
             return 0
@@ -3323,32 +3361,30 @@ def _dict_fromkeys_plain(d, source, value) -> int:
     capacity: int = 8
     while count > (capacity * 2) // 3:
         capacity = capacity * 2
-    entries = malloc(capacity * DICTENTRY_SIZE)
-    if ptr_is_null(entries) != 0:
+    indices = _tables_room(capacity)
+    if ptr_is_null(indices) != 0:
         while count > 0:
             count = count - 1
             py_decref(load_ptr(keys, count * 16 + 8))
         free(keys)
         return 0
+    entries = _tables_entries(indices, capacity)
     _dict_value_words(keys, count, value, entries)
     free(keys)
     tag: int = load_i32(source, PYOBJECTHEADER_TYPE_TAG_OFFSET)
     if tag == PY_TYPE_DICT or tag == PY_TYPE_SET:
         # The keys are known to be different.
-        indices = malloc(capacity * 8 + 8)
-        if ptr_is_null(indices) == 0:
-            _dict_index_entries(indices, capacity, entries, count)
-            kept = stack_alloc(_KEPT_WORDS * 8)
-            store_ptr(kept, _KEPT_ENTRIES * 8, entries)
-            store_i64(kept, _KEPT_COUNT * 8, count)
-            store_i64(kept, _KEPT_CAPACITY * 8, capacity)
-            store_ptr(kept, _KEPT_INDICES * 8, indices)
-            if _dict_take_tables(d, kept) != 0:
-                return 1
-            free(indices)
+        _dict_index_entries(indices, capacity, entries, count)
+        kept = stack_alloc(_KEPT_WORDS * 8)
+        store_ptr(kept, _KEPT_ENTRIES * 8, entries)
+        store_i64(kept, _KEPT_COUNT * 8, count)
+        store_i64(kept, _KEPT_CAPACITY * 8, capacity)
+        store_ptr(kept, _KEPT_INDICES * 8, indices)
+        if _dict_take_tables(d, kept) != 0:
+            return 1
     done: int = _dict_put_words(d, entries, count, 0)
     _dict_drop_run(entries, 0, count)
-    free(entries)
+    free(indices)
     return 1 if done == count else -1
 
 
@@ -3376,10 +3412,11 @@ def _dict_take_tables(d, kept) -> int:
     capacity: int = load_i64(kept, _KEPT_CAPACITY * 8)
     count: int = load_i64(kept, _KEPT_COUNT * 8)
     _dict_graph_table_lock(d)
-    old_entries = load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET)
     old_indices = load_ptr(d, PYDICTOBJECT_INDICES_OFFSET)
-    if load_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET) == 0 and ptr_is_null(old_indices) == 0:
-        generation: int = load_i64(old_indices, load_i64(d, PYDICTOBJECT_CAPACITY_OFFSET) * 8)
+    old_capacity: int = load_i64(d, PYDICTOBJECT_CAPACITY_OFFSET)
+    if (ptr_is_null(old_indices) == 0
+            and (old_capacity == _DICT_NO_TABLES or load_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET) == 0)):
+        generation: int = load_i64(old_indices, old_capacity * 8)
         store_i64(indices, capacity * 8, generation + 1)
         store_ptr(d, PYDICTOBJECT_INDICES_OFFSET, indices)
         store_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET, load_ptr(kept, _KEPT_ENTRIES * 8))
@@ -3388,10 +3425,9 @@ def _dict_take_tables(d, kept) -> int:
         store_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET, count)
         taken = 1
     _dict_graph_table_unlock(d)
-    if taken != 0:
+    if taken != 0 and old_capacity != _DICT_NO_TABLES:
         # No reader has them any more, as in _rehash.
         free(old_indices)
-        free(old_entries)
     return taken
 
 
@@ -3401,9 +3437,12 @@ def _dict_fill_alone(d, source) -> int:
     in between, so there is no lock and there are no words."""
     if pcc_gc_counts_alone() == 0:
         return 0
-    if load_i64(d, PYDICTOBJECT_CAPACITY_OFFSET) != 8 or load_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET) != 0:
-        return 0
     if load_i64(source, PYDICTOBJECT_ITEM_COUNT_OFFSET) > 5:
+        return 0
+    if load_i64(d, PYDICTOBJECT_CAPACITY_OFFSET) == _DICT_NO_TABLES:
+        if _dict_first_tables(d, 8) != 0:
+            return 0
+    if load_i64(d, PYDICTOBJECT_CAPACITY_OFFSET) != 8 or load_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET) != 0:
         return 0
     entries = load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET)
     count: int = _dict_keep_run(
@@ -3485,6 +3524,8 @@ def _dict_put_words(d, words, count: int, merging: int) -> int:
     caller resumes from that prefix with the live source. For fromkeys
     the kept keys are the input and the value is fixed.
     """
+    if count == 0:
+        return 0
     capacity: int = load_i64(d, PYDICTOBJECT_CAPACITY_OFFSET)
     wanted: int = load_i64(d, PYDICTOBJECT_ITEM_COUNT_OFFSET) + count
     if count > capacity // 3 and wanted > (capacity * 2) // 3:
@@ -3537,6 +3578,8 @@ def _dict_update_plain(d, source) -> int:
         return 1
     if py_err_occurred() != 0 or (atomic_load_i32(d, PYOBJECTHEADER_FLAGS_OFFSET, "acquire") & _DICT_CLASS_NAMESPACE_FLAG) != 0:
         return 0
+    if atomic_load_i64(source, PYDICTOBJECT_ITEM_COUNT_OFFSET, "relaxed") == 0:
+        return 1
     if _dict_fill_alone(d, source) != 0:
         return 1
     kept = stack_alloc(_KEPT_WORDS * 8)
@@ -3544,7 +3587,6 @@ def _dict_update_plain(d, source) -> int:
         return 0
     if _dict_take_tables(d, kept) != 0:
         return 1
-    free(load_ptr(kept, _KEPT_INDICES * 8))
     # Either operand can lose the caller's reference during a callback.
     py_incref(d)
     py_incref(source)
@@ -3552,7 +3594,7 @@ def _dict_update_plain(d, source) -> int:
     count: int = load_i64(kept, _KEPT_COUNT * 8)
     done: int = _dict_put_words(d, words, count, 1)
     _dict_drop_run(words, 0, count)
-    free(words)
+    free(load_ptr(kept, _KEPT_INDICES * 8))
     status: int = 0
     if done < count:
         destination_slot = stack_alloc(C_POINTER_SIZE)

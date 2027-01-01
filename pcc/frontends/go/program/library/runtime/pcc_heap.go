@@ -501,7 +501,9 @@ func collect() {
 	}
 	poolcleanup := poolcleanup
 	if poolcleanup != nil {
+		gp.m.locks++ // A collection can happen anywhere in the runtime, so the loops of sync must not give way.
 		poolcleanup()
+		gp.m.locks--
 	}
 	runqueued()
 }

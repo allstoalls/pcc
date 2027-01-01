@@ -1508,7 +1508,7 @@ def _closed_world_shallow_lift_module(raw_mod, filename: str, module_name: str):
     lifter = _ClosedWorldLifter(filename)
     # Signatures resolve machine-lane markers through the same bindings as
     # the full lift (py_lift._Lifter.marker_binding), so the exports agree.
-    lifter.enter_marker_scope(raw_mod)
+    lifter.enter_module(raw_mod, module_name)
     body = []
     docstring = None
     for raw_stmt in raw_mod.body:

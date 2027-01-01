@@ -4,6 +4,7 @@ package runtime
 
 import (
 	"internal/bytealg"
+	"internal/profilerecord"
 	"internal/stringslite"
 	"unsafe"
 )
@@ -15,10 +16,17 @@ type functionrow struct {
 	line int
 }
 
-func functiontable() *struct {
-	count int
-	first [1 << 24]functionrow
+// The table of the compiler, in pieces.
+const functionRows = 1 << 12
+
+type functionpieces struct {
+	count  int
+	pieces [1 << 16]*[functionRows]functionrow
 }
+
+func functiontable() *functionpieces
+
+func (t *functionpieces) row(i int) *functionrow { return &t.pieces[i/functionRows][i%functionRows] }
 
 var functionorder []uint32
 
@@ -34,7 +42,7 @@ func sortfunctions() {
 			a, b := from, min(from+width, len(order))
 			middle, end := b, min(from+2*width, len(order))
 			for i := from; i < end; i++ {
-				if b >= end || a < middle && table.first[order[a]].code <= table.first[order[b]].code {
+				if b >= end || a < middle && table.row(int(order[a])).code <= table.row(int(order[b])).code {
 					room[i] = order[a]
 					a++
 				} else {
@@ -55,7 +63,7 @@ func functionat(pc uintptr) *functionrow {
 		if current.m.mallocing != 0 || collecting || current.m.dying != 0 {
 			var best *functionrow
 			for i := 0; i < table.count; i++ {
-				if r := &table.first[i]; r.code <= pc && (best == nil || r.code > best.code) {
+				if r := table.row(i); r.code <= pc && (best == nil || r.code > best.code) {
 					best = r
 				}
 			}
@@ -66,7 +74,7 @@ func functionat(pc uintptr) *functionrow {
 	low, high := 0, len(functionorder)
 	for low < high {
 		middle := int(uint(low+high) >> 1)
-		if table.first[functionorder[middle]].code <= pc {
+		if table.row(int(functionorder[middle])).code <= pc {
 			low = middle + 1
 		} else {
 			high = middle
@@ -75,7 +83,7 @@ func functionat(pc uintptr) *functionrow {
 	if low == 0 {
 		return nil
 	}
-	return &table.first[functionorder[low-1]]
+	return table.row(int(functionorder[low-1]))
 }
 
 // leafcaller is the return address of a function without a frame of its own that a fault stopped at an address, or 0.
@@ -83,16 +91,24 @@ func leafcaller(gp *g, at uintptr) uintptr {
 	if gp.sig == 0 || at != gp.sigpc {
 		return 0
 	}
+	if !frameless(at) {
+		return 0
+	}
+	return routineOf(gp).faultlr
+}
+
+// frameless says whether the function at an address has not made its frame before it gets there.
+func frameless(at uintptr) bool {
 	r := functionat(at)
 	if r == nil {
-		return 0
+		return false
 	}
 	for code := r.code; code < r.code+32 && code < at; code += 4 {
 		if *(*uint32)(unsafe.Pointer(code))&0xfe407c1f == 0xa800781d { // stp x29, x30, [sp...]
-			return 0
+			return false
 		}
 	}
-	return routineOf(gp).faultlr
+	return true
 }
 
 // walk puts return addresses into a buffer, from a frame up.
@@ -302,10 +318,25 @@ func (f *Func) startLine() int32 { return int32(f.row().line) }
 
 func runtime_expandFinalInlineFrame(stk []uintptr) []uintptr { return stk }
 
-func pprof_goroutineProfileWithLabels(p []profilerecord_StackRecord, labels []unsafe.Pointer) (n int, ok bool) {
-	return 0, true
+func pprof_goroutineProfileWithLabels(p []profilerecord.StackRecord, labels []unsafe.Pointer) (n int, ok bool) {
+	buffer := make([]uintptr, maxProfStackDepth)
+	for _, gp := range allgs {
+		if readgstatus(gp) == _Gdead || gp == finalroutine {
+			continue
+		}
+		if n++; n > len(p) {
+			continue
+		}
+		if r := routineOf(gp); r.started {
+			p[n-1].Stack = append([]uintptr(nil), buffer[:gcallers(gp, 0, buffer)]...)
+		} else { // It is at the start of its function.
+			p[n-1].Stack = []uintptr{**(**uintptr)(unsafe.Pointer(&r.fn)) + 1}
+		}
+		if labels != nil {
+			labels[n-1] = gp.labels
+		}
+	}
+	return n, n <= len(p)
 }
-
-type profilerecord_StackRecord struct{ Stack []uintptr }
 
 func getcallerfp() uintptr { return uintptr(framepointer()) }

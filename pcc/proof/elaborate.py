@@ -744,17 +744,31 @@ class Elaborator(LoopBodies):
     def const_type(self, name, levels=()):
         return Machine(self.sig).evaluate(self.sig.type_of(name, levels), ())
 
-    def constant_at(self, name, line):
-        """A global with fresh unknown levels, and its type.
+    def constant_at(self, name, line, levels=None):
+        """A global at the supplied levels or fresh unknowns, and its type.
 
         In its own declaration a name keeps the levels of that declaration.
         """
         info = self.sig.info(name)
-        if info.complete:
+        if not info.complete:
+            own = own_levels(info.nlevels)
+            if levels is not None and levels != own:
+                self.fail(line, f"{self._short(name)} must refer to itself at its own levels")
+            levels = own
+        elif levels is None:
             levels = tuple(self.metas.fresh_level() for _ in range(info.nlevels))
-        else:
-            levels = own_levels(info.nlevels)
         return Const(name, levels), self.const_type(name, levels)
+
+    def family_arguments(self, local, entry, args, arity):
+        """Split a complete level prefix from the ordinary bracket arguments.
+
+        Count arguments before interpreting them. A numeral in an existing
+        application can be an index, including in a partially applied family.
+        """
+        count = self.sig.info(entry.name).nlevels
+        if count and len(args) == count + arity:
+            return tuple(self.level_expression(local, arg) for arg in args[:count]), args[count:]
+        return None, args
 
     def conditional(self, local, type_value, line, arguments):
         """``ite`` at the universe of ``type_value``."""
@@ -1943,11 +1957,13 @@ class Elaborator(LoopBodies):
                 self.fail(e.line, f"{name} takes no arguments; a universe is written Type[u]")
             level = self.level_expression(local, args[0])
             return Sort(level), VSort(level_add(level, 1))
+        levels = None
         if entry.kind in ("data", "alias"):
             if style != "index":
                 self.fail(e.line, f"{name} is a type; apply it as {name}[...]")
             flags = entry.implicit
             explicit = len(flags) - sum(1 for flag in flags if flag)
+            levels, args = self.family_arguments(local, entry, args, explicit)
             # A family with only its first arguments is a function of the others.
             if len(args) > explicit or (len(args) < explicit and entry.kind == "alias"):
                 self.fail(
@@ -1966,6 +1982,7 @@ class Elaborator(LoopBodies):
                 self.fail(e.line, f"{name} takes {entry.explicit} arguments but {len(args)} are given")
             slots = [("meta", None)] * entry.leading
             if given is not None:
+                levels, given = self.family_arguments(local, entry, given, len(entry.positions))
                 if len(given) != len(entry.positions):
                     self.fail(e.line, f"{name} has {len(entry.positions)} type parameters")
                 for index, argument in enumerate(given):
@@ -1982,7 +1999,7 @@ class Elaborator(LoopBodies):
         else:
             self.fail(e.line, f"{name} cannot be applied")
         return self.apply_slots(
-            local, *self.constant_at(entry.name, e.line), slots, expected, e.line
+            local, *self.constant_at(entry.name, e.line, levels), slots, expected, e.line
         )
 
     def item(self, local, base, e):
@@ -3246,6 +3263,23 @@ class Elaborator(LoopBodies):
         prelude = self.session.prelude_module
         return isinstance(head, Const) and head.name in (f"{prelude}.Eq", f"{prelude}.Empty")
 
+    def _levels_fixed(self, declaration, statement):
+        """Refuse a level parameter that ``statement`` does not mention.
+
+        A level that nothing fixes is taken to be 0.  A declaration could then
+        name a level, be read as a statement about every universe, and be one
+        about the lowest only.
+        """
+        used = []
+        map_levels(statement, lambda level: used.extend([position for position, _ in level_parts(level)[1]]) or level)
+        for name, position in self.level_names.items():
+            if position not in used:
+                self.fail(
+                    declaration.line,
+                    f"the level {name} is declared, but nothing in the statement of {declaration.name} "
+                    f"is at it; a level that no parameter or result fixes is taken to be 0",
+                )
+
     def declare_functions(self, group, lifting):
         self.lifted, self.made, self.fates = [], {}, {}
         self.simplified, self.frame, self.paths = False, None, 0
@@ -3273,6 +3307,7 @@ class Elaborator(LoopBodies):
                     self.leaf(local, parameter.default, local.scope[parameter.name][1])
             binders = implicit_binders + binders
             result, _ = self.type_leaf(local, declaration.returns)
+            self._levels_fixed(declaration, self._pis(binders, result))
             headers.append((local, binders, result))
         names = [self.qualified(declaration.name) for declaration in group]
         self.kernel.begin_functions(
@@ -3352,13 +3387,9 @@ class Elaborator(LoopBodies):
         self.finish_expression(declaration.line)
         body = self.zonk(local, body)
         name = self.qualified(declaration.name)
-        self.kernel.add_function(
-            name,
-            self._pis(binders, Sort(self.metas.level(level))),
-            len(binders),
-            Leaf(body),
-            len(self.level_names),
-        )
+        statement = self._pis(binders, Sort(self.metas.level(level)))
+        self._levels_fixed(declaration, statement)
+        self.kernel.add_function(name, statement, len(binders), Leaf(body), len(self.level_names))
         entry = Global("alias", name, implicit=(False,) * len(binders))
         self.define(declaration.name, entry, declaration.line)
         self.declared(declaration.name, entry)

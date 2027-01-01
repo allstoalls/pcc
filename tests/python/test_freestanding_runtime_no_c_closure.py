@@ -1418,6 +1418,7 @@ def test_format_runtime_is_owned_by_pcc_python(
     owners = _defined_symbol_owners(pcc_runtime_archive)
     expected_owner = {"py_format_runtime.o"}
     for symbol in (
+        "PyOS_double_to_string",
         "pcc_float_round_fixed_f64",
         "py_bytes_mod",
         "py_complex_abs",
@@ -3341,6 +3342,7 @@ def test_c_api_unicode_thin_wrappers_are_owned_by_pcc_python(
         "PyUnicode_DecodeLatin1",
         "PyUnicode_DecodeUTF8",
         "PyUnicode_DecodeUTF16",
+        "PyUnicode_DecodeUTF32",
         "PyUnicode_Equal",
         "PyUnicode_FromEncodedObject",
         "PyUnicode_FromKindAndData",
@@ -3421,10 +3423,17 @@ def test_c_api_misc_surface_is_owned_by_pcc_python(
         "PyInterpreterState_Main",
         "PyInterpreterState_Get",
         "PyInterpreterState_GetID",
+        "PyInterpreterState_GetDict",
         "PyThreadState_Get",
+        "PyThreadState_GetUnchecked",
+        "PyGILState_GetThisThreadState",
         "PyThreadState_GetFrame",
         "PyFrame_GetBack",
         "PyFrame_GetCode",
+        "PyCode_GetVarnames",
+        "PyEval_GetFrameGlobals",
+        "PyEval_GetFrameLocals",
+        "PyEval_GetFrameBuiltins",
         "PyDictProxy_New",
         "PyBuffer_Release",
     ):
@@ -3625,7 +3634,7 @@ def test_c_api_import_surface_is_owned_by_pcc_python(
     owners = _defined_symbol_owners(pcc_runtime_archive)
     expected_owner = {"py_capi_import_runtime.o"}
     for symbol in (
-        "PyImport_ImportModule", "PyImport_Import", "PyImport_ImportModuleLevel",
+        "PyImport_ImportModule", "PyImport_ReloadModule", "PyImport_Import", "PyImport_ImportModuleLevel",
         "PyImport_ImportModuleLevelObject", "PyImport_AddModule", "PyImport_AddModuleRef",
         "PyImport_GetModuleDict", "PyImport_GetModule",
     ):
@@ -3987,6 +3996,9 @@ def test_c_api_generic_attr_surface_is_owned_by_pcc_python(
         "PyObject_GenericGetAttr",
         "PyObject_GenericSetAttr",
         "PyObject_GenericGetDict",
+        "PyObject_VisitManagedDict",
+        "PyObject_ClearManagedDict",
+        "PyObject_GetDictPtr",
     ):
         assert owners[symbol] == expected_owner, symbol
 
@@ -4027,6 +4039,7 @@ def test_c_api_type_descriptor_is_owned_by_pcc_python(
     expected_owner = {"py_capi_type_descriptor_runtime.o"}
     for symbol in (
         "PyType_GetFullyQualifiedName",
+        "PyType_Lookup",
         "pcc_capi_type_object_getattr",
         "pcc_capi_descriptor_getattro",
         "pcc_capi_descriptor_call",
@@ -4163,6 +4176,7 @@ def test_c_api_recovered_drift_symbols_are_owned_by_pcc_python(
         "PyVectorcall_Call": "py_capi_object_call_runtime.o",
         "PyVectorcall_NARGS": "py_capi_object_call_runtime.o",
         "PyIter_Check": "py_capi_seqiter_runtime.o",
+        "PyGen_Check": "py_capi_seqiter_runtime.o",
         "PyIter_Next": "py_capi_seqiter_runtime.o",
         "PyIter_NextItem": "py_capi_seqiter_runtime.o",
         "PyIter_Send": "py_capi_seqiter_runtime.o",

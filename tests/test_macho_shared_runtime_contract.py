@@ -143,18 +143,39 @@ class SharedRuntimeContractTests(unittest.TestCase):
         self.assertIs(caught.exception, error)
 
     def test_link_arguments_do_not_gain_an_external_provider(self):
-        self.assertIsNone(
+        self.assertEqual(
             macho_shared.validate_link_args(("-lSystem", "-lc", "-lm",
-                                              "-lpthread", "-ldl"))
+                                              "-lpthread", "-ldl")), []
         )
         for argument in ("-lpython3.15", "-lmissing", "-undefined",
-                         "dynamic_lookup", "/tmp/extra-runtime.a"):
+                         "dynamic_lookup", "/tmp/extra-runtime.a", "/tmp/libpython3.15.dylib",
+                         "libjpeg.8.dylib", "/lib/../libjpeg.8.dylib", "/lib/libjpeg.9.dylib"):
             with self.subTest(argument=argument):
                 with self.assertRaises(BackendUnavailable):
                     macho_shared.validate_link_args((argument,))
 
     def test_framework_requires_an_explicit_supported_name(self):
-        self.assertIsNone(macho_shared.validate_link_args(("-lm", "-framework", "Accelerate")))
+        self.assertEqual(macho_shared.validate_link_args(("-lm", "-framework", "Accelerate")), ["Accelerate"])
+        image = "/lib/libjpeg.8.dylib"
+        args = ("-lz", image, "-lz", image)
+        self.assertEqual(macho_shared.validate_link_args(args), [macho_exec.DARWIN_ZLIB, image])
+        self.assertEqual(macho_exec.framework_path(image), image.encode())
+        spec = macho_shared.spec
+        library = SimpleNamespace(header={"filetype": spec.MH_DYLIB, "cputype": spec.CPU_TYPE_ARM64},
+                                  symbols=lambda: [
+                                      {"name": "_jpeg_start", "n_type": spec.N_SECT | spec.N_EXT},
+                                      {"name": "_jpeg_missing", "n_type": spec.N_EXT},
+                                      {"name": "_jpeg_private", "n_type": spec.N_SECT | spec.N_EXT | spec.N_PEXT},
+                                      {"name": "_PyObject_Free", "n_type": spec.N_SECT | spec.N_EXT}])
+        with patch.object(builtins, "open", unittest.mock.mock_open(read_data=b"library")), \
+                patch.object(spec, "parse_object", return_value=library), \
+                patch.object(macho_shared, "_framework_exports", side_effect=lambda provider, names: names):
+            names = ["_jpeg_start", "_jpeg_missing", "_jpeg_private", "_PyObject_Free", "_deflate"]
+            self.assertEqual(macho_shared.framework_imports(names, args),
+                             {"_deflate": macho_exec.DARWIN_ZLIB, "_jpeg_start": image})
+            library.header["filetype"] = spec.MH_OBJECT
+            with self.assertRaises(BackendUnavailable):
+                macho_shared.framework_imports(names, args)
         for args in (("-framework",), ("Accelerate",), ("-framework", "Other"),
                      ("-framework", "Accelerate", "-framework"),
                      ("-framework", "/path/to/Accelerate")):
