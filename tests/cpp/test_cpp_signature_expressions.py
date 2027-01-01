@@ -144,6 +144,9 @@ static int check(){cmplx<float> a(1,2);cmplx<double> b(3,4);auto c=a*b;auto d=a*
 int cpp_test_entry() { return 42 + check(); }
 '''),
     ('decltype-of-values', 8148770, r'''
+template <class T> auto copyable(T a) -> decltype(new T(a), int{}) { return 42; }
+template <class T> auto braced(T a) -> decltype(new T{a}, int{}) { return 43; }
+template <class T> auto defaulted(T) -> decltype(new T, int{}) { return 44; }
 template <class T> struct Cx { T r; Cx(T a) : r(a) {} template <class U> Cx<decltype(T() * U())> scaled(U u) const { return {r * u}; } };
 template <class T, class U> Cx<decltype(T() * U())> operator*(const Cx<T> &x, const Cx<U> &y) { return x.r * y.r; }
 template <class T, class U> decltype(T() * U()) product(T a, U b) { return a * b; }
@@ -153,6 +156,7 @@ struct None {}; struct Any { template <class T> Any(const T &) {} };
 template <class T> decltype(T() + 1) pick(T a) { return a + 1; }
 int pick(Any) { return 50; }
 int cpp_test_entry() {
+    if (copyable(1) != 42 || braced(2) != 43 || defaulted(3) != 44) return 0;
     Cx<int> a{3}; Cx<double> b(2.5), out(0);
     int result = (a * b).r * 2 + a.scaled(1.5).r * 10 + product(3, 2.5) * 100 + sizeof(product('a', 'b'));
     result = result * 10 + store(a, 2.5, &out); result = result * 10 + int(out.r);
