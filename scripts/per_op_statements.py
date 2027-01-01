@@ -440,7 +440,7 @@ STATEMENTS = {
         "fn(*t, *t)": "r = stars(*two, *two)", "fn(*()) no arguments": "r = nothing(*empty)", "f(*t) with defaults": "r = defaults(*two)",
         "fn(*generator)": "r = fn(*pairs())", "fn(*map)": "r = fn(*map(one, ls))", "def f(*a): f(*t)": "r = stars(*tp)", "def f(*a): f(*ten)": "r = stars(*ten)",
         "f(**d)": "r = three(**d)", "fn(**d)": "r = fn(**d)", "fn(a, **d)": "r = fn(i, **db)", "fn(*t, **d)": "r = fn(*(i,), **db)", "fn(a=i, **d)": "r = fn(a=i, **db)",
-        "fn(**d, a=i)": "r = fn(**db, a=i)", "fn(**{})": "r = nothing(**none)", "fn(*t, **{})": "r = fn(*tp, **none)", "only(a, **d)": "r = only(i, **db)",
+        "fn(**d, a=i)": "r = fn(**db, a=i)", "fn(**{})": "r = nothing(**none)", "def f(**k): f()": "r = names()", "def f(**k): f(a=i)": "r = names(a=i)", "fn(*t, **{})": "r = fn(*tp, **none)", "only(a, **d)": "r = only(i, **db)",
         "def f(**k): f(**d)": "r = names(**d)", "def f(**k): f(**d8)": "r = names(**d8)", "def f(*a, **k): f(*t, **d)": "r = both(*tp, **d)", "wrapper(a, b, c)": "r = forwarded(i, j, i)",
         "o.m(*t)": "r = p.add(*two)", "o.rest(*t)": "r = p.rest(*tp)", "o.m(**d)": "r = p.add(i, **{'b': j})", "o.names(**d)": "r = p.names(**d)", "o.classmethod(*t)": "r = p.made(*two)",
         "C.classmethod(*t)": "r = Point.made(*two)", "bound(*t)": "r = bound(*two)", "o(*t)": "r = call(*tp)", "C(*t)": "r = Point(*two).x", "C(**d)": "r = Point(**pd).x",
@@ -476,7 +476,8 @@ STATEMENTS = {
         "tuple == tuple": "r = tp == tp2", "tuple < tuple": "r = tp < tp2", "int in tuple": "r = 3 in tp", "a, b = b, a": "i, j = j, i\nr = 0",
         "a, b, c = tuple": "x, y, r = tp", "a, *b = list": "x, *r = xs", "a, b, c = list": "x, y, r = [1, 2, 3]",
         # Dicts and sets
-        "{}": "r = {}", "{'a': x, 'b': y}": "r = {'a': i, 'b': j}", "dict[str]": "r = d['b']", "dict[variable]": "r = d[word]", "dict[int]": "r = di[17]", "dict[str] = x": "d['b'] = i\nr = 0",
+        "{}": "r = {}", "dict()": "r = dict()", "{} and [k] = x": "r = {}\nr['a'] = i", "{} and 8 * [k] = x": "r = {}\nfor x in range(8):\n    r[x] = i", "k in {}": "r = 'a' in {}", "for in {}": "for r in {}:\n    pass", "{}.copy()": "r = {}.copy()", "{}.clear()": "r = {}\nr.clear()", "{} == {}": "r = {} == {}",
+        "{'a': x, 'b': y}": "r = {'a': i, 'b': j}", "dict[str]": "r = d['b']", "dict[variable]": "r = d[word]", "dict[int]": "r = di[17]", "dict[str] = x": "d['b'] = i\nr = 0",
         "dict[int] = x": "di[17] = i\nr = 0", "dict[tuple] = x": "r = {}\nr[1, 2] = i", "str in dict": "r = 'b' in d", "int not in dict": "r = 77 not in di",
         "del dict[k]": "r = {'a': 1}\ndel r['a']", "dict == dict": "r = d == d", "dict | dict": "r = d | kw", "{**a, **b}": "r = {**d, **kw}",
         "{a, b}": "r = {i, j}", "int in set": "r = 3 in st", "set | set": "r = st | st2", "set & set": "r = st & st2", "set - set": "r = st - st2", "set == set": "r = st == st2",

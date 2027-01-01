@@ -77,16 +77,15 @@ class Snapshot:
                flags=abi.PY_FLAG_GC_TRACKED, valid=True, indexed=False,
                usable=None):
         obj = self.stack(56)
-        indices = self.stack(capacity * 8)
-        entries = self.stack(capacity * 24)
+        indices = self.stack(capacity * 32 + 8)
+        entries = indices + capacity * 8 + 8
         self.store(obj, abi.PYOBJECTHEADER_TYPE_TAG_OFFSET, tag)
         self.store(obj, abi.PYOBJECTHEADER_FLAGS_OFFSET, flags)
         self.store(obj, abi.PYOBJECTHEADER_REFCOUNT_OFFSET, refcount)
         self.store(obj, abi.PYDICTOBJECT_CAPACITY_OFFSET, capacity)
         self.store(obj, abi.PYDICTOBJECT_INDICES_OFFSET, indices if valid else 0)
         self.store(obj, abi.PYDICTOBJECT_ENTRIES_OFFSET, entries if valid else 0)
-        self.usable[indices], self.usable[entries] = (
-            usable if usable is not None else (capacity * 8, capacity * 32))
+        self.usable[indices] = usable if usable is not None else capacity * 40
         (self.index if indexed else self.slab).append(obj)
         return obj
 
@@ -121,25 +120,25 @@ def test_exact_unmaterialized_snapshot_from_both_allocator_owners_and_multiple_b
     for _ in range(270):
         m.object(4)
     m.object(8, indexed=True)
-    m.object(1024, usable=(8192, 28624), indexed=True)
+    m.object(1024, usable=36816, indexed=True)
     m.object(4, tag=abi.PY_TYPE_LIST)
     m.object(4, flags=0, valid=False)
     m.object(4, flags=abi.PY_FLAG_GC_TRACKED | abi.PY_FLAG_GC_DEALLOCATING,
              valid=False)
     m.object(4, refcount=0, valid=False)
     assert m.sample() == 0
-    assert m.bucket(4) == (270, 540, 270 * 128, 270 * 160)
-    assert m.bucket(8) == (1, 2, 256, 320)
-    assert m.bucket(1024) == (1, 2, 32768, 8192 + 28624)
+    assert m.bucket(4) == (270, 270, 270 * 128, 270 * 160)
+    assert m.bucket(8) == (1, 1, 256, 320)
+    assert m.bucket(1024) == (1, 1, 32768, 36816)
     assert m.bucket(16) == (0, 0, 0, 0)
     assert (m.starts, m.resumes, m.owns_world) == (1, 1, False)
-    assert len(m.read_bases) == 544
+    assert len(m.read_bases) == 272
 
 
 def test_borrowed_stop_restored_without_extra_resume_and_immortal_visible():
     m = Snapshot(owns_world=True)
     m.object(8, refcount=0, flags=abi.PY_FLAG_GC_TRACKED | abi.PY_FLAG_IMMORTAL)
-    assert m.sample() == 0 and m.bucket(8) == (1, 2, 256, 320)
+    assert m.sample() == 0 and m.bucket(8) == (1, 1, 256, 320)
     assert (m.starts, m.resumes, m.owns_world) == (0, 0, True)
 
 
@@ -152,20 +151,29 @@ def test_inconsistent_live_dict_discards_receipt_and_resumes(capacity, valid):
     assert not m.read_bases
 
 
-def test_future_interior_layout_is_rejected_before_allocator_header_read():
+@pytest.mark.parametrize("entries", (64, 4096))
+def test_another_layout_is_rejected_before_allocator_header_read(entries):
     m = Snapshot()
     d = m.object(8)
     indices = m.load(d, abi.PYDICTOBJECT_INDICES_OFFSET)
-    m.store(d, abi.PYDICTOBJECT_ENTRIES_OFFSET, indices + 8 * 8)
+    m.store(d, abi.PYDICTOBJECT_ENTRIES_OFFSET, indices + entries)
     assert m.sample() == -1 and not m.read_bases
     assert (m.starts, m.resumes, m.owns_world) == (1, 1, False)
 
 
 def test_inconsistent_usable_size_is_not_reported_as_live_bytes():
     m = Snapshot()
-    m.object(8, usable=(16, 32))
-    assert m.sample() == -1 and len(m.read_bases) == 2
+    m.object(8, usable=8 * 32)
+    assert m.sample() == -1 and len(m.read_bases) == 1
     assert (m.starts, m.resumes, m.owns_world) == (1, 1, False)
+
+
+def test_an_empty_dict_has_no_tables_of_its_own():
+    m = Snapshot()
+    m.object(1)
+    m.object(8)
+    assert m.sample() == 0 and m.bucket(8) == (1, 1, 256, 320)
+    assert sum(m.words.get(m.out + lane * 32, 0) for lane in range(56)) == 1 and len(m.read_bases) == 1
 
 
 def test_null_output_address_never_stops_world():

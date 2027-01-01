@@ -1607,6 +1607,11 @@ def _object_delattr_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     return result
 
 
+# The capacity of a dict without tables of its own (pcc_dict_no_tables of
+# py_dict.py).
+_DICT_NO_TABLES = 1
+
+
 @c_abi_export("py_obj_sizeof")
 def py_obj_sizeof(o) -> int:
     """The bytes of ``o`` and of the storage it owns in pcc's layout, as each
@@ -1626,6 +1631,8 @@ def py_obj_sizeof(o) -> int:
         return PYLISTOBJECT_SIZE + load_i64(o, PYLISTOBJECT_CAPACITY_OFFSET) * C_POINTER_SIZE
     if tag == PY_TYPE_TUPLE:
         return PYTUPLEOBJECT_SIZE + load_i64(o, PYTUPLEOBJECT_LEN_OFFSET) * C_POINTER_SIZE
+    if tag == PY_TYPE_DICT and load_i64(o, PYDICTOBJECT_CAPACITY_OFFSET) == _DICT_NO_TABLES:
+        return PYDICTOBJECT_SIZE
     if tag == PY_TYPE_DICT or tag == PY_TYPE_SET:
         # An index word and an entry for each place of the table.
         return PYDICTOBJECT_SIZE + load_i64(o, PYDICTOBJECT_CAPACITY_OFFSET) * (DICTENTRY_SIZE + 8)

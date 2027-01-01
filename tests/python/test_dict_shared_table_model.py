@@ -56,6 +56,12 @@ class Heap:
             "pcc_gc_foreign_lease_active": 0,
             "pcc_gc_list_container_mode": container_mode,
         }
+        # The tables that all empty dicts share are words of the program.
+        self.no_tables = self.next
+        self.next += 8 * len(_shared_words()) + 64
+        for index, word in enumerate(_shared_words()):
+            self.words[self.no_tables + index * 8] = word
+            self.blocks[self.no_tables + index * 8] = self.no_tables
         self.plans = {}
         self.refused = set()
         self.steps = 0
@@ -97,6 +103,7 @@ class Heap:
         if address == 0:
             return
         self.outside("release of a table")
+        assert address != self.no_tables, "release of the tables of all empty dicts"
         size = next(size for start, size in self.live if start == address)
         self.live.remove((address, size))
         for offset in range(0, size, 8):
@@ -121,6 +128,7 @@ class Heap:
         self.step()
         field = address + offset
         assert field >= STACK or field in self.blocks, "write to freed memory"
+        assert self.blocks.get(field) != self.no_tables, "write to the tables of all empty dicts"
         self.words[field] = value
 
     # Locks.
@@ -312,9 +320,16 @@ def _dict_code():
         if isinstance(node, ast.FunctionDef):
             node.decorator_list = []
             body.append(node)
-        elif isinstance(node, ast.Assign) and node.targets[0].id.startswith(("_DICT_", "_KEY_", "_PLAIN_KEY_")):
+        elif isinstance(node, ast.Assign) and node.targets[0].id.startswith(("_DICT_", "_KEY_", "_PLAIN_KEY_", "_FIRST_")):
             body.append(node)
     return compile(ast.Module(body, type_ignores=[]), str(DICT_SOURCE), "exec")
+
+
+@functools.cache
+def _shared_words():
+    (call,) = (node.value for node in ast.parse(DICT_SOURCE.read_text(encoding="utf-8")).body
+               if isinstance(node, ast.Expr) and ast.unparse(node).startswith("define_global_i64_array('pcc_dict_no_tables', "))
+    return tuple(ast.literal_eval(word) for word in call.args[1:])
 
 
 def _load(heap):
@@ -329,7 +344,7 @@ def _load(heap):
         "ptr_eq": lambda a, b: int(a == b),
         "ptr_is_null": lambda pointer: int(pointer == 0),
         "is_tagged_int": lambda o: o & 1, "untag_int": lambda o: o >> 1,
-        "global_addr": lambda name: name,
+        "global_addr": lambda name: heap.no_tables if name == "pcc_dict_no_tables" else name,
         "cstr": lambda text: text,
         "stack_alloc": heap.alloc, "malloc": heap.malloc, "free": heap.free,
         "memset": lambda pointer, byte, size: None,
@@ -821,18 +836,22 @@ def test_a_finalizer_finds_the_item_gone(kind, container_mode):
 
 
 def test_a_failed_allocation_leaves_the_items_in_place():
-    for failing in range(2):
-        shared = Shared("str", 1)
-        _grow(shared)
-        heap, d = shared.heap, shared.d
-        before = shared.check()
-        attempts = iter(range(2))
-        live = set(heap.live)
-        allocate = heap.malloc
-        heap.ns["malloc"] = lambda size: 0 if next(attempts) == failing else allocate(size)
-        with pytest.raises(Raised):
-            heap.call("py_dict_clear", d)
-        assert shared.check() == before and heap.live == live
+    shared = Shared("str", 1)
+    _grow(shared)
+    heap, d = shared.heap, shared.d
+    before = shared.check()
+    live = set(heap.live)
+    allocate, heap.ns["malloc"] = heap.ns["malloc"], lambda size: 0
+    with pytest.raises(Raised):
+        heap.call("py_dict_clear", d)
+    assert shared.check() == before and heap.live == live
+    empty = heap.dict()
+    with pytest.raises(Raised):
+        heap.call("py_dict_set", empty, shared.keys[0], shared.values[0])
+    assert heap.pairs(empty) == [] and _capacity(heap, empty) == 1
+    heap.ns["malloc"] = allocate
+    heap.call("py_dict_set", empty, shared.keys[0], shared.values[0])
+    assert heap.pairs(empty) == [(shared.keys[0], shared.values[0])]
     shared = Shared("str", 1)
     shared.heap.ns["py_tuple_new"] = lambda count: 0
     assert shared.heap.call("py_dict_popitem", shared.d) == 0
@@ -910,3 +929,82 @@ def test_a_plain_tuple_is_found_in_one_transaction(container_mode):
     heap.ns[name] = lambda *d: (transactions.append(name), lock(*d))
     assert heap.call("py_dict_get", shared.d, shared.equal_key(2)) == shared.values[2]
     assert len(transactions) == 1
+
+
+def _capacity(heap, d):
+    return heap.words[d + abi.PYDICTOBJECT_CAPACITY_OFFSET]
+
+
+def _popitem(heap, d, key, value):
+    try:
+        pair = heap.call("py_dict_popitem", d)
+    except Raised as error:
+        assert error.args == (KEY_ERROR,)
+        return
+    first = pair + abi.PYTUPLEOBJECT_ITEMS_OFFSET
+    for o in (heap.load(first), heap.load(first + 8), pair):
+        heap.decref(o)
+
+
+def _delete(heap, d, key, value):
+    assert heap.call("py_dict_del", d, key) in (0, -1)
+
+
+def _pop(heap, d, key, value):
+    try:
+        heap.decref(heap.call("py_dict_pop", d, key))
+    except Raised as error:
+        assert error.args == (KEY_ERROR,)
+
+
+def _get(heap, d, key, value):
+    heap.decref(heap.call("py_dict_get", d, key))
+
+
+ON_EMPTY = {
+    "set": lambda heap, d, key, value: heap.call("py_dict_set", d, key, value),
+    "get": _get, "del": _delete, "pop": _pop, "popitem": _popitem,
+    "clear": lambda heap, d, key, value: heap.call("py_dict_clear", d),
+}
+
+
+@modes
+@kinds
+@pytest.mark.parametrize("operation", sorted(ON_EMPTY))
+@pytest.mark.parametrize("other", sorted(ON_EMPTY))
+def test_an_empty_dict_gets_tables_of_its_own_with_its_first_entry(kind, container_mode, operation, other):
+    """Two carriers work on a dict without tables. The heap refuses a store to
+    the shared ones and their release; every other new dict stays empty."""
+    def apply(name, number):
+        return lambda shared: ON_EMPTY[name](shared.heap, shared.empty, shared.keys[number], shared.values[number])
+
+    for at in itertools.count():
+        shared = Shared(kind, container_mode)
+        heap = shared.heap
+        shared.empty, neighbour = heap.dict(), heap.dict()
+        assert _capacity(heap, shared.empty) == 1 and heap.pairs(shared.empty) == []
+        heap.steps, heap.other = 0, (at, lambda: apply(other, 1)(shared))
+        apply(operation, 0)(shared)
+        if heap.other is not None:
+            break
+        pairs = heap.pairs(shared.empty)
+        written = {"set"} & {operation, other}
+        assert (_capacity(heap, shared.empty) == 1) == (not written)
+        assert len(pairs) <= [operation, other].count("set") and (pairs or {operation, other} != {"set"})
+        assert heap.pairs(neighbour) == [] and _capacity(heap, neighbour) == 1
+        shared.d, shared.empty = shared.empty, None
+        for number in range(3):
+            heap.call("py_dict_set", shared.d, shared.keys[number], shared.values[0])
+        heap.words[shared.values[0] + abi.PYOBJECTHEADER_REFCOUNT_OFFSET] -= 3
+        assert len(heap.pairs(shared.d)) == 3
+
+
+@modes
+def test_a_cleared_dict_keeps_its_own_tables(container_mode):
+    """There is no way back to the shared tables, so a probe that saw them and
+    finds them again has missed nothing."""
+    shared = Shared("str", container_mode)
+    for size in (1, 3, 8):
+        d = shared.heap.dict((key, shared.values[0]) for key in [*shared.keys, *shared.spare][:size])
+        shared.heap.call("py_dict_clear", d)
+        assert shared.heap.pairs(d) == [] and _capacity(shared.heap, d) >= 8

@@ -115,8 +115,8 @@ def test_a_wrong_word_has_no_proof(old, new):
     (DROP, DROP.replace('        store_ptr(word, DICTENTRY_KEY_OFFSET, null())\n', '')),
     (DROP, DROP.replace('        py_decref(value)\n', '')),
     ('        _dict_drop_run(words, index, reached)\n', '        _dict_drop_run(words, index, last)\n'),
-    ('    if load_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET) == 0 and ptr_is_null(old_indices) == 0:\n',
-     '    if ptr_is_null(old_indices) == 0:\n'),
+    ('            and (old_capacity == _DICT_NO_TABLES or load_i64(d, PYDICTOBJECT_ENTRIES_USED_OFFSET) == 0)):\n', '            ):\n'),
+    ('    if taken != 0 and old_capacity != _DICT_NO_TABLES:\n', '    if taken != 0:\n'),
     ('    if _dict_take_tables(d, kept) != 0:\n        return 1\n', '    _dict_take_tables(d, kept)\n'),
 ])
 def test_other_changes_are_refused(old, new):

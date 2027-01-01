@@ -46,6 +46,7 @@ class NamespaceMemory(DictMemory):
             'py_dict_get': self.dict_get,
             '_class_own_member': self.own_member,
             '_class_fill_cell': self.fill_cell,
+            '_class_new_implicit_method': lambda cls, name, of_class: 0,
             'py_class_write_namespace_key_slots': self.publish_key,
             'py_class_abort_definition_slots': self.abort_class,
             'py_class_new_runtime_layout': self.class_new,
