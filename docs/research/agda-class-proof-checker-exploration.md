@@ -1076,7 +1076,7 @@ It uses the proved conversion test, including function eta.
 that the decision is independent of the chosen normalization.
 `rules_inductive_family.py` checks an arbitrary list of constructors
 against one header. Its result type is implicit in each constructor.
-Formation still takes fuel. After formation, the maximum of the computed
+This earlier single-family entry takes formation fuel. The maximum of the computed
 field heights suffices for the positivity decision. This covers direct
 and functional recursion in a single family.
 
@@ -1136,45 +1136,105 @@ induction laws use `rules_positive.Declared`. In `rules_field_example.py`
 the checker calculates the tag of a successor and uses induction to
 calculate its depth. Both equal one by reflexivity.
 
-### What the machine simulation assumes
+### Which machine observations are checked
 
-`rules_locations.py` proves the conversion between local levels, named
-signature slots and de Bruijn indices, including fresh extension of
-captured environments. A traversal of the corresponding addresses gives
-the substitution-based occurrence test. The comparison assumes an
-injective signature map, the same declarations, arities and slot order,
-and evaluation and quotation giving normal reducts in the shared core.
-It also assumes primitive conversion agrees with core conversion and
-earlier permissions agree on entry to nested slots.
+`rules_locations.py` relates local levels and signature slots to
+de Bruijn indices under fresh extension. The table simulation in
+`rules_simulation.py` and `rules_correspondence.py` handles flattened
+products, nested slots, repeated headers and reordered constructors.
+Its conclusion is equality of the group decision and each permission
+bit. It requires an injective signature map, matching declarations,
+arities and slot order, corresponding earlier permissions and coverage
+of the observations in both directions.
 
-`rules_simulation.py` handles flattening a chain of products, nested
-slots, repeated header checks and reordering constructors by owner.
-`rules_correspondence.simulation` uses a two-way correspondence of
-those primitive observations. It concludes equality of the full
-acceptance decision and each permission bit. The proofs do not
-verify the implementation of the external Python evaluator. Tests
-capture its actual callbacks and check the same examples through
-the separate certificate reader.
+The default inspector computes the primitives itself. The optional
+`live` argument checks actual machine observations before consuming
+them in either request tree.
 
-### Computing sufficient limits after formation
+- `rules_machine.py` evaluates an open term in a captured environment.
+  Its primitive steps produce a reduction of the substituted source.
+  A saved body takes an argument in the newest slot. Fresh opening
+  first shifts the saved environment. Forcing joins the residual
+  computation to the normal form obtained at the calculated tower
+  height. The result retains its typing derivation.
+- `rules_machine_quote.py` encodes levels, named slots and compact
+  natural numbers. Decoding after encoding is the identity. A
+  separate scope condition rejects an out-of-range level even if
+  truncated subtraction gives an otherwise legal index. Scanning
+  the image agrees with substitution independence.
+- `rules_machine_certificate.py` decides whether a proposed quote
+  is a typed normal reduct. It also checks occurrence and conversion
+  results, including negative answers. The bridges `observed` and
+  `compared` relate those bits to any independently normalized core
+  operands. The caller of `certify` supplies no reduction path.
+- `rules_live_request.py` proves that consuming a certified report
+  descends in the formation or inspection tree. `live_inspection.py`
+  calls the machine and checks the readback, occurrences, spine and
+  parameter comparisons. A disagreement raises `Disagreement`.
+  It cannot be mistaken for a negative declaration verdict.
 
-Use `pcc.proof.inspection.inspect_raw(formation_fuel, previous, group)`
-for raw input. Its only numeric argument bounds formation. It replays
-the prefix from scratch, newest group first in the input list. An
-unavailable prefix or failed formation returns `Nothing()`. Both
-positive and negative decisions return `Just(budget)`. An already
-approved state and a typed declaration can go directly to
-`inspection.inspect_formed(previous, state, group, typed)`.
+The scope is the common term language at a concrete universe instance.
+During inspection, open variables stand for signature entries,
+including families yet to be admitted. For already declared families
+use `live_inspection.Boundary(kernel, ctx, names)` with the names
+in signature order. Its `evaluate(valid, term)` and
+`compare(valid, left, right)` methods check individual calls.
+Supply a kernel with the corresponding numeric declarations for
+terms using natural numbers or the recursor. The host adapter and
+the ordinary kernel remain Python programs. These proofs establish
+what an accepted report means. They do not prove that arbitrary
+Python calls terminate or that every external definition has this
+semantics.
+
+### Deciding formation without a search budget
+
+`inspection.inspect_auto(previous, group)` takes raw groups with the
+newest preceding group first. It replays the prefix in dependency
+order. An invalid prefix or a refuted formation returns `Nothing()`.
+Both positive and negative structural decisions return `Just(budget)`.
+Use `inspection.decide_formation(ctx, valid, group)` for the proof
+or refutation of `Typed[ctx, group]` itself.
+
+- `rules_raw_query.py` obtains a least typing and normal forms of
+  both the term and type, or refutes every typing. The tower height
+  is calculated from the valid context and the input syntax. It
+  decides both whether a term is a type and whether it belongs to
+  a specified universe.
+- `rules_raw_result.py` inverts application of a bare head. Every
+  normal result has the same owner and arguments. This justifies
+  rejection for a wrong owner, arity or uniform parameter.
+- `rules_raw_formation.py` composes these decisions through dependent
+  scopes, sibling declarations and constructor results. Each request
+  makes progress at its computed tower. Accessibility excludes an
+  infinite path. Every leaf contains a decision.
+- `rules_raw_examples.py` computes two former search misses inside
+  the proof language. The constructor returns its family through
+  the identity, or by recursion on two successors. It also checks
+  that zero reads back as a compact zero and rejects a changed digit.
 
 ```python
-from pcc.proof.inspection import inspect_raw
-from pcc.proof.prelude import Nil, Yes
+from pcc.proof.inspection import inspect_auto, inspect_raw
+from pcc.proof.kernel import Kernel
+from pcc.proof.prelude import Nil, Nothing, Yes
 from pcc.proof.rules_extraction_examples import ROLL
+from pcc.proof.rules_raw_examples import BETA, ITERATED
 
-b = inspect_raw(1, Nil(), ROLL).value
+assert inspect_raw(0, Nil(), BETA) == Nothing()
+assert inspect_raw(3, Nil(), ITERATED) == Nothing()
+assert isinstance(inspect_auto(Nil(), BETA, live=Kernel()).value.value.decision, Yes)
+assert isinstance(inspect_auto(Nil(), ITERATED).value.value.decision, Yes)
+b = inspect_auto(Nil(), ROLL).value
 assert (b.depth, b.fuel) == (1, 0)
 assert isinstance(b.value.decision, Yes)
 ```
+
+The older `inspect_raw(formation_fuel, previous, group)` keeps its
+explicit limit for reproducing bounded searches.
+
+### Computing sufficient limits after formation
+
+An already approved state and a typed declaration can go directly
+to `inspection.inspect_formed(previous, state, group, typed)`.
 
 - `rules_run_total.py` stabilizes the actual reduction certificate at
   every sufficient limit. `rules_open_depth.py` proves that opening a
@@ -1198,7 +1258,8 @@ assert isinstance(b.value.decision, Yes)
 The original raw search and the typed evaluator have different depth
 units. Use the computed budgets with `rules_typed_group.inspect` and the
 same state and formation evidence. These limits do not bound Python
-recursion, wall time, or the initial attempt to infer raw types.
+recursion or wall time. The automatic formation decision uses its own
+finite tower requests.
 
 ### A second kernel: equality as a path
 
