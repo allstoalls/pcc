@@ -125,33 +125,45 @@ class BuiltRun[m:Memory,array:Nat,start:Nat,b:Nat,i:Nat,count:Nat,items:List[May
     run:CaptureRun[m,At(array,start),b,i,count,items,end]
 
 
-def build_capture(m:Memory,array:Nat,start:Nat,b:Nat,i:Nat,count:Nat,items:List[Maybe[Nat]],
+def capture_image(m:Memory,b:Nat,i:Nat,items:List[Maybe[Nat]])->Memory:
+    match items:
+        case Nil():return m
+        case Cons(item,rest):return capture_image(write_row(m,b,i,item),b,suc(i),rest)
+
+
+def build_run(m:Memory,array:Nat,start:Nat,b:Nat,i:Nat,count:Nat,items:List[Maybe[Nat]],
         rows:Reads[m,array,start,b,i,items],array_apart:Eq[array==b,False],
-        size:Eq[i+length(items),count],room:Room(m,b,i,count))->Built[m,array,start,b,i,count,items]:
+        size:Eq[i+length(items),count],room:Room(m,b,i,count))->CaptureRun[
+            m,At(array,start),b,i,count,items,capture_image(m,b,i,items)]:
     match items,rows:
         case Nil(),ReadEnd():
-            built:Built[m,array,start,b,i,i,Nil()]=BuiltRun(m,CaptureEnd())
             same:Eq[i,count]=linear(size)
-            motive:Fn[Nat,Type]=lambda n:Built[m,array,start,b,i,n,Nil()]
-            return subst(motive,same,built)
+            match same:
+                case Refl():return CaptureEnd()
         case Cons(Nothing(),rest),ReadNull(row,more):
             here:Eq[i<count,True]=linear(size)
             raw=room(i)(linear())(here)
             nxt=write_row(m,b,i,Nothing())
-            following=build_capture(nxt,array,start,b,suc(i),count,rest,
+            following=build_run(nxt,array,start,b,suc(i),count,rest,
                 framed_reads(m,array,start,b,suc(i),rest,more,array_apart,i,Nothing()),array_apart,
                 linear(size),remaining_room(m,b,i,count,Nothing(),room))
-            return BuiltRun(following.end,CaptureNext(here,Null(),reads_ptr(m,At(array,start),i*8,Null(),row),
-                Refl(),raw.left,raw.right,following.run))
+            return CaptureNext(here,Null(),reads_ptr(m,At(array,start),i*8,Null(),row),
+                Refl(),raw.left,raw.right,following)
         case Cons(item,rest),ReadNode(node,apart,row,owner,more):
             here:Eq[i<count,True]=linear(size)
             raw=room(i)(linear())(here)
             nxt=write_row(m,b,i,item)
-            following=build_capture(nxt,array,start,b,suc(i),count,rest,
+            following=build_run(nxt,array,start,b,suc(i),count,rest,
                 framed_reads(m,array,start,b,suc(i),rest,more,array_apart,i,item),array_apart,
                 linear(size),remaining_room(m,b,i,count,item,room))
-            return BuiltRun(following.end,CaptureNext(here,At(node,0),reads_ptr(m,At(array,start),i*8,At(node,0),row),
-                reads_ptr(m,At(node,0),0,object_ptr(item),owner),raw.left,raw.right,following.run))
+            return CaptureNext(here,At(node,0),reads_ptr(m,At(array,start),i*8,At(node,0),row),
+                reads_ptr(m,At(node,0),0,object_ptr(item),owner),raw.left,raw.right,following)
+
+
+def build_capture(m:Memory,array:Nat,start:Nat,b:Nat,i:Nat,count:Nat,items:List[Maybe[Nat]],
+        rows:Reads[m,array,start,b,i,items],array_apart:Eq[array==b,False],
+        size:Eq[i+length(items),count],room:Room(m,b,i,count))->Built[m,array,start,b,i,count,items]:
+    return BuiltRun(capture_image(m,b,i,items),build_run(m,array,start,b,i,count,items,rows,array_apart,size,room))
 
 
 def from_selected_rows(s:Ground,array:Nat,start:Nat,b:Nat,items:List[Maybe[Nat]],
