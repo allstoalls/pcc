@@ -3997,6 +3997,7 @@ def test_c_api_generic_attr_surface_is_owned_by_pcc_python(
         "PyObject_GenericGetDict",
         "PyObject_VisitManagedDict",
         "PyObject_ClearManagedDict",
+        "PyObject_GetDictPtr",
     ):
         assert owners[symbol] == expected_owner, symbol
 

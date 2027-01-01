@@ -477,6 +477,7 @@ _DEFAULT_SYMBOLS = (
     CApiSymbol("PyObject_GenericSetDict", "object.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyObject_VisitManagedDict", "object.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyObject_ClearManagedDict", "object.h", CApiPriority.RUNTIME_CORE, True),
+    CApiSymbol("_PyObject_GetDictPtr", "object.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("Py_TPFLAGS_MANAGED_DICT", "object.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyProperty_Type", "object.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("_PyType_Lookup", "object.h", CApiPriority.RUNTIME_CORE, True),

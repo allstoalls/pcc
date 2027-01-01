@@ -1620,7 +1620,22 @@ def pcc_capi_object_dict_slot(o, type_obj) -> c_ptr:
     return ptr_add(o, dictoffset)
 
 
+pcc_class_materialized_dict_slot = extern("pcc_class_materialized_dict_slot", (c_ptr,), c_ptr)
 pcc_capi_visit_slot = extern("pcc_capi_visit_slot", (c_ptr, c_ptr, c_ptr), c_int32)
+
+
+@c_abi_typed_export("_PyObject_GetDictPtr", "ptr", ("ptr",))
+def _PyObject_GetDictPtr(o) -> c_ptr:
+    """Borrow a writable dictionary slot for as long as the object is alive."""
+    if ptr_is_null(o) or is_tagged_int(o):
+        return null()
+    type_obj = pcc_capi_cext_type_for_object(o)
+    if not ptr_is_null(type_obj):
+        return pcc_capi_object_dict_slot(o, type_obj)
+    tag: int = load_i32(o, 8)
+    if tag == PY_TYPE_INSTANCE or (tag >= PY_TYPE_USER_CLASS_START and tag < PY_TYPE_CEXT_TAG_BASE):
+        return pcc_class_materialized_dict_slot(o)
+    return null()
 
 
 def _managed_dict_slot(o) -> c_ptr:

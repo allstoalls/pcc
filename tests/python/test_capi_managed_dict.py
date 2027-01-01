@@ -46,6 +46,12 @@ static PyObject *count(PyObject *self, PyObject *ignored) { return PyLong_FromLo
 static PyObject *is_property(PyObject *self, PyObject *arg) {
     return PyBool_FromLong(Py_TYPE(arg) == &PyProperty_Type);
 }
+static PyObject *dictionary(PyObject *self, PyObject *arg) {
+    PyObject **slot = _PyObject_GetDictPtr(arg);
+    if (slot && *slot) return Py_NewRef(*slot);
+    if (PyErr_Occurred()) return NULL;
+    Py_RETURN_NONE;
+}
 static PyMethodDef methods[] = {
     {"probe", probe, METH_NOARGS, NULL}, {"reset", reset, METH_NOARGS, NULL},
     {NULL, NULL, 0, NULL}
@@ -64,6 +70,7 @@ static PyType_Spec spec = {
 };
 static PyMethodDef functions[] = {
     {"count", count, METH_NOARGS, NULL}, {"is_property", is_property, METH_O, NULL},
+    {"dictionary", dictionary, METH_O, NULL},
     {NULL, NULL, 0, NULL}
 };
 static PyModuleDef module = {PyModuleDef_HEAD_INIT, "managed", NULL, 0, functions};
@@ -82,6 +89,13 @@ PyMODINIT_FUNC PyInit_managed(void) {
 
 PROGRAM = """import gc, managed
 assert managed.is_property(property(len)) and not managed.is_property(len)
+assert managed.dictionary(42) is None
+class Plain:
+    pass
+obj = Plain()
+obj.name = 42
+assert managed.dictionary(obj)['name'] == 42
+assert managed.dictionary(obj) is obj.__dict__
 def exercise(cls):
     node = cls()
     node.probe()
@@ -90,6 +104,7 @@ def exercise(cls):
     replaced = {'label': 11}
     node.__dict__ = replaced
     assert node.label == 11 and node.__dict__ is replaced
+    assert managed.dictionary(node) is replaced
     node.reset()
     assert node.__dict__ == {} and replaced == {'label': 11}
     node.cycle = node
@@ -113,5 +128,6 @@ def test_reference(tmp_path):
 @pytest.mark.pcc_gate(unavailable=NO_EXTENSION_LOADER)
 def test_owned(tmp_path, pcc_runtime_archive, monkeypatch):
     run_native(tmp_path, "managed", EXTENSION, PROGRAM, "managed passed\n",
-               {"_PyObject_VisitManagedDict", "_PyObject_ClearManagedDict", "__PyProperty_TypeToken"},
+               {"_PyObject_VisitManagedDict", "_PyObject_ClearManagedDict", "__PyProperty_TypeToken",
+                "__PyObject_GetDictPtr"},
                pcc_runtime_archive, monkeypatch)

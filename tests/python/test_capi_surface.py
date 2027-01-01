@@ -894,6 +894,7 @@ def test_capi_report_is_json_ready():
         "PyObject_GenericSetDict",
         "PyObject_VisitManagedDict",
         "PyObject_ClearManagedDict",
+        "_PyObject_GetDictPtr",
         "Py_TPFLAGS_MANAGED_DICT",
         "PyProperty_Type",
         "_PyType_Lookup",

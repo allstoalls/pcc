@@ -2649,6 +2649,19 @@ def _class_keeps_fields_out_of_dict(cls) -> int:
     return 1 if (flags & _SLOT_FIELDS_CLASS_FLAG) != 0 else 0
 
 
+@c_abi_export("pcc_class_materialized_dict_slot")
+def _materialized_dict_slot(inst):
+    """Borrow the owning field with the same contents as instance.__dict__.
+
+    Do not dispatch __getattribute__ or return the address of a snapshot.
+    An instance whose fixed fields move into the dict must publish those
+    fields before a C extension can see or replace the dictionary.
+    """
+    if ptr_is_null(_dynamic_attr_slot(inst)) or ptr_is_null(_instance_materialize_dict(inst)):
+        return null()
+    return _dynamic_attr_slot(inst)
+
+
 def _instance_materialize_dict(inst):
     """`inst.__dict__` (borrowed), or NULL: the instance dict, holding the
     bound fixed fields from now on (see _DICT_INSTANCE_FIELDS_FLAG).
