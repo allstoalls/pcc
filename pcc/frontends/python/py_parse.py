@@ -1378,15 +1378,12 @@ class Parser:
             if isinstance(target, (_Tuple, _List, _Subscript)):
                 temp = f"__pcc_with_{self._with_counter}"
                 self._with_counter += 1
-                store = [
-                    _Assign(
-                        target=target,
-                        value=_Name(temp, line),
-                        annotation=None,
-                        line=line,
-                    ),
-                    _Del(targets=[_Name(temp, line)], line=line),
-                ]
+                assign = _Assign(target=target, value=_Name(temp, line), annotation=None, line=line)
+                # Nothing keeps the value when the assignment fails either.
+                store = [_Try(
+                    body=[assign], handlers=[], else_body=[],
+                    finally_body=[_Del(targets=[_Name(temp, line)], line=line)], line=line,
+                )]
                 rest = items[index + 1:]
                 if rest:
                     body = [self._with_statement(rest, body, line, is_async)]

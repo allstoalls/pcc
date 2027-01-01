@@ -244,6 +244,12 @@ class DeleteLoweringMixin:
                     and slot_info is not None
                 ):
                     alloca, ir_ty, _decl_ty = slot_info
+                    if (target.ident.startswith("__pcc_") and isinstance(ir_ty, ir.PointerType)
+                            and self._ir_type_matches(ir_ty, _CSTR)):
+                        # The value of ``with ... as (a, b)`` (py_parse) is
+                        # deleted on each way out of the assignment.
+                        self._emit_release_owned_local_if_flagged(target.ident, alloca)
+                        continue
                     if isinstance(ir_ty, ir.PointerType) and self._ir_type_matches(
                         ir_ty, _CSTR
                     ):
