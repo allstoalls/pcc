@@ -58,7 +58,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from pcc.proof import terminate, unify
+from pcc.proof import rules_record_eligible, terminate, unify
 from pcc.proof.machine import Machine
 from pcc.proof.prelude import Cons, Just, Nil
 from pcc.proof.pretty import show
@@ -812,7 +812,7 @@ class Kernel:
             )
             for info in infos:
                 info.positive = positive
-                info.record = len(infos) == 1 and self._is_record(info)
+                info.record = self._is_record(info, len(infos))
                 info.complete = True
         except BaseException:
             # Also on an interrupt: a family without its constructors would
@@ -824,7 +824,7 @@ class Kernel:
             raise
         self.accepted.append(group)
 
-    def _is_record(self, data):
+    def _is_record(self, data, group_size):
         """Whether a value of ``data`` is determined by its fields.
 
         A family that contains itself is not one: a function that recurses
@@ -832,18 +832,23 @@ class Kernel:
         without fields, whose values would all be equal without any of them
         showing it.
         """
-        if data.nindices or len(data.constructors) != 1:
+        if not rules_record_eligible.header(group_size, data.nindices, len(data.constructors)):
             return False
         con = self.sig.constructors[data.constructors[0]]
         machine = self.machine(Context())
         ctx = Context()
         telescope = machine.force(machine.evaluate(con.type, ()))
+        occurrences = []
         while isinstance(telescope, VPi):
-            if self._mentions(ctx, telescope.domain, data.name):
-                return False
+            occurrences.append(self._mentions(ctx, telescope.domain, data.name))
             ctx = ctx.extend(telescope.name, telescope.domain)
             telescope = machine.force(machine.apply_closure(telescope.closure, var(ctx.size - 1)))
-        return con.nargs > 0
+        # The result names the family by construction. Only domains count.
+        if len(occurrences) != con.arity:
+            raise KernelError(f"{con.name}: inconsistent constructor telescope")
+        return rules_record_eligible.eligible(
+            group_size, data.nindices, len(data.constructors), data.nparams, con.nargs, occurrences.__getitem__
+        )
 
     def _family_header(self, name, nparams, type_term, nlevels, provisional=False):
         """Check a family's type; returns its record and its binders' context.
