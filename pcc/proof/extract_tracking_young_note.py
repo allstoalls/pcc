@@ -16,6 +16,7 @@ import sys
 
 from pcc.proof import extract, extract_tracking_count_note as count
 from pcc.proof.extract_root_transfer import expression, fault, normalized, validate_bindings
+from pcc.proof.long_ways import long_way
 
 TRACKING = count.TRACKING
 STATE = count.STATE
@@ -139,6 +140,7 @@ def translate(tracking=TRACKING, state=STATE, capture_source=CAPTURE_SOURCE, cou
     tls_declaration(rt)
     count.declaration(st,YOUNG,"define_global_i32")
     nodes = {n.name:n for n in rt.body if isinstance(n, ast.FunctionDef)}
+    nodes[count.CALLER] = long_way(nodes, count.CALLER)
     projected = project_log(nodes[LOG])
     caller = project_caller(nodes[count.CALLER])
     constants = source_constants(rt)

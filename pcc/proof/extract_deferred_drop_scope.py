@@ -16,9 +16,8 @@ FILES = {
         "_collect": "8e804b69b2c7d7ee9c52a3138eb42d2fea6df9b16d591fc69f3f74cdf7634bf8",
         "_settle_value_only_clear": "277f448f9c22c9a936891ae7696a349c0075af234418aeaa6ea4c0b95c15da8e",
         "_settle_managed_buffers": "3bf6fda83f997393ac64c65b27df62923626e794a32b23c4cd5aba62017c3f26",
-        "_open_deferred_drops": "170f86621b593c3aa05841b2cf5c13a6ef7ea92be9dd5e788a8fb24d41d95a46",
-        "_close_deferred_drops": "0cfd79b9eec66c33b5a0b671c194dd90c6a2eccb959dc19f720cb4658700e6d1",
-        "pcc_gc_defers_last_drops": "872091155835c9ea57bfe3160d6b004539f44f83339fed75c4f045848fe29e3d",
+        "_open_deferred_drops": "53d92e48d90303dbd998ed5d1cfe202e392bf82a25ba15cc53fcbce6b262d1c2",
+        "_close_deferred_drops": "8db5f3db0659fdda91ebcd910b8f195eba6f334b05b276ee210642ef9ec7c906",
         "pcc_gc_defer_last_drop": "7ca66c5f74ef8192e7d37bcb76a072bdd99659de5f4bccd825e237f254240b07",
         "_drain_deferred_drops": "cfdb20fad9b7ba93583720c037c60d3bfa98e8b08434b01d29ca9419cf1be8f2",
     },
@@ -27,9 +26,10 @@ FILES = {
         "_py_decref_prepare": "f0459709428cbd9969cfbcbdb2b0dcccda310b39c8262aa359542233756cbc69",
         "_py_decref_checked_tail": "6afe39b6c654ad9c1891595678130e5b2456ad0836165293a45e7ba0980ec700",
         "_release_known_counted": "549c1e1ec6ea1992bf60e74fa375911f6105bb2aab524531c925326cd922edc4",
-        "_end_alone": "c34aac6dc2bc3a78a28593f3f542fd7f2db6c504d05a8e27ca330683e6739166",
-        "_leaf_ends_alone": "6c0cd099f83d1293fc58126d38bf8ff599191bac77d1665374f405998fd775c2",
-        "_end_sequence_alone": "f3c3f85a6e80b8ac5ef16f03eff5674365f5d8bc82d9d9d8f89e7df2c7153c08",
+        "_end_alone": "2e3b87add9563c9bb4ee83fd605a10f6d1818f2f06125d145e2b12a99b055ba9",
+        "_leaf_ends_alone": "8b16b8e55d292df751f4397f180409fbf2536aad05d6827b94183bc0f1ac68ae",
+        "_end_sequence_alone": "76fc59e66b6fcef7a414cdacbdddbbda1d9dca2d8ccfa628c02901e69879338e",
+        "_end_dict_alone": "a5a5a551479f70a4596d211357ca69143650f362e9556c279a691796af6da38e",
         "_gc_maybe_auto_collect": "5312f59d9303b360a384314a33f169b10a1668ee7f572d8c342e738bf1b1a031",
     },
 }
@@ -43,19 +43,34 @@ def translate(root=ROOT):
         for n,wanted in hashes.items():
             if hashlib.sha256(normalized(function(t,n)).encode()).hexdigest()!=wanted:
                 raise ValueError("unsupported deferred drop source: "+n)
-    scopes = set()
-    name = "pcc_gc_deferred_drop_scope"
-    for path in root.glob("*.py"):
-        for f in ast.parse(path.read_text()).body:
-            if isinstance(f,ast.FunctionDef) and any(isinstance(n,ast.Constant) and n.value==name for n in ast.walk(f)):
-                scopes.add((path.name,f.name))
-    if scopes != {
+    def naming(word):
+        return {
+            (path.name,f.name) for path in root.glob("*.py") for f in ast.parse(path.read_text()).body
+            if isinstance(f,ast.FunctionDef) and any(isinstance(n,ast.Constant) and n.value==word for n in ast.walk(f))
+        }
+
+    if naming("pcc_gc_deferred_drop_scope") != {
         ("freestanding_gc_cycle_collector.py","_open_deferred_drops"),
         ("freestanding_gc_cycle_collector.py","_close_deferred_drops"),
         ("freestanding_gc_cycle_collector.py","pcc_gc_defer_last_drop"),
-        ("freestanding_gc_cycle_collector.py","pcc_gc_defers_last_drops"),
     }:
         raise ValueError("unexpected deferred drop scope access")
+    # The only thread asks a word of the process whether the scope is open.
+    # It is stored with the scope, in both functions that store that.
+    if naming("pcc_last_drops_deferred") != {
+        ("freestanding_gc_cycle_collector.py","_open_deferred_drops"),
+        ("freestanding_gc_cycle_collector.py","_close_deferred_drops"),
+        ("py_obj.py","_end_sequence_alone"),
+        ("py_obj.py","_end_dict_alone"),
+    }:
+        raise ValueError("unexpected deferred drop word access")
+    collector = ast.parse((root/"freestanding_gc_cycle_collector.py").read_text())
+    for name, scope, value in (("_open_deferred_drops","pending",1),("_close_deferred_drops","null()",0)):
+        if [ast.unparse(n) for n in function(collector,name).body[-2:]] != [
+            f"global_store_ptr('pcc_gc_deferred_drop_scope', {scope})",
+            f"store_i32(global_addr('pcc_last_drops_deferred'), 0, {value})",
+        ]:
+            raise ValueError("the deferred drop word differs from the scope: "+name)
     managed = ast.parse((root/"py_obj.py").read_text())
     binding = ast.parse('pcc_gc_defer_last_drop = extern("pcc_gc_defer_last_drop", (c_ptr,), c_int64)').body[0]
     if sum(normalized(n)==normalized(binding) for n in managed.body)!=1:
@@ -74,6 +89,8 @@ does not run a terminal drop under lock. Closing checks the exact pointer.
 The four terminal paths (prepared, checked fast-last, checked general,
 known) return before any decrement or terminal finish when the helper
 takes this owner; the single-thread quiet leaf bypass has no user code.
+The short ends of a list, a tuple and a dict on the only thread decline
+while the word that is stored with the scope says that it is open.
 The collector opens before preparing weak callbacks, closes before
 releasing all table/world levels for user callbacks, reopens after
 reacquiring both, and closes after its final dematerialization. The

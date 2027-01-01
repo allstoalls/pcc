@@ -21,9 +21,9 @@ FILES={
         "_py_incref_checked_tail":"a2ed95a42e43726ceb3ffb1b088d3752094fe77a6bcdb27bfb4feaa9b67a66f2",
         "py_decref":"51f7a205d81ec3ebca91800cead175b4bb50f75bc4cde0456036b5372c0f9e91",
         "_let_go_alone":"4cd35c3ce6ae9f2eac00e93e0b6bd71612e668bc9172facb8471708a09f7f201",
-        "_end_alone":"c34aac6dc2bc3a78a28593f3f542fd7f2db6c504d05a8e27ca330683e6739166",
-        "_leaf_ends_alone":"6c0cd099f83d1293fc58126d38bf8ff599191bac77d1665374f405998fd775c2",
-        "_end_sequence_alone":"f3c3f85a6e80b8ac5ef16f03eff5674365f5d8bc82d9d9d8f89e7df2c7153c08",
+        "_end_alone":"2e3b87add9563c9bb4ee83fd605a10f6d1818f2f06125d145e2b12a99b055ba9",
+        "_leaf_ends_alone":"8b16b8e55d292df751f4397f180409fbf2536aad05d6827b94183bc0f1ac68ae",
+        "_end_sequence_alone":"76fc59e66b6fcef7a414cdacbdddbbda1d9dca2d8ccfa628c02901e69879338e",
         "_py_decref_checked_tail":"6afe39b6c654ad9c1891595678130e5b2456ad0836165293a45e7ba0980ec700",
     },
     "freestanding_gc_sweep_slots.py":{

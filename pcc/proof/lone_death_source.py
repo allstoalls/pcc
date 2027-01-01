@@ -21,7 +21,8 @@ of the cell says so; ``compact``: which of the two layouts it has.
 are open; ``defers``: this type waits for them; ``outermost``: none was open.
 ``references``: some weak reference was ever made. ``magazine``: the thread
 has a cache of cells; ``traced``: allocations are traced; ``poisoned``: the
-cell was freed before.
+cell was freed before; ``large``: it has more than 128 bytes; ``full``: its
+list in the cache has no room for one more.
 """
 from __future__ import annotations
 
@@ -278,28 +279,49 @@ def ends_alone(immortal: Bool, weak: Bool, tracked: Bool, special: Bool, switchi
                     (
                         (
                             (
-                                Both(True, [Whole()]) if poisoned
-                                else Both(True, append([Retire(), Account()], append([Trace()] if traced else [], [Poison(), Put()])))
-                            ) if live
-                            else Both(True, [Whole()])
-                        ) if near
-                        else (
-                            (
                                 (
                                     Both(True, [Whole()]) if poisoned
-                                    else Both(True, append([Retire(), Account()], append([Trace()] if traced else [], [Poison(), Put()])))
+                                    else Both(True, append([Retire(), Account()], append([Trace()], [Poison(), Put()])))
                                 ) if live
                                 else Both(True, [Whole()])
-                            ) if legacy
+                            ) if near
                             else (
                                 (
                                     (
                                         Both(True, [Whole()]) if poisoned
-                                        else Both(True, append([Retire(), Account()], append([Trace()] if traced else [], [Poison(), Put()])))
+                                        else Both(True, append([Retire(), Account()], append([Trace()], [Poison(), Put()])))
                                     ) if live
                                     else Both(True, [Whole()])
-                                ) if bound
+                                ) if legacy
+                                else (
+                                    (
+                                        (
+                                            Both(True, [Whole()]) if poisoned
+                                            else Both(True, append([Retire(), Account()], append([Trace()], [Poison(), Put()])))
+                                        ) if live
+                                        else Both(True, [Whole()])
+                                    ) if bound
+                                    else Both(True, [Whole()])
+                                )
+                            )
+                        ) if traced
+                        else (
+                            (
+                                (Both(True, [Whole()]) if poisoned else Both(True, [Retire(), Account(), Poison(), Put()])) if live
                                 else Both(True, [Whole()])
+                            ) if near
+                            else (
+                                (
+                                    (Both(True, [Whole()]) if poisoned else Both(True, [Retire(), Account(), Poison(), Put()])) if live
+                                    else Both(True, [Whole()])
+                                ) if legacy
+                                else (
+                                    (
+                                        (Both(True, [Whole()]) if poisoned else Both(True, [Retire(), Account(), Poison(), Put()])) if live
+                                        else Both(True, [Whole()])
+                                    ) if bound
+                                    else Both(True, [Whole()])
+                                )
                             )
                         )
                     ) if magazine
@@ -316,28 +338,49 @@ def ends_alone(immortal: Bool, weak: Bool, tracked: Bool, special: Bool, switchi
                         (
                             (
                                 (
-                                    Both(True, [Whole()]) if poisoned
-                                    else Both(True, append([Retire(), Account()], append([Trace()] if traced else [], [Poison(), Put()])))
-                                ) if live
-                                else Both(True, [Whole()])
-                            ) if near
-                            else (
-                                (
                                     (
                                         Both(True, [Whole()]) if poisoned
-                                        else Both(True, append([Retire(), Account()], append([Trace()] if traced else [], [Poison(), Put()])))
+                                        else Both(True, append([Retire(), Account()], append([Trace()], [Poison(), Put()])))
                                     ) if live
                                     else Both(True, [Whole()])
-                                ) if legacy
+                                ) if near
                                 else (
                                     (
                                         (
                                             Both(True, [Whole()]) if poisoned
-                                            else Both(True, append([Retire(), Account()], append([Trace()] if traced else [], [Poison(), Put()])))
+                                            else Both(True, append([Retire(), Account()], append([Trace()], [Poison(), Put()])))
                                         ) if live
                                         else Both(True, [Whole()])
-                                    ) if bound
+                                    ) if legacy
+                                    else (
+                                        (
+                                            (
+                                                Both(True, [Whole()]) if poisoned
+                                                else Both(True, append([Retire(), Account()], append([Trace()], [Poison(), Put()])))
+                                            ) if live
+                                            else Both(True, [Whole()])
+                                        ) if bound
+                                        else Both(True, [Whole()])
+                                    )
+                                )
+                            ) if traced
+                            else (
+                                (
+                                    (Both(True, [Whole()]) if poisoned else Both(True, [Retire(), Account(), Poison(), Put()])) if live
                                     else Both(True, [Whole()])
+                                ) if near
+                                else (
+                                    (
+                                        (Both(True, [Whole()]) if poisoned else Both(True, [Retire(), Account(), Poison(), Put()])) if live
+                                        else Both(True, [Whole()])
+                                    ) if legacy
+                                    else (
+                                        (
+                                            (Both(True, [Whole()]) if poisoned else Both(True, [Retire(), Account(), Poison(), Put()])) if live
+                                            else Both(True, [Whole()])
+                                        ) if bound
+                                        else Both(True, [Whole()])
+                                    )
                                 )
                             )
                         ) if magazine
@@ -354,28 +397,49 @@ def ends_alone(immortal: Bool, weak: Bool, tracked: Bool, special: Bool, switchi
                             (
                                 (
                                     (
-                                        Both(True, [Whole()]) if poisoned
-                                        else Both(True, append([Retire(), Account()], append([Trace()] if traced else [], [Poison(), Put()])))
-                                    ) if live
-                                    else Both(True, [Whole()])
-                                ) if near
-                                else (
-                                    (
                                         (
                                             Both(True, [Whole()]) if poisoned
-                                            else Both(True, append([Retire(), Account()], append([Trace()] if traced else [], [Poison(), Put()])))
+                                            else Both(True, append([Retire(), Account()], append([Trace()], [Poison(), Put()])))
                                         ) if live
                                         else Both(True, [Whole()])
-                                    ) if legacy
+                                    ) if near
                                     else (
                                         (
                                             (
                                                 Both(True, [Whole()]) if poisoned
-                                                else Both(True, append([Retire(), Account()], append([Trace()] if traced else [], [Poison(), Put()])))
+                                                else Both(True, append([Retire(), Account()], append([Trace()], [Poison(), Put()])))
                                             ) if live
                                             else Both(True, [Whole()])
-                                        ) if bound
+                                        ) if legacy
+                                        else (
+                                            (
+                                                (
+                                                    Both(True, [Whole()]) if poisoned
+                                                    else Both(True, append([Retire(), Account()], append([Trace()], [Poison(), Put()])))
+                                                ) if live
+                                                else Both(True, [Whole()])
+                                            ) if bound
+                                            else Both(True, [Whole()])
+                                        )
+                                    )
+                                ) if traced
+                                else (
+                                    (
+                                        (Both(True, [Whole()]) if poisoned else Both(True, [Retire(), Account(), Poison(), Put()])) if live
                                         else Both(True, [Whole()])
+                                    ) if near
+                                    else (
+                                        (
+                                            (Both(True, [Whole()]) if poisoned else Both(True, [Retire(), Account(), Poison(), Put()])) if live
+                                            else Both(True, [Whole()])
+                                        ) if legacy
+                                        else (
+                                            (
+                                                (Both(True, [Whole()]) if poisoned else Both(True, [Retire(), Account(), Poison(), Put()])) if live
+                                                else Both(True, [Whole()])
+                                            ) if bound
+                                            else Both(True, [Whole()])
+                                        )
                                     )
                                 )
                             ) if magazine
@@ -392,28 +456,52 @@ def ends_alone(immortal: Bool, weak: Bool, tracked: Bool, special: Bool, switchi
                                 (
                                     (
                                         (
-                                            Both(True, [Whole()]) if poisoned
-                                            else Both(True, append([Retire(), Account()], append([Trace()] if traced else [], [Poison(), Put()])))
-                                        ) if live
-                                        else Both(True, [Whole()])
-                                    ) if near
-                                    else (
-                                        (
                                             (
                                                 Both(True, [Whole()]) if poisoned
-                                                else Both(True, append([Retire(), Account()], append([Trace()] if traced else [], [Poison(), Put()])))
+                                                else Both(True, append([Retire(), Account()], append([Trace()], [Poison(), Put()])))
                                             ) if live
                                             else Both(True, [Whole()])
-                                        ) if legacy
+                                        ) if near
                                         else (
                                             (
                                                 (
                                                     Both(True, [Whole()]) if poisoned
-                                                    else Both(True, append([Retire(), Account()], append([Trace()] if traced else [], [Poison(), Put()])))
+                                                    else Both(True, append([Retire(), Account()], append([Trace()], [Poison(), Put()])))
                                                 ) if live
                                                 else Both(True, [Whole()])
-                                            ) if bound
+                                            ) if legacy
+                                            else (
+                                                (
+                                                    (
+                                                        Both(True, [Whole()]) if poisoned
+                                                        else Both(True, append([Retire(), Account()], append([Trace()], [Poison(), Put()])))
+                                                    ) if live
+                                                    else Both(True, [Whole()])
+                                                ) if bound
+                                                else Both(True, [Whole()])
+                                            )
+                                        )
+                                    ) if traced
+                                    else (
+                                        (
+                                            (Both(True, [Whole()]) if poisoned else Both(True, [Retire(), Account(), Poison(), Put()])) if live
                                             else Both(True, [Whole()])
+                                        ) if near
+                                        else (
+                                            (
+                                                (Both(True, [Whole()]) if poisoned else Both(True, [Retire(), Account(), Poison(), Put()])) if live
+                                                else Both(True, [Whole()])
+                                            ) if legacy
+                                            else (
+                                                (
+                                                    (
+                                                        Both(True, [Whole()]) if poisoned
+                                                        else Both(True, [Retire(), Account(), Poison(), Put()])
+                                                    ) if live
+                                                    else Both(True, [Whole()])
+                                                ) if bound
+                                                else Both(True, [Whole()])
+                                            )
                                         )
                                     )
                                 ) if magazine
@@ -430,28 +518,55 @@ def ends_alone(immortal: Bool, weak: Bool, tracked: Bool, special: Bool, switchi
                                     (
                                         (
                                             (
-                                                Both(True, [Whole()]) if poisoned
-                                                else Both(True, append([Retire(), Account()], append([Trace()] if traced else [], [Poison(), Put()])))
-                                            ) if live
-                                            else Both(True, [Whole()])
-                                        ) if near
-                                        else (
-                                            (
                                                 (
                                                     Both(True, [Whole()]) if poisoned
-                                                    else Both(True, append([Retire(), Account()], append([Trace()] if traced else [], [Poison(), Put()])))
+                                                    else Both(True, append([Retire(), Account()], append([Trace()], [Poison(), Put()])))
                                                 ) if live
                                                 else Both(True, [Whole()])
-                                            ) if legacy
+                                            ) if near
                                             else (
                                                 (
                                                     (
                                                         Both(True, [Whole()]) if poisoned
-                                                        else Both(True, append([Retire(), Account()], append([Trace()] if traced else [], [Poison(), Put()])))
+                                                        else Both(True, append([Retire(), Account()], append([Trace()], [Poison(), Put()])))
                                                     ) if live
                                                     else Both(True, [Whole()])
-                                                ) if bound
+                                                ) if legacy
+                                                else (
+                                                    (
+                                                        (
+                                                            Both(True, [Whole()]) if poisoned
+                                                            else Both(True, append([Retire(), Account()], append([Trace()], [Poison(), Put()])))
+                                                        ) if live
+                                                        else Both(True, [Whole()])
+                                                    ) if bound
+                                                    else Both(True, [Whole()])
+                                                )
+                                            )
+                                        ) if traced
+                                        else (
+                                            (
+                                                (Both(True, [Whole()]) if poisoned else Both(True, [Retire(), Account(), Poison(), Put()])) if live
                                                 else Both(True, [Whole()])
+                                            ) if near
+                                            else (
+                                                (
+                                                    (
+                                                        Both(True, [Whole()]) if poisoned
+                                                        else Both(True, [Retire(), Account(), Poison(), Put()])
+                                                    ) if live
+                                                    else Both(True, [Whole()])
+                                                ) if legacy
+                                                else (
+                                                    (
+                                                        (
+                                                            Both(True, [Whole()]) if poisoned
+                                                            else Both(True, [Retire(), Account(), Poison(), Put()])
+                                                        ) if live
+                                                        else Both(True, [Whole()])
+                                                    ) if bound
+                                                    else Both(True, [Whole()])
+                                                )
                                             )
                                         )
                                     ) if magazine
@@ -624,6 +739,53 @@ def frees_alone(switching: Bool, near: Bool, legacy: Bool, bound: Bool, live: Bo
             (
                 (
                     (
+                        (Both(False, []) if poisoned else Both(True, append([Retire(), Account()], append([Trace()], [Poison(), Put()])))) if live
+                        else Both(False, [])
+                    ) if near
+                    else (
+                        (
+                            (Both(False, []) if poisoned else Both(True, append([Retire(), Account()], append([Trace()], [Poison(), Put()])))) if live
+                            else Both(False, [])
+                        ) if legacy
+                        else (
+                            (
+                                (
+                                    Both(False, []) if poisoned
+                                    else Both(True, append([Retire(), Account()], append([Trace()], [Poison(), Put()])))
+                                ) if live
+                                else Both(False, [])
+                            ) if bound
+                            else Both(False, [])
+                        )
+                    )
+                ) if traced
+                else (
+                    ((Both(False, []) if poisoned else Both(True, [Retire(), Account(), Poison(), Put()])) if live else Both(False, [])) if near
+                    else (
+                        ((Both(False, []) if poisoned else Both(True, [Retire(), Account(), Poison(), Put()])) if live else Both(False, [])) if legacy
+                        else (
+                            (
+                                (Both(False, []) if poisoned else Both(True, [Retire(), Account(), Poison(), Put()])) if live
+                                else Both(False, [])
+                            ) if bound
+                            else Both(False, [])
+                        )
+                    )
+                )
+            ) if magazine
+            else Both(False, [])
+        )
+    )
+
+
+def frees_alone_unfound(switching: Bool, near: Bool, legacy: Bool, bound: Bool, live: Bool, magazine: Bool, traced: Bool, poisoned: Bool) -> And[Bool, list[Event]]:
+    """``_free_alone`` before the word for the only thread has its cache."""
+    return (
+        Both(False, []) if switching
+        else (
+            (
+                (
+                    (
                         Both(False, []) if poisoned
                         else Both(True, append([Retire(), Account()], append([Trace()] if traced else [], [Poison(), Put()])))
                     ) if live
@@ -662,28 +824,49 @@ def drops_alone(switching: Bool, near: Bool, legacy: Bool, bound: Bool, live: Bo
             (
                 (
                     (
-                        Both(False, [Untrack()]) if poisoned
-                        else Both(True, append([Untrack(), Retire(), Account()], append([Trace()] if traced else [], [Poison(), Put()])))
-                    ) if live
-                    else Both(False, [Untrack()])
-                ) if near
-                else (
-                    (
                         (
                             Both(False, [Untrack()]) if poisoned
-                            else Both(True, append([Untrack(), Retire(), Account()], append([Trace()] if traced else [], [Poison(), Put()])))
+                            else Both(True, append([Untrack(), Retire(), Account()], append([Trace()], [Poison(), Put()])))
                         ) if live
                         else Both(False, [Untrack()])
-                    ) if legacy
+                    ) if near
                     else (
                         (
                             (
                                 Both(False, [Untrack()]) if poisoned
-                                else Both(True, append([Untrack(), Retire(), Account()], append([Trace()] if traced else [], [Poison(), Put()])))
+                                else Both(True, append([Untrack(), Retire(), Account()], append([Trace()], [Poison(), Put()])))
                             ) if live
                             else Both(False, [Untrack()])
-                        ) if bound
+                        ) if legacy
+                        else (
+                            (
+                                (
+                                    Both(False, [Untrack()]) if poisoned
+                                    else Both(True, append([Untrack(), Retire(), Account()], append([Trace()], [Poison(), Put()])))
+                                ) if live
+                                else Both(False, [Untrack()])
+                            ) if bound
+                            else Both(False, [Untrack()])
+                        )
+                    )
+                ) if traced
+                else (
+                    (
+                        (Both(False, [Untrack()]) if poisoned else Both(True, [Untrack(), Retire(), Account(), Poison(), Put()])) if live
                         else Both(False, [Untrack()])
+                    ) if near
+                    else (
+                        (
+                            (Both(False, [Untrack()]) if poisoned else Both(True, [Untrack(), Retire(), Account(), Poison(), Put()])) if live
+                            else Both(False, [Untrack()])
+                        ) if legacy
+                        else (
+                            (
+                                (Both(False, [Untrack()]) if poisoned else Both(True, [Untrack(), Retire(), Account(), Poison(), Put()])) if live
+                                else Both(False, [Untrack()])
+                            ) if bound
+                            else Both(False, [Untrack()])
+                        )
                     )
                 )
             ) if magazine

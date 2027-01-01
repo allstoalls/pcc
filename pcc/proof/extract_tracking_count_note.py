@@ -16,6 +16,7 @@ import sys
 
 from pcc.proof import extract
 from pcc.proof.extract_root_transfer import expression, fault, normalized, validate_bindings
+from pcc.proof.long_ways import long_way
 
 RUNTIME = Path(extract.RUNTIME)
 TRACKING = RUNTIME / "freestanding_gc_tracking.py"
@@ -119,6 +120,7 @@ def translate(tracking=TRACKING, state=STATE, capture_source=CAPTURE_SOURCE):
     declaration(rt,TLS,"define_thread_local_i32")
     declaration(st,SHARED,"define_global_i32")
     nodes = {n.name:n for n in rt.body if isinstance(n, ast.FunctionDef)}
+    nodes[CALLER] = long_way(nodes, CALLER)
     projected = project_helper(nodes[NOTE])
     check_caller(nodes[CALLER])
     fingerprints = {name:hashlib.sha256(normalized(nodes[name]).encode()).hexdigest() for name in EXPECTED}

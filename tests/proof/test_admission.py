@@ -56,11 +56,11 @@ WRONG_EXITS = {
 #: Edits that the translator refuses, with a word of its reason.
 REFUSED = {
     "the log is kept": (
-        TRACKING, '    global_store_ptr("pcc_tls_young_log_chunk", null())\n    store_i32(global_addr("pcc_tls_young_log_unbuffered"), 0, 0)\n',
-        '    store_i32(global_addr("pcc_tls_young_log_unbuffered"), 0, 0)\n', "written by",
+        TRACKING, '    global_store_ptr("pcc_tls_young_log_chunk", null())\n    global_store_ptr("pcc_alone_young_log", null())\n',
+        '    global_store_ptr("pcc_alone_young_log", null())\n', "written by",
     ),
     "the log is sometimes kept": (
-        TRACKING, '    global_store_ptr("pcc_tls_young_log_chunk", null())\n    store_i32(global_addr("pcc_tls_young_log_unbuffered"), 0, 0)\n',
+        TRACKING, '    global_store_ptr("pcc_tls_young_log_chunk", null())\n    global_store_ptr("pcc_alone_young_log", null())\n',
         '    if ptr_is_null(chunk) != 0:\n        global_store_ptr("pcc_tls_young_log_chunk", null())\n', "keep the young log",
     ),
     "another function writes the ID": (

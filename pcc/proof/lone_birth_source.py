@@ -7,7 +7,8 @@ function answers whether there is an object, with the list of what was done.
 RESERVED, which the long way writes into the word of a cell before LIVE, is
 left out: nobody reads it between. The questions:
 
-``small``: at most 128 bytes; ``magazine``: the thread has a cache of cells;
+``small``: at most 128 bytes; ``magazine``: the thread has a cache of cells,
+which the word for the only thread has too;
 ``traced``: allocations are traced; ``filled``: the list for the size has a
 cell; ``compact``: which of the two layouts the cell has.
 """
@@ -125,6 +126,29 @@ def born(traced: Bool, compact: Bool) -> And[Bool, list[Event]]:
 def place(n: Nat) -> Nat:
     """The list of the cache in ``pcc_allocator_alloc_live_alone``, as its offset, for a size."""
     return ((0 if n <= 16 else 8) if n <= 32 else 88) if n <= 48 else (24 if not n <= 80 else 96) if not n <= 64 else 16
+
+
+def place_back(n: Nat) -> Nat:
+    """The list that ``pcc_allocator_free_small_alone`` gives a cell to, as its offset, for the bytes of the cell."""
+    return ((0 if n <= 16 else 8) if n <= 32 else 88) if n <= 48 else (24 if not n <= 80 else 96) if not n <= 64 else 16
+
+
+def most(n: Nat) -> Nat:
+    """``_object_magazine_limit`` up to 128 bytes, the length at which a list gives cells to the other threads. Above that, where it divides, 0."""
+    return 256 if n <= 128 else 0
+
+
+def most_small() -> Nat:
+    """``OBJECT_MAGAZINE_SMALL_LIMIT``, where ``pcc_allocator_free_small_alone`` stops."""
+    return 256
+
+
+def cleared(n: Nat) -> Nat:
+    """Up to where ``pcc_allocator_alloc_live_alone`` clears the cell, for a size. The header is the first 16 bytes."""
+    return (
+        16 if n <= 16
+        else 32 if n <= 32 else 48 if n <= 48 else 64 if n <= 64 else 80 if n <= 80 else 96 if n <= 96 else 112 if n <= 112 else 128
+    )
 
 
 def size_class(n: Nat) -> Nat:

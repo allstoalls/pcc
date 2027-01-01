@@ -79,7 +79,7 @@ def test_pcc_gc_release_skips_backend_query_for_null_and_tagged_ints() -> None:
 
 def test_tracking_admits_raw_threads_before_header_access() -> None:
     tracking = _REPO_ROOT / "pcc/runtime/py/freestanding_gc_tracking.py"
-    for name in ("py_gc_track", "py_gc_untrack"):
+    for name in ("_track_shared", "_untrack_shared"):
         body = _function_source(name, tracking)
         assert body.index("pcc_current_thread_id()") < body.index("_flag_only_tracking()"), name
         assert body.index("_flag_only_tracking()") < body.index("atomic_rmw_i32("), name

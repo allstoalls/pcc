@@ -51,7 +51,7 @@ def test_the_short_way_is_as_modelled():
         "if tag == PY_TYPE_LIST and ptr_eq(items, ptr_add(o, PYLISTOBJECT_SIZE)) == 0:\n"
         "    store_ptr(o, PYLISTOBJECT_ITEMS_OFFSET, null())\n"
         "    free(items)",
-        "if pcc_allocator_free_live_alone(o) == 0:\n    _py_decref_checked_tail(o)",
+        "if pcc_allocator_free_small_alone(o) == 0 and pcc_allocator_free_live_alone(o) == 0:\n    _py_decref_checked_tail(o)",
     ]
 
 
@@ -92,5 +92,5 @@ def test_what_the_short_way_asks_first():
     """Somebody who has to hear of the death, or the collector at work, gets the long way."""
     assert _text("_end_sequence_alone")[:2] == ["flags: int = load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET)", (
         "if load_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET) != 1 or flags & (PY_FLAG_IMMORTAL | PY_FLAG_WEAK_REFERENCED | 65536) != 0"
-        " or pcc_gc_frees_unnoted() == 0 or (pcc_gc_defers_last_drops() != 0):\n    _py_decref_checked_tail(o)\n    return"
+        " or load_i64(global_addr('pcc_gc_foreign_lease_active'), 0) < 0 or (load_i32(global_addr('pcc_last_drops_deferred'), 0) != 0):\n    _py_decref_checked_tail(o)\n    return"
     )]

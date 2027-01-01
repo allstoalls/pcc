@@ -31,7 +31,6 @@ OWNED_SYMBOLS = {
     "pcc_gc_cycle_open_deferred_drops",
     "pcc_gc_cycle_close_deferred_drops",
     "pcc_gc_defer_last_drop",
-    "pcc_gc_defers_last_drops",
     "pcc_gc_cycle_drain_deferred_drops",
     "pcc_gc_cycle_subset_node",
     "pcc_gc_cycle_subset_prepare",
@@ -60,6 +59,8 @@ OWNED_SYMBOLS = {
     "py_gc_collect",
 }
 OWNED_TLS = {"pcc_gc_deferred_drop_scope"}
+# Whether that scope is open, for the only thread.
+OWNED_WORDS = {"pcc_last_drops_deferred"}
 RAW_IMPORTS = {
     # Authenticated external buffer leases are roots before resource settlement.
     "pcc_capi_buffer_lease_head",
@@ -295,7 +296,7 @@ def test_collector_compiles_as_strict_object(tmp_path: Path, emitter: str):
         for line in symbols.stdout.splitlines()
         if line.strip() and " U " not in line
     }
-    assert defined == OWNED_SYMBOLS | OWNED_TLS
+    assert defined == OWNED_SYMBOLS | OWNED_TLS | OWNED_WORDS
 
 
 def test_production_archive_uniquely_owns_collector(

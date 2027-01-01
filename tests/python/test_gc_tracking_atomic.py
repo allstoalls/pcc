@@ -61,6 +61,8 @@ class TrackingState:
             "py_gc_tracked_count": {0: 1 if initial & TRACKED else 0},
             # This thread's unpublished changes of that count.
             "pcc_tls_tracked_delta": {0: 0},
+            # Other threads run. tests/proof/test_lone_tracking.py has the only one.
+            "pcc_counts_alone": {0: 0},
             # Generational collection is off in this model (young bit 0).
             "pcc_gc_tracking_young_bit": {0: 0},
             "pcc_gc_tracking_young_view": {0: 0},
@@ -108,7 +110,7 @@ class TrackingState:
             "py_gc_index_remove": self.remove,
         })
         for name in ("_tracked_table_owned_by_current", "_flag_only_tracking", "_track_flags_if_mortal",
-                     "_tracked_growth", "_tracked_count_note", "_tracked_node_pool_take",
+                     "_track_shared", "_untrack_shared", "_tracked_growth", "_tracked_count_note", "_tracked_node_pool_take",
                      "_tracked_node_recycle", "pcc_gc_default_unlink_tracked_node",
                      "py_gc_track", "py_gc_untrack"):
             _load(TRACKING, name, self.namespace)

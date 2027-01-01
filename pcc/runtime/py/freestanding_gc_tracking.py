@@ -11,6 +11,7 @@ from pcc import i64
 from pcc.extern import c_abi_export, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     int_to_ptr,
+    define_global_ptr_null,
     define_thread_local_ptr_null,
     atomic_cas_i64,
     define_thread_local_i32,
@@ -424,12 +425,61 @@ def _track_flags_if_mortal(obj: c_ptr, mask: i64) -> i64:
     return previous
 
 
+# The first chunk of the only thread's young log, for py_gc_track and
+# py_gc_untrack while pcc_counts_alone is 1: to find a thread's own word takes
+# a call on some systems, and so a frame in each function that does. That
+# there is a log says that the collector was fixed and collects by generation.
+define_global_ptr_null("pcc_alone_young_log")
+# The bit that pcc_gc_tracking_enter_flag_mode gives to new objects.
+_YOUNG: i64 = 131072
+# The only thread looks whether a collection is due when its log is as long as
+# a multiple of 64 but for one: these are the low bits of such a length.
+_ALONE_BATCH_LAST: i64 = 63
+
+
 @c_abi_export("py_gc_track")
 def py_gc_track(obj: c_ptr) -> None:
     if ptr_is_null(obj):
         return
     if is_tagged_int(obj):
         return
+    if load_i32(global_addr("pcc_counts_alone"), 0) != 0:
+        # What follows, for the only thread: the flag, the count and the log,
+        # none of which another thread reads meanwhile.
+        # pcc/proof/lone_tracking.py.
+        log = global_load_ptr("pcc_alone_young_log")
+        if ptr_is_null(log) == 0 and load_i32(global_addr("pcc_gc_tracking_materialized"), 0) == 0:
+            chunk = load_ptr(log, _YOUNG_CHUNK_OWNER_CURRENT)
+            used: i64 = load_i64(chunk, _YOUNG_CHUNK_USED)
+            flags: i64 = load_i32(obj, 12)
+            if ((flags & (_TRACKED | _IMMORTAL)) == 0 and used < _YOUNG_CHUNK_CAPACITY
+                    and (used & _ALONE_BATCH_LAST) != _ALONE_BATCH_LAST):
+                flags = flags | (_TRACKED | _YOUNG)
+                store_i32(obj, 12, flags)
+                tracked: i64 = load_i32(global_addr("py_gc_tracked_count"), 0) + 1
+                store_i32(global_addr("py_gc_tracked_count"), 0, tracked)
+                place = ptr_add(chunk, used * 8)
+                store_ptr(place, _YOUNG_CHUNK_ITEMS, obj)
+                used = used + 1
+                store_i64(chunk, _YOUNG_CHUNK_USED, used)
+                return
+    _track_shared(obj)
+
+
+@c_abi_export("pcc_gc_track_shared")
+def _track_shared(obj: c_ptr) -> None:
+    """py_gc_track, with other threads or where the quick way did nothing.
+
+    A function of its own, so that the quick way needs no frame.
+    """
+    if load_i32(global_addr("pcc_counts_alone"), 0) != 0:
+        # The next calls of the only thread find its log, if it has one.
+        log = global_load_ptr("pcc_tls_young_log_chunk")
+        global_store_ptr("pcc_alone_young_log", log)
+        if ptr_is_null(log) == 0:
+            used: i64 = load_i64(load_ptr(log, _YOUNG_CHUNK_OWNER_CURRENT), _YOUNG_CHUNK_USED)
+            if (used & _ALONE_BATCH_LAST) == _ALONE_BATCH_LAST:
+                _tracked_growth(load_i32(global_addr("py_gc_tracked_count"), 0))
     # An immutable image singleton has no edges or tracked heap cell.
     if ptr_eq(obj, global_addr("pcc_empty_tuple_storage")) != 0:
         return
@@ -767,6 +817,7 @@ def _young_log_forget(obj: c_ptr) -> None:
 def _young_log_thread_exit() -> None:
     chunk = global_load_ptr("pcc_tls_young_log_chunk")
     global_store_ptr("pcc_tls_young_log_chunk", null())
+    global_store_ptr("pcc_alone_young_log", null())
     store_i32(global_addr("pcc_tls_young_log_unbuffered"), 0, 0)
     if ptr_is_null(chunk) == 0:
         first = load_ptr(chunk, _YOUNG_CHUNK_OWNER_FIRST)
@@ -1012,6 +1063,42 @@ def py_gc_untrack(obj: c_ptr) -> None:
         return
     if is_tagged_int(obj):
         return
+    if load_i32(global_addr("pcc_counts_alone"), 0) != 0:
+        # As in py_gc_track.
+        log = global_load_ptr("pcc_alone_young_log")
+        if (ptr_is_null(log) == 0 and load_i32(global_addr("pcc_gc_tracking_materialized"), 0) == 0
+                and load_i32(global_addr("pcc_gc_full_view_active"), 0) == 0):
+            flags: i64 = load_i32(obj, 12)
+            if (flags & _TRACKED) == 0:
+                return
+            if (flags & _YOUNG) != 0:
+                # Most objects that die young are the last that was logged, or
+                # the last but one where a new one takes the place of an old
+                # one. _young_log_forget has the others.
+                chunk = load_ptr(log, _YOUNG_CHUNK_OWNER_CURRENT)
+                used: i64 = load_i64(chunk, _YOUNG_CHUNK_USED)
+                end = ptr_add(chunk, used * 8)
+                last = null()
+                if used >= 2:
+                    last = load_ptr(end, _YOUNG_CHUNK_ITEMS - 8)
+                if ptr_eq(last, obj) == 0:
+                    if ptr_is_null(last) != 0 or ptr_eq(load_ptr(end, _YOUNG_CHUNK_ITEMS - 16), obj) == 0:
+                        _untrack_shared(obj)
+                        return
+                    store_ptr(end, _YOUNG_CHUNK_ITEMS - 16, last)
+                used = used - 1
+                store_i64(chunk, _YOUNG_CHUNK_USED, used)
+            flags = flags - _TRACKED
+            store_i32(obj, 12, flags)
+            tracked: i64 = load_i32(global_addr("py_gc_tracked_count"), 0) - 1
+            store_i32(global_addr("py_gc_tracked_count"), 0, tracked)
+            return
+    _untrack_shared(obj)
+
+
+@c_abi_export("pcc_gc_untrack_shared")
+def _untrack_shared(obj: c_ptr) -> None:
+    """py_gc_untrack, as _track_shared is to py_gc_track."""
     # An immutable image singleton has no edges or tracked heap cell.
     if ptr_eq(obj, global_addr("pcc_empty_tuple_storage")) != 0:
         return

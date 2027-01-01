@@ -3089,6 +3089,58 @@ def pcc_allocator_free_live_alone(ptr) -> i64:
     return 1
 
 
+@c_abi_export("pcc_allocator_free_small_alone")
+def pcc_allocator_free_small_alone(ptr) -> i64:
+    """What pcc_allocator_free_live_alone does, where that is quick: 1, or 0
+    with nothing done. The callers ask that function next.
+
+    Quick is a cell of up to 128 bytes that the first cache knows, with room
+    for it in its list. There is no call on the way, so this takes no frame:
+    the magazine is in an ordinary word. Each value is computed before the
+    store that takes it, as in pcc_allocator_alloc_live_alone.
+    """
+    magazine = global_load_ptr("pcc_allocator_alone_magazine")
+    if ptr_is_null(magazine) != 0 or ptr_is_null(load_ptr(magazine, MAGAZINE_TRACE)) == 0:
+        return 0
+    object_bits: i64 = ptr_diff(ptr, null())
+    object_slot: i64 = ((logical_shift_right_i64(object_bits, 4) ^ logical_shift_right_i64(object_bits, 12)) & 8191) * 8
+    if object_bits == 0 or load_i64(global_addr("pcc_allocator_exact_object_cache"), object_slot) != object_bits:
+        return 0
+    usable: i64 = load_i64(ptr, GRANULE_USABLE_SIZE_OFFSET)
+    state: i64 = load_i64(ptr, COMPACT_STATE_OFFSET)
+    poison: i64 = FREE_LIST_POISON
+    if usable > 128 or state != GC_STATE_LIVE or load_i64(ptr, 8) == poison:
+        return 0
+    # 8 * _object_magazine_class(usable)
+    place: i64 = 16
+    if usable <= 48:
+        place = 88
+        if usable <= 32:
+            place = 8
+            if usable <= 16:
+                place = 0
+    elif usable > 64:
+        place = 96
+        if usable > 80:
+            place = 24
+    list_of_cells = ptr_add(magazine, place)
+    count: i64 = load_i64(list_of_cells, OBJECT_MAGAZINE_COUNTS) + 1
+    if count >= OBJECT_MAGAZINE_SMALL_LIMIT:
+        return 0
+    store_i64(list_of_cells, OBJECT_MAGAZINE_COUNTS, count)
+    # GC_STATE_FREE is one less than GC_STATE_LIVE.
+    store_i64(ptr, COMPACT_STATE_OFFSET, state - 1)
+    requested: i64 = load_i64(magazine, MAGAZINE_STAT_REQUESTED) - load_i64(ptr, GRANULE_REQUESTED_SIZE_OFFSET)
+    store_i64(magazine, MAGAZINE_STAT_REQUESTED, requested)
+    in_use: i64 = load_i64(magazine, MAGAZINE_STAT_USABLE) - usable
+    store_i64(magazine, MAGAZINE_STAT_USABLE, in_use)
+    store_i64(ptr, 8, poison)
+    following = load_ptr(list_of_cells, OBJECT_MAGAZINE_HEADS)
+    store_ptr(ptr, 0, following)
+    store_ptr(list_of_cells, OBJECT_MAGAZINE_HEADS, ptr)
+    return 1
+
+
 @c_abi_export("pcc_gc_granule_is_object_start")
 def pcc_gc_granule_is_object_start(ptr) -> i64:
     """Exact live structural objecthood; -1 = unknown/not currently live.
@@ -3515,6 +3567,8 @@ def pcc_allocator_granule_span_cache_set_fill(enabled: i64) -> i64:
 OBJECT_MAGAZINE_CLASSES = 13
 OBJECT_MAGAZINE_HEADS = 0
 OBJECT_MAGAZINE_COUNTS = 104
+# _object_magazine_limit of a cell of up to 128 bytes.
+OBJECT_MAGAZINE_SMALL_LIMIT = 256
 OBJECT_MAGAZINE_PAGE_BYTES = 4096
 RAW_MAGAZINE_BASE = 208
 RAW_MAGAZINE_CLASSES = 8
@@ -3538,6 +3592,11 @@ MAGAZINE_TRACE = 424
 
 define_global_ptr_null("pcc_allocator_trace")
 define_thread_local_ptr_null("pcc_allocator_object_magazine")
+# The same page for the only thread, once it has asked for it after the
+# collector was fixed. The ways that it takes alone read it here: to find a
+# thread's own word takes a call on some systems, and so a frame in each
+# function that does. Nobody reads it while pcc_counts_alone is 0.
+define_global_ptr_null("pcc_allocator_alone_magazine")
 define_thread_local_i32("pcc_allocator_object_magazine_enabled", 0)
 # Registered pages, linked under pcc_allocator_lock.
 define_global_ptr_null("pcc_allocator_magazine_list")
@@ -3908,6 +3967,7 @@ def pcc_allocator_thread_cache_drain() -> None:
     if ptr_is_null(state) != 0:
         return
     global_store_ptr("pcc_allocator_object_magazine", null())
+    global_store_ptr("pcc_allocator_alone_magazine", null())
     pcc_allocator_lock_acquire()
     index: i64 = 0
     while index < OBJECT_MAGAZINE_CLASSES:
@@ -3984,8 +4044,10 @@ def pcc_allocator_alloc_live_alone(size: i64, type_tag: i64, flags: i64) -> c_pt
 
     No other thread sees the cell between RESERVED and LIVE
     (pcc/proof/lone_transaction.py), so only LIVE is written, with a plain store.
+    Each value is computed before the store that takes it: the backends put the
+    address of a store that follows at once into the store itself.
     """
-    magazine = global_load_ptr("pcc_allocator_object_magazine")
+    magazine = global_load_ptr("pcc_allocator_alone_magazine")
     if size > 128 or ptr_is_null(magazine) != 0 or ptr_is_null(load_ptr(magazine, MAGAZINE_TRACE)) == 0:
         return null()
     # 8 * _object_magazine_class(pcc_allocator_object_size_class(size))
@@ -4000,23 +4062,42 @@ def pcc_allocator_alloc_live_alone(size: i64, type_tag: i64, flags: i64) -> c_pt
         place = 96
         if size > 80:
             place = 24
-    cell = load_ptr(magazine, OBJECT_MAGAZINE_HEADS + place)
+    list_of_cells = ptr_add(magazine, place)
+    cell = load_ptr(list_of_cells, OBJECT_MAGAZINE_HEADS)
     if ptr_is_null(cell) != 0:
         return null()
     origin: i64 = load_i64(cell, GRANULE_MAPPING_SIZE_OFFSET)
     if origin != COMPACT_OBJECT_MARKER and origin != -1:
         return null()
-    store_ptr(magazine, OBJECT_MAGAZINE_HEADS + place, load_ptr(cell, 0))
-    store_i64(magazine, OBJECT_MAGAZINE_COUNTS + place, load_i64(magazine, OBJECT_MAGAZINE_COUNTS + place) - 1)
+    following = load_ptr(cell, 0)
+    store_ptr(list_of_cells, OBJECT_MAGAZINE_HEADS, following)
+    left: i64 = load_i64(list_of_cells, OBJECT_MAGAZINE_COUNTS) - 1
+    store_i64(list_of_cells, OBJECT_MAGAZINE_COUNTS, left)
     store_i64(cell, GRANULE_REQUESTED_SIZE_OFFSET, size)
-    _magazine_account(magazine, size, load_i64(cell, GRANULE_USABLE_SIZE_OFFSET))
-    store_i64(magazine, MAGAZINE_STAT_OBJECT_ALLOCATIONS, load_i64(magazine, MAGAZINE_STAT_OBJECT_ALLOCATIONS) + 1)
+    requested: i64 = load_i64(magazine, MAGAZINE_STAT_REQUESTED) + size
+    store_i64(magazine, MAGAZINE_STAT_REQUESTED, requested)
+    in_use: i64 = load_i64(magazine, MAGAZINE_STAT_USABLE) + load_i64(cell, GRANULE_USABLE_SIZE_OFFSET)
+    store_i64(magazine, MAGAZINE_STAT_USABLE, in_use)
+    allocations: i64 = load_i64(magazine, MAGAZINE_STAT_OBJECT_ALLOCATIONS) + 1
+    store_i64(magazine, MAGAZINE_STAT_OBJECT_ALLOCATIONS, allocations)
     # Two words at a time: the bytes of a cell are a multiple of 16.
-    offset: i64 = 16
-    while offset < size:
-        store_i64(cell, offset, 0)
-        store_i64(cell, offset + 8, 0)
-        offset = offset + 16
+    if size > 16:
+        store_i64(cell, 16, 0)
+        store_i64(cell, 24, 0)
+        if size > 32:
+            store_i64(cell, 32, 0)
+            store_i64(cell, 40, 0)
+            if size > 48:
+                store_i64(cell, 48, 0)
+                store_i64(cell, 56, 0)
+                if size > 64:
+                    store_i64(cell, 64, 0)
+                    store_i64(cell, 72, 0)
+                    offset: i64 = 80
+                    while offset < size:
+                        store_i64(cell, offset, 0)
+                        store_i64(cell, offset + 8, 0)
+                        offset = offset + 16
     store_i64(cell, 0, 1)
     store_i32(cell, 8, type_tag)
     store_i32(cell, 12, flags)
@@ -4029,6 +4110,14 @@ def pcc_allocator_alloc_live_alone(size: i64, type_tag: i64, flags: i64) -> c_pt
         store_i64(cell, GRANULE_STATE_OFFSET, GC_STATE_LIVE)
         store_i64(global_addr("pcc_allocator_legacy_exact_object_cache"), cache_slot & 2040, cell_bits)
     return cell
+
+
+@c_abi_export("pcc_allocator_find_alone_magazine")
+def pcc_allocator_find_alone_magazine() -> None:
+    """Let the ways that the only thread takes alone find its magazine.
+    pcc_gc_alloc calls this after the collector was fixed, so they know that
+    from the word."""
+    global_store_ptr("pcc_allocator_alone_magazine", global_load_ptr("pcc_allocator_object_magazine"))
 
 
 @c_abi_export("malloc")
