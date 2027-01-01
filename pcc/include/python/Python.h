@@ -1017,6 +1017,7 @@ typedef struct PyCodeObject PyCodeObject;
 typedef struct _is PyInterpreterState;
 PyInterpreterState *PyInterpreterState_Main(void);
 PyInterpreterState *PyInterpreterState_Get(void);
+PyObject *PyInterpreterState_GetDict(PyInterpreterState *interp);
 int64_t PyInterpreterState_GetID(PyInterpreterState *interp);
 /* Complete PyThreadState enough for numpy's subinterpreter guard
  * (`PyThreadState_Get()->interp != PyInterpreterState_Main()`); only the interp
@@ -1176,6 +1177,8 @@ PyObject *PySys_GetObject(const char *name);
 PyObject *Py_CompileString(const char *source, const char *filename, int start);
 PyObject *PyEval_EvalCode(PyObject *code, PyObject *globals, PyObject *locals);
 PyThreadState *PyThreadState_Get(void);
+PyThreadState *PyThreadState_GetUnchecked(void);
+PyThreadState *PyGILState_GetThisThreadState(void);
 #define PyThreadState_GET() PyThreadState_Get()
 int PyTraceMalloc_Track(unsigned int domain, uintptr_t ptr, size_t size);
 int PyTraceMalloc_Untrack(unsigned int domain, uintptr_t ptr);

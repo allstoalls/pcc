@@ -9,7 +9,8 @@ Owned surface (stable C ABI names):
   PyException_SetCause, PyException_SetContext, PyException_GetTraceback,
   PyException_SetTraceback,
   PyInterpreterState_Main, PyInterpreterState_Get, PyInterpreterState_GetID,
-  PyThreadState_Get, PyThreadState_GetFrame,
+  PyInterpreterState_GetDict, PyThreadState_Get, PyThreadState_GetUnchecked,
+  PyGILState_GetThisThreadState, PyThreadState_GetFrame,
   PyFrame_GetBack, PyFrame_GetCode, PyDictProxy_New, PyBuffer_Release,
   Py_CompileString, PyEval_EvalCode, PySys_GetObject
 
@@ -34,9 +35,9 @@ from pcc.unsafe import (
     cstr,
     darwin_libsystem_symbol,
     define_global_i32,
-    define_global_i64_array,
     define_global_i8,
     define_global_ptr_null,
+    define_thread_local_ptr_null,
     global_addr,
     global_load_ptr,
     global_store_ptr,
@@ -85,11 +86,15 @@ py_bytearray_payload_lock = extern("py_bytearray_payload_lock", (c_ptr,), c_void
 py_bytearray_payload_unlock = extern("py_bytearray_payload_unlock", (c_ptr,), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
 
-# One main interpreter + thread state (single-interpreter no-libpython path).
-# The fake-libc opaque PyThreadState / PyInterpreterState pointers are
-# ABI-compatible void* returns; interp is the first field at offset 0.
+# One interpreter owns a shared dictionary. Each native thread owns a
+# distinct PyThreadState whose first word points at that interpreter.
 define_global_i8("pcc_capi_main_interp", 0)
-define_global_i64_array("pcc_capi_main_tstate_storage", 0)
+define_thread_local_ptr_null("pcc_capi_tstate_interp")
+define_global_ptr_null("pcc_capi_interpreter_dict")
+py_dict_new = extern("py_dict_new", (), c_ptr)
+pcc_thread_registered = extern("pcc_thread_registered", (), c_int64)
+pcc_thread_is_running = extern("pcc_thread_is_running", (), c_int64)
+py_signal_on_main_thread = extern("py_signal_on_main_thread", (), c_int64)
 
 
 def _type_error(message) -> None:
@@ -176,15 +181,55 @@ def PyInterpreterState_GetID(interp) -> int:
     return -1
 
 
+@c_abi_typed_export("PyInterpreterState_GetDict", "ptr", ("ptr",))
+def PyInterpreterState_GetDict(interp) -> c_ptr:
+    """Borrow the one dictionary for the lifetime of the main interpreter."""
+    if not ptr_eq(interp, PyInterpreterState_Main()):
+        return null()
+    slot = global_addr("pcc_capi_interpreter_dict")
+    pcc_py_gc_minor_graph_lock()
+    current = load_ptr(slot, 0)
+    pcc_py_gc_minor_graph_unlock()
+    if not ptr_is_null(current):
+        return current
+    # Allocate without the graph lock. Exactly one owned reference moves
+    # into the permanent interpreter slot. Drop other candidates unlocked.
+    candidate = py_dict_new()
+    if ptr_is_null(candidate):
+        return null()
+    pcc_py_gc_minor_graph_lock()
+    current = load_ptr(slot, 0)
+    if ptr_is_null(current):
+        store_ptr(slot, 0, candidate)
+        current = candidate
+        candidate = null()
+    pcc_py_gc_minor_graph_unlock()
+    if not ptr_is_null(candidate):
+        py_decref(candidate)
+    return current
+
+
 @c_abi_typed_export("PyThreadState_Get", "ptr", ())
 def PyThreadState_Get() -> c_ptr:
-    # The fake-libc opaque PyThreadState layout has `interp` as its first
-    # field (offset 0) pointing at the main interpreter.  The storage global
-    # is 8 bytes (interp pointer); stamp it on every call so the field is
-    # never left zeroed (module-top initializers do not run in library mode).
-    storage = global_addr("pcc_capi_main_tstate_storage")
+    storage = global_addr("pcc_capi_tstate_interp")
     store_ptr(storage, 0, global_addr("pcc_capi_main_interp"))
     return storage
+
+
+@c_abi_typed_export("PyGILState_GetThisThreadState", "ptr", ())
+def PyGILState_GetThisThreadState() -> c_ptr:
+    """The thread's associated state survives a temporary SaveThread."""
+    if pcc_thread_registered() == 0 and py_signal_on_main_thread() == 0:
+        return null()
+    return PyThreadState_Get()
+
+
+@c_abi_typed_export("PyThreadState_GetUnchecked", "ptr", ())
+def PyThreadState_GetUnchecked() -> c_ptr:
+    """Observe attachment without admitting a foreign or blocked thread."""
+    if pcc_thread_registered() != 0 and pcc_thread_is_running() == 0:
+        return null()
+    return PyGILState_GetThisThreadState()
 
 
 @c_abi_typed_export("PyThreadState_GetFrame", "ptr", ("ptr",))
