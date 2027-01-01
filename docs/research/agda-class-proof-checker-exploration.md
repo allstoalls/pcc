@@ -483,9 +483,10 @@ members computes, and none may occur in a member's type.
 Families may use each other, as `Tree` and `Forest` do, when their classes are
 written first and all their constructors follow. Their parameters are the same.
 
-A family is a record when it has one constructor with at least one field, no
-index, and no occurrence of itself. A record equals its constructor applied to
-its fields: `p` and `Both(p.left, p.right)` are the same without a proof, and a
+A family declared on its own is a record when it has one constructor with
+at least one field, no index, and no occurrence of itself. A record equals
+its constructor applied to its fields. For example, `p` and
+`Both(p.left, p.right)` are the same without a proof, and a
 `match` on a record computes when its constructor is not known. A field of a
 value counts as a part of it, so a function may recurse on `t.both.left`.
 
@@ -562,8 +563,8 @@ machine ends in the numeral that the proved reduction ends in.
 
 What is not covered:
 
-- The kernel equates a record with its constructor applied to its fields.
-  Records are outside these core rules.
+- Record uses are interpreted through field binders as described below.
+  The core term grammar has no general declaration or pattern compiler.
 - Numbers are the one data type of these rules, with one recursion. The rules
   leave out inductive families in general, case trees, level parameters and
   numerals written as literals. What is proved about them stands in the next
@@ -571,9 +572,9 @@ What is not covered:
 - That every reduction of a typed term ends is not proved. That some reduction
   ends in a normal term is, in "Every typed term has a normal form" below, and
   "The core rules, decided" uses it in place of the bound that `infer` takes.
-- `kernel.py` and `machine.py` are compared with the proved checker by tests,
-  not by a proof about their source. Two of the kernel's decisions are made by
-  proved programs: that recursion ends, and that a branch can be left out.
+- Tests compare `kernel.py` and `machine.py` with the proved checker. The
+  source of those modules as a whole has no equivalence proof. They call
+  proved programs for termination, omitted branches and record comparison.
 
 ### Function equality at a common type
 
@@ -622,6 +623,46 @@ the expansion by the identity function when `f` is a free variable.
 `rules_eta_application.py` proves validity of both five-entry contexts
 and the two answers of `infer` at zero fuel. It also constructs the
 typing derivation for the accepted application.
+
+### Record equality at a fixed declaration
+
+The smallest witness needs one field and one neutral value. For
+`r : Box` with a number field `x`, the machine compares `r` equal to
+`box(r.x)`. If get and box are ordinary functions on an opaque type, the
+same two expressions are distinct normal forms even with function eta.
+`rules_record_gap.py` proves that distinction. Giving an arbitrary function
+the name of a projection cannot justify converting terms of its carrier.
+
+The two parts of the implementation share a checked field traversal.
+
+- In `Machine.record_of` and the constructor/neutral branch of conversion,
+  `rules_record_scan.py` checks saturation and compares constructor argument
+  `p + i` with projection `i`, where `p` counts the parameters. It proves
+  necessity at every in-range index and sufficiency of all field comparisons.
+  The signature provides the record flag. The machine supplies projections
+  and recursive conversion. The certificate rechecker has its own algorithm.
+- `rules_record.py` interprets a record at one instance with parameters
+  fixed. Each field type can refer to the preceding fields. A subject
+  supplies its projections and a constructor supplies its arguments.
+  A consumer is a term in the context extended by these fields.
+  `rules_record_check.py` checks the telescope, projections, value and
+  consumer. Its result is an ordinary core typing derivation.
+- `rules_record_equal.py` shows that two such values agree field by field
+  exactly when all consumers agree. Substitution preserves agreement.
+  `rules_record_decide.py` computes a sufficient tower height from both
+  derivations and uses the field traversal on normalizing observations.
+  A bounded attempt to obtain the derivations may run out of fuel.
+  Comparing checked values at the required height gives a decision.
+
+In `rules_record_application.py`, `Q` is an arbitrary family over Box.
+Its form under the field binder is `Q (box x)`. Applying it to a subject
+instantiates x with the projection. Applying it to a construction uses
+the supplied field. The module proves the actual answers of `infer_call`
+and `infer` on `g q` when q has index r and g expects the reconstruction
+of r or a box containing zero. The kernel test uses the native declaration
+and projection syntax. Both accept the reconstruction and refuse the
+changed index. The general `apply_equal` proof retains a result type
+that depends on q.
 
 ### A condition inside a function can be used in its proof
 
