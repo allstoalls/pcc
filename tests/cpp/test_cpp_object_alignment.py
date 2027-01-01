@@ -113,6 +113,12 @@ GAPS = (
      'cpp.unsupported.alignment'),
     ('alignas(16) enum E { a };',
      'cpp.unsupported.syntax'),
+    ('struct S { alignas(8) static int x; };',
+     'cpp.unsupported.alignment'),
+    ('struct alignas(8192) S { int x; };',
+     'cpp.unsupported.extended-alignment'),
+    ('struct S { alignas(8192) int x; };',
+     'cpp.unsupported.extended-alignment'),
 )
 
 

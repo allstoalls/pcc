@@ -11,6 +11,7 @@ Original tests; no external compiler implementation is copied.
 import pytest
 
 from pcc.frontends.cpp import CppDiagnostic, CppParser
+from pcc.frontends.cpp.driver import preprocess_cpp
 from tests.cpp.owned_execution import compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
@@ -80,3 +81,14 @@ def test_unmodeled_or_invalid_string_literals_are_explicit(source, code):
     with pytest.raises(CppDiagnostic) as error:
         CppParser(target_triple='x86_64-unknown-linux-gnu').parse('void f(){' + source + '}')
     assert error.value.code == code
+
+
+def test_u8_literals_have_the_type_char_before_cpp20_and_are_unimplemented_from_it_on():
+    def parse(source, standard):
+        target = 'x86_64-unknown-linux-gnu'
+        CppParser(target_triple=target).parse(preprocess_cpp(
+            source, target_triple=target, source_name='unit.cpp', cpp_args=['-std=' + standard]))
+    parse('const char *s = u8"text";', 'c++17')
+    with pytest.raises(CppDiagnostic) as error:
+        parse('const char8_t *s = u8"text";', 'c++20')
+    assert error.value.code == 'cpp.unsupported.char8-t'

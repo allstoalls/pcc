@@ -374,6 +374,44 @@ def test_missing_references_are_found(tmp_path):
     assert list(missing_references(valid + stale, tmp_path)) == sorted(stale)
 
 
+def ledgers_with_codes():
+    """The other ledgers leave the codes to their frontends."""
+    for path in sorted((ROOT / "specs/features").glob("*.json")):
+        diagnostics = json.loads(path.read_text(encoding="utf-8"))["diagnostics"]
+        if diagnostics["codes"] or diagnostics["inventory_complete"]:
+            yield path
+
+
+@pytest.mark.parametrize("path", ledgers_with_codes(), ids=lambda path: path.stem)
+def test_committed_diagnostic_codes_match_the_frontend(path):
+    data = json.loads(path.read_text(encoding="utf-8"))
+    audit = ledger.audit_diagnostics(data, ROOT)
+    assert audit["unmapped_codes"] == [], "add these codes to the ledger"
+    assert audit["declared_not_found"] == [], "the frontend no longer has these codes"
+    assert audit["declared_in_another_file"] == [], "name the source file that has the code"
+    assert audit["code_inventory_complete"] or not data["diagnostics"]["inventory_complete"]
+
+
+def test_audit_finds_codes_that_are_new_gone_or_moved(tmp_path):
+    frontend = tmp_path / "pcc/frontends/go"
+    frontend.mkdir(parents=True)
+    (frontend / "here.py").write_text('raise Error("go.unsupported.kept")\nraise Error("go.unsupported.moved")\n')
+    (frontend / "there.py").write_text('raise Error("go.unsupported.kept")\nraise Error("go.unsupported.new")\n')
+    data = document()
+    feature = data["features"][0]
+    for name, file in (("kept", "there.py"), ("moved", "there.py"), ("gone", "here.py")):
+        code = "go.unsupported." + name
+        feature["diagnostics"].append(code)
+        data["diagnostics"]["codes"].append({
+            "code": code, "feature_id": feature["id"],
+            "source": {"path": "pcc/frontends/go/" + file, "sha256": "0" * 64}})
+    audit = ledger.audit_diagnostics(data, tmp_path)
+    assert audit["unmapped_codes"] == ["go.unsupported.new"]
+    assert audit["declared_not_found"] == ["go.unsupported.gone"]
+    assert audit["declared_in_another_file"] == ["go.unsupported.moved"]
+    assert not audit["code_inventory_complete"]
+
+
 def test_failed_unit_cannot_be_labeled_passed():
     data = document()
     data["evidence"][0]["actual"]["exit_code"] = 1

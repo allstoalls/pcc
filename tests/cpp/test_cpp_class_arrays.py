@@ -37,6 +37,12 @@ int cpp_test_entry() {
   return recorded();
 }
 '''),
+    ('pointer-to-an-array-of-unknown-bound', 465, r'''
+extern int table[]; int (*whole)[] = &table; int table[3] = {4, 5, 6};
+int at(int (*p)[], int i) { return (*p)[i]; }
+int cpp_test_entry() { int own[2] = {1, 2}; (*whole)[1] += 1; int (*q)[] = reinterpret_cast<int (*)[]>(&own);
+  return at(whole, 0) * 100 + (*whole)[1] * 10 + at(whole, 2) - at(q, 0); }
+'''),
 )
 INVALID = (
     'struct S { S(int) {} }; void f() { S a[2]; }',

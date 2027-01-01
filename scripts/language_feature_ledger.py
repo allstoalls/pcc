@@ -341,7 +341,7 @@ def scan_unsupported_codes(root, language):
     directory = root / "pcc" / "frontends" / language
     require(directory.is_dir(), "diagnostic source tree absent: " + str(directory))
     prefix = language + ".unsupported."
-    found, unresolved, files = set(), [], {}
+    found, unresolved, files = defaultdict(set), [], {}
     for path in sorted(directory.rglob("*.py")):
         relative = path.relative_to(root).as_posix()
         raw = path.read_bytes()
@@ -478,7 +478,7 @@ def scan_unsupported_codes(root, language):
                 # the variable part of the message, e.g. the class name.
                 code = known_prefix.partition(":")[0]
                 if re.fullmatch(r"PCC-PY-[A-Z0-9-]+-UNIMPLEMENTED", code):
-                    found.add(code)
+                    found[code].add(relative)
                 elif ":" not in known_prefix and values is None:
                     unresolved.append({"path": relative, "line": expression.lineno, "prefix": known_prefix})
                 continue
@@ -515,23 +515,27 @@ def scan_unsupported_codes(root, language):
                         else:
                             values.update(prefix + value for value in arguments)
             if values:
-                found.update(value for value in values
-                             if re.fullmatch(re.escape(prefix) + r"[a-z0-9_-]+(?:[.][a-z0-9_-]+)*", value))
+                for value in values:
+                    if re.fullmatch(re.escape(prefix) + r"[a-z0-9_-]+(?:[.][a-z0-9_-]+)*", value):
+                        found[value].add(relative)
             if not resolved or values == {prefix}:
                 unresolved.append({"path": relative, "line": expression.lineno, "prefix": known_prefix})
     return {"scope": "pcc/frontends/" + language, "source_files": files,
-            "codes": sorted(found), "unresolved_dynamic_sites": unresolved}
+            "codes": sorted(found), "code_files": {code: sorted(found[code]) for code in sorted(found)},
+            "unresolved_dynamic_sites": unresolved}
 
 
 def audit_diagnostics(data, root):
     validate_ledger(data)
     observed = scan_unsupported_codes(root, data["language"])
-    declared = {row["code"] for row in data["diagnostics"]["codes"]}
-    missing = sorted(set(observed["codes"]) - declared)
-    stale = sorted(declared - set(observed["codes"]))
+    declared = {row["code"]: row["source"]["path"] for row in data["diagnostics"]["codes"]}
+    missing = sorted(observed["code_files"].keys() - declared.keys())
+    stale = sorted(declared.keys() - observed["code_files"].keys())
+    misplaced = sorted(code for code, files in observed["code_files"].items()
+                       if code in declared and declared[code] not in files)
     return {**observed, "unmapped_codes": missing, "unmapped_count": len(missing),
-            "declared_not_found": stale,
-            "code_inventory_complete": not missing and not stale and not observed["unresolved_dynamic_sites"],
+            "declared_not_found": stale, "declared_in_another_file": misplaced,
+            "code_inventory_complete": not (missing or stale or misplaced or observed["unresolved_dynamic_sites"]),
             "stable_message_code_gaps": len(data["diagnostics"]["message_only"])}
 
 
@@ -607,6 +611,8 @@ def main(argv=None):
                 audit = audit_diagnostics(data, args.audit_diagnostics)
                 require(not audit["unmapped_codes"], "unmapped actual unsupported codes: " + ", ".join(audit["unmapped_codes"]))
                 require(not audit["declared_not_found"], "stale declared unsupported codes: " + ", ".join(audit["declared_not_found"]))
+                require(not audit["declared_in_another_file"], "codes that their recorded source does not raise: "
+                        + ", ".join(audit["declared_in_another_file"]))
                 if data["diagnostics"]["inventory_complete"]:
                     require(audit["code_inventory_complete"], "dynamic diagnostic inventory is incomplete")
                 report["source_diagnostic_audit"] = audit

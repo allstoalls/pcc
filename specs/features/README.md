@@ -134,7 +134,10 @@ and describes normalization, but cannot qualify supported.
       --audit-diagnostics /exact/compiler/source
 
 The AST audit scans actual frontend files, including finite constructed codes.
-Unmapped/stale codes fail; unresolved dynamic construction is an explicit gap.
+Unmapped/stale codes fail, and so does a code whose recorded source file no longer
+has it. Unresolved dynamic construction is an explicit gap.
+`tests/test_language_feature_ledger.py` runs the audit for each ledger that lists
+codes. A change that adds, removes or moves a code updates its ledger.
 --verify-files SOURCE rehashes recorded source files against an exact snapshot.
 Historical evidence from different revisions must not be presented as a single
 current tree. Schema validation alone is metadata validation, not execution

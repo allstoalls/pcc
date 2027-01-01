@@ -3645,7 +3645,7 @@
         "source_sites": [
           {
             "path": "pcc/frontends/java/artifact.py",
-            "sha256": "e5577824fdf4b7e9264a2530cdfc0511381752aecaca94c3c1e94e5ca44c92d9"
+            "sha256": "2b3e9a8f943721bf11988875880d3b28b8151b106125af45b8e600846166bc6b"
           },
           {
             "path": "pcc/frontends/java/source_native_arrays.py",
@@ -3894,12 +3894,12 @@
         "feature_id": "java.source-target-startup",
         "source": {
           "path": "pcc/frontends/java/artifact.py",
-          "sha256": "e5577824fdf4b7e9264a2530cdfc0511381752aecaca94c3c1e94e5ca44c92d9"
+          "sha256": "2b3e9a8f943721bf11988875880d3b28b8151b106125af45b8e600846166bc6b"
         },
         "source_sites": [
           {
             "path": "pcc/frontends/java/artifact.py",
-            "sha256": "e5577824fdf4b7e9264a2530cdfc0511381752aecaca94c3c1e94e5ca44c92d9"
+            "sha256": "2b3e9a8f943721bf11988875880d3b28b8151b106125af45b8e600846166bc6b"
           }
         ]
       },
@@ -3908,12 +3908,12 @@
         "feature_id": "java.source-target-startup",
         "source": {
           "path": "pcc/frontends/java/artifact.py",
-          "sha256": "e5577824fdf4b7e9264a2530cdfc0511381752aecaca94c3c1e94e5ca44c92d9"
+          "sha256": "2b3e9a8f943721bf11988875880d3b28b8151b106125af45b8e600846166bc6b"
         },
         "source_sites": [
           {
             "path": "pcc/frontends/java/artifact.py",
-            "sha256": "e5577824fdf4b7e9264a2530cdfc0511381752aecaca94c3c1e94e5ca44c92d9"
+            "sha256": "2b3e9a8f943721bf11988875880d3b28b8151b106125af45b8e600846166bc6b"
           }
         ]
       },
