@@ -21,7 +21,7 @@ def test_actual_history_source():
 
 def test_independent_source_mutator_history(tmp_path):
     cert=tmp_path/"source-mutator-history.cert"
-    for command in (["-m","pcc.proof","export",str(cert),str(PROOF/"gc_source_mutator_history.py")],
+    for command in (["-m","pcc.proof","export",str(cert),str(PROOF/"gc_source_mutator_history.py"),str(PROOF/"gc_ordinary_physical_history.py")],
                     ["-m","pcc.proof.recheck",str(cert)]):
-        result=subprocess.run([sys.executable,*command],capture_output=True,text=True,timeout=600)
+        result=subprocess.run([sys.executable,*command],capture_output=True,text=True,timeout=1800)
         assert result.returncode==0,(result.stdout,result.stderr)
