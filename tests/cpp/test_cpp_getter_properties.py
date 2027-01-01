@@ -4,6 +4,7 @@ import pytest
 from pcc.frontends.cpp import CppDiagnostic, CppParser
 from pcc.frontends.cpp.driver import preprocess_cpp
 from tests.cpp import darwin_execution as darwin
+from tests.cpp.darwin_execution import REFERENCE_UNAVAILABLE, UNAVAILABLE
 from tests.cpp.owned_execution import compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
@@ -44,13 +45,13 @@ def test_linux_artifacts(owned_only):
 
 @pytest.mark.xdist_group(name="cpp-darwin-native")
 @pytest.mark.pcc_source_group(legacy="cpp-darwin-native", name="cpp-darwin-owned")
-@pytest.mark.pcc_gate(unavailable=darwin.UNAVAILABLE)
+@pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
 def test_native(tmp_path, monkeypatch):
     assert darwin.run_owned_cpp(units(darwin.TARGET), tmp_path, monkeypatch) == 42
 
 
 @pytest.mark.xdist_group(name="cpp-darwin-native")
-@pytest.mark.pcc_gate(unavailable=darwin.REFERENCE_UNAVAILABLE)
+@pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference(tmp_path, monkeypatch):
     monkeypatch.setattr(darwin, "STANDARD_OPTIONS", (*darwin.STANDARD_OPTIONS, "-fms-extensions"))
     assert darwin.run_reference_cpp((("unit.cpp", PROGRAM),), tmp_path) == 42

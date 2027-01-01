@@ -3190,6 +3190,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_conversion_functions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[qualified-conversions]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_conversion_functions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[references]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -4373,6 +4380,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_dynamic_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[type-index]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_empty_class_conversions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[conversions-of-empty-classes]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -4485,6 +4499,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_exceptions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[abstract-catch]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_exceptions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[aggregate-exception-object]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -4549,6 +4570,13 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_exceptions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[destructors-that-throw]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_exceptions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[exception-ptr]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },
@@ -7230,6 +7258,13 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_functional_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link[searchers]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_getter_properties.py::test_native",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },
@@ -12738,6 +12773,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_template_template_parameters.py::test_programs_run_natively_with_owned_compile_assemble_and_link[template-predicates]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_template_template_parameters.py::test_programs_run_natively_with_owned_compile_assemble_and_link[type-traits]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -13950,6 +13992,20 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_vector_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link[values]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_virtual_base_tables.py::test_either_copy_of_an_inline_constructor_makes_complete_objects[first-copy-of-complete-objects]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_virtual_base_tables.py::test_either_copy_of_an_inline_constructor_makes_complete_objects[first-copy-of-the-bases]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },
