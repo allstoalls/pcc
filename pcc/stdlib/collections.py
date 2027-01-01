@@ -1340,6 +1340,8 @@ def _namedtuple_class(typename, bases, ns, *, fields):
     annotate = ns.get('__annotate_func__')
     if annotate is not None:
         setattr(nm_tpl, '__annotate_func__', annotate)
+    elif '__annotations__' in ns:
+        nm_tpl.__annotations__ = ns['__annotations__']
     for key, val in ns.items():
         if key in _NAMEDTUPLE_PROHIBITED:
             raise AttributeError("Cannot overwrite NamedTuple attribute " + key)

@@ -6810,6 +6810,47 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "python.classes.postponed-annotations",
+      "title": "__annotations__ in the namespace of a class with postponed annotations",
+      "chapter_ids": [
+        "simple.annotated-assignment",
+        "datamodel.class-creation"
+      ],
+      "scope": "With from __future__ import annotations a class body binds __annotations__ to a mapping of source texts, which a metaclass finds in the namespace and can change, and __annotate__ is None. Assigning and deleting __annotations__, get_type_hints, private names, NamedTuple, TypedDict and Protocol classes work with it. abc.ABC has empty annotations. Limits: a class with an annotation in a compound statement keeps the function that returns the texts; the mapping of a NamedTuple class holds texts where CPython has ForwardRef objects, and the ForwardRef objects of a TypedDict do not name their owner. Evidence: two native programs compared with CPython on host pcc0.",
+      "tests": [
+        "tests/python/test_postponed_class_annotations.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:7bf0423b3cc845441074af55ff2e5bdd4e8a70a71b05580159ea2da0137fc65b",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/class_annotations.py",
+            "sha256": "59093094b6418f0340fe9645783e0f30e0f321a3e238221f1fb3aab850f6679b"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/namespace_class_lowering.py",
+            "sha256": "8b982e106baa1b6f43c5c37dcfccac5c6954d133a4726fa4f27b097ac33f654c"
+          },
+          {
+            "path": "pcc/frontends/python/py_lift.py",
+            "sha256": "a44b18dd923cb521ec782e3590ab7eb8be465672f2c7bf855d3667976abd1fec"
+          },
+          {
+            "path": "pcc/runtime/py/py_class.py",
+            "sha256": "4f84c21ccfead2a6f90994d22b2b1b7426fbf149597b90218df62592ca691a44"
+          },
+          {
+            "path": "pcc/stdlib/collections.py",
+            "sha256": "7a3a3c52ae2e1bfd5d0b15216c03e0e9aa8398b267850f6a8369ad136b195e41"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {

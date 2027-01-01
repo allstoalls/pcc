@@ -4553,7 +4553,10 @@ def _class_getattr_found(cls, name, held):
         return py_class_lookup(cls, name)
     if _strs_eq(name, cstr("__qualname__")) != 0:
         return _class_qualname(cls)
-    if (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) == 0:
+    # Of the classes that live for ever only the one with a metaclass of its
+    # own, abc.ABC, is a class statement's in CPython.
+    if ((load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) == 0
+            or ptr_is_null(_metaclass(cls)) == 0):
         if _strs_eq(name, cstr("__annotations__")) != 0:
             return py_class_annotations(cls)
         if _strs_eq(name, cstr("__annotate__")) != 0:

@@ -28,6 +28,7 @@ touches the class again.
 from __future__ import annotations
 
 from pcc.frontends.python.class_annotations import ANNOTATE_FUNCTION, lacks_annotate_function
+from pcc.frontends.python.function_annotations import has_future_annotations
 from pcc.frontends.python.class_body_statements import (
     class_scope_reads,
     is_run_function,
@@ -550,7 +551,8 @@ def emit_namespace_class(lowering, cd, info):
         # The metaclass can ask for the annotations before there is a class.
         parent._slot_call_runtime_call("py_list_append", (cell, namespace), span=span)
     chooses_names = _prepare_chooses_names(lowering, info)
-    if names is None and chooses_names and _has_annotation_scope(cd.body):
+    if (names is None and chooses_names and not has_future_annotations(parent.ast_module.body)
+            and _has_annotation_scope(cd.body)):
         # No evaluator needs the cell, but the mapping sees that it is stored.
         names = roots.hold(parent._emit_slot_call_operand(
             ListExpr(span, ListType(name="list", elem=_dyn()), (NoneLit(span, NoneType(name="None")),)),

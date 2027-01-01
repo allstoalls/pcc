@@ -165,6 +165,16 @@ def annotate_function(node, statements, bound, texts, shared=None):
         [_name("staticmethod", line)], line)
 
 
+def class_annotation_texts(node, statements, texts):
+    """``__annotations__ = {...}`` for the class ``node`` of a module with
+    ``from __future__ import annotations``, whose body holds the mapping
+    itself: a metaclass finds it in the namespace."""
+    line = node.line
+    keys = [_text(mangle_private_name(node.name, statement.target.ident), line) for statement, _order in statements]
+    return _store(_name("__annotations__", line), pp._Dict(
+        keys=keys, values=[_text(text, line) for text in texts], line=line), line)
+
+
 def module_annotate_function(statements, shared=None):
     """``__annotate__`` of a module for its annotated ``statements``.
     ``shared`` is that of with_fake_globals."""
@@ -340,10 +350,14 @@ def name_reader_of(name) -> str:
 
 
 def lacks_annotate_function(body) -> bool:
-    """Whether a lifted class body has annotations and no such function."""
+    """Whether a lifted class body has annotations and neither such a
+    function nor the mapping itself."""
     annotated = False
     for statement in body:
         if isinstance(statement, FuncDef) and statement.name == ANNOTATE_FUNCTION:
+            return False
+        if (isinstance(statement, Assign) and isinstance(statement.targets[0], Name)
+                and statement.targets[0].ident == "__annotations__"):
             return False
         if (isinstance(statement, Assign) and statement.annotation is not None
                 and isinstance(statement.targets[0], Name)):

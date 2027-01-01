@@ -72,6 +72,7 @@ from pcc.frontends.python.class_annotations import (
     ANNOTATE_FUNCTION,
     annotate_function,
     annotated_statements,
+    class_annotation_texts,
     declares_only,
     first_statement,
     module_annotate_function,
@@ -907,6 +908,8 @@ class _Lifter:
                 value=pp._Name(ident="NotImplemented", line=line), annotation=None, line=line,
             )])
         texts = self._annotation_texts(statements)
+        if texts is not None and not typed_dict and not any(order >= 0 for _statement, order in statements):
+            return self._lift_stmt_list([class_annotation_texts(s, statements, texts)])
         bindings: dict = {}
         scope_bindings(s.body, bindings, [])
         out = []
