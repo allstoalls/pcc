@@ -884,6 +884,41 @@ class NumericBuiltinLoweringMixin:
             raise NotImplementedError(f"{name}() of {len(args)} arguments has no native fold")
         return result
 
+    def _emit_min_max_unpacked(self, expr: Call, name: str) -> ir.Value:
+        """``max(*items)`` and ``max(first, *items)``. How many operands there
+        are decides at run time whether the only one is iterated."""
+        sink = self._slot_call_result_sink(expr)
+        output = sink
+        roots = []
+        if output is None:
+            output = self._new_slot_call_root(name + ".result")
+            roots.append(output)
+        previous = self._current_try_err_block()
+        target = previous if previous is not None else self._ensure_fn_err_exit()
+        saved_cleanup = self._cpy_operand_cleanup_block
+        try:
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            only = self._slot_call_deferred_star(expr.args)
+            source = (self._emit_slot_call_args_tuple(expr.args, name + ".args") if only is None
+                      else self._emit_slot_call_operand(only, name + ".args"))
+            roots.append(source)
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            if only is not None:
+                self._finish_slot_call_deferred_star(source, expr.span, name + ".star")
+            self._slot_call_runtime_call(
+                "py_obj_min_max_args", (source,), result_slot=output,
+                suffix_args=(ir.Constant(_I64, 1 if name == "max" else 0),), span=expr.span,
+            )
+            self._release_slot_call_roots((source,))
+            if sink is None:
+                return self._take_slot_call_root(output)
+            return self.builder.load(output, name=self._fresh(name + ".current"))
+        finally:
+            self._try_err_block = previous
+            self._cpy_operand_cleanup_block = saved_cleanup
+
     def _emit_min_max_builtin(self, expr: Call, name: str) -> ir.Value:
         return self._emit_min_max_arguments(expr, name)
 

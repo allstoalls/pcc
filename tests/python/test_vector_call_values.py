@@ -29,7 +29,8 @@ def test_callable_positional_roots_ir(tmp_path):
         owned = name == "temporary"
         assert ("@py_obj_call_vector_borrowed_roots" in body[1]) == borrow
         assert ("@py_obj_call_value_roots" in body[1]) == owned
-        assert ("@py_obj_call_slots" in body[1]) == (not borrow and not owned)
+        assert ("@py_obj_call_slots" in body[1]) == (name == "nine")
+        assert ("@py_obj_call_unpacked_roots" in body[1]) == (name == "unpack")
 
 
 PROGRAM = """import gc

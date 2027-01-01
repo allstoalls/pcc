@@ -644,6 +644,14 @@ class MethodCallExpressionLoweringMixin:
             return self._emit_rooted_method_call(
                 obj_val, attr_name, args, attribute_error_span, span, "method." + attr_name, release_receiver, kwargs,
             )
+        keywords = kwargs
+        if kwdict_unpack is not None and not kwargs:
+            keywords = tuple(("**", item.args[0]) for item in args[len(kwdict_unpack[0]):])
+        if self._can_call_unpacked(args if kwdict_unpack is None else kwdict_unpack[0], keywords):
+            return self._emit_rooted_method_call(
+                obj_val, attr_name, args if kwdict_unpack is None else kwdict_unpack[0], attribute_error_span, span,
+                "method." + attr_name, release_receiver, keywords,
+            )
         # Keywords too take the loaded-method route: binding a method object
         # (captures tuple plus a copied signature) for a single call was most
         # of `builder.call(..., name=...)` in a native frontend worker.
@@ -738,7 +746,8 @@ class MethodCallExpressionLoweringMixin:
             )
             self._note_owned_dynamic_call_value(result)
             return result
-        if self._can_vector_loaded_method_call(args, obj_val):
+        if (self._can_vector_loaded_method_call(args, obj_val)
+                or self._can_call_unpacked(args, ()) and not self._value_is_never_gc_object(obj_val)):
             return self._emit_rooted_method_call(
                 obj_val, attr_name, args, attribute_error_span, span, label, release_receiver,
             )
@@ -806,7 +815,10 @@ class MethodCallExpressionLoweringMixin:
         keywords. Unpacking remains on the general call path. ``receiver_slot``
         is the root of a receiver that was evaluated already."""
         if self._has_unpacked_operands(expr.args, expr.kwargs):
-            return self._emit_slot_call_object(expr, label)
+            loaded = (not self._expr_looks_cpython(expr.func.obj)
+                      and not self._expr_returns_unsafe_raw_pointer(expr.func.obj)
+                      and self._calls_method_of_roots(expr))
+            return self._emit_slot_call_object(expr, label, loaded_positional_method=loaded)
         if expr.kwargs:
             operands = expr.args + tuple(value for _, value in expr.kwargs)
             eligible = (not self._expr_looks_cpython(expr.func.obj)
@@ -1268,7 +1280,7 @@ class MethodCallExpressionLoweringMixin:
         """
         attr = expr.func
         if (fd is None or fd.is_async
-                or self._has_unpacked_operands(expr.args, expr.kwargs)
+                or self._has_unpacked_operands(expr.args, expr.kwargs) and not self._calls_method_of_roots(expr)
                 or self._resumable_may_park_method(owner, attr.name)
                 or attr.name in getattr(owner, "may_park_methods", set())
                 or not isinstance(attr.obj, (Name, Attr))
@@ -2007,7 +2019,7 @@ class MethodCallExpressionLoweringMixin:
             # the unpacked arguments against the receiver's method object, as
             # for a dynamic receiver, instead of a CPython method call. Set
             # algebra binds * and ** operands itself (py_set_call_method_slots).
-            return self._emit_slot_call_object(expr, "method." + attr.name)
+            return self._emit_slot_method_call(expr, "method." + attr.name)
         if (isinstance(obj_ty0, (StrType, BytesType, ByteArrayType))
                 and not self._expr_looks_cpython(attr.obj)
                 and not text_method_operands_proven(
@@ -3542,9 +3554,10 @@ class MethodCallExpressionLoweringMixin:
                    for item in operands):
                 return None
             return positional, keywords, None
-        if (self._has_unpacked_operands(expr.args, ())
+        operands = tuple(self._slot_call_deferred_star((item,)) or item for item in expr.args)
+        if (self._has_unpacked_operands(expr.args, ()) and not self._can_call_unpacked(expr.args, ())
                 or any(self._expr_returns_unsafe_raw_pointer(item) or self._expr_looks_cpython(item)
-                       for item in expr.args)):
+                       for item in operands)):
             return None
         return expr.args, (), None
 
@@ -3690,6 +3703,10 @@ class MethodCallExpressionLoweringMixin:
                 self._emit_slot_call_keyword_sources(
                     positional, keywords, roots, target, "super", expr.span, output,
                     method, bound, plan=plan,
+                )
+            elif self._can_call_unpacked(positional, keywords):
+                self._emit_slot_call_unpacked(
+                    positional, keywords, roots, target, "super", expr.span, output, method, bound,
                 )
             elif keywords:
                 args, kwargs = emit_slot_call_packs(

@@ -1563,6 +1563,9 @@ class CallExpressionLoweringMixin:
                 return direct
             return self._emit_slot_call_object(expr, name + ".obj.call")
         if self._builtin_call_takes_wrapper(expr, name):
+            if (name in ("min", "max") and self._can_call_unpacked(expr.args, expr.kwargs)
+                    and not expr.kwargs and not self._has_starstar_unpack(expr.args, ())):
+                return self._emit_min_max_unpacked(expr, name)
             if name == "eval" or name == "exec":
                 call = _source_call_with_caller_namespaces(self, expr)
                 if call is not expr:
@@ -2674,7 +2677,11 @@ class CallExpressionLoweringMixin:
                                         and argument.func.ident == "**"):
                                     ordered_keywords.append(("**", argument.args[0]))
                         call_kwargs = tuple(ordered_keywords)
-                    if not family or not self._emit_checked_allocator_call(
+                    if self._can_call_unpacked(arg_exprs, call_kwargs):
+                        self._emit_slot_call_unpacked(
+                            arg_exprs, call_kwargs, roots, target, "ctor.unpack", span, result_root, callable_root,
+                        )
+                    elif not family or not self._emit_checked_allocator_call(
                             expr, arg_exprs, call_kwargs, roots, target, family, callable_root, result_root):
                         deferred_star = self._slot_call_deferred_star(arg_exprs)
                         args_root = (self._emit_slot_call_operand(deferred_star, "ctor.unpack.args")
@@ -3143,14 +3150,11 @@ class CallExpressionLoweringMixin:
                 expr.kwargs,
             )
         if self._decorators_are_native_functions(ast_func_def):
-            return self._emit_decorated_user_function_call(
-                name=name,
-                fn=fn,
-                ast_func_def=ast_func_def,
-                args=expr.args,
-                kwargs=expr.kwargs,
-                call_expr=expr,
-            )
+            # The definition applied the decorators once and published the
+            # result as the module binding, which can be any object.
+            result = self._emit_slot_call_object(expr, name + ".decorated.call")
+            self._note_owned_dynamic_call_value(result)
+            return result
         # Click-decorated entry functions (``@click.command``,
         # ``@click.pass_context``) expose params like
         # ``main(ctx, path, ...)`` that pcc treats as required, but

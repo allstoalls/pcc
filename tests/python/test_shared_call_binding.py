@@ -121,7 +121,7 @@ def test_method_descriptor_routes_keep_original_call(kind, formal, receiver):
     assert not calls("user_binding_Holder_target")
 
 
-def test_method_operand_publishes_before_outer_keyword_merge():
+def test_method_operand_publishes_before_the_outer_call():
     body = _function(_emit("""class Holder:
     def make(self):
         return {'value': 7}
@@ -133,19 +133,18 @@ def probe():
 """))
     # The method call publishes its result into the operand slot at the
     # return instruction (the direct method ABI does it, as the bound call
-    # did), then the outer call merges it as keywords and calls target.
-    invocations = list(re.finditer(r"\bcall [^\n]*@py_obj_call_slots\(", body))
-    merges = list(re.finditer(r"\bcall [^\n]*@py_call_merge_kwargs_for_call\(", body))
+    # did), and the outer call takes the keywords out of that slot.
+    invocations = list(re.finditer(r"\bcall [^\n]*@py_obj_call_unpacked_roots\(", body))
     makes = list(re.finditer(
         r"(%[\w.]+) = call [^\n]*@user_binding_Holder_make\([^\n]*\n\s*store ptr \1, ptr %", body,
     ))
     assert len(invocations) == 1
-    assert len(merges) == 1
     assert len(makes) == 1
-    assert makes[0].start() < merges[0].start() < invocations[0].start()
+    assert makes[0].start() < invocations[0].start()
+    assert "@py_call_merge_kwargs" not in body
 
 
-def test_imported_operand_publishes_once_before_keyword_merge(tmp_path):
+def test_imported_operand_publishes_once_before_the_outer_call(tmp_path):
     from pcc.frontends.python.pipeline_context import build_closed_world_context
 
     provider = tmp_path / "producer.py"
@@ -162,11 +161,9 @@ def test_imported_operand_publishes_once_before_keyword_merge(tmp_path):
         emitted[module.name] = str(codegen.generate(typed))
     body = _function(emitted["binding"])
     # make() has no arguments and takes the tuple-free entry.
-    invocations = list(re.finditer(r"\bcall [^\n]*@py_obj_call_(?:value_roots|slots)\(", body))
-    merges = list(re.finditer(r"\bcall [^\n]*@py_call_merge_kwargs_for_call\(", body))
-    assert len(invocations) == 2
-    assert len(merges) == 1
-    assert invocations[0].start() < merges[0].start() < invocations[1].start()
+    invocations = re.findall(r"\bcall [^\n]*@(py_obj_call_\w+)\(", body)
+    assert invocations == ["py_obj_call_value_roots", "py_obj_call_unpacked_roots"]
+    assert "@py_call_merge_kwargs" not in body
     assert len(re.findall(r"\bcall [^\n]*@py_module_attr_get(?:_site_indexed)?\(", body)) == 2
     assert not re.search(r"\bcall [^\n]*@user_producer_(?:make|target)\(", body)
 

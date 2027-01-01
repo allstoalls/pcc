@@ -849,7 +849,7 @@ def probe(parts):
     return slot_operand_probe((Plain(1), Custom(2), first, second, third, fourth))
 """)
     # Two of them unpack. The others give their values in slots, with no tuple.
-    assert len(_calls(text, "py_obj_call_slots")) >= 2
+    assert len(_calls(text, "py_obj_call_unpacked_roots")) >= 2
     assert len(_calls(text, "py_obj_call_value_roots")) >= 4
     assert not _calls(text, "py_obj_call_method_kwargs")
     assert "ctor.unpack.result" in text
@@ -871,7 +871,7 @@ def probe():
     direct = Child(11)
     return Child.build((17,))
 """)
-    assert _calls(text, "py_obj_call_slots") and _calls(text, "py_obj_call_value_roots")
+    assert _calls(text, "py_obj_call_unpacked_roots") and _calls(text, "py_obj_call_value_roots")
     borrowed = root_copy_calls(text, local=True, borrowed=True)
     assert any(copy.source.startswith("%cls.addr") for copy in borrowed)
     assert not _calls(text, "py_obj_call_method_kwargs")
@@ -925,7 +925,7 @@ def test_literal_integer_constructor_and_keyword_sinks():
 def probe(value):
     return Row(*(value,), **{'other': -(1 << 100)})
 """)
-    assert _calls(text, "py_obj_call_slots")
+    assert _calls(text, "py_obj_call_unpacked_roots")
     assert _calls(text, "py_int_shl")
     assert _calls(text, "py_int_neg")
     nested = _emit("""def probe():
@@ -1126,7 +1126,7 @@ def test_original_integer_constructors_pipeline_ir_only(tmp_path, monkeypatch):
                    target_triple="x86_64-unknown-linux-gnu")
     text = output.read_text()
     verify_ir_text(text)
-    assert _calls(text, "py_obj_call_slots")
+    assert _calls(text, "py_obj_call_unpacked_roots")
     assert _calls(text, "py_int_shl")
     assert _calls(text, "py_int_neg")
     for cls in ("Box", "Row"):

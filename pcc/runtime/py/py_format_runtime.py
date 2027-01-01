@@ -4670,13 +4670,20 @@ def _fields_first(frame, data, start: int, split: int):
     if ptr_is_null(args) != 0:
         # format_map has no positional arguments.
         return _raise_format_error(cstr("Format string contains positional fields"))
-    if index >= py_tuple_len(args):
+    return py_format_item(args, index, 0)
+
+
+@c_abi_export("py_format_item")
+def py_format_item(items, index: int, before: int):
+    """What field number ``index`` formats, NEW: an item of the tuple
+    ``items``, whose first one has the number ``before``."""
+    if index - before >= py_tuple_len(items):
         message = _buffer_new(96)
         _buffer_cstr(message, cstr("Replacement index "))
         _buffer_decimal(message, index)
         _buffer_cstr(message, cstr(" out of range for positional args tuple"))
         return _raise_buffer_error(message, 5)  # IndexError
-    return py_tuple_get(args, index)
+    return py_tuple_get(items, index - before)
 
 
 def _fields_object(frame, data, start: int, end: int):

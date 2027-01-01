@@ -1984,6 +1984,20 @@ def _items_failed() -> int:
     return 0
 
 
+@c_abi_export("py_obj_min_max_args")
+def py_obj_min_max_args(args, want_max: int):
+    """min() or max() of the operands in the tuple ``args``: of what the only
+    one gives, or of all of them."""
+    count: int = load_i64(args, PYTUPLEOBJECT_LEN_OFFSET)
+    if count == 0:
+        few = cstr("max expected at least 1 argument, got 0")
+        if want_max == 0:
+            few = cstr("min expected at least 1 argument, got 0")
+        py_raise_owned(py_exc_new(3, few))
+        return null()
+    return py_obj_min_max(load_ptr(args, PYTUPLEOBJECT_ITEMS_OFFSET) if count == 1 else args, want_max)
+
+
 @c_abi_export("py_obj_min_max")
 def py_obj_min_max(iterable, want_max: int):
     """Return the minimum or maximum owned item from an iterable."""

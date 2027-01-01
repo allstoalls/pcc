@@ -120,6 +120,7 @@ class _FormatHost(FormatLoweringMixin):
 
     def _resolve_str_literal_value(self, expr): return expr.value
     def _is_starred_unpack_expr(self, expr): return False
+    def _has_unpacked_operands(self, positional, keywords): return False
     def _expr_looks_cpython(self, expr): return False
     def _slot_call_result_sink(self, expr): return None
     def _current_try_err_block(self): return self._try_err_block

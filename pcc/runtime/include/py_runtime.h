@@ -1265,6 +1265,7 @@ int64_t   py_obj_compare_builtin_rooted(PyObject **left, PyObject **right, int64
 int64_t   py_int_f64_cmp(PyObject *o, double f);
 PyObject *py_obj_min_max(PyObject *iterable, int64_t want_max);  /* min/max over iterable */
 PyObject *py_obj_min_max_slots(void *sources, int64_t count, int64_t want_max);
+PyObject *py_obj_min_max_args(PyObject *args, int64_t want_max);  /* min(*args) */
 int64_t   py_obj_lt(PyObject *a, PyObject *b);
 int64_t   py_obj_le(PyObject *a, PyObject *b);
 int64_t   py_obj_gt(PyObject *a, PyObject *b);
@@ -1922,6 +1923,13 @@ int64_t py_call_validate_kwargs(PyObject *kwargs);
 /* Inputs keep an independent counted address lease throughout these calls. */
 int64_t py_obj_special_present(PyObject *value, const char *name);
 int64_t py_call_require_star_iterable(PyObject *value);
+/* callable(*a, b, k=c, **d) of operands that the caller keeps in the slots
+ * that sources points at; see py_call_splat_runtime.py for shape. */
+int64_t py_call_hold_star(void *slot);
+/* The item that field number index of str.format names; items[0] has the number before. */
+PyObject *py_format_item(PyObject *items, int64_t index, int64_t before);
+int64_t py_obj_call_unpacked_roots(void *callable_slot, void *receiver_slot, void *sources, int64_t shape,
+                                   void *result_slot);
 /* print(..., file=<object>): writes through file.write; -1 on error. */
 int64_t   py_print_to_file(PyObject *file, PyObject *args_tuple, PyObject *sep,
                            PyObject *end, PyObject *flush);
