@@ -4,7 +4,8 @@ Every type is read as the terms that belong to it. A free variable that stands
 for a type is read as a type without members. Reduction does not change what a
 type is read as, and each typing rule leads from terms that belong to their types
 to a term that belongs to its type. A closed proof of everything would therefore
-belong to a type without members.
+belong to a type without members. The type of numbers is read as the terms that
+compute to zero or to the successor of such a term.
 
 How the types of one universe are read is said by a family in a larger universe
 of this language, so the argument is made anew for each number of universes. No
@@ -14,19 +15,19 @@ consistency.
 from __future__ import annotations
 from dataclasses import dataclass
 from pcc.proof.prelude import And, Both, Cons, Dec, Empty, Eq, Exists, List, Nil, No, Pair, Refl, Unit, Tt, Yes, absurd, cong, sym, trans
-from pcc.proof.rules_falsity import prod_is_no_var, sort_is_no_var
+from pcc.proof.rules_falsity import num_is_no_var, prod_is_no_var, sort_is_no_var
 from pcc.proof.rules_fits import (
     Fits, Follow, Grow, Same, Small, one_less, alike_fits, fits_alike, fits_subst, larger, small_both, small_left, small_right, small_same, small_then, sort_fits_no_prod,
 )
 from pcc.proof.rules_reduction import (
-    Alike, Go, Meet, Par, ParApp, ParBeta, Pars, Stay, alike_equal, alike_reduct, alike_same, alike_subst, alike_then, alike_turn, par_same,
-    prod_alike, sort_alike, sort_is_no_prod, targets,
+    Alike, Go, Meet, Par, ParApp, ParBeta, Pars, Stay, alike_equal, alike_reduct, alike_same, alike_subst, alike_then, alike_turn,
+    num_is_no_prod, num_is_no_sort, par_same, prod_alike, sort_alike, sort_is_no_prod, targets,
 )
 from pcc.proof.rules_terms import (
-    App, Lam, Prod, Sort, Subst, Term, Var, exts, first, ids, put_in, shift, shift_put_in, subst, subst_cong, subst_ids, subst_put_in, subst_rename,
-    subst_subst,
+    App, Lam, Num, Prod, Sort, Subst, Succ, Term, Var, Zero, exts, first, ids, put_in, shift, shift_put_in, subst, subst_cong, subst_ids,
+    subst_put_in, subst_rename, subst_subst,
 )
-from pcc.proof.rules_typing import At, Convert, Here, OfApp, OfLam, OfProd, OfSort, OfVar, There, Typed
+from pcc.proof.rules_typing import At, Convert, Here, OfApp, OfLam, OfNum, OfProd, OfSort, OfSucc, OfVar, OfZero, There, Typed
 from pcc.proof.runtime import Data, Fn, Level, Nat, Pi, Type, impossible, suc
 from pcc.proof.terminate import same_number
 
@@ -35,6 +36,30 @@ from pcc.proof.terminate import same_number
 
 
 type Less[i: Nat, n: Nat] = Small[suc(i), n]
+
+
+class Number[t: Term](Data):
+    """``t`` computes to a numeral."""
+
+
+@dataclass(frozen=True)
+class IsZero[t: Term](Number[t]):
+    is_: Alike[t, Zero()]
+
+
+@dataclass(frozen=True)
+class IsSucc[t: Term](Number[t]):
+    before: Term
+    is_: Alike[t, Succ(before)]
+    number: Number[before]
+
+
+def number_alike(t: Term, t1: Term, e: Alike[t, t1], h: Number[t]) -> Number[t1]:
+    match h:
+        case IsZero(is_):
+            return IsZero(alike_then(t, alike_turn(e), is_))
+        case IsSucc(k, is_, number):
+            return IsSucc(k, alike_then(t, alike_turn(e), is_), number)
 
 
 class Reads[u: Level, n: Nat, low: Fn[Nat, Term, Type[u]], a: Term, P: Fn[Term, Type[u]]](Data):
@@ -70,6 +95,13 @@ class AsProd[u: Level, n: Nat, low: Fn[Nat, Term, Type[u]], a: Term, P: Fn[Term,
     back: Pi[Term, lambda t: Fn[Pi[Term, lambda m: Pi[D(m), lambda h: B(m)(h)(App(t, m))]], P(t)]]
 
 
+@dataclass(frozen=True)
+class AsNum[u: Level, n: Nat, low: Fn[Nat, Term, Type[u]], a: Term, P: Fn[Term, Type[u]]](Reads[n, low, a, P]):
+    is_: Alike[a, Num()]
+    there: Pi[Term, lambda t: Fn[P(t), Number[t]]]
+    back: Pi[Term, lambda t: Fn[Number[t], P(t)]]
+
+
 def reads_alike[u: Level](n: Nat, low: Fn[Nat, Term, Type[u]], a: Term, a1: Term, P: Fn[Term, Type[u]], e: Alike[a1, a], r: Reads[n, low, a, P]) -> Reads[n, low, a1, P]:
     match r:
         case AsVar(x, is_, none):
@@ -78,6 +110,8 @@ def reads_alike[u: Level](n: Nat, low: Fn[Nat, Term, Type[u]], a: Term, a1: Term
             return AsSort(i, less, alike_then(a, e, is_), there, back)
         case AsProd(d, b, D, B, is_, domain, result, there, back):
             return AsProd(d, b, D, B, alike_then(a, e, is_), domain, result, there, back)
+        case AsNum(is_, there, back):
+            return AsNum(alike_then(a, e, is_), there, back)
 
 
 # -- a type is read in one way -----------------------------------------------
@@ -119,6 +153,18 @@ def same_reading[u: Level](
                         result(x)(same_reading(n, low, d1, d, D1, D, alike_turn(same_d), domain1, domain, x, h)), result1(x)(h), App(t, x),
                         there(t)(m)(x)(same_reading(n, low, d1, d, D1, D, alike_turn(same_d), domain1, domain, x, h)),
                     ))
+        case (AsSort(i, _, is1, _, _), AsNum(is2, _, _)):
+            return absurd(num_is_no_sort(i, alike_turn(between(a, a1, Sort(i), Num(), is1, e, is2))))
+        case (AsProd(d, b, _, _, is1, _, _, _, _), AsNum(is2, _, _)):
+            return absurd(num_is_no_prod(d, b, alike_turn(between(a, a1, Prod(d, b), Num(), is1, e, is2))))
+        case (AsNum(is1, _, _), AsVar(x, is2, _)):
+            return absurd(num_is_no_var(x, between(a, a1, Num(), Var(x), is1, e, is2)))
+        case (AsNum(is1, _, _), AsSort(i, _, is2, _, _)):
+            return absurd(num_is_no_sort(i, between(a, a1, Num(), Sort(i), is1, e, is2)))
+        case (AsNum(is1, _, _), AsProd(d, b, _, _, is2, _, _, _, _)):
+            return absurd(num_is_no_prod(d, b, between(a, a1, Num(), Prod(d, b), is1, e, is2)))
+        case (AsNum(_, there, _), AsNum(_, _, back)):
+            return back(t)(there(t)(m))
 
 
 # -- what is asked of the smaller universes ----------------------------------
@@ -140,6 +186,7 @@ class IsStage[u: Level, n: Nat, low: Fn[Nat, Term, Type[u]]](Stage[n, low]):
             low(i)(d), Reads[n, low, d, D], Pi[Term, lambda m: Fn[D(m), low(j)(put_in(b, m))]], low(larger(i, j))(Prod(d, b))
         ]
     ]]]]]]
+    num: Fn[Less[0, n], low(0)(Num())]
 
 
 def pars_app[f: Term, f1: Term](m: Term, r: Pars[f, f1]) -> Pars[App(f, m), App(f1, m)]:
@@ -170,6 +217,8 @@ def member_alike[u: Level](
             return back(t1)(lambda x: lambda h: member_alike(
                 n, low, stage, put_in(b, x), B(x)(h), result(x)(h), App(t, x), App(t1, x), alike_app(x, e), there(t)(m)(x)(h)
             ))
+        case AsNum(_, there, back):
+            return back(t1)(number_alike(t, t1, e, there(t)(m)))
 
 
 class AtSort[u: Level, n: Nat, low: Fn[Nat, Term, Type[u]], i: Nat, P: Fn[Term, Type[u]]](Data):
@@ -202,6 +251,8 @@ def at_sort[u: Level](n: Nat, low: Fn[Nat, Term, Type[u]], a: Term, P: Fn[Term, 
             return same_sort(n, low, i, j, P, sort_alike(i, j, alike_then(a, alike_turn(is_), e)), less, there, back)
         case AsProd(d, b, _, _, is_, _, _, _, _):
             return absurd(sort_is_no_prod(j, d, b, alike_then(a, alike_turn(e), is_)))
+        case AsNum(is_, _, _):
+            return absurd(num_is_no_sort(j, alike_then(a, alike_turn(is_), e)))
 
 
 def fits_in[u: Level](
@@ -220,10 +271,14 @@ def fits_in[u: Level](
             return absurd(none(t)(m))
         case (Follow(p, q, _, _, left, _, _, _), AsSort(i, _, is_, _, _), _):
             return absurd(sort_is_no_prod(i, p, q, alike_then(a, alike_turn(is_), alike_reduct(a, left))))
+        case (Follow(p, q, _, _, left, _, _, _), AsNum(is_, _, _), _):
+            return absurd(num_is_no_prod(p, q, alike_then(a, alike_turn(is_), alike_reduct(a, left))))
         case (Follow(_, _, p1, q1, _, right, _, _), AsProd(_, _, _, _, _, _, _, _, _), AsVar(x, is_, _)):
             return absurd(prod_is_no_var(p1, q1, x, alike_then(c, alike_turn(alike_reduct(c, right)), is_)))
         case (Follow(_, _, p1, q1, _, right, _, _), AsProd(_, _, _, _, _, _, _, _, _), AsSort(i, _, is_, _, _)):
             return absurd(sort_is_no_prod(i, p1, q1, alike_then(c, alike_turn(is_), alike_reduct(c, right))))
+        case (Follow(_, _, p1, q1, _, right, _, _), AsProd(_, _, _, _, _, _, _, _, _), AsNum(is_, _, _)):
+            return absurd(num_is_no_prod(p1, q1, alike_then(c, alike_turn(is_), alike_reduct(c, right))))
         case (
             Follow(p, q, p1, q1, left, right, same_d, more), AsProd(d, b, D, B, is1, domain, result, there, _),
             AsProd(d1, b1, D1, B1, is2, domain1, result1, _, back),
@@ -328,6 +383,12 @@ def Within[ctx: List[Term], t: Term](n: Nat, a: Term, d: Typed[ctx, t, a]) -> Ty
             return And[Within(n, Prod(domain, codomain), d1), Within(n, domain, d2)]
         case Convert(old, i, d1, _, d2):
             return And[Within(n, old, d1), Within(n, Sort(i), d2)]
+        case OfNum():
+            return Less[0, n]
+        case OfZero():
+            return Unit
+        case OfSucc(d1):
+            return Within(n, Num(), d1)
 
 
 type InSort[u: Level, n: Nat, low: Fn[Nat, Term, Type[u]], i: Nat, t: Term] = And[Less[i, n], low(i)(t)]
@@ -488,6 +549,8 @@ def at_prod[u: Level](
                             n, low, put_in(b1, m), put_in(b, m), B(m)(h), alike_turn(alike_subst(lambda x: first(m, x), b1, b, same_b)), result(m)(h)
                         ), there,
                     )
+        case AsNum(is_, _, _):
+            return absurd(num_is_no_prod(d, b, alike_then(a, alike_turn(is_), e)))
 
 
 def app_rule[u: Level](
@@ -521,6 +584,40 @@ def convert_rule[u: Level](
             match stage.reads(i)(less)(subst(s, c))(k):
                 case Pair(Q, q):
                     return Pair(Q, Both(q, fits_in(n, low, stage, subst(s, old), subst(s, c), P, Q, fits_subst(s, old, c, fits), r, q, subst(s, t), h)))
+
+
+class AtNum[u: Level, P: Fn[Term, Type[u]]](Data):
+    pass
+
+
+@dataclass(frozen=True)
+class IsAtNum[u: Level, P: Fn[Term, Type[u]]](AtNum[P]):
+    there: Pi[Term, lambda t: Fn[P(t), Number[t]]]
+    back: Pi[Term, lambda t: Fn[Number[t], P(t)]]
+
+
+def at_num[u: Level](n: Nat, low: Fn[Nat, Term, Type[u]], a: Term, P: Fn[Term, Type[u]], e: Alike[a, Num()], r: Reads[n, low, a, P]) -> AtNum[P]:
+    match r:
+        case AsVar(x, is_, _):
+            return absurd(num_is_no_var(x, alike_then(a, alike_turn(e), is_)))
+        case AsSort(i, _, is_, _, _):
+            return absurd(num_is_no_sort(i, alike_then(a, alike_turn(e), is_)))
+        case AsProd(d, b, _, _, is_, _, _, _, _):
+            return absurd(num_is_no_prod(d, b, alike_then(a, alike_turn(e), is_)))
+        case AsNum(_, there, back):
+            return IsAtNum(there, back)
+
+
+def num_member[u: Level](n: Nat, low: Fn[Nat, Term, Type[u]], t: Term, h: Number[t]) -> Member[n, low, Num(), t]:
+    return Pair(lambda x: Number[x], Both(AsNum(alike_same(Num()), lambda x: lambda y: y, lambda x: lambda y: y), h))
+
+
+def succ_rule[u: Level](n: Nat, low: Fn[Nat, Term, Type[u]], t: Term, m: Member[n, low, Num(), t]) -> Member[n, low, Num(), Succ(t)]:
+    match m:
+        case Pair(P, Both(r, h)):
+            match at_num(n, low, Num(), P, alike_same(Num()), r):
+                case IsAtNum(there, _):
+                    return num_member(n, low, Succ(t), IsSucc(t, alike_same(Succ(t)), there(t)(h)))
 
 
 def sound[u: Level](
@@ -559,6 +656,12 @@ def sound[u: Level](
                 n, low, stage, s, t, old, a, i, fits, sound(n, low, stage, ctx, t, old, d1, ok1, s, fine),
                 in_sort(n, low, i, subst(s, a), sound(n, low, stage, ctx, a, Sort(i), d2, ok2, s, fine)),
             )
+        case (Num(), OfNum(), _):
+            return sort_member(n, low, 0, Num(), ok, stage.num(ok))
+        case (Zero(), OfZero(), _):
+            return num_member(n, low, Zero(), IsZero(alike_same(Zero())))
+        case (Succ(k), OfSucc(d1), _):
+            return succ_rule(n, low, subst(s, k), sound(n, low, stage, ctx, k, Num(), d1, ok, s, fine))
 
 
 # -- one universe more -------------------------------------------------------
@@ -671,6 +774,8 @@ def lifted[u: Level](n: Nat, low: Fn[Nat, Term, Type[u]], a: Term, P: Fn[Term, T
             return AsProd(
                 d, b, D, B, is_, lifted(n, low, d, D, domain), lambda m: lambda h: lifted(n, low, put_in(b, m), B(m)(h), result(m)(h)), there, back
             )
+        case AsNum(is_, there, back):
+            return AsNum(is_, there, back)
 
 
 # -- the next stage ----------------------------------------------------------
@@ -802,6 +907,14 @@ def next_prod[u: Level](
                     ))
 
 
+def next_num[u: Level](n: Nat, low: Fn[Nat, Term, Type[u]], stage: Stage[n, low], less: Less[0, suc(n)]) -> raised(n, low, 0, Num()):
+    match same_number(0, n):
+        case Yes(_):
+            return Pair(lambda t: Number[t], AsNum(alike_same(Num()), lambda t: lambda h: h, lambda t: lambda h: h))
+        case No(apart):
+            return stage.num(less_apart(0, n, less, apart))
+
+
 def next_stage[u: Level](n: Nat, low: Fn[Nat, Term, Type[u]], stage: Stage[n, low]) -> Stage[suc(n), lambda i: lambda a: raised(n, low, i, a)]:
     return IsStage(
         lambda i: lambda a: lambda a1: lambda e: lambda h: next_alike(n, low, stage, i, a, a1, e, h),
@@ -812,6 +925,7 @@ def next_stage[u: Level](n: Nat, low: Fn[Nat, Term, Type[u]], stage: Stage[n, lo
         lambda i: lambda j: lambda less_i: lambda less_j: lambda d: lambda b: lambda D: lambda hd: lambda r: lambda hb: next_prod(
             n, low, stage, i, j, less_i, less_j, d, b, D, hd, r, hb
         ),
+        lambda less: next_num(n, low, stage, less),
     )
 
 
@@ -824,6 +938,7 @@ def stage_0() -> Stage[0, lambda i: lambda a: holds_nothing(i, a)]:
         lambda i: lambda a: lambda a1: lambda e: lambda h: h, lambda i: lambda j: lambda small: lambda less: lambda a: lambda h: h,
         lambda i: lambda less: absurd(none_less(i, less)), lambda i: lambda less: absurd(none_less(i, less)),
         lambda i: lambda j: lambda less: lambda top: absurd(none_less(j, top)), lambda i: lambda j: lambda less: absurd(none_less(i, less)),
+        lambda less: absurd(none_less(0, less)),
     )
 
 
@@ -840,6 +955,8 @@ def var_is_empty[u: Level](
             return sort_is_no_var(i, x, alike_then(a, alike_turn(is_), e))
         case AsProd(d, b, _, _, is_, _, _, _, _):
             return prod_is_no_var(d, b, x, alike_then(a, alike_turn(is_), e))
+        case AsNum(is_, _, _):
+            return num_is_no_var(x, alike_then(a, alike_turn(is_), e))
 
 
 def no_variables[u: Level](n: Nat, low: Fn[Nat, Term, Type[u]], x: Nat, a: Term, at: At[Nil(), x, a]) -> Member[n, low, subst(ids, a), Var(x)]:
@@ -879,6 +996,12 @@ def above_more(n: Nat, m: Nat, small: Small[n, m], a: Term, ok: AboveSort(n, a))
             return Tt()
         case App(_, _):
             return Tt()
+        case Num():
+            return Tt()
+        case Zero():
+            return Tt()
+        case Succ(_):
+            return Tt()
 
 
 def within_more[ctx: List[Term], t: Term](n: Nat, m: Nat, small: Small[n, m], a: Term, d: Typed[ctx, t, a], ok: Within(n, a, d)) -> Within(m, a, d):
@@ -897,6 +1020,12 @@ def within_more[ctx: List[Term], t: Term](n: Nat, m: Nat, small: Small[n, m], a:
             return Both(within_more(n, m, small, Prod(domain, codomain), d1, ok1), within_more(n, m, small, domain, d2, ok2))
         case (Convert(old, i, d1, _, d2), Both(ok1, ok2)):
             return Both(within_more(n, m, small, old, d1, ok1), within_more(n, m, small, Sort(i), d2, ok2))
+        case (OfNum(), _):
+            return small_then(suc(0), n, m, ok, small)
+        case (OfZero(), _):
+            return Tt()
+        case (OfSucc(d1), _):
+            return within_more(n, m, small, Num(), d1, ok)
 
 
 def sort_height(a: Term) -> Nat:
@@ -922,6 +1051,12 @@ def height[ctx: List[Term], t: Term](a: Term, d: Typed[ctx, t, a]) -> Nat:
             return larger(height(Prod(domain, codomain), d1), height(domain, d2))
         case Convert(old, i, d1, _, d2):
             return larger(height(old, d1), height(Sort(i), d2))
+        case OfNum():
+            return suc(0)
+        case OfZero():
+            return 0
+        case OfSucc(d1):
+            return height(Num(), d1)
 
 
 def above_height(a: Term) -> AboveSort(sort_height(a), a):
@@ -935,6 +1070,12 @@ def above_height(a: Term) -> AboveSort(sort_height(a), a):
         case Lam(_, _):
             return Tt()
         case App(_, _):
+            return Tt()
+        case Num():
+            return Tt()
+        case Zero():
+            return Tt()
+        case Succ(_):
             return Tt()
 
 
@@ -978,6 +1119,12 @@ def within_height[ctx: List[Term], t: Term](a: Term, d: Typed[ctx, t, a]) -> Wit
                 in_left(height(Sort(i), d2), old, d1, within_height(old, d1)),
                 in_right(height(old, d1), height(Sort(i), d2), Sort(i), d2, within_height(Sort(i), d2)),
             )
+        case OfNum():
+            return small_same(suc(0))
+        case OfZero():
+            return Tt()
+        case OfSucc(d1):
+            return within_height(Num(), d1)
 
 
 def none_so_high[u: Level](

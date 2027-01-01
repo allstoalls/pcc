@@ -19,8 +19,10 @@ def climb(count):
         "from pcc.proof.rules_consistent import height, holds_nothing",
         "from pcc.proof.rules_fits import Small, larger",
         "from pcc.proof.rules_normal import Halts, Tower, first_part, ground, grown, halts_so_high, taller, valid_height",
-        "from pcc.proof.rules_terms import App, Lam, Prod, Sort, Term, Var",
-        "from pcc.proof.rules_typing import Empty_, Here, More, OfApp, OfLam, OfProd, OfSort, OfVar, Typed, Valid",
+        "from pcc.proof.rules_terms import App, Lam, Num, Prod, Sort, Succ, Term, Var, Zero",
+        "from pcc.proof.rules_typing import (",
+        "    Empty_, Here, More, OfApp, OfLam, OfNum, OfProd, OfSort, OfSucc, OfVar, OfZero, Typed, Valid,",
+        ")",
         "def low_0(i: Nat, a: Term) -> Type:",
         "    return holds_nothing(i, a)",
         "def built_0() -> Tower[0, lambda i: lambda a: low_0(i, a)]:",
@@ -47,8 +49,8 @@ def climb(count):
     return "\n".join(lines) + "\n"
 
 
-# A function applied to a type, alone and under a variable, and a function whose
-# written domain has a redex of its own.
+# A function applied to a type, alone and under a variable, a function whose
+# written domain has a redex of its own, and a function applied to a number.
 TERMS = """
 def applied() -> Typed[Nil(), App(Lam(Sort(1), Var(0)), Sort(0)), Sort(1)]:
     return OfApp(Sort(1), Sort(1), OfLam(Sort(1), 2, 2, OfSort(), OfSort(), OfVar(Here(Refl())), Refl()), OfSort(), Refl())
@@ -76,6 +78,10 @@ def found_type() -> Term:
         Nil(), Lam(App(Lam(Sort(1), Var(0)), Sort(0)), Var(0)),
         Prod(App(Lam(Sort(1), Var(0)), Sort(0)), App(Lam(Sort(1), Var(0)), Sort(0))), Empty_(), domain(), Refl()
     )))
+def counted() -> Typed[Nil(), App(Lam(Num(), Succ(Var(0))), Succ(Zero())), Num()]:
+    return OfApp(Num(), Num(), OfLam(Num(), 0, 0, OfNum(), OfNum(), OfSucc(OfVar(Here(Refl()))), Refl()), OfSucc(OfZero()), Refl())
+def found_number() -> Term:
+    return form(first_part(halts(Nil(), App(Lam(Num(), Succ(Var(0))), Succ(Zero())), Num(), Empty_(), counted(), Refl())))
 """
 
 
@@ -91,6 +97,7 @@ def test_the_proof_finds_the_normal_form():
     assert normal_form(session, "claims", "found_under") == "Var(0)"
     assert normal_form(session, "claims", "found_domain") == "Lam(Sort(0), Var(0))"
     assert normal_form(session, "claims", "found_type") == "Prod(Sort(0), Sort(0))"
+    assert normal_form(session, "claims", "found_number") == "Succ(Succ(Zero))"
 
 
 def test_a_universe_needs_a_larger_one_to_be_read():
@@ -115,6 +122,11 @@ MUTANTS = {
         "    halts: Pi[Nat, lambda i: Fn[Less[i, n], Pi[Term, lambda a: Fn[low(i)(a), Halts[a]]]]]",
         "    halts: Pi[Nat, lambda i: Fn[Less[i, n], Pi[Term, lambda a: Fn[low(i)(a), Unit]]]]",
     ),
+    "the members of the type of numbers need not halt": (
+        "    is_: Alike[a, Num()]\n    there: Pi[Term, lambda t: Fn[P(t), Counts[t]]]",
+        "    is_: Alike[a, Num()]\n    there: Pi[Term, lambda t: Fn[P(t), Unit]]",
+    ),
+    "what follows anything is a number": ("    counts: Counts[before]", "    counts: Unit"),
 }
 
 

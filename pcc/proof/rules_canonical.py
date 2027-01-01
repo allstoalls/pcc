@@ -1,9 +1,10 @@
 """What closed terms reduce to, and that falsity has no proof, from normal forms.
 
 A closed typed term has no variable to be stuck on, so its normal form is a
-universe, a function type or a function. Which of them is read off its type: a
-closed term of a function type reduces to a function, and a closed type reduces to
-a universe or a function type.
+universe, a function type, a function, the type of numbers, zero or a successor.
+Which of them is read off its type: a closed term of a function type reduces to
+a function, a closed type reduces to a universe, a function type or the type of
+numbers, and a closed term of the type of numbers reduces to a numeral.
 
 ``rules_falsity`` shows that no closed term without a redex proves falsity, and
 leaves open a proof whose reduction never ends. ``rules_normal`` rules that out,
@@ -14,15 +15,18 @@ and that reduction keeps types.
 from __future__ import annotations
 from dataclasses import dataclass
 from pcc.proof.prelude import Both, Empty, Eq, Nil, Pair, Refl, absurd
-from pcc.proof.rules_check import sort_type
+from pcc.proof.rules_check import num_type, sort_type, succ_part, succ_type, zero_type
 from pcc.proof.rules_consistent import height
 from pcc.proof.rules_falsity import AppPart, IsAt, IsSort, app_parts, finished, no_finished_proof, prod_type, var_place
-from pcc.proof.rules_fits import Fits, Small, below_sort, larger, sort_fits_no_prod
+from pcc.proof.rules_fits import (
+    Fits, Small, below_sort, larger, num_fits_no_prod, num_fits_no_sort, prod_fits_no_num, sort_fits_no_num, sort_fits_no_prod,
+)
 from pcc.proof.rules_normal import (
-    Halts, NeApp, Neutral, NeVar, NfLam, NfNeutral, NfProd, NfSort, Normal, Tower, first_part, halts_so_high, valid_height,
+    Halts, NeApp, Neutral, NeVar, NfLam, NfNeutral, NfNum, NfProd, NfSort, NfSucc, NfZero, Normal, Tower, first_part, halts_so_high,
+    valid_height,
 )
 from pcc.proof.rules_reduction import Pars, no_parts, prod_stays
-from pcc.proof.rules_terms import App, Lam, Prod, Sort, Term, Var
+from pcc.proof.rules_terms import App, Lam, Num, Prod, Sort, Succ, Term, Var, Zero
 from pcc.proof.rules_typing import Empty_, LamPart, Typed, lam_parts, typed_pars
 from pcc.proof.runtime import Bool, Data, Fn, Level, Nat, Type, impossible, suc
 
@@ -50,6 +54,12 @@ def neutral_finished(t: Term, h: Neutral[t]) -> Eq[finished(t), True]:
             return impossible(hf)
         case (App(Lam(_, _), _), NeApp(hf, _)):
             return impossible(hf)
+        case (App(Num(), _), NeApp(hf, _)):
+            return impossible(hf)
+        case (App(Zero(), _), NeApp(hf, _)):
+            return impossible(hf)
+        case (App(Succ(_), _), NeApp(hf, _)):
+            return impossible(hf)
 
 
 def normal_finished(t: Term, h: Normal[t]) -> Eq[finished(t), True]:
@@ -71,6 +81,18 @@ def normal_finished(t: Term, h: Normal[t]) -> Eq[finished(t), True]:
             return impossible(ne)
         case (Lam(a, b), NfLam(ha, hb)):
             return both_true(finished(a), finished(b), normal_finished(a, ha), normal_finished(b, hb))
+        case (Num(), NfNeutral(_)):
+            return Refl()
+        case (Num(), NfNum()):
+            return Refl()
+        case (Zero(), NfNeutral(_)):
+            return Refl()
+        case (Zero(), NfZero()):
+            return Refl()
+        case (Succ(_), NfNeutral(ne)):
+            return impossible(ne)
+        case (Succ(k), NfSucc(hk)):
+            return normal_finished(k, hk)
 
 
 # -- falsity has no proof ----------------------------------------------------
@@ -111,7 +133,7 @@ def closed_not_neutral(t: Term, c: Term, d: Typed[Nil(), t, c], h: Neutral[t]) -
 
 
 class Value[t: Term](Data):
-    """A universe, a function type or a function."""
+    """A universe, a function type, a function, the type of numbers, zero or a successor."""
 
 
 @dataclass(frozen=True)
@@ -126,6 +148,21 @@ class ProdValue[a: Term, b: Term](Value[Prod(a, b)]):
 
 @dataclass(frozen=True)
 class LamValue[a: Term, b: Term](Value[Lam(a, b)]):
+    pass
+
+
+@dataclass(frozen=True)
+class NumValue(Value[Num()]):
+    pass
+
+
+@dataclass(frozen=True)
+class ZeroValue(Value[Zero()]):
+    pass
+
+
+@dataclass(frozen=True)
+class SuccValue[t: Term](Value[Succ(t)]):
     pass
 
 
@@ -148,6 +185,18 @@ def closed_value(k: Term, c: Term, d: Typed[Nil(), k, c], normal: Normal[k]) -> 
             return LamValue()
         case (Lam(_, _), NfLam(_, _)):
             return LamValue()
+        case (Num(), NfNeutral(_)):
+            return NumValue()
+        case (Num(), NfNum()):
+            return NumValue()
+        case (Zero(), NfNeutral(_)):
+            return ZeroValue()
+        case (Zero(), NfZero()):
+            return ZeroValue()
+        case (Succ(_), NfNeutral(_)):
+            return SuccValue()
+        case (Succ(_), NfSucc(_)):
+            return SuccValue()
 
 
 class Reduced[t: Term](Data):
@@ -200,6 +249,12 @@ def function_form(t: Term, k: Term, a: Term, b: Term, run: Pars[t, k], d: Typed[
             return absurd(sort_no_function(n, a, b, d))
         case (Prod(x, y), ProdValue()):
             return absurd(prod_no_function(x, y, a, b, d))
+        case (Num(), NumValue()):
+            return absurd(sort_fits_no_prod(0, a, b, num_type(Nil(), Prod(a, b), d)))
+        case (Zero(), ZeroValue()):
+            return absurd(num_fits_no_prod(a, b, zero_type(Nil(), Prod(a, b), d)))
+        case (Succ(m), SuccValue()):
+            return absurd(num_fits_no_prod(a, b, succ_type(Nil(), m, Prod(a, b), d)))
 
 
 def closed_function(t: Term, a: Term, b: Term, d: Typed[Nil(), t, Prod(a, b)], h: Halts[t]) -> Function[t]:
@@ -229,6 +284,11 @@ class ToFunctionType[t: Term](ClosedType[t]):
     run: Pars[t, Prod(domain, codomain)]
 
 
+@dataclass(frozen=True)
+class ToNumbers[t: Term](ClosedType[t]):
+    run: Pars[t, Num()]
+
+
 def prod_fits_no_sort(a: Term, b: Term, n: Nat, e: Fits[Prod(a, b), Sort(n)]) -> Empty:
     match below_sort(Prod(a, b), n, e):
         case Pair(m, Both(run, _)):
@@ -249,16 +309,100 @@ def type_form(t: Term, k: Term, n: Nat, run: Pars[t, k], d: Typed[Nil(), k, Sort
             return ToFunctionType(x, y, run)
         case (Lam(x, y), LamValue()):
             return absurd(lam_no_type(x, y, n, d))
+        case (Num(), NumValue()):
+            return ToNumbers(run)
+        case (Zero(), ZeroValue()):
+            return absurd(num_fits_no_sort(n, zero_type(Nil(), Sort(n), d)))
+        case (Succ(m), SuccValue()):
+            return absurd(num_fits_no_sort(n, succ_type(Nil(), m, Sort(n), d)))
 
 
 def closed_type(t: Term, n: Nat, d: Typed[Nil(), t, Sort(n)], h: Halts[t]) -> ClosedType[t]:
-    """A closed type reduces to a universe or to a function type."""
+    """A closed type reduces to a universe, to a function type or to the type of numbers."""
     match h:
         case Pair(k, Both(run, normal)):
             return type_form(
                 t, k, n, run, typed_pars(Nil(), t, Sort(n), Empty_(), d, run),
                 closed_value(k, Sort(n), typed_pars(Nil(), t, Sort(n), Empty_(), d, run), normal),
             )
+
+
+# -- a closed number is a numeral --------------------------------------------
+
+
+class Numeral[t: Term](Data):
+    """Zero, or the successor of a numeral."""
+
+
+@dataclass(frozen=True)
+class NumeralZero(Numeral[Zero()]):
+    pass
+
+
+@dataclass(frozen=True)
+class NumeralSucc[t: Term](Numeral[Succ(t)]):
+    before: Numeral[t]
+
+
+def sort_no_number(n: Nat, d: Typed[Nil(), Sort(n), Num()]) -> Empty:
+    return sort_fits_no_num(suc(n), sort_type(Nil(), n, Num(), d))
+
+
+def prod_no_number(x: Term, y: Term, d: Typed[Nil(), Prod(x, y), Num()]) -> Empty:
+    match prod_type(Nil(), x, y, Num(), d):
+        case IsSort(n, fits):
+            return sort_fits_no_num(n, fits)
+
+
+def lam_no_number(x: Term, y: Term, d: Typed[Nil(), Lam(x, y), Num()]) -> Empty:
+    match lam_parts(Nil(), x, y, Num(), d):
+        case LamPart(r, _, _, _, _, _, fits):
+            return prod_fits_no_num(x, r, fits)
+
+
+def num_no_number(d: Typed[Nil(), Num(), Num()]) -> Empty:
+    return sort_fits_no_num(0, num_type(Nil(), Num(), d))
+
+
+def closed_numeral(k: Term, d: Typed[Nil(), k, Num()], normal: Normal[k]) -> Numeral[k]:
+    """A closed normal term of the type of numbers is a numeral."""
+    match k, normal:
+        case (Var(_), NfNeutral(ne)):
+            return absurd(closed_not_neutral(k, Num(), d, ne))
+        case (App(_, _), NfNeutral(ne)):
+            return absurd(closed_not_neutral(k, Num(), d, ne))
+        case (Sort(n), _):
+            return absurd(sort_no_number(n, d))
+        case (Prod(x, y), _):
+            return absurd(prod_no_number(x, y, d))
+        case (Lam(x, y), _):
+            return absurd(lam_no_number(x, y, d))
+        case (Num(), _):
+            return absurd(num_no_number(d))
+        case (Zero(), _):
+            return NumeralZero()
+        case (Succ(_), NfNeutral(ne)):
+            return impossible(ne)
+        case (Succ(m), NfSucc(hm)):
+            return NumeralSucc(closed_numeral(m, succ_part(Nil(), m, Num(), d), hm))
+
+
+class Counted[t: Term](Data):
+    pass
+
+
+@dataclass(frozen=True)
+class ToNumeral[t: Term](Counted[t]):
+    value: Term
+    run: Pars[t, value]
+    is_: Numeral[value]
+
+
+def closed_number(t: Term, d: Typed[Nil(), t, Num()], h: Halts[t]) -> Counted[t]:
+    """A closed term of the type of numbers reduces to a numeral."""
+    match h:
+        case Pair(k, Both(run, normal)):
+            return ToNumeral(k, run, closed_numeral(k, typed_pars(Nil(), t, Num(), Empty_(), d, run), normal))
 
 
 # -- with a tower of universes -----------------------------------------------
@@ -276,3 +420,10 @@ def type_so_high[u: Level](
     small: Small[larger(valid_height(Empty_()), height(Sort(k), d)), n],
 ) -> ClosedType[t]:
     return closed_type(t, k, d, first_part(halts_so_high(n, low, tower, Nil(), t, Sort(k), Empty_(), d, small)))
+
+
+def number_so_high[u: Level](
+    n: Nat, low: Fn[Nat, Term, Type[u]], tower: Tower[n, low], t: Term, d: Typed[Nil(), t, Num()],
+    small: Small[larger(valid_height(Empty_()), height(Num(), d)), n],
+) -> Counted[t]:
+    return closed_number(t, d, first_part(halts_so_high(n, low, tower, Nil(), t, Num(), Empty_(), d, small)))

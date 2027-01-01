@@ -18,11 +18,11 @@ from pcc.proof.session import CheckError, Session
 #: The theorems as they are to be read. Each states its claim again, so a weaker theorem fails here.
 CLAIMS = '''
 from pcc.proof.prelude import And, Both, Cons, Empty, Eq, Exists, List, Nil, Pair
-from pcc.proof.rules_check import IsLeast, least_type
+from pcc.proof.rules_check import IsLeast, least_type, zero_type
 from pcc.proof.rules_falsity import finished, no_finished_proof
-from pcc.proof.rules_fits import Fits, Small, prod_fits, sort_fits, sort_fits_no_prod
+from pcc.proof.rules_fits import Fits, Small, above_num, prod_fits, sort_fits, sort_fits_no_prod
 from pcc.proof.rules_reduction import Alike, Pars, confluence, prod_alike, sort_is_no_prod
-from pcc.proof.rules_terms import Prod, Sort, Term, Var, put_in
+from pcc.proof.rules_terms import Num, Prod, Sort, Term, Var, Zero, put_in
 from pcc.proof.rules_typing import Typed, Valid, type_sort, typed_pars, typed_put_in
 from pcc.proof.runtime import Bool, Nat, Pi, Fn
 
@@ -75,6 +75,14 @@ def least(ctx: List[Term], t: Term, c: Term, valid: Valid[ctx], d: Typed[ctx, t,
 
 def no_proof_of_falsity(t: Term, d: Typed[Nil(), t, Prod(Sort(0), Var(0))], done: Eq[finished(t), True]) -> Empty:
     return no_finished_proof(t, d, done)
+
+
+def numbers_fit_numbers_only(c: Term, e: Fits[Num(), c]) -> Pars[c, Num()]:
+    return above_num(c, e)
+
+
+def zero_is_a_number_only(ctx: List[Term], c: Term, d: Typed[ctx, Zero(), c]) -> Pars[c, Num()]:
+    return above_num(c, zero_type(ctx, c, d))
 '''
 
 
@@ -112,6 +120,15 @@ MUTANTS = {
     "a substitution under a binder is not shifted": (
         "rules_terms", "            return rename(suc, sigma(x - 1))", "            return sigma(x - 1)",
     ),
+    "the type of numbers is a number": (
+        "rules_typing", "class OfNum[ctx: List[Term]](Typed[ctx, Num(), Sort(0)]):", "class OfNum[ctx: List[Term]](Typed[ctx, Num(), Num()]):",
+    ),
+    "the successor of a type is a number": (
+        "rules_typing", "    before: Typed[ctx, t, Num()]", "    before: Typed[ctx, t, Sort(0)]",
+    ),
+    "a successor reduces to what it follows": (
+        "rules_reduction", "class ParSucc[t: Term, t1: Term](Par[Succ(t), Succ(t1)]):", "class ParSucc[t: Term, t1: Term](Par[Succ(t), t1]):",
+    ),
 }
 
 
@@ -141,6 +158,12 @@ def to_core(term):
         return core.Pi("x", to_core(term.domain), to_core(term.codomain))
     if isinstance(term, rules_terms.Lam):
         return core.Lam("x", to_core(term.domain), to_core(term.body))
+    if isinstance(term, rules_terms.Num):
+        return core.Const("Nat")
+    if isinstance(term, rules_terms.Zero):
+        return core.Const("zero")
+    if isinstance(term, rules_terms.Succ):
+        return core.App(core.Const("suc"), to_core(term.before))
     return core.App(to_core(term.fn), to_core(term.arg))
 
 
@@ -153,14 +176,32 @@ def from_core(term):
         return rules_terms.Prod(from_core(term.domain), from_core(term.codomain))
     if isinstance(term, core.Lam):
         return rules_terms.Lam(from_core(term.domain), from_core(term.body))
+    if term == core.Const("Nat"):
+        return rules_terms.Num()
+    if isinstance(term, core.NatLit):
+        numeral = rules_terms.Zero()
+        for _ in range(term.value):
+            numeral = rules_terms.Succ(numeral)
+        return numeral
+    if term == core.Const("zero"):
+        return rules_terms.Zero()
+    if term.fn == core.Const("suc"):
+        return rules_terms.Succ(from_core(term.arg))
     return rules_terms.App(from_core(term.fn), from_core(term.arg))
+
+
+def kernel_with_numbers():
+    """A kernel whose ``Nat`` is what the proved rules call ``Num``."""
+    kernel, nat = Kernel(), core.Const("Nat")
+    kernel.add_data("Nat", 0, core.Sort(0), [("zero", nat), ("suc", core.Pi("n", nat, nat))])
+    return kernel
 
 
 class Pair:
     """One context, for the kernel and for the proved checker."""
 
     def __init__(self, *types):
-        self.kernel = Kernel()
+        self.kernel = kernel_with_numbers()
         self.ctx, self.model, self.valid = Context(), Nil(), Empty_()
         for type_ in types:
             found = rules_check.as_universe(FUEL, self.model, type_, rules_check.infer(FUEL, self.model, type_, self.valid))
@@ -194,6 +235,7 @@ def finished(term):
 
 
 V, S, P, L, A = rules_terms.Var, rules_terms.Sort, rules_terms.Prod, rules_terms.Lam, rules_terms.App
+N, Z, Su = rules_terms.Num, rules_terms.Zero, rules_terms.Succ
 
 
 def terms_of_size(size, leaves, known):
@@ -256,6 +298,33 @@ def test_the_kernel_agrees_on_larger_terms(name):
     assert accepted > 150 and redexes > 100 and refused > 150
 
 
+def terms_with_numbers(size, leaves, known):
+    """As ``terms_of_size``, with successors."""
+    if size not in known:
+        known[size] = list(leaves) if size == 1 else [Su(term) for term in terms_with_numbers(size - 1, leaves, known)] + [
+            make(left, right)
+            for first in range(1, size - 1)
+            for left, right in product(terms_with_numbers(first, leaves, known), terms_with_numbers(size - 1 - first, leaves, known))
+            for make in (P, L, A)
+        ]
+    return known[size]
+
+
+NUMBER_CONTEXTS = {
+    "empty": (),
+    # n : Num, f : Num -> Num, F : Num -> Sort 0, z : F (succ n)
+    "a number, a function on numbers and a type over them": (N(), P(N(), N()), P(N(), S(0)), A(V(0), Su(V(2)))),
+}
+
+
+@pytest.mark.parametrize("name", NUMBER_CONTEXTS)
+def test_the_kernel_agrees_on_numbers(name):
+    pair, known = Pair(*NUMBER_CONTEXTS[name]), {}
+    leaves = [V(index) for index in range(4)] + [S(0), N(), Z()]
+    accepted = sum(pair.compare(term) for size in (1, 2, 3, 4) for term in terms_with_numbers(size, leaves, known))
+    assert accepted > 20
+
+
 def test_only_the_kernel_equates_a_function_with_its_expansion():
     """The proved rules leave out this one: ``f`` and ``x -> f(x)`` are equal to the kernel."""
     # B : Sort 0, Q : (B -> B) -> Sort 0, f : B -> B, q : Q (x -> f x), g : Q f -> B
@@ -273,3 +342,12 @@ def test_the_machine_reduces_as_the_proved_rules():
         term = A(A(left, L(S(0), P(V(0), V(1)))), A(A(right, L(S(0), V(0))), S(0)))
         value = run.quote(run.evaluate(to_core(term), ()), 0)
         assert from_core(value) == rules_check.settle(FUEL, term)
+
+
+def test_the_machine_counts_as_the_proved_rules():
+    """A numeral of the kernel is the chain of successors that the proved reduction ends in."""
+    run = machine.Machine(kernel_with_numbers().sig)
+    add_two = L(N(), Su(Su(V(0))))
+    for term, count in ((A(add_two, Z()), 2), (A(add_two, A(add_two, Su(Z()))), 5), (A(L(P(N(), N()), A(V(0), Z())), add_two), 2)):
+        value = run.quote(run.evaluate(to_core(term), ()), 0)
+        assert value == core.NatLit(count) and from_core(value) == rules_check.settle(FUEL, term)

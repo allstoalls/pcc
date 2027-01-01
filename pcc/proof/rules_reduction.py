@@ -3,13 +3,15 @@
 ``Par`` contracts any set of a term's redexes at once. Two reductions of one
 term can always be joined, so ``Alike`` (two terms have a common reduct) is an
 equivalence. A universe is alike only to itself and never to a function type,
-and function types are alike only when their parts are.
+and function types are alike only when their parts are. The type of numbers,
+zero and a successor keep their shape under reduction.
 """
 from __future__ import annotations
 from dataclasses import dataclass
 from pcc.proof.prelude import And, Both, Empty, Eq, Exists, Pair, Refl
 from pcc.proof.rules_terms import (
-    App, Lam, Prod, Rename, Sort, Subst, Term, Var, ext, exts, first, put_in, rename, rename_put_in, subst, subst_put_in,
+    App, Lam, Num, Prod, Rename, Sort, Subst, Succ, Term, Var, Zero, ext, exts, first, put_in, rename, rename_put_in, subst,
+    subst_put_in,
 )
 from pcc.proof.runtime import Data, Nat, Pi, impossible, rewrite, suc
 
@@ -50,6 +52,21 @@ class ParApp[f: Term, f1: Term, a: Term, a1: Term](Par[App(f, a), App(f1, a1)]):
 class ParBeta[d: Term, b: Term, b1: Term, a: Term, a1: Term](Par[App(Lam(d, b), a), put_in(b1, a1)]):
     body: Par[b, b1]
     arg: Par[a, a1]
+
+
+@dataclass(frozen=True)
+class ParNum(Par[Num(), Num()]):
+    pass
+
+
+@dataclass(frozen=True)
+class ParZero(Par[Zero(), Zero()]):
+    pass
+
+
+@dataclass(frozen=True)
+class ParSucc[t: Term, t1: Term](Par[Succ(t), Succ(t1)]):
+    before: Par[t, t1]
 
 
 class Pars[t: Term, u: Term](Data):
@@ -96,6 +113,14 @@ def target[u: Term](t: Term, r: Par[t, u]) -> Known[u]:
             match target(b, rb), target(a, ra):
                 case (Pair(k, Refl()), Pair(j, Refl())):
                     return Pair(put_in(k, j), Refl())
+        case (Num(), ParNum()):
+            return Pair(Num(), Refl())
+        case (Zero(), ParZero()):
+            return Pair(Zero(), Refl())
+        case (Succ(n), ParSucc(rn)):
+            match target(n, rn):
+                case Pair(k, Refl()):
+                    return Pair(Succ(k), Refl())
 
 
 def targets[u: Term](t: Term, s: Pars[t, u]) -> Known[u]:
@@ -120,6 +145,12 @@ def par_same(t: Term) -> Par[t, t]:
             return ParLam(par_same(a), par_same(b))
         case App(f, a):
             return ParApp(par_same(f), par_same(a))
+        case Num():
+            return ParNum()
+        case Zero():
+            return ParZero()
+        case Succ(n):
+            return ParSucc(par_same(n))
 
 
 # -- renaming and substitution keep reduction --------------------------------
@@ -141,6 +172,12 @@ def par_rename[u: Term](rho: Rename, t: Term, r: Par[t, u]) -> Par[rename(rho, t
             match target(b, rb), target(a, ra):
                 case (Pair(b1, Refl()), Pair(a1, Refl())):
                     return rewrite(rename_put_in(rho, b1, a1), ParBeta(par_rename(lambda x: ext(rho, x), b, rb), par_rename(rho, a, ra)))
+        case (Num(), ParNum()):
+            return ParNum()
+        case (Zero(), ParZero()):
+            return ParZero()
+        case (Succ(n), ParSucc(rn)):
+            return ParSucc(par_rename(rho, n, rn))
 
 
 type ParSubst[s: Subst, t: Subst] = Pi[Nat, lambda x: Par[s(x), t(x)]]
@@ -176,6 +213,12 @@ def par_subst[u: Term](s: Subst, t: Subst, each: ParSubst[s, t], m: Term, r: Par
                     return rewrite(subst_put_in(t, b1, a1), ParBeta(par_subst(
                         lambda x: exts(s, x), lambda x: exts(t, x), lambda x: par_exts(s, t, each, x), b, rb
                     ), par_subst(s, t, each, a, ra)))
+        case (Num(), ParNum()):
+            return ParNum()
+        case (Zero(), ParZero()):
+            return ParZero()
+        case (Succ(n), ParSucc(rn)):
+            return ParSucc(par_subst(s, t, each, n, rn))
 
 
 def par_first(a: Term, a1: Term, r: Par[a, a1], x: Nat) -> Par[first(a, x), first(a1, x)]:
@@ -208,6 +251,12 @@ def develop(t: Term) -> Term:
             return put_in(develop(b), develop(a))
         case App(f, a):
             return App(develop(f), develop(a))
+        case Num():
+            return Num()
+        case Zero():
+            return Zero()
+        case Succ(n):
+            return Succ(develop(n))
 
 
 def triangle[u: Term](t: Term, r: Par[t, u]) -> Par[u, develop(t)]:
@@ -228,6 +277,12 @@ def triangle[u: Term](t: Term, r: Par[t, u]) -> Par[u, develop(t)]:
                     return par_put_in(b1, a1, develop(a), triangle(b, rb), triangle(a, ra))
         case (App(f, a), ParApp(rf, ra)):
             return ParApp(triangle(f, rf), triangle(a, ra))
+        case (Num(), ParNum()):
+            return ParNum()
+        case (Zero(), ParZero()):
+            return ParZero()
+        case (Succ(n), ParSucc(rn)):
+            return ParSucc(triangle(n, rn))
 
 
 def strip[u: Term, v: Term](t: Term, r: Par[t, u], s: Pars[t, v]) -> Exists[Term, lambda k: And[Pars[u, k], Par[v, k]]]:
@@ -407,3 +462,75 @@ def prod_alike(a: Term, b: Term, c: Term, d: Term, e: Alike[Prod(a, b), Prod(c, 
     match e:
         case Meet(k, left, right):
             return parts_meet(a, b, c, d, k, prod_stays(a, b, left), prod_stays(c, d, right))
+
+
+# -- numbers keep their shape ------------------------------------------------
+
+
+def num_stays[u: Term](r: Pars[Num(), u]) -> Eq[u, Num()]:
+    match r:
+        case Stay():
+            return Refl()
+        case Go(ParNum(), tail):
+            return num_stays(tail)
+
+
+def zero_stays[u: Term](r: Pars[Zero(), u]) -> Eq[u, Zero()]:
+    match r:
+        case Stay():
+            return Refl()
+        case Go(ParZero(), tail):
+            return zero_stays(tail)
+
+
+class Nexts[t: Term, u: Term](Data):
+    """``u`` is the successor of a reduct of ``t``."""
+
+
+@dataclass(frozen=True)
+class NextOf[t: Term, t1: Term](Nexts[t, Succ(t1)]):
+    before: Pars[t, t1]
+
+
+def succ_stays[u: Term](t: Term, r: Pars[Succ(t), u]) -> Nexts[t, u]:
+    match r:
+        case Stay():
+            return NextOf(Stay())
+        case Go(ParSucc(rt), tail):
+            match target(t, rt):
+                case Pair(k, Refl()):
+                    match succ_stays(k, tail):
+                        case NextOf(more):
+                            return NextOf(Go(rt, more))
+
+
+def pars_succ[t: Term, u: Term](r: Pars[t, u]) -> Pars[Succ(t), Succ(u)]:
+    match r:
+        case Stay():
+            return Stay()
+        case Go(head, tail):
+            return Go(ParSucc(head), pars_succ(tail))
+
+
+def num_not_sort(n: Nat, e: Eq[Num(), Sort(n)]) -> Empty:
+    return impossible(e)
+
+
+def num_is_no_sort(n: Nat, e: Alike[Num(), Sort(n)]) -> Empty:
+    match e:
+        case Meet(_, left, right):
+            match num_stays(left):
+                case Refl():
+                    return num_not_sort(n, sort_stays(n, right))
+
+
+def num_no_parts(a: Term, b: Term, parts: Parts[a, b, Num()]) -> Empty:
+    return impossible(parts)
+
+
+def num_is_no_prod(a: Term, b: Term, e: Alike[Num(), Prod(a, b)]) -> Empty:
+    match e:
+        case Meet(_, left, right):
+            match num_stays(left):
+                case Refl():
+                    return num_no_parts(a, b, prod_stays(a, b, right))

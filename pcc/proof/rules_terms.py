@@ -1,8 +1,9 @@
 """The terms of the kernel's core, and how renaming and substitution act on them.
 
 A variable counts the binders between it and its own. ``Prod`` is the type of
-functions and ``Sort(n)`` a universe. Functions between terms are compared
-point by point, so no lemma assumes function extensionality.
+functions and ``Sort(n)`` a universe. ``Num`` is the type of numbers, which are
+``Zero`` and ``Succ`` of a number. Functions between terms are compared point by
+point, so no lemma assumes function extensionality.
 """
 from __future__ import annotations
 
@@ -44,6 +45,21 @@ class App(Term):
     arg: Term
 
 
+@dataclass(frozen=True)
+class Num(Term):
+    pass
+
+
+@dataclass(frozen=True)
+class Zero(Term):
+    pass
+
+
+@dataclass(frozen=True)
+class Succ(Term):
+    before: Term
+
+
 type Rename = Fn[Nat, Nat]
 
 type Subst = Fn[Nat, Term]
@@ -70,6 +86,12 @@ def rename(rho: Rename, t: Term) -> Term:
             return Lam(rename(rho, a), rename(lambda x: ext(rho, x), b))
         case App(f, a):
             return App(rename(rho, f), rename(rho, a))
+        case Num():
+            return Num()
+        case Zero():
+            return Zero()
+        case Succ(k):
+            return Succ(rename(rho, k))
 
 
 def exts(sigma: Subst, x: Nat) -> Term:
@@ -93,6 +115,12 @@ def subst(sigma: Subst, t: Term) -> Term:
             return Lam(subst(sigma, a), subst(lambda x: exts(sigma, x), b))
         case App(f, a):
             return App(subst(sigma, f), subst(sigma, a))
+        case Num():
+            return Num()
+        case Zero():
+            return Zero()
+        case Succ(k):
+            return Succ(subst(sigma, k))
 
 
 def ids(x: Nat) -> Term:
@@ -161,6 +189,12 @@ def rename_cong(r1: Rename, r2: Rename, same: SameRename[r1, r2], t: Term) -> Eq
             ))
         case App(f, a):
             return same_app(rename_cong(r1, r2, same, f), rename_cong(r1, r2, same, a))
+        case Num():
+            return Refl()
+        case Zero():
+            return Refl()
+        case Succ(k):
+            return cong(Succ, rename_cong(r1, r2, same, k))
 
 
 def exts_cong(s1: Subst, s2: Subst, same: SameSubst[s1, s2], x: Nat) -> Eq[exts(s1, x), exts(s2, x)]:
@@ -187,6 +221,12 @@ def subst_cong(s1: Subst, s2: Subst, same: SameSubst[s1, s2], t: Term) -> Eq[sub
             ))
         case App(f, a):
             return same_app(subst_cong(s1, s2, same, f), subst_cong(s1, s2, same, a))
+        case Num():
+            return Refl()
+        case Zero():
+            return Refl()
+        case Succ(k):
+            return cong(Succ, subst_cong(s1, s2, same, k))
 
 
 def exts_ids(x: Nat) -> Eq[exts(ids, x), ids(x)]:
@@ -209,6 +249,12 @@ def subst_ids(t: Term) -> Eq[subst(ids, t), t]:
             return same_lam(subst_ids(a), trans(subst_cong(lambda x: exts(ids, x), ids, exts_ids, b), subst_ids(b)))
         case App(f, a):
             return same_app(subst_ids(f), subst_ids(a))
+        case Num():
+            return Refl()
+        case Zero():
+            return Refl()
+        case Succ(k):
+            return cong(Succ, subst_ids(k))
 
 
 # -- one after the other -----------------------------------------------------
@@ -239,6 +285,12 @@ def rename_rename(r1: Rename, r2: Rename, t: Term) -> Eq[rename(r2, rename(r1, t
             return same_lam(rename_rename(r1, r2, a), rename_body(r1, r2, b, rename_rename(lambda x: ext(r1, x), lambda x: ext(r2, x), b)))
         case App(f, a):
             return same_app(rename_rename(r1, r2, f), rename_rename(r1, r2, a))
+        case Num():
+            return Refl()
+        case Zero():
+            return Refl()
+        case Succ(k):
+            return cong(Succ, rename_rename(r1, r2, k))
 
 
 def rename_exts(r: Rename, s: Subst, x: Nat) -> Eq[rename(lambda y: ext(r, y), exts(s, x)), exts(lambda y: rename(r, s(y)), x)]:
@@ -269,6 +321,12 @@ def rename_subst(r: Rename, s: Subst, t: Term) -> Eq[rename(r, subst(s, t)), sub
             return same_lam(rename_subst(r, s, a), rename_subst_body(r, s, b, rename_subst(lambda x: ext(r, x), lambda x: exts(s, x), b)))
         case App(f, a):
             return same_app(rename_subst(r, s, f), rename_subst(r, s, a))
+        case Num():
+            return Refl()
+        case Zero():
+            return Refl()
+        case Succ(k):
+            return cong(Succ, rename_subst(r, s, k))
 
 
 def exts_ext(s: Subst, r: Rename, x: Nat) -> Eq[exts(s, ext(r, x)), exts(lambda y: s(r(y)), x)]:
@@ -297,6 +355,12 @@ def subst_rename(s: Subst, r: Rename, t: Term) -> Eq[subst(s, rename(r, t)), sub
             return same_lam(subst_rename(s, r, a), subst_rename_body(s, r, b, subst_rename(lambda x: exts(s, x), lambda x: ext(r, x), b)))
         case App(f, a):
             return same_app(subst_rename(s, r, f), subst_rename(s, r, a))
+        case Num():
+            return Refl()
+        case Zero():
+            return Refl()
+        case Succ(k):
+            return cong(Succ, subst_rename(s, r, k))
 
 
 def exts_exts(t: Subst, s: Subst, x: Nat) -> Eq[subst(lambda y: exts(t, y), exts(s, x)), exts(lambda y: subst(t, s(y)), x)]:
@@ -327,6 +391,12 @@ def subst_subst(t: Subst, s: Subst, m: Term) -> Eq[subst(t, subst(s, m)), subst(
             return same_lam(subst_subst(t, s, a), subst_body(t, s, b, subst_subst(lambda x: exts(t, x), lambda x: exts(s, x), b)))
         case App(f, a):
             return same_app(subst_subst(t, s, f), subst_subst(t, s, a))
+        case Num():
+            return Refl()
+        case Zero():
+            return Refl()
+        case Succ(k):
+            return cong(Succ, subst_subst(t, s, k))
 
 
 # -- replacing one variable --------------------------------------------------

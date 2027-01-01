@@ -15,10 +15,10 @@ from pcc.proof.rules_fits import (
 from pcc.proof.rules_reduction import (
     Go, Pars, Stay, alike_equal, alike_reduct, alike_same, alike_turn, develop, par_same, triangle,
 )
-from pcc.proof.rules_terms import App, Lam, Prod, Sort, Term, Var, first, put_in, same_app, same_lam, same_prod, shift
+from pcc.proof.rules_terms import App, Lam, Num, Prod, Sort, Succ, Term, Var, Zero, first, put_in, same_app, same_lam, same_prod, shift
 from pcc.proof.rules_typing import (
-    At, Convert, Here, LamPart, More, OfApp, OfLam, OfProd, OfSort, OfVar, ProdPart, There, Typed, Valid, lam_parts, prod_parts, type_sort,
-    typed_pars,
+    At, Convert, Here, LamPart, More, OfApp, OfLam, OfNum, OfProd, OfSort, OfSucc, OfVar, OfZero, ProdPart, There, Typed, Valid, lam_parts,
+    prod_parts, type_sort, typed_pars,
 )
 from pcc.proof.runtime import Data, Fn, Nat, Pi, suc
 
@@ -56,6 +56,38 @@ def sort_type(ctx: List[Term], n: Nat, c: Term, d: Typed[ctx, Sort(n), c]) -> Fi
             return Same(alike_same(Sort(suc(n))))
         case Convert(old, _, d1, fits, _):
             return fits_then(Sort(suc(n)), old, c, sort_type(ctx, n, old, d1), fits)
+
+
+def num_type(ctx: List[Term], c: Term, d: Typed[ctx, Num(), c]) -> Fits[Sort(0), c]:
+    match d:
+        case OfNum():
+            return Same(alike_same(Sort(0)))
+        case Convert(old, _, d1, fits, _):
+            return fits_then(Sort(0), old, c, num_type(ctx, old, d1), fits)
+
+
+def zero_type(ctx: List[Term], c: Term, d: Typed[ctx, Zero(), c]) -> Fits[Num(), c]:
+    match d:
+        case OfZero():
+            return Same(alike_same(Num()))
+        case Convert(old, _, d1, fits, _):
+            return fits_then(Num(), old, c, zero_type(ctx, old, d1), fits)
+
+
+def succ_type(ctx: List[Term], t: Term, c: Term, d: Typed[ctx, Succ(t), c]) -> Fits[Num(), c]:
+    match d:
+        case OfSucc(_):
+            return Same(alike_same(Num()))
+        case Convert(old, _, d1, fits, _):
+            return fits_then(Num(), old, c, succ_type(ctx, t, old, d1), fits)
+
+
+def succ_part(ctx: List[Term], m: Term, c: Term, d: Typed[ctx, Succ(m), c]) -> Typed[ctx, m, Num()]:
+    match d:
+        case OfSucc(dm):
+            return dm
+        case Convert(old, _, d1, _, _):
+            return succ_part(ctx, m, old, d1)
 
 
 def is_type(a: Term, c: Term, e: Eq[c, a]) -> Fits[a, c]:
@@ -174,6 +206,12 @@ def least_type(ctx: List[Term], t: Term, c: Term, valid: Valid[ctx], d: Typed[ct
                                 argument(ctx, f, m, a1, b1, a, valid, as_function_type(ctx, f, p, a1, b1, valid, dp, r), dm, Same(alike_turn(domain))),
                                 Refl(),
                             ), lambda k: lambda dk: app_least(ctx, f, m, p, a1, b1, r, least, k, dk))
+        case (Num(), OfNum()):
+            return IsLeast(Sort(0), OfNum(), lambda k: lambda dk: num_type(ctx, k, dk))
+        case (Zero(), OfZero()):
+            return IsLeast(Num(), OfZero(), lambda k: lambda dk: zero_type(ctx, k, dk))
+        case (Succ(n), OfSucc(dn)):
+            return IsLeast(Num(), OfSucc(dn), lambda k: lambda dk: succ_type(ctx, n, k, dk))
 
 
 # -- deciding with bounded work ----------------------------------------------
@@ -243,6 +281,16 @@ def same_term(t: Term, u: Term) -> Maybe[Eq[t, u]]:
                 case (Just(p), Just(q)):
                     return Just(same_app(p, q))
                 case (_, _):
+                    return Nothing()
+        case (Num(), Num()):
+            return Just(Refl())
+        case (Zero(), Zero()):
+            return Just(Refl())
+        case (Succ(a), Succ(b)):
+            match same_term(a, b):
+                case Just(e):
+                    return Just(cong(Succ, e))
+                case Nothing():
                     return Nothing()
         case (_, _):
             return Nothing()
@@ -378,6 +426,26 @@ def close_prod(ctx: List[Term], a: Term, b: Term, i: Nat, da: Typed[ctx, a, Sort
             return Nothing()
 
 
+def read_number(ctx: List[Term], t: Term, c: Term, k: Term, r: Pars[c, k], d: Typed[ctx, t, c]) -> Maybe[Typed[ctx, t, Num()]]:
+    match k:
+        case Num():
+            return Just(Convert(c, 0, d, Same(alike_reduct(c, r)), OfNum()))
+        case _:
+            return Nothing()
+
+
+def close_succ(fuel: Nat, ctx: List[Term], n: Term, found: Maybe[Found[ctx, n]]) -> Maybe[Found[ctx, Succ(n)]]:
+    match found:
+        case Just(Pair(c, d)):
+            match read_number(ctx, n, c, settle(fuel, c), settles(fuel, c), d):
+                case Just(dn):
+                    return Just(Pair(Num(), OfSucc(dn)))
+                case Nothing():
+                    return Nothing()
+        case Nothing():
+            return Nothing()
+
+
 def infer(fuel: Nat, ctx: List[Term], t: Term, valid: Valid[ctx]) -> Maybe[Found[ctx, t]]:
     """A type of ``t`` with its derivation, if ``fuel`` rounds of reduction show one."""
     match t:
@@ -403,3 +471,9 @@ def infer(fuel: Nat, ctx: List[Term], t: Term, valid: Valid[ctx]) -> Maybe[Found
                     return Nothing()
         case App(f, a):
             return apply_to(fuel, ctx, f, a, valid, as_function(fuel, ctx, f, valid, infer(fuel, ctx, f, valid)), infer(fuel, ctx, a, valid))
+        case Num():
+            return Just(Pair(Sort(0), OfNum()))
+        case Zero():
+            return Just(Pair(Num(), OfZero()))
+        case Succ(n):
+            return close_succ(fuel, ctx, n, infer(fuel, ctx, n, valid))

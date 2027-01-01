@@ -8,10 +8,14 @@ not proved here.
 from __future__ import annotations
 from dataclasses import dataclass
 from pcc.proof.prelude import Both, Cons, Empty, Eq, List, Nil, Refl
-from pcc.proof.rules_check import is_type, sort_type, var_type
-from pcc.proof.rules_fits import Fits, Follow, Grow, Same, alike_fits, fits_then, larger, prod_fits, sort_fits_no_prod
-from pcc.proof.rules_reduction import Alike, Go, Meet, Pars, Parts, ParVar, Stay, alike_rename, alike_turn, prod_stays, sort_stays
-from pcc.proof.rules_terms import App, Lam, Prod, Sort, Term, Var, shift
+from pcc.proof.rules_check import is_type, num_type, sort_type, succ_type, var_type, zero_type
+from pcc.proof.rules_fits import (
+    Fits, Follow, Grow, Same, above_num, alike_fits, fits_then, larger, num_fits_no_prod, prod_fits, sort_fits_no_prod,
+)
+from pcc.proof.rules_reduction import (
+    Alike, Go, Meet, Pars, Parts, ParVar, Stay, alike_rename, alike_turn, num_stays, prod_stays, sort_stays,
+)
+from pcc.proof.rules_terms import App, Lam, Num, Prod, Sort, Succ, Term, Var, Zero, shift
 from pcc.proof.rules_typing import At, Convert, Here, LamPart, OfApp, OfProd, OfVar, There, Typed, lam_parts
 from pcc.proof.runtime import Bool, Data, Nat, impossible, suc
 
@@ -31,6 +35,12 @@ def finished(t: Term) -> Bool:
             return False
         case App(f, a):
             return finished(a) if finished(f) else False
+        case Num():
+            return True
+        case Zero():
+            return True
+        case Succ(n):
+            return finished(n)
 
 
 def is_lam(t: Term) -> Bool:
@@ -114,6 +124,22 @@ def prod_fits_no_var(a: Term, b: Term, x: Nat, e: Fits[Prod(a, b), Var(x)]) -> E
             return sort_no_var(m, x, var_stays(x, right))
         case Follow(_, _, p, q, _, right, _, _):
             return prod_no_var(p, q, x, var_stays(x, right))
+
+
+def num_no_var(x: Nat, e: Eq[Num(), Var(x)]) -> Empty:
+    return impossible(e)
+
+
+def num_is_no_var(x: Nat, e: Alike[Num(), Var(x)]) -> Empty:
+    match e:
+        case Meet(_, left, right):
+            match num_stays(left):
+                case Refl():
+                    return num_no_var(x, var_stays(x, right))
+
+
+def num_fits_no_var(x: Nat, e: Fits[Num(), Var(x)]) -> Empty:
+    return num_no_var(x, var_stays(x, above_num(Var(x), e)))
 
 
 class AppParts[ctx: List[Term], f: Term, m: Term](Data):
@@ -200,6 +226,12 @@ def none_applied(t: Term, a: Term, b: Term, d: Typed[Nil(), t, Prod(a, b)], done
             match app_parts(Nil(), f, m, Prod(a, b), d):
                 case AppPart(p, q, df):
                     return none_applied(f, p, q, df, one_of(finished(f), finished(m), done), Refl())
+        case Num():
+            return sort_fits_no_prod(0, a, b, num_type(Nil(), Prod(a, b), d))
+        case Zero():
+            return num_fits_no_prod(a, b, zero_type(Nil(), Prod(a, b), d))
+        case Succ(n):
+            return num_fits_no_prod(a, b, succ_type(Nil(), n, Prod(a, b), d))
 
 
 # -- with one type as the only variable, neither ------------------------------
@@ -234,6 +266,12 @@ def one_applied(
             match app_parts(Cons(k, Nil()), f, m, Prod(a, b), d):
                 case AppPart(p, q, df):
                     return one_applied(k, small, f, p, q, df, one_of(finished(f), finished(m), done), Refl())
+        case Num():
+            return sort_fits_no_prod(0, a, b, num_type(Cons(k, Nil()), Prod(a, b), d))
+        case Zero():
+            return num_fits_no_prod(a, b, zero_type(Cons(k, Nil()), Prod(a, b), d))
+        case Succ(n):
+            return num_fits_no_prod(a, b, succ_type(Cons(k, Nil()), n, Prod(a, b), d))
 
 
 def none_of_it(
@@ -259,6 +297,12 @@ def none_of_it(
             match app_parts(Cons(k, Nil()), f, m, c, d):
                 case AppPart(p, q, df):
                     return one_applied(k, small, f, p, q, df, one_of(finished(f), finished(m), done), Refl())
+        case Num():
+            return sort_fits_no_var(0, 0, fits_then(Sort(0), c, Var(0), num_type(Cons(k, Nil()), c, d), is_))
+        case Zero():
+            return num_fits_no_var(0, fits_then(Num(), c, Var(0), zero_type(Cons(k, Nil()), c, d), is_))
+        case Succ(n):
+            return num_fits_no_var(0, fits_then(Num(), c, Var(0), succ_type(Cons(k, Nil()), n, c, d), is_))
 
 
 def no_finished_proof(t: Term, d: Typed[Nil(), t, Prod(Sort(0), Var(0))], done: Eq[finished(t), True]) -> Empty:
@@ -283,3 +327,9 @@ def no_finished_proof(t: Term, d: Typed[Nil(), t, Prod(Sort(0), Var(0))], done: 
             match app_parts(Nil(), f, m, Prod(Sort(0), Var(0)), d):
                 case AppPart(p, q, df):
                     return none_applied(f, p, q, df, one_of(finished(f), finished(m), done), Refl())
+        case Num():
+            return sort_fits_no_prod(0, Sort(0), Var(0), num_type(Nil(), Prod(Sort(0), Var(0)), d))
+        case Zero():
+            return num_fits_no_prod(Sort(0), Var(0), zero_type(Nil(), Prod(Sort(0), Var(0)), d))
+        case Succ(n):
+            return num_fits_no_prod(Sort(0), Var(0), succ_type(Nil(), n, Prod(Sort(0), Var(0)), d))

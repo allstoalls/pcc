@@ -8,12 +8,14 @@ from pathlib import Path
 import pytest
 
 from pcc.proof import rules_check, rules_decide, rules_normal
-from pcc.proof.kernel import Context, Kernel, KernelError
+from pcc.proof.kernel import Context, KernelError
 from pcc.proof.prelude import Cons, Inl, Nil
 from pcc.proof.rules_falsity import finished
 from pcc.proof.rules_typing import Empty_, More
 from pcc.proof.session import CheckError, Session
-from tests.proof.test_rules import CONTEXTS, A, L, P, S, V, from_core, terms_of_size, to_core
+from tests.proof.test_rules import (
+    CONTEXTS, NUMBER_CONTEXTS, A, L, N, P, S, V, Z, from_core, kernel_with_numbers, terms_of_size, terms_with_numbers, to_core,
+)
 
 #: The theorems as they are to be read. Each states its claim again, so a weaker theorem fails here.
 CLAIMS = '''
@@ -66,6 +68,10 @@ MUTANTS = {
     "the domain may fit the argument": ("fits_decided(c1, a, hc, Pair(a, Both(Stay(), na)))", "fits_decided(a, c1, Pair(a, Both(Stay(), na)), hc)"),
     "a variable outside the context has a type": ("            return No(lambda p: no_place(x, p))", "            return Yes(Pair(Var(x), Here(Refl())))"),
     "terms of two kinds are the same": ("            return No(lambda e: apart(cong(kind, e)))", "            return same_kind(t, u, Refl())"),
+    "zero is the type of numbers": ("        case Zero():\n            return 6", "        case Zero():\n            return 5"),
+    "a successor is typed whatever its part reduces to": (
+        "OfSucc(Convert(p, 0, dp, Same(alike_reduct(p, r)), OfNum()))", "OfSucc(Convert(p, 0, dp, Same(alike_reduct(p, run)), OfNum()))",
+    ),
 }
 
 
@@ -93,7 +99,7 @@ class Pair:
     """One context, for the kernel and for the proved decision."""
 
     def __init__(self, norm, *types):
-        self.norm, self.kernel = norm, Kernel()
+        self.norm, self.kernel = norm, kernel_with_numbers()
         self.ctx, self.model, self.valid = Context(), Nil(), Empty_()
         for type_ in types:
             found = rules_decide.as_type(norm, self.model, type_, self.valid, rules_decide.decide(norm, self.model, type_, self.valid))
@@ -136,6 +142,14 @@ def test_the_kernel_agrees_on_every_small_term(name, norm):
     leaves = [V(index) for index in range(4)] + [S(0), S(1)]
     accepted = sum(pair.compare(term) for size in (1, 3, 5) for term in terms_of_size(size, leaves, known))
     assert accepted > 100
+
+
+@pytest.mark.parametrize("name", NUMBER_CONTEXTS)
+def test_the_kernel_agrees_on_numbers(name, norm):
+    pair, known = Pair(norm, *NUMBER_CONTEXTS[name]), {}
+    leaves = [V(index) for index in range(4)] + [S(0), N(), Z()]
+    accepted = sum(pair.compare(term) for size in (1, 2, 3, 4) for term in terms_with_numbers(size, leaves, known))
+    assert accepted > 20
 
 
 def test_the_kernel_agrees_on_terms_with_redexes(norm):

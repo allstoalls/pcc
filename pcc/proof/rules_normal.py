@@ -11,6 +11,9 @@ is where the terms of ``rules_typing`` differ from terms without such domains.
 Each typing rule leads from members to members, and a variable is a member of
 every type, so a typed term halts whatever its context is.
 
+The type of numbers is read as the terms that compute to zero, to the successor
+of such a term, or to a neutral term.
+
 As in ``rules_consistent``, the types of one universe are read by a family in a
 larger universe of this language, and the argument is made for each number of
 universes. That some reduction ends is proved here; that every one ends is not.
@@ -26,14 +29,17 @@ from pcc.proof.rules_fits import (
     Fits, Follow, Grow, Same, Small, alike_fits, fits_alike, fits_subst, larger, small_left, small_right, small_same, small_then,
 )
 from pcc.proof.rules_reduction import (
-    Alike, Go, Meet, Par, ParApp, ParBeta, ParLam, ParProd, Pars, ParSort, ParVar, Part, Parts, Stay, alike_equal, alike_reduct, alike_same,
-    alike_subst, alike_then, alike_turn, confluence, par_same, pars_then, prod_alike, prod_stays, sort_alike, sort_is_no_prod, sort_stays,
+    Alike, Go, Meet, Par, ParApp, ParBeta, ParLam, ParNum, ParProd, Pars, ParSort, ParSucc, ParVar, ParZero, Part, Parts, Stay, alike_equal,
+    alike_reduct, alike_same, alike_subst, alike_then, alike_turn, confluence, num_is_no_prod, num_is_no_sort, num_stays, par_same,
+    pars_succ, pars_then, prod_alike, prod_stays, sort_alike, sort_is_no_prod, sort_stays,
 )
 from pcc.proof.rules_terms import (
-    App, Lam, Prod, Rename, Sort, Subst, Term, Var, ext, exts, first, ids, put_in, rename, rename_put_in, same_app, same_lam, same_prod, subst,
-    shift, subst_cong, subst_ids, subst_put_in, subst_rename,
+    App, Lam, Num, Prod, Rename, Sort, Subst, Succ, Term, Var, Zero, ext, exts, first, ids, put_in, rename, rename_put_in, same_app, same_lam,
+    same_prod, subst, shift, subst_cong, subst_ids, subst_put_in, subst_rename,
 )
-from pcc.proof.rules_typing import At, Convert, Empty_, Here, More, OfApp, OfLam, OfProd, OfSort, OfVar, There, Typed, Valid
+from pcc.proof.rules_typing import (
+    At, Convert, Empty_, Here, More, OfApp, OfLam, OfNum, OfProd, OfSort, OfSucc, OfVar, OfZero, There, Typed, Valid,
+)
 from pcc.proof.runtime import Data, Fn, Level, Nat, Pi, Type, impossible, suc
 from pcc.proof.terminate import same_number
 
@@ -82,6 +88,21 @@ class NfLam[a: Term, b: Term](Normal[Lam(a, b)]):
     body: Normal[b]
 
 
+@dataclass(frozen=True)
+class NfNum(Normal[Num()]):
+    pass
+
+
+@dataclass(frozen=True)
+class NfZero(Normal[Zero()]):
+    pass
+
+
+@dataclass(frozen=True)
+class NfSucc[t: Term](Normal[Succ(t)]):
+    before: Normal[t]
+
+
 def neutral_par[u: Term](t: Term, h: Neutral[t], r: Par[t, u]) -> Eq[u, t]:
     match t, h, r:
         case (Var(_), NeVar(), ParVar()):
@@ -103,6 +124,12 @@ def normal_par[u: Term](t: Term, h: Normal[t], r: Par[t, u]) -> Eq[u, t]:
             return same_prod(normal_par(a, ha, ra), normal_par(b, hb, rb))
         case (Lam(a, b), NfLam(ha, hb), ParLam(ra, rb)):
             return same_lam(normal_par(a, ha, ra), normal_par(b, hb, rb))
+        case (Num(), NfNum(), ParNum()):
+            return Refl()
+        case (Zero(), NfZero(), ParZero()):
+            return Refl()
+        case (Succ(k), NfSucc(hk), ParSucc(rk)):
+            return cong(Succ, normal_par(k, hk, rk))
 
 
 def normal_pars[u: Term](t: Term, h: Normal[t], r: Pars[t, u]) -> Eq[u, t]:
@@ -183,6 +210,16 @@ def neutral_is_no_prod(k: Term, a: Term, b: Term, h: Neutral[k], e: Alike[k, Pro
                     return no_neutral_parts(a, b, k, h, prod_stays(a, b, right))
 
 
+def neutral_is_no_num(k: Term, h: Neutral[k], e: Alike[k, Num()]) -> Empty:
+    match e:
+        case Meet(_, left, right):
+            match normal_pars(k, NfNeutral(h), left):
+                case Refl():
+                    match num_stays(right):
+                        case Refl():
+                            return impossible(h)
+
+
 # -- a renamed term halts only if the term does -------------------------------
 
 
@@ -209,6 +246,14 @@ def unpar[u: Term](rho: Rename, c: Term, r: Par[rename(rho, c), u]) -> Exists[Te
             match unpar(rho, f, rf), unpar(rho, a, ra):
                 case (Pair(f1, Both(pf, Refl())), Pair(a1, Both(pa, Refl()))):
                     return Pair(App(f1, a1), Both(ParApp(pf, pa), Refl()))
+        case (Num(), ParNum()):
+            return Pair(Num(), Both(ParNum(), Refl()))
+        case (Zero(), ParZero()):
+            return Pair(Zero(), Both(ParZero(), Refl()))
+        case (Succ(k), ParSucc(rk)):
+            match unpar(rho, k, rk):
+                case Pair(k1, Both(pk, Refl())):
+                    return Pair(Succ(k1), Both(ParSucc(pk), Refl()))
 
 
 def unpars[u: Term](rho: Rename, c: Term, r: Pars[rename(rho, c), u]) -> Exists[Term, lambda c1: And[Pars[c, c1], Eq[u, rename(rho, c1)]]]:
@@ -249,6 +294,18 @@ def normal_unrename(rho: Rename, c: Term, h: Normal[rename(rho, c)]) -> Normal[c
             return NfNeutral(neutral_unrename(rho, c, ne))
         case (Lam(a, b), NfLam(ha, hb)):
             return NfLam(normal_unrename(rho, a, ha), normal_unrename(lambda x: ext(rho, x), b, hb))
+        case (Num(), NfNeutral(ne)):
+            return NfNeutral(neutral_unrename(rho, c, ne))
+        case (Num(), NfNum()):
+            return NfNum()
+        case (Zero(), NfNeutral(ne)):
+            return NfNeutral(neutral_unrename(rho, c, ne))
+        case (Zero(), NfZero()):
+            return NfZero()
+        case (Succ(_), NfNeutral(ne)):
+            return NfNeutral(neutral_unrename(rho, c, ne))
+        case (Succ(k), NfSucc(hk)):
+            return NfSucc(normal_unrename(rho, k, hk))
 
 
 def halts_unrename(rho: Rename, c: Term, h: Halts[rename(rho, c)]) -> Halts[c]:
@@ -286,6 +343,12 @@ def subst_vars(rho: Rename, t: Term) -> Eq[subst(lambda y: Var(rho(y)), t), rena
             ))
         case App(f, a):
             return same_app(subst_vars(rho, f), subst_vars(rho, a))
+        case Num():
+            return Refl()
+        case Zero():
+            return Refl()
+        case Succ(k):
+            return cong(Succ, subst_vars(rho, k))
 
 
 def drop(z: Nat, x: Nat) -> Nat:
@@ -379,6 +442,12 @@ def halts_lam(a: Term, b: Term, ha: Halts[a], hb: Halts[b]) -> Halts[Lam(a, b)]:
             return Pair(Lam(a1, b1), Both(pars_then(pars_lam_left(b, ra), pars_lam_right(a1, rb)), NfLam(na, nb)))
 
 
+def halts_succ(t: Term, h: Halts[t]) -> Halts[Succ(t)]:
+    match h:
+        case Pair(k, Both(run, normal)):
+            return Pair(Succ(k), Both(pars_succ(run), NfSucc(normal)))
+
+
 def stuck_app(f: Term, a: Term, hf: Stuck[f], ha: Halts[a]) -> Stuck[App(f, a)]:
     """A term that never becomes a function stays so when it is applied."""
     match hf, ha:
@@ -401,6 +470,47 @@ def first_part[u: Level, v: Level, A: Type[u], B: Type[v]](x: And[A, B]) -> A:
     match x:
         case Both(a, _):
             return a
+
+
+class Counts[t: Term](Data):
+    """``t`` computes to zero, to the successor of such a term, or to a neutral term."""
+
+
+@dataclass(frozen=True)
+class CountsZero[t: Term](Counts[t]):
+    is_: Alike[t, Zero()]
+
+
+@dataclass(frozen=True)
+class CountsSucc[t: Term](Counts[t]):
+    before: Term
+    is_: Alike[t, Succ(before)]
+    counts: Counts[before]
+
+
+@dataclass(frozen=True)
+class CountsStuck[t: Term](Counts[t]):
+    stuck: Stuck[t]
+
+
+def counts_alike(t: Term, t1: Term, e: Alike[t, t1], h: Counts[t]) -> Counts[t1]:
+    match h:
+        case CountsZero(is_):
+            return CountsZero(alike_then(t, alike_turn(e), is_))
+        case CountsSucc(k, is_, counts):
+            return CountsSucc(k, alike_then(t, alike_turn(e), is_), counts)
+        case CountsStuck(stuck):
+            return CountsStuck(stuck_alike(t, t1, e, stuck))
+
+
+def counts_halts(t: Term, h: Counts[t]) -> Halts[t]:
+    match h:
+        case CountsZero(is_):
+            return halts_alike(Zero(), t, alike_turn(is_), Pair(Zero(), Both(Stay(), NfZero())))
+        case CountsSucc(k, is_, counts):
+            return halts_alike(Succ(k), t, alike_turn(is_), halts_succ(k, counts_halts(k, counts)))
+        case CountsStuck(stuck):
+            return stuck_halts(t, stuck)
 
 
 class Means[u: Level, n: Nat, low: Fn[Nat, Term, Type[u]], a: Term, P: Fn[Term, Type[u]]](Data):
@@ -438,6 +548,13 @@ class MeansProd[u: Level, n: Nat, low: Fn[Nat, Term, Type[u]], a: Term, P: Fn[Te
     back: Pi[Term, lambda t: Fn[And[Halts[t], Pi[Term, lambda m: Pi[D(m), lambda h: B(m)(h)(App(t, m))]]], P(t)]]
 
 
+@dataclass(frozen=True)
+class MeansNum[u: Level, n: Nat, low: Fn[Nat, Term, Type[u]], a: Term, P: Fn[Term, Type[u]]](Means[n, low, a, P]):
+    is_: Alike[a, Num()]
+    there: Pi[Term, lambda t: Fn[P(t), Counts[t]]]
+    back: Pi[Term, lambda t: Fn[Counts[t], P(t)]]
+
+
 def means_alike[u: Level](n: Nat, low: Fn[Nat, Term, Type[u]], a: Term, a1: Term, P: Fn[Term, Type[u]], e: Alike[a1, a], r: Means[n, low, a, P]) -> Means[n, low, a1, P]:
     match r:
         case MeansNeutral(k, neutral, is_, there, back):
@@ -446,6 +563,8 @@ def means_alike[u: Level](n: Nat, low: Fn[Nat, Term, Type[u]], a: Term, a1: Term
             return MeansSort(i, less, alike_then(a, e, is_), there, back)
         case MeansProd(d, b, D, B, is_, domain, result, there, back):
             return MeansProd(d, b, D, B, alike_then(a, e, is_), domain, result, there, back)
+        case MeansNum(is_, there, back):
+            return MeansNum(alike_then(a, e, is_), there, back)
 
 
 # -- a type is read in one way -----------------------------------------------
@@ -481,6 +600,20 @@ def same_meaning[u: Level](
                         result(x)(same_meaning(n, low, d1, d, D1, D, alike_turn(same_d), domain1, domain, x, h)), result1(x)(h), App(t, x),
                         second_part(there(t)(m))(x)(same_meaning(n, low, d1, d, D1, D, alike_turn(same_d), domain1, domain, x, h)),
                     )))
+        case (MeansNeutral(k, neutral, is1, _, _), MeansNum(is2, _, _)):
+            return absurd(neutral_is_no_num(k, neutral, between(a, a1, k, Num(), is1, e, is2)))
+        case (MeansSort(i, _, is1, _, _), MeansNum(is2, _, _)):
+            return absurd(num_is_no_sort(i, alike_turn(between(a, a1, Sort(i), Num(), is1, e, is2))))
+        case (MeansProd(d, b, _, _, is1, _, _, _, _), MeansNum(is2, _, _)):
+            return absurd(num_is_no_prod(d, b, alike_turn(between(a, a1, Prod(d, b), Num(), is1, e, is2))))
+        case (MeansNum(is1, _, _), MeansNeutral(k, neutral, is2, _, _)):
+            return absurd(neutral_is_no_num(k, neutral, alike_turn(between(a, a1, Num(), k, is1, e, is2))))
+        case (MeansNum(is1, _, _), MeansSort(i, _, is2, _, _)):
+            return absurd(num_is_no_sort(i, between(a, a1, Num(), Sort(i), is1, e, is2)))
+        case (MeansNum(is1, _, _), MeansProd(d, b, _, _, is2, _, _, _, _)):
+            return absurd(num_is_no_prod(d, b, between(a, a1, Num(), Prod(d, b), is1, e, is2)))
+        case (MeansNum(_, there, _), MeansNum(_, _, back)):
+            return back(t)(there(t)(m))
 
 
 # -- what is asked of the smaller universes ----------------------------------
@@ -503,6 +636,7 @@ class IsTower[u: Level, n: Nat, low: Fn[Nat, Term, Type[u]]](Tower[n, low]):
             low(i)(d), Means[n, low, d, D], Pi[Term, lambda m: Fn[D(m), low(j)(put_in(b, m))]], low(larger(i, j))(Prod(d, b))
         ]
     ]]]]]]
+    num: Fn[Less[0, n], low(0)(Num())]
 
 
 def stays_in[u: Level](
@@ -519,6 +653,8 @@ def stays_in[u: Level](
             return back(t1)(Both(halts_alike(t, t1, e, first_part(there(t)(m))), lambda x: lambda h: stays_in(
                 n, low, tower, put_in(b, x), B(x)(h), result(x)(h), App(t, x), App(t1, x), alike_app(x, e), second_part(there(t)(m))(x)(h)
             )))
+        case MeansNum(_, there, back):
+            return back(t1)(counts_alike(t, t1, e, there(t)(m)))
 
 
 def member_halts[u: Level](
@@ -532,6 +668,8 @@ def member_halts[u: Level](
             return tower.halts(i)(less)(t)(there(t)(m))
         case MeansProd(_, _, _, _, _, _, _, there, _):
             return first_part(there(t)(m))
+        case MeansNum(_, there, _):
+            return counts_halts(t, there(t)(m))
 
 
 def neutral_in[u: Level](
@@ -547,6 +685,8 @@ def neutral_in[u: Level](
             return back(t)(Both(stuck_halts(t, h), lambda m: lambda x: neutral_in(
                 n, low, tower, put_in(b, m), B(m)(x), result(m)(x), App(t, m), stuck_app(t, m, h, member_halts(n, low, tower, d, D, domain, m, x))
             )))
+        case MeansNum(_, _, back):
+            return back(t)(CountsStuck(h))
 
 
 def means_halts[u: Level](n: Nat, low: Fn[Nat, Term, Type[u]], tower: Tower[n, low], a: Term, P: Fn[Term, Type[u]], r: Means[n, low, a, P]) -> Halts[a]:
@@ -561,6 +701,8 @@ def means_halts[u: Level](n: Nat, low: Fn[Nat, Term, Type[u]], tower: Tower[n, l
                 n, low, tower, put_in(b, Var(0)), B(Var(0))(neutral_in(n, low, tower, d, D, domain, Var(0), stuck_var(0))),
                 result(Var(0))(neutral_in(n, low, tower, d, D, domain, Var(0), stuck_var(0))),
             ))))
+        case MeansNum(is_, _, _):
+            return halts_alike(Num(), a, alike_turn(is_), Pair(Num(), Both(Stay(), NfNum())))
 
 
 class SortMeans[u: Level, n: Nat, low: Fn[Nat, Term, Type[u]], i: Nat, P: Fn[Term, Type[u]]](Data):
@@ -593,6 +735,8 @@ def sort_means[u: Level](n: Nat, low: Fn[Nat, Term, Type[u]], a: Term, P: Fn[Ter
             return sort_means_same(n, low, i, j, P, sort_alike(i, j, alike_then(a, alike_turn(is_), e)), less, there, back)
         case MeansProd(d, b, _, _, is_, _, _, _, _):
             return absurd(sort_is_no_prod(j, d, b, alike_then(a, alike_turn(e), is_)))
+        case MeansNum(is_, _, _):
+            return absurd(num_is_no_sort(j, alike_then(a, alike_turn(is_), e)))
 
 
 def fits_into[u: Level](
@@ -611,10 +755,14 @@ def fits_into[u: Level](
             return absurd(neutral_is_no_prod(k, p, q, neutral, alike_then(a, alike_turn(is_), alike_reduct(a, left))))
         case (Follow(p, q, _, _, left, _, _, _), MeansSort(i, _, is_, _, _), _):
             return absurd(sort_is_no_prod(i, p, q, alike_then(a, alike_turn(is_), alike_reduct(a, left))))
+        case (Follow(p, q, _, _, left, _, _, _), MeansNum(is_, _, _), _):
+            return absurd(num_is_no_prod(p, q, alike_then(a, alike_turn(is_), alike_reduct(a, left))))
         case (Follow(_, _, p1, q1, _, right, _, _), MeansProd(_, _, _, _, _, _, _, _, _), MeansNeutral(k, neutral, is_, _, _)):
             return absurd(neutral_is_no_prod(k, p1, q1, neutral, alike_then(c, alike_turn(is_), alike_reduct(c, right))))
         case (Follow(_, _, p1, q1, _, right, _, _), MeansProd(_, _, _, _, _, _, _, _, _), MeansSort(i, _, is_, _, _)):
             return absurd(sort_is_no_prod(i, p1, q1, alike_then(c, alike_turn(is_), alike_reduct(c, right))))
+        case (Follow(_, _, p1, q1, _, right, _, _), MeansProd(_, _, _, _, _, _, _, _, _), MeansNum(is_, _, _)):
+            return absurd(num_is_no_prod(p1, q1, alike_then(c, alike_turn(is_), alike_reduct(c, right))))
         case (
             Follow(p, q, p1, q1, left, right, same_d, more), MeansProd(d, b, D, B, is1, domain, result, there, _),
             MeansProd(d1, b1, D1, B1, is2, domain1, result1, _, back),
@@ -830,6 +978,8 @@ def prod_means[u: Level](
                             n, low, put_in(b1, m), put_in(b, m), B(m)(h), alike_turn(alike_subst(lambda x: first(m, x), b1, b, same_b)), result(m)(h)
                         ), there,
                     )
+        case MeansNum(is_, _, _):
+            return absurd(num_is_no_prod(d, b, alike_then(a, alike_turn(is_), e)))
 
 
 def app_normal[u: Level](
@@ -863,6 +1013,40 @@ def convert_normal[u: Level](
             match tower.means(i)(less)(subst(s, c))(k):
                 case Pair(Q, q):
                     return Pair(Q, Both(q, fits_into(n, low, tower, subst(s, old), subst(s, c), P, Q, fits_subst(s, old, c, fits), r, q, subst(s, t), h)))
+
+
+class NumMeans[u: Level, P: Fn[Term, Type[u]]](Data):
+    pass
+
+
+@dataclass(frozen=True)
+class IsNumMeans[u: Level, P: Fn[Term, Type[u]]](NumMeans[P]):
+    there: Pi[Term, lambda t: Fn[P(t), Counts[t]]]
+    back: Pi[Term, lambda t: Fn[Counts[t], P(t)]]
+
+
+def num_means[u: Level](n: Nat, low: Fn[Nat, Term, Type[u]], a: Term, P: Fn[Term, Type[u]], e: Alike[a, Num()], r: Means[n, low, a, P]) -> NumMeans[P]:
+    match r:
+        case MeansNeutral(k, neutral, is_, _, _):
+            return absurd(neutral_is_no_num(k, neutral, alike_then(a, alike_turn(is_), e)))
+        case MeansSort(i, _, is_, _, _):
+            return absurd(num_is_no_sort(i, alike_then(a, alike_turn(e), is_)))
+        case MeansProd(d, b, _, _, is_, _, _, _, _):
+            return absurd(num_is_no_prod(d, b, alike_then(a, alike_turn(e), is_)))
+        case MeansNum(_, there, back):
+            return IsNumMeans(there, back)
+
+
+def num_belongs[u: Level](n: Nat, low: Fn[Nat, Term, Type[u]], t: Term, h: Counts[t]) -> Belongs[n, low, Num(), t]:
+    return Pair(lambda x: Counts[x], Both(MeansNum(alike_same(Num()), lambda x: lambda y: y, lambda x: lambda y: y), h))
+
+
+def succ_belongs[u: Level](n: Nat, low: Fn[Nat, Term, Type[u]], t: Term, m: Belongs[n, low, Num(), t]) -> Belongs[n, low, Num(), Succ(t)]:
+    match m:
+        case Pair(P, Both(r, h)):
+            match num_means(n, low, Num(), P, alike_same(Num()), r):
+                case IsNumMeans(there, _):
+                    return num_belongs(n, low, Succ(t), CountsSucc(t, alike_same(Succ(t)), there(t)(h)))
 
 
 def belongs[u: Level](
@@ -905,6 +1089,12 @@ def belongs[u: Level](
                 n, low, tower, s, t, old, a, i, fits, belongs(n, low, tower, ctx, t, old, d1, ok1, s, filled),
                 in_universe(n, low, i, subst(s, a), belongs(n, low, tower, ctx, a, Sort(i), d2, ok2, s, filled)),
             )
+        case (Num(), OfNum(), _):
+            return universe_belongs(n, low, 0, Num(), ok, tower.num(ok))
+        case (Zero(), OfZero(), _):
+            return num_belongs(n, low, Zero(), CountsZero(alike_same(Zero())))
+        case (Succ(k), OfSucc(d1), _):
+            return succ_belongs(n, low, subst(s, k), belongs(n, low, tower, ctx, k, Num(), d1, ok, s, filled))
 
 
 # -- one universe more -------------------------------------------------------
@@ -966,6 +1156,8 @@ def lifted_meaning[u: Level](n: Nat, low: Fn[Nat, Term, Type[u]], a: Term, P: Fn
                 lambda t: lambda h: Both(first_part(there(t)(h)), second_part(there(t)(h))),
                 lambda t: lambda h: back(t)(Both(first_part(h), second_part(h))),
             )
+        case MeansNum(is_, there, back):
+            return MeansNum(is_, there, back)
 
 
 def more_alike[u: Level](
@@ -1077,6 +1269,14 @@ def more_prod[u: Level](
                     ))
 
 
+def more_num[u: Level](n: Nat, low: Fn[Nat, Term, Type[u]], tower: Tower[n, low], less: Less[0, suc(n)]) -> grown(n, low, 0, Num()):
+    match same_number(0, n):
+        case Yes(_):
+            return Pair(lambda t: Counts[t], MeansNum(alike_same(Num()), lambda t: lambda h: h, lambda t: lambda h: h))
+        case No(apart):
+            return tower.num(less_apart(0, n, less, apart))
+
+
 def taller[u: Level](n: Nat, low: Fn[Nat, Term, Type[u]], tower: Tower[n, low]) -> Tower[suc(n), lambda i: lambda a: grown(n, low, i, a)]:
     return IsTower(
         lambda i: lambda a: lambda a1: lambda e: lambda h: more_alike(n, low, tower, i, a, a1, e, h),
@@ -1088,6 +1288,7 @@ def taller[u: Level](n: Nat, low: Fn[Nat, Term, Type[u]], tower: Tower[n, low]) 
         lambda i: lambda j: lambda less_i: lambda less_j: lambda d: lambda b: lambda D: lambda hd: lambda r: lambda hb: more_prod(
             n, low, tower, i, j, less_i, less_j, d, b, D, hd, r, hb
         ),
+        lambda less: more_num(n, low, tower, less),
     )
 
 
@@ -1097,6 +1298,7 @@ def ground() -> Tower[0, lambda i: lambda a: holds_nothing(i, a)]:
         lambda i: lambda less: absurd(none_less(i, less)), lambda i: lambda less: absurd(none_less(i, less)),
         lambda i: lambda less: absurd(none_less(i, less)), lambda i: lambda j: lambda less: lambda top: absurd(none_less(j, top)),
         lambda i: lambda j: lambda less: absurd(none_less(i, less)),
+        lambda less: absurd(none_less(0, less)),
     )
 
 

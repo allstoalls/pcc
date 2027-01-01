@@ -16,19 +16,21 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pcc.proof.prelude import And, Both, Cons, Dec, Empty, Eq, Exists, Inl, Inr, List, Nil, No, Or, Pair, Refl, Tt, Unit, Yes, cong, sym
 from pcc.proof.rules_check import (
-    Found, Least, app_least, argument, as_function_type, in_universe, lam_least, prod_least, sort_type, universe_least, var_type,
+    Found, Least, app_least, argument, as_function_type, in_universe, lam_least, num_type, prod_least, sort_type, succ_part, succ_type,
+    universe_least, var_type, zero_type,
 )
 from pcc.proof.rules_consistent import height, second_part
 from pcc.proof.rules_fits import (
-    Fits, Follow, Grow, IsBelow, Same, Small, alike_fits, below_prod, below_sort, fits_alike, larger, prod_fits, sort_fits,
+    Fits, Follow, Grow, IsBelow, Same, Small, alike_fits, below_num, below_prod, below_sort, fits_alike, larger, prod_fits, sort_fits,
 )
 from pcc.proof.rules_normal import Halts, NfNeutral, NfProd, Normal, Tower, first_part, halts_so_high, normal_pars, pars_normal, valid_height
 from pcc.proof.rules_reduction import (
-    Alike, Meet, Pars, Part, Parts, Stay, alike_equal, alike_reduct, alike_then, alike_turn, prod_stays, sort_stays,
+    Alike, Meet, Pars, Part, Parts, Stay, alike_equal, alike_reduct, alike_then, alike_turn, num_stays, prod_stays, sort_stays,
 )
-from pcc.proof.rules_terms import App, Lam, Prod, Sort, Term, Var, put_in, same_app, same_lam, same_prod, shift
+from pcc.proof.rules_terms import App, Lam, Num, Prod, Sort, Succ, Term, Var, Zero, put_in, same_app, same_lam, same_prod, shift
 from pcc.proof.rules_typing import (
-    At, Convert, Here, LamPart, More, OfApp, OfLam, OfProd, OfSort, OfVar, ProdPart, There, Typed, Valid, lam_parts, prod_parts, type_sort,
+    At, Convert, Here, LamPart, More, OfApp, OfLam, OfNum, OfProd, OfSort, OfSucc, OfVar, OfZero, ProdPart, There, Typed, Valid, lam_parts,
+    prod_parts, type_sort,
 )
 from pcc.proof.runtime import Data, Fn, Level, Nat, Pi, Type, impossible, suc
 from pcc.proof.terminate import same_number
@@ -49,6 +51,12 @@ def kind(t: Term) -> Nat:
             return 3
         case App(_, _):
             return 4
+        case Num():
+            return 5
+        case Zero():
+            return 6
+        case Succ(_):
+            return 7
 
 
 def in_var(x: Nat, y: Nat, e: Eq[Var(x), Var(y)]) -> Eq[x, y]:
@@ -94,6 +102,12 @@ def app_left(a: Term, b: Term, c: Term, d: Term, e: Eq[App(a, b), App(c, d)]) ->
 
 
 def app_right(a: Term, b: Term, c: Term, d: Term, e: Eq[App(a, b), App(c, d)]) -> Eq[b, d]:
+    match e:
+        case Refl():
+            return Refl()
+
+
+def in_succ(a: Term, b: Term, e: Eq[Succ(a), Succ(b)]) -> Eq[a, b]:
     match e:
         case Refl():
             return Refl()
@@ -146,6 +160,16 @@ def same_kind(t: Term, u: Term, same: Eq[kind(t), kind(u)]) -> Dec[Eq[t, u]]:
                     return No(lambda e: apart(app_left(a, b, c, d, e)))
                 case (_, No(apart)):
                     return No(lambda e: apart(app_right(a, b, c, d, e)))
+        case (Num(), Num(), Refl()):
+            return Yes(Refl())
+        case (Zero(), Zero(), Refl()):
+            return Yes(Refl())
+        case (Succ(a), Succ(b), Refl()):
+            match same_term(a, b):
+                case Yes(e):
+                    return Yes(cong(Succ, e))
+                case No(apart):
+                    return No(lambda e: apart(in_succ(a, b, e)))
 
 
 # -- whether two terms have a common reduct ----------------------------------
@@ -284,6 +308,12 @@ def normal_fits(k: Term, j: Term, hk: Normal[k], hj: Normal[j]) -> Dec[Fits[k, j
             return only_alike(k, j, hk, hj, lambda x: lambda y: y, lambda x: lambda y: x)
         case (Sort(_), App(_, _)):
             return only_alike(k, j, hk, hj, lambda x: lambda y: y, lambda x: lambda y: x)
+        case (Sort(_), Num()):
+            return only_alike(k, j, hk, hj, lambda x: lambda y: y, lambda x: lambda y: x)
+        case (Sort(_), Zero()):
+            return only_alike(k, j, hk, hj, lambda x: lambda y: y, lambda x: lambda y: x)
+        case (Sort(_), Succ(_)):
+            return only_alike(k, j, hk, hj, lambda x: lambda y: y, lambda x: lambda y: x)
         case (Prod(a, b), Prod(c, d)):
             match prod_normal(a, b, hk), prod_normal(c, d, hj):
                 case (Both(ha, hb), Both(hc, hd)):
@@ -302,11 +332,23 @@ def normal_fits(k: Term, j: Term, hk: Normal[k], hj: Normal[j]) -> Dec[Fits[k, j
             return only_alike(k, j, hk, hj, lambda x: lambda y: x, lambda x: lambda y: y)
         case (Prod(_, _), App(_, _)):
             return only_alike(k, j, hk, hj, lambda x: lambda y: x, lambda x: lambda y: y)
+        case (Prod(_, _), Num()):
+            return only_alike(k, j, hk, hj, lambda x: lambda y: x, lambda x: lambda y: y)
+        case (Prod(_, _), Zero()):
+            return only_alike(k, j, hk, hj, lambda x: lambda y: x, lambda x: lambda y: y)
+        case (Prod(_, _), Succ(_)):
+            return only_alike(k, j, hk, hj, lambda x: lambda y: x, lambda x: lambda y: y)
         case (Var(_), _):
             return only_alike(k, j, hk, hj, lambda x: lambda y: x, lambda x: lambda y: x)
         case (Lam(_, _), _):
             return only_alike(k, j, hk, hj, lambda x: lambda y: x, lambda x: lambda y: x)
         case (App(_, _), _):
+            return only_alike(k, j, hk, hj, lambda x: lambda y: x, lambda x: lambda y: x)
+        case (Num(), _):
+            return only_alike(k, j, hk, hj, lambda x: lambda y: x, lambda x: lambda y: x)
+        case (Zero(), _):
+            return only_alike(k, j, hk, hj, lambda x: lambda y: x, lambda x: lambda y: x)
+        case (Succ(_), _):
             return only_alike(k, j, hk, hj, lambda x: lambda y: x, lambda x: lambda y: x)
 
 
@@ -381,6 +423,12 @@ def sort_form(p: Term, k: Term, run: Pars[p, k], normal: Normal[k]) -> Or[ToSort
             return Inr(lambda n: lambda r: sort_is(k, n, sym(sort_stays(n, pars_normal(p, Sort(n), k, normal, run, r)))))
         case App(_, _):
             return Inr(lambda n: lambda r: sort_is(k, n, sym(sort_stays(n, pars_normal(p, Sort(n), k, normal, run, r)))))
+        case Num():
+            return Inr(lambda n: lambda r: sort_is(k, n, sym(sort_stays(n, pars_normal(p, Sort(n), k, normal, run, r)))))
+        case Zero():
+            return Inr(lambda n: lambda r: sort_is(k, n, sym(sort_stays(n, pars_normal(p, Sort(n), k, normal, run, r)))))
+        case Succ(_):
+            return Inr(lambda n: lambda r: sort_is(k, n, sym(sort_stays(n, pars_normal(p, Sort(n), k, normal, run, r)))))
 
 
 class ProdForm[p: Term](Data):
@@ -417,6 +465,50 @@ def prod_form(p: Term, k: Term, run: Pars[p, k], normal: Normal[k]) -> Or[ProdFo
             return Inr(lambda a: lambda b: lambda r: parts_are(a, b, k, prod_stays(a, b, pars_normal(p, Prod(a, b), k, normal, run, r))))
         case App(_, _):
             return Inr(lambda a: lambda b: lambda r: parts_are(a, b, k, prod_stays(a, b, pars_normal(p, Prod(a, b), k, normal, run, r))))
+        case Num():
+            return Inr(lambda a: lambda b: lambda r: parts_are(a, b, k, prod_stays(a, b, pars_normal(p, Prod(a, b), k, normal, run, r))))
+        case Zero():
+            return Inr(lambda a: lambda b: lambda r: parts_are(a, b, k, prod_stays(a, b, pars_normal(p, Prod(a, b), k, normal, run, r))))
+        case Succ(_):
+            return Inr(lambda a: lambda b: lambda r: parts_are(a, b, k, prod_stays(a, b, pars_normal(p, Prod(a, b), k, normal, run, r))))
+
+
+def is_num(t: Term) -> Type:
+    match t:
+        case Num():
+            return Unit
+        case _:
+            return Empty
+
+
+def num_is(k: Term, e: Eq[Num(), k]) -> is_num(k):
+    match e:
+        case Refl():
+            return Tt()
+
+
+type NoNum[p: Term] = Fn[Pars[p, Num()], Empty]
+
+
+def num_form(p: Term, k: Term, run: Pars[p, k], normal: Normal[k]) -> Or[Pars[p, Num()], NoNum[p]]:
+    """Whether a type with normal form ``k`` reduces to the type of numbers."""
+    match k:
+        case Num():
+            return Inl(run)
+        case Var(_):
+            return Inr(lambda r: num_is(k, sym(num_stays(pars_normal(p, Num(), k, normal, run, r)))))
+        case Sort(_):
+            return Inr(lambda r: num_is(k, sym(num_stays(pars_normal(p, Num(), k, normal, run, r)))))
+        case Prod(_, _):
+            return Inr(lambda r: num_is(k, sym(num_stays(pars_normal(p, Num(), k, normal, run, r)))))
+        case Lam(_, _):
+            return Inr(lambda r: num_is(k, sym(num_stays(pars_normal(p, Num(), k, normal, run, r)))))
+        case App(_, _):
+            return Inr(lambda r: num_is(k, sym(num_stays(pars_normal(p, Num(), k, normal, run, r)))))
+        case Zero():
+            return Inr(lambda r: num_is(k, sym(num_stays(pars_normal(p, Num(), k, normal, run, r)))))
+        case Succ(_):
+            return Inr(lambda r: num_is(k, sym(num_stays(pars_normal(p, Num(), k, normal, run, r)))))
 
 
 # -- what is said of a term --------------------------------------------------
@@ -732,6 +824,36 @@ def app_answer[X: Type](
                     return Declined(why)
 
 
+def no_succ_part(ctx: List[Term], m: Term, none: Untyped[ctx, m], c: Term, d: Typed[ctx, Succ(m), c]) -> Empty:
+    return none(Num())(succ_part(ctx, m, c, d))
+
+
+def no_succ_num(ctx: List[Term], m: Term, p: Term, least: Least[ctx, m, p], none: NoNum[p], c: Term, d: Typed[ctx, Succ(m), c]) -> Empty:
+    """The least type of the term under a successor is not the type of numbers, so none of its types is."""
+    return none(below_num(p, least(Num())(succ_part(ctx, m, c, d))))
+
+
+def succ_answer[X: Type](norm: Norm[X], ctx: List[Term], m: Term, valid: Valid[ctx], found: Answer[X, ctx, m]) -> Answer[X, ctx, Succ(m)]:
+    match found:
+        case Has(p, dp, least):
+            match norm(ctx)(m)(p)(valid)(dp):
+                case Inl(Both(_, Pair(k, Both(run, normal)))):
+                    match num_form(p, k, run, normal):
+                        case Inl(r):
+                            return Has(
+                                Num(), OfSucc(Convert(p, 0, dp, Same(alike_reduct(p, r)), OfNum())),
+                                lambda c: lambda dc: succ_type(ctx, m, c, dc),
+                            )
+                        case Inr(none):
+                            return HasNone(lambda c: lambda d: no_succ_num(ctx, m, p, least, none, c, d))
+                case Inr(why):
+                    return Declined(why)
+        case HasNone(none):
+            return HasNone(lambda c: lambda d: no_succ_part(ctx, m, none, c, d))
+        case Declined(why):
+            return Declined(why)
+
+
 def decide[X: Type](norm: Norm[X], ctx: List[Term], t: Term, valid: Valid[ctx]) -> Answer[X, ctx, t]:
     """The least type of ``t`` with its derivation, or a proof that ``t`` has no type."""
     match t:
@@ -763,6 +885,12 @@ def decide[X: Type](norm: Norm[X], ctx: List[Term], t: Term, valid: Valid[ctx]) 
                     return Declined(why)
         case App(f, m):
             return app_answer(norm, ctx, f, m, valid, as_function(norm, ctx, f, valid, decide(norm, ctx, f, valid)), decide(norm, ctx, m, valid))
+        case Num():
+            return Has(Sort(0), OfNum(), lambda k: lambda dk: num_type(ctx, k, dk))
+        case Zero():
+            return Has(Num(), OfZero(), lambda k: lambda dk: zero_type(ctx, k, dk))
+        case Succ(m):
+            return succ_answer(norm, ctx, m, valid, decide(norm, ctx, m, valid))
 
 
 # -- whether a term has a given type -----------------------------------------

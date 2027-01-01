@@ -2,19 +2,20 @@
 
 A context lists the types of the free variables, the innermost first. The
 universes form an endless row: ``Sort(n)`` is a member of ``Sort(n + 1)``, and
-each holds the members of the ones before it.
+each holds the members of the ones before it. The type of numbers is a member of
+the first universe.
 """
 from __future__ import annotations
 from dataclasses import dataclass
 from pcc.proof.prelude import Both, Cons, Eq, Exists, List, Nil, Pair, Refl, sym, trans
 from pcc.proof.rules_fits import Fits, Same, fits_alike, fits_rename, fits_subst, fits_then, larger, prod_fits
 from pcc.proof.rules_reduction import (
-    Alike, Go, Par, ParApp, ParBeta, ParLam, ParProd, Pars, ParSort, ParVar, Stay, alike_reduct, alike_rename, alike_same,
-    alike_turn, par_put_in, par_same, target,
+    Alike, Go, Par, ParApp, ParBeta, ParLam, ParNum, ParProd, Pars, ParSort, ParSucc, ParVar, ParZero, Stay, alike_reduct,
+    alike_rename, alike_same, alike_turn, par_put_in, par_same, target,
 )
 from pcc.proof.rules_terms import (
-    App, Lam, Prod, Rename, Sort, Subst, Term, Var, ext, exts, first, ids, put_in, rename, rename_put_in, rename_shift, shift, shift_put_in,
-    subst, subst_ids, subst_put_in, subst_shift,
+    App, Lam, Num, Prod, Rename, Sort, Subst, Succ, Term, Var, Zero, ext, exts, first, ids, put_in, rename, rename_put_in, rename_shift,
+    shift, shift_put_in, subst, subst_ids, subst_put_in, subst_shift,
 )
 from pcc.proof.runtime import Data, Fn, Nat, Pi, Type, suc
 
@@ -76,6 +77,21 @@ class OfApp[ctx: List[Term], f: Term, a: Term, c: Term](Typed[ctx, App(f, a), c]
     fn: Typed[ctx, f, Prod(domain, codomain)]
     arg: Typed[ctx, a, domain]
     is_: Eq[c, put_in(codomain, a)]
+
+
+@dataclass(frozen=True)
+class OfNum[ctx: List[Term]](Typed[ctx, Num(), Sort(0)]):
+    pass
+
+
+@dataclass(frozen=True)
+class OfZero[ctx: List[Term]](Typed[ctx, Zero(), Num()]):
+    pass
+
+
+@dataclass(frozen=True)
+class OfSucc[ctx: List[Term], t: Term](Typed[ctx, Succ(t), Num()]):
+    before: Typed[ctx, t, Num()]
 
 
 @dataclass(frozen=True)
@@ -181,6 +197,12 @@ def typed_rename(ctx: List[Term], new: List[Term], rho: Rename, ok: Renames(ctx,
                 rename(rho, domain), rename(lambda x: ext(rho, x), codomain), typed_rename(ctx, new, rho, ok, f, Prod(domain, codomain), df),
                 typed_rename(ctx, new, rho, ok, a, domain, da), rename_result(rho, c, codomain, a, e),
             )
+        case (Num(), OfNum()):
+            return OfNum()
+        case (Zero(), OfZero()):
+            return OfZero()
+        case (Succ(k), OfSucc(dk)):
+            return OfSucc(typed_rename(ctx, new, rho, ok, k, Num(), dk))
         case (_, Convert(old, n, d1, fits, ds)):
             return Convert(
                 rename(rho, old), n, typed_rename(ctx, new, rho, ok, t, old, d1), fits_rename(rho, old, c, fits),
@@ -251,6 +273,12 @@ def typed_subst(ctx: List[Term], new: List[Term], s: Subst, ok: Fills(ctx, new, 
                 subst(s, domain), subst(lambda x: exts(s, x), codomain), typed_subst(ctx, new, s, ok, f, Prod(domain, codomain), df),
                 typed_subst(ctx, new, s, ok, a, domain, da), subst_result(s, c, codomain, a, e),
             )
+        case (Num(), OfNum()):
+            return OfNum()
+        case (Zero(), OfZero()):
+            return OfZero()
+        case (Succ(k), OfSucc(dk)):
+            return OfSucc(typed_subst(ctx, new, s, ok, k, Num(), dk))
         case (_, Convert(old, n, d1, fits, ds)):
             return Convert(
                 subst(s, old), n, typed_subst(ctx, new, s, ok, t, old, d1), fits_subst(s, old, c, fits),
@@ -385,6 +413,12 @@ def type_sort(ctx: List[Term], t: Term, c: Term, valid: Valid[ctx], d: Typed[ctx
                     match prod_parts(ctx, domain, codomain, Sort(n), dp):
                         case ProdPart(_, j, _, dc):
                             return Pair(j, in_place(e, typed_put_in(ctx, domain, codomain, Sort(j), a, dc, da)))
+        case (Num(), OfNum()):
+            return Pair(suc(0), OfSort())
+        case (Zero(), OfZero()):
+            return Pair(0, OfNum())
+        case (Succ(_), OfSucc(_)):
+            return Pair(0, OfNum())
         case (_, Convert(_, n, _, _, ds)):
             return Pair(n, ds)
 
@@ -461,6 +495,12 @@ def typed_par[u: Term](ctx: List[Term], t: Term, c: Term, valid: Valid[ctx], d: 
                             typed_par(ctx, Lam(d0, b), Prod(domain, codomain), valid, df, ParLam(par_same(d0), rb)),
                         )
                     ))
+        case (Num(), OfNum(), ParNum()):
+            return OfNum()
+        case (Zero(), OfZero(), ParZero()):
+            return OfZero()
+        case (Succ(k), OfSucc(dk), ParSucc(rk)):
+            return OfSucc(typed_par(ctx, k, Num(), valid, dk, rk))
         case (_, Convert(old, n, d1, fits, ds), _):
             return Convert(old, n, typed_par(ctx, t, old, valid, d1, r), fits, ds)
 

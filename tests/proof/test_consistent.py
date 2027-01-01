@@ -55,6 +55,7 @@ MUTANTS = {
     "a universe holds itself": ("sort: Pi[Nat, lambda i: Pi[Nat, lambda j: Fn[Less[i, j], ", "sort: Pi[Nat, lambda i: Pi[Nat, lambda j: Fn[Small[i, j], "),
     "a variable has members": ("    none: Pi[Term, lambda t: Fn[P(t), Empty]]", "    none: Pi[Term, lambda t: Fn[P(t), Unit]]"),
     "a universe lies above its levels": ("            return less_not_same(n - 1, one_less(larger(n, n - 1), n - 1, less))", "            return less_not_same(n, less)"),
+    "zero is a type": ("    num: Fn[Less[0, n], low(0)(Num())]", "    num: Fn[Less[0, n], low(0)(Zero())]"),
 }
 
 

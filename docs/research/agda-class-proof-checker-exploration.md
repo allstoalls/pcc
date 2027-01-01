@@ -519,7 +519,8 @@ expansion defines `__match_args__`; see `tests/python/test_match_class_patterns.
 ### The kernel's core rules, proved
 
 `pcc/proof/rules_*.py` state the kernel's own rules for variables, universes,
-function types, functions and application as data of the system, and prove:
+function types, functions and application, and for the type of numbers with zero
+and successor, as data of the system, and prove:
 
 - Two reductions of one term can be joined (`confluence`). A universe never
   equals a function type, and equal function types have equal parts.
@@ -534,21 +535,26 @@ function types, functions and application as data of the system, and prove:
 - `infer` returns a type together with its derivation, so its answers are
   correct by construction.
 - A closed term without a redex is no proof of falsity (`no_finished_proof`).
+- The type of numbers is a member of the first universe and fits only what
+  reduces to it (`above_num`, `below_num`). Each statement above holds with
+  numbers in the terms.
 
-`tests/proof/test_rules.py` states these claims again, changes nine rules or
+`tests/proof/test_rules.py` states these claims again, changes twelve rules or
 definitions and sees the proofs refused, and gives the same terms to `infer`
 and to the kernel that runs: every term of up to five symbols in three
-contexts and 4,500 larger ones, most with redexes. Both accept the same terms
-with the same types.
+contexts, 4,500 larger ones, most with redexes, and every term with numbers of
+up to four symbols in two contexts, where the kernel's `Nat` stands for the
+type of numbers. Both accept the same terms with the same types.
 
 What is not covered:
 
 - The kernel also equates a function with its expansion `x -> f(x)` and a
   record with its constructor applied to its fields. The proved rules leave
   both out, and a test shows the difference for functions.
-- These rules leave out inductive families, case trees, level parameters and
-  numerals. What is proved about them stands in the next sections, apart from
-  these rules.
+- Numbers are the one data type of these rules, and no function is defined by
+  recursion on a number yet. The rules leave out inductive families in
+  general, case trees, level parameters and numerals written as literals. What
+  is proved about them stands in the next sections, apart from these rules.
 - That every reduction of a typed term ends is not proved. That some reduction
   ends in a normal term is, in "Every typed term has a normal form" below, and
   "The core rules, decided" uses it in place of the bound that `infer` takes.
@@ -659,7 +665,9 @@ free variable that stands for a type is read as a type without members. Every
 typing rule leads from terms that belong to their types to a term that belongs to
 its type (`sound`), so a closed term of type "everything" would belong to a type
 without members (`nothing_proves_all`). This speaks of all closed terms, also
-those that still compute, where `rules_falsity.py` spoke of finished ones.
+those that still compute, where `rules_falsity.py` spoke of finished ones. The
+type of numbers is read as the terms that compute to zero or to the successor of
+such a term.
 
 How the types of one universe are read is said in a larger universe of this
 language. `stage_0` and `next_stage` build the readings one universe at a time,
@@ -674,7 +682,9 @@ it would prove its own consistency. `tests/proof/test_consistent.py` builds five
 without a redex (`typed_halts`), in any valid context. A type is read as a set of
 terms that halt and that holds every term reducing to a variable applied to
 normal arguments. A function belongs to a function type when it halts and sends
-members of the domain to members of the result.
+members of the domain to members of the result. A term belongs to the type of
+numbers when it computes to zero, to the successor of such a term, or to a
+variable applied to normal arguments.
 
 The functions of these rules carry their domain, which plain lambda terms do not,
 and a proof for plain terms says nothing about a redex inside a written domain.
@@ -685,8 +695,8 @@ The readings are built one universe at a time as in the section above (`ground`,
 `taller`), and `halts_so_high` turns `n` of them into a proof for every derivation
 and context that speak of at most `n` universes. The proof is a program: applied
 to a derivation it returns the normal form. `tests/proof/test_normal.py` builds
-five universes, reads four normal forms off the proof, one of a function whose
-domain has a redex, and sees four wrong readings refused.
+five universes, reads five normal forms off the proof, one of a function whose
+domain has a redex and one of a number, and sees six wrong readings refused.
 
 What this does not give: that every order of reduction ends, and any of the rules
 that the proved core leaves out.
@@ -711,10 +721,11 @@ decline, and `decide` passes the reason on. With `in_universes(n, ...)` the reas
 is a typed term whose derivation speaks of more than `n` universes. Where nothing
 is declined the answers are decisions (`typing_decided`, `checking_decided`).
 
-`tests/proof/test_decide.py` states the claims again, sees four wrong decisions
+`tests/proof/test_decide.py` states the claims again, sees six wrong decisions
 refused, and runs `decide` beside the kernel on every term of up to five symbols
-in three contexts and on 400 larger ones with redexes. With six universes nothing
-is declined, and both accept the same terms with the same types.
+in three contexts, on 400 larger ones with redexes, and on every term with
+numbers of up to four symbols in two contexts. With six universes nothing is
+declined, and both accept the same terms with the same types.
 
 What is not proved: a bound on the universes a derivation needs in terms of the
 term alone, which would turn the answer for `n` universes into a decision, and
@@ -727,20 +738,28 @@ without free variables:
 
 - A neutral term has a variable at its head, so no closed typed term is neutral
   (`closed_not_neutral`), and a closed typed term reduces to a universe, a
-  function type or a function (`canonical`).
+  function type, a function, the type of numbers, zero or a successor
+  (`canonical`).
 - A closed term of a function type reduces to a function (`closed_function`), and
-  a closed type to a universe or a function type (`closed_type`).
+  a closed type to a universe, a function type or the type of numbers
+  (`closed_type`).
+- A closed term of the type of numbers reduces to a numeral: zero under
+  successors (`closed_number`).
 - Falsity has no proof (`nothing_proves_falsity`): a proof would reduce to one
   without a redex, which `rules_falsity.py` excludes. This is a second proof of
   what `rules_consistent.py` shows, by normal forms and the fact that reduction
   keeps types, and like it for each number of universes.
 
 `tests/proof/test_canonical.py` states the claims again for four universes, sees
-three wrong claims refused, and runs the proofs on every closed term of up to five
+five wrong claims refused, and runs the proofs on every closed term of up to five
 symbols that has a type: each reduces to the kind of value its type asks for.
+It also runs `closed_number` on every closed term with numbers of up to six
+symbols: each that has the type of numbers reduces to a numeral, the one that
+reduction by steps ends in.
 
-The core has no data types, so there is no statement here about numbers or other
-data reducing to constructors.
+Numbers are the only data of the core so far, and nothing is computed from a
+number by recursion yet, so a closed number is a numeral that was written or
+passed through functions. There is no statement here about other data.
 
 ### The same rules in Lean, for every universe
 
@@ -758,10 +777,12 @@ of them: the reading of `n + 1` universes lives one universe above the reading o
   normalizing in every order of reduction (`Start/MLTTPTSNormal.lean`) and
   consistent (`MLTT.mlttPTS_consistent`, `Start/MLTTPTS.lean`).
 
-What this gives pcc: the hypothesis of `typing_decided` and `checking_decided`,
-that every typed term halts, is a theorem. What it does not give: pcc cannot use a
-Lean theorem, so `decide` still takes its halting proof as an argument. That the
-Lean rules are these rules is by reading the two side by side; no tool checks it.
+What this says about pcc: the hypothesis of `typing_decided` and
+`checking_decided`, that every typed term halts, is a theorem for the rules
+without numbers. The proofs of pcc do not rest on it: they stand in this language
+alone, and `decide` takes its halting proof as an argument, built for the number
+of universes that is asked for. The Lean statement has no numbers. That the Lean
+rules are these rules is by reading the two side by side; no tool checks it.
 
 ### Why recursion ends, proved and run
 

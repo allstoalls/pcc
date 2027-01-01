@@ -2,16 +2,16 @@
 
 A universe holds the members of the smaller ones, and a function type follows
 its result type. The domain of a function type and everything else must have a
-common reduct.
+common reduct; the type of numbers fits only itself.
 """
 from __future__ import annotations
 from dataclasses import dataclass
 from pcc.proof.prelude import And, Both, Empty, Eq, Exists, Pair, Refl, cong
 from pcc.proof.rules_reduction import (
-    Alike, Meet, Part, Pars, Parts, alike_reduct, alike_rename, alike_subst, alike_then, alike_turn, pars_rename,
-    pars_subst, prod_alike, prod_stays, sort_alike, sort_is_no_prod, sort_stays,
+    Alike, Meet, Part, Pars, Parts, alike_reduct, alike_rename, alike_subst, alike_then, alike_turn, num_is_no_prod,
+    num_is_no_sort, num_no_parts, num_not_sort, num_stays, pars_rename, pars_subst, prod_alike, prod_stays, sort_alike, sort_is_no_prod, sort_stays,
 )
-from pcc.proof.rules_terms import Prod, Rename, Sort, Subst, Term, ext, exts, rename, subst
+from pcc.proof.rules_terms import Num, Prod, Rename, Sort, Subst, Term, ext, exts, rename, subst
 from pcc.proof.runtime import Data, Nat, impossible, suc
 
 
@@ -355,3 +355,56 @@ def below_prod(a: Term, p: Term, q: Term, e: Fits[a, Prod(p, q)]) -> BelowProd[a
             match prod_alike(p, q, p2, q2, alike_reduct(Prod(p, q), right)):
                 case Both(same_domain, same_result):
                     return IsBelow(p1, q1, left, alike_then(p2, domain, alike_turn(same_domain)), fits_alike(q1, q2, q, result, alike_turn(same_result)))
+
+
+# -- the type of numbers fits only itself ------------------------------------
+
+
+def reaches_num(a: Term, e: Alike[a, Num()]) -> Pars[a, Num()]:
+    match e:
+        case Meet(_, left, right):
+            match num_stays(right):
+                case Refl():
+                    return left
+
+
+def no_num_here(a: Term, e: Empty) -> Pars[a, Num()]:
+    return impossible(e)
+
+
+def below_num(a: Term, e: Fits[a, Num()]) -> Pars[a, Num()]:
+    """What fits the type of numbers reduces to it."""
+    match e:
+        case Same(alike):
+            return reaches_num(a, alike)
+        case Grow(_, m, _, right, _):
+            return no_num_here(a, num_is_no_sort(m, alike_reduct(Num(), right)))
+        case Follow(_, _, p, q, _, right, _, _):
+            return no_num_here(a, num_is_no_prod(p, q, alike_reduct(Num(), right)))
+
+
+def above_num(c: Term, e: Fits[Num(), c]) -> Pars[c, Num()]:
+    """The type of numbers fits only what reduces to it."""
+    match e:
+        case Same(alike):
+            return reaches_num(c, alike_turn(alike))
+        case Grow(n, _, left, _, _):
+            return no_num_here(c, num_is_no_sort(n, alike_reduct(Num(), left)))
+        case Follow(p, q, _, _, left, _, _, _):
+            return no_num_here(c, num_is_no_prod(p, q, alike_reduct(Num(), left)))
+
+
+def num_fits_no_prod(a: Term, b: Term, e: Fits[Num(), Prod(a, b)]) -> Empty:
+    return num_no_parts(a, b, prod_stays(a, b, above_num(Prod(a, b), e)))
+
+
+def num_fits_no_sort(n: Nat, e: Fits[Num(), Sort(n)]) -> Empty:
+    return num_not_sort(n, sort_stays(n, above_num(Sort(n), e)))
+
+
+def sort_fits_no_num(n: Nat, e: Fits[Sort(n), Num()]) -> Empty:
+    return num_not_sort(n, sort_stays(n, below_num(Sort(n), e)))
+
+
+def prod_fits_no_num(a: Term, b: Term, e: Fits[Prod(a, b), Num()]) -> Empty:
+    return num_no_parts(a, b, prod_stays(a, b, below_num(Prod(a, b), e)))
