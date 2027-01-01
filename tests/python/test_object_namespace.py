@@ -298,11 +298,11 @@ def test_super_through_object_matches_cpython(tmp_path, monkeypatch, pcc_runtime
 
 
 def test_super_stops_at_an_unported_builtin_base(tmp_path, monkeypatch, pcc_runtime_archive):
-    # CPython answers these from BaseException's and dict's own namespaces,
-    # where pcc has no native __reduce__ or __class_getitem__ yet. The walk must
-    # stop at the builtin base with an explicit error rather than continue
-    # to object's namespace or report a plain AttributeError. A member the
-    # base's native namespace has, with_traceback, resolves there.
+    # CPython answers the last one from dict's own namespace, where pcc has no
+    # native __class_getitem__ yet. The walk must stop at the builtin base with
+    # an explicit error rather than continue to object's namespace or report a
+    # plain AttributeError. The members BaseException's native namespace has,
+    # with_traceback and __reduce__, resolve there.
     monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(pcc_runtime_archive))
 
     source = textwrap.dedent(
@@ -338,8 +338,7 @@ def test_super_stops_at_an_unported_builtin_base(tmp_path, monkeypatch, pcc_runt
     )
     expected = (
         "trace Traced('boom')\n"
-        "exc NotImplementedError super(): attribute '__reduce__' of builtin"
-        " base 'BaseException' is not implemented natively\n"
+        "exc (<class '__main__.Traced'>, ('boom',))\n"
         "dict NotImplementedError super(): attribute '__class_getitem__' of builtin"
         " base 'dict' is not implemented natively\n"
     )

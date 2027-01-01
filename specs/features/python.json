@@ -6546,6 +6546,34 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "python.classes.exception-reduction",
+      "title": "__reduce__ and __setstate__ of exceptions",
+      "chapter_ids": [
+        "stdlib.copy.deepcopy"
+      ],
+      "scope": "BaseException, OSError, ImportError and AttributeError have the reduction and state methods of CPython as class attributes, which a class body can bind; copy and pickle use an exception class's own __reduce__.",
+      "tests": [
+        "tests/python/test_exception_reduction.py::test_programs_print_what_cpython_prints"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:c3307bd570e1800f85d9152cd4056405e20ded8a429d55050bce57da3156d05a",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_class_members.py",
+            "sha256": "adcef1396131033479690cfd4a1ff05dfba172ee1061418004aca6e0bb491e03"
+          },
+          {
+            "path": "pcc/runtime/py/py_pickle_copy_runtime.py",
+            "sha256": "1696f2963ca53d4f23892ca7d02cc36c6bb25457c917f27c4eb3fda735608d10"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {

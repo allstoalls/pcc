@@ -6,7 +6,8 @@ object, whose namespace py_class_members.py and py_class_builtin_types.py make.
 """
 
 NATIVE_EXCEPTION_NAMESPACE_MEMBERS = frozenset((
-    "__init__", "__str__", "__repr__", "add_note", "with_traceback",
+    "__init__", "__str__", "__repr__", "__reduce__", "__setstate__", "add_note",
+    "with_traceback",
 ))
 # object's callable members (py_class_members.py, _object_namespace_build).
 NATIVE_OBJECT_NAMESPACE_MEMBERS = frozenset((

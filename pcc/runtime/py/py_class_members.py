@@ -146,6 +146,7 @@ pcc_mutex_unlock = extern("pcc_mutex_unlock", (c_ptr,), c_int64)
 pcc_gc_scheduler_root_register_handle = extern(
     "pcc_gc_scheduler_root_register_handle", (c_ptr,), c_ptr
 )
+py_list_getitem = extern("py_list_getitem", (c_ptr, c_int64), c_ptr)
 py_list_len = extern("py_list_len", (c_ptr,), c_int64)
 py_list_get = extern("py_list_get", (c_ptr, c_int64), c_ptr)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
@@ -171,6 +172,8 @@ strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 py_exc_builtin_class_if_made = extern("py_exc_builtin_class_if_made", (c_int64,), c_ptr)
 py_exc_init = extern("py_exc_init", (c_ptr, c_int64, c_ptr, c_ptr), c_int64)
 py_exc_family_str = extern("py_exc_family_str", (c_ptr, c_int64), c_ptr)
+py_exc_state = extern("py_exc_state", (c_ptr,), c_ptr)
+py_os_error_get_field = extern("py_os_error_get_field", (c_ptr, c_int64), c_ptr)
 py_exc_state_setattr = extern("py_exc_state_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 pcc_capi_exception_type = extern("pcc_capi_exception_type", (c_ptr,), c_ptr)
@@ -1769,10 +1772,15 @@ def _object_getstate_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
         elif ptr_is_null(cls) == 0 and (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_SLOTS_ONLY) != 0:
             result = _object_new_ref(global_load_ptr("py_None"))
         else:
-            result = py_obj_vars(receiver)
+            result = py_obj_getattr_maybe(receiver, cstr("__dict__"))
             if ptr_is_null(result) == 0 and py_dict_len(result) == 0:
                 py_decref(result)
-                result = _object_new_ref(global_load_ptr("py_None"))
+                result = null()
+            if ptr_is_null(result) != 0:
+                if py_err_occurred() != 0 and py_exc_matches(py_current_exception(), py_exc_builtin_class(6)) != 0:  # AttributeError
+                    py_clear_exception()
+                if py_err_occurred() == 0:
+                    result = _object_new_ref(global_load_ptr("py_None"))
         if ptr_is_null(result) == 0 and ptr_is_null(cls) == 0 and _ptr_is_instance(receiver):
             slot_values = _slot_state(receiver, cls)
             if ptr_is_null(slot_values) == 0:
@@ -2212,17 +2220,17 @@ def _builtin_namespace_names(index: int):
     if index >= _DESCRIPTOR_NAMESPACE:
         return pcc_descriptor_namespace_names(_descriptor_namespace_tag(index))
     if index == 0:
-        return cstr(' __init__ __str__ __repr__ add_note with_traceback ')
+        return cstr(' __init__ __str__ __repr__ __reduce__ __setstate__ add_note with_traceback ')
     if index == 1:
         return cstr(' __str__ ')
     if index == 3:
         return cstr(' __init__ __repr__ __hash__ __lt__ __le__ __eq__ __ne__ __gt__ __ge__ __iter__ __len__ __getitem__ __setitem__ __delitem__ __add__ __mul__ __rmul__ __contains__ __iadd__ __imul__ __reversed__ append clear copy count extend index insert pop remove reverse sort ')
     if index == 5:
-        return cstr(' __init__ __str__ ')
+        return cstr(' __init__ __str__ __reduce__ ')
     if index == 6:
-        return cstr(' __init__ __str__ __repr__ ')
+        return cstr(' __init__ __str__ __repr__ __reduce__ ')
     if index == 7:
-        return cstr(' __init__ ')
+        return cstr(' __init__ __reduce__ __getstate__ ')
     if index == 8:
         return cstr(' __init__ ')
     if index == 9:
@@ -2827,6 +2835,201 @@ def _exception_with_traceback_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     return result
 
 
+def _os_error_arguments(receiver, args):
+    """The owned ``args`` of an OSError as its constructor takes them: with
+    the file names that it took out of them."""
+    state = py_exc_state(receiver)
+    if ptr_is_null(state) != 0 or ptr_is_null(args) != 0 or py_tuple_len(args) != 2:
+        return args
+    none = global_load_ptr("py_None")
+    filename = py_os_error_get_field(state, 3)
+    filename2 = py_os_error_get_field(state, 4)
+    result = args
+    if ptr_is_null(filename) == 0 and ptr_eq(filename, none) == 0:
+        count: int = 3 if ptr_is_null(filename2) != 0 or ptr_eq(filename2, none) != 0 else 5
+        result = py_tuple_new(count)
+        if ptr_is_null(result) == 0:
+            index: int = 0
+            while index < 2:
+                item = py_tuple_get(args, index)
+                py_tuple_set_item(result, index, item)
+                py_decref(item)
+                index = index + 1
+            py_tuple_set_item(result, 2, filename)
+            if count == 5:
+                py_tuple_set_item(result, 3, none)
+                py_tuple_set_item(result, 4, filename2)
+        py_decref(args)
+    if ptr_is_null(filename) == 0:
+        py_decref(filename)
+    if ptr_is_null(filename2) == 0:
+        py_decref(filename2)
+    return result
+
+
+def _exception_state_member(receiver, state, name):
+    """``state`` (owned) with member ``name`` of the exception unless it is
+    None: a new dict for the first one. NULL on failure."""
+    value = py_obj_getattr(receiver, name)
+    if ptr_is_null(value) != 0:
+        if ptr_is_null(state) == 0:
+            py_decref(state)
+        return null()
+    if ptr_eq(value, global_load_ptr("py_None")) == 0:
+        key = py_str_new(name, strlen(name))
+        if ptr_is_null(key) == 0:
+            py_dict_set(state, key, value)
+            py_decref(key)
+    py_decref(value)
+    if py_err_occurred() != 0:
+        py_decref(state)
+        return null()
+    return state
+
+
+def _exception_state(receiver, tag: int):
+    """NEW state of an exception for pickle: its instance dict with the
+    members of ImportError or AttributeError, or None for none."""
+    attributes = py_obj_getattr_maybe(receiver, cstr("__dict__"))
+    if ptr_is_null(attributes) != 0 and py_err_occurred() != 0:
+        return null()
+    state = attributes
+    if tag == 20 or tag == 6:  # PY_EXC_IMPORTERROR, PY_EXC_ATTRIBUTEERROR
+        state = py_dict_new()
+        if ptr_is_null(attributes) == 0:
+            if ptr_is_null(state) == 0:
+                py_dict_update(state, attributes)
+            py_decref(attributes)
+        if ptr_is_null(state) == 0:
+            state = _exception_state_member(receiver, state, cstr("name"))
+        if ptr_is_null(state) == 0 and tag == 20:
+            state = _exception_state_member(receiver, state, cstr("path"))
+        if ptr_is_null(state) == 0 and tag == 20:
+            state = _exception_state_member(receiver, state, cstr("name_from"))
+        if ptr_is_null(state) == 0 and tag == 6:
+            state = _exception_state_member(receiver, state, cstr("args"))
+        if ptr_is_null(state) != 0:
+            return null()
+    if ptr_is_null(state) != 0:
+        return _object_new_ref(global_load_ptr("py_None"))
+    if py_dict_len(state) == 0:
+        py_decref(state)
+        return _object_new_ref(global_load_ptr("py_None"))
+    return state
+
+
+def _exception_reduction(receiver, tag: int):
+    """NEW ``(type, args)``, or with a state ``(type, args, state)``, which
+    AttributeError always has."""
+    args = py_obj_getattr(receiver, cstr("args"))
+    if tag == 14:  # PY_EXC_OSERROR
+        args = _os_error_arguments(receiver, args)
+    if ptr_is_null(args) != 0:
+        return null()
+    state = _exception_state(receiver, tag)
+    if ptr_is_null(state) != 0:
+        py_decref(args)
+        return null()
+    count: int = 3
+    if tag != 6 and ptr_eq(state, global_load_ptr("py_None")) != 0:
+        count = 2
+    cls = py_type_builtin(receiver)
+    result = py_tuple_new(count)
+    if ptr_is_null(result) == 0 and ptr_is_null(cls) == 0:
+        py_tuple_set_item(result, 0, cls)
+        py_tuple_set_item(result, 1, args)
+        if count == 3:
+            py_tuple_set_item(result, 2, state)
+    if ptr_is_null(cls) == 0:
+        py_decref(cls)
+    py_decref(args)
+    py_decref(state)
+    return result
+
+
+def _exception_reduce_call(args, tag: int, name):
+    """``E.__reduce__(self)`` or AttributeError's ``__getstate__(self)``."""
+    slots = stack_alloc(3 * C_POINTER_SIZE)
+    _object_call_args(args, slots)
+    result = null()
+    if _exception_receiver(slots, 1, tag, name) != 0:
+        owner = load_ptr(py_exc_builtin_class(tag), PYCLASSOBJECT_NAME_OFFSET)
+        if _member_call_check(slots, owner, name, 1, 0) == 0:
+            if load_i8(name, 2) == 103:  # "__getstate__"
+                result = _exception_state(load_ptr(slots, 0), tag)
+            else:
+                result = _exception_reduction(load_ptr(slots, 0), tag)
+    _object_call_release(slots)
+    return result
+
+
+def _exception_reduce_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _exception_reduce_call(args, 0, cstr("__reduce__"))
+
+
+def _oserror_reduce_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _exception_reduce_call(args, 14, cstr("__reduce__"))
+
+
+def _importerror_reduce_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _exception_reduce_call(args, 20, cstr("__reduce__"))
+
+
+def _attributeerror_reduce_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _exception_reduce_call(args, 6, cstr("__reduce__"))
+
+
+def _attributeerror_getstate_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _exception_reduce_call(args, 6, cstr("__getstate__"))
+
+
+def _exception_set_state(receiver, state) -> int:
+    """``setattr(receiver, key, value)`` for each item of the dict ``state``;
+    -1 on failure."""
+    items = py_dict_items(state)
+    if ptr_is_null(items) != 0:
+        return -1
+    failed: int = 0
+    count: int = py_list_len(items)
+    index: int = 0
+    while failed == 0 and index < count:
+        pair = py_list_getitem(items, index)
+        key = py_tuple_get(pair, 0)
+        value = py_tuple_get(pair, 1)
+        text = _object_name_text(null(), key)
+        if ptr_is_null(text) != 0 or py_obj_setattr(receiver, text, value) != 0 or py_err_occurred() != 0:
+            failed = -1
+        py_decref(key)
+        py_decref(value)
+        py_decref(pair)
+        index = index + 1
+    py_decref(items)
+    return failed
+
+
+def _exception_setstate_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    """``BaseException.__setstate__(self, state)``."""
+    slots = stack_alloc(3 * C_POINTER_SIZE)
+    _object_call_args(args, slots)
+    result = null()
+    if (_exception_member_receiver(slots, 1, cstr("__setstate__")) != 0
+            and _member_call_check(slots, cstr("BaseException"), cstr("__setstate__"), 1, 1) == 0):
+        state = _object_call_arg(slots, 0)
+        failed: int = 0
+        if ptr_eq(state, global_load_ptr("py_None")) == 0:
+            storage = _dict_like_storage(state)
+            if ptr_is_null(storage) != 0:
+                py_raise_owned(py_exc_new(3, cstr("state is not a dictionary")))
+                failed = -1
+            else:
+                failed = _exception_set_state(load_ptr(slots, 0), storage)
+        py_decref(state)
+        if failed == 0:
+            result = _object_new_ref(global_load_ptr("py_None"))
+    _object_call_release(slots)
+    return result
+
+
 # ---- dict ---------------------------------------------------------------------
 def _dict_member_storage(receiver, kind: int, name):
     """The dict a dict member acts on (borrowed): an exact dict itself or a
@@ -3351,13 +3554,17 @@ def _exception_namespace_fill(namespace, index: int, captures) -> int:
     """Add the members of the exceptions with members of their own."""
     if index == 5:
         return (_object_namespace_add(namespace, cstr("__init__"), py_func_new_bound(_oserror_init_entry, captures, cstr("__init__"), null()), 0)
-                | _object_namespace_add(namespace, cstr("__str__"), py_func_new_bound(_oserror_str_entry, captures, cstr("__str__"), null()), 0))
+                | _object_namespace_add(namespace, cstr("__str__"), py_func_new_bound(_oserror_str_entry, captures, cstr("__str__"), null()), 0)
+                | _object_namespace_add(namespace, cstr("__reduce__"), py_func_new_bound(_oserror_reduce_entry, captures, cstr("__reduce__"), null()), 0))
     if index == 6:
         return (_object_namespace_add(namespace, cstr("__init__"), py_func_new_bound(_importerror_init_entry, captures, cstr("__init__"), null()), 0)
                 | _object_namespace_add(namespace, cstr("__str__"), py_func_new_bound(_importerror_str_entry, captures, cstr("__str__"), null()), 0)
-                | _object_namespace_add(namespace, cstr("__repr__"), py_func_new_bound(_importerror_repr_entry, captures, cstr("__repr__"), null()), 0))
+                | _object_namespace_add(namespace, cstr("__repr__"), py_func_new_bound(_importerror_repr_entry, captures, cstr("__repr__"), null()), 0)
+                | _object_namespace_add(namespace, cstr("__reduce__"), py_func_new_bound(_importerror_reduce_entry, captures, cstr("__reduce__"), null()), 0))
     if index == 7:
-        return _object_namespace_add(namespace, cstr("__init__"), py_func_new_bound(_attributeerror_init_entry, captures, cstr("__init__"), null()), 0)
+        return (_object_namespace_add(namespace, cstr("__init__"), py_func_new_bound(_attributeerror_init_entry, captures, cstr("__init__"), null()), 0)
+                | _object_namespace_add(namespace, cstr("__reduce__"), py_func_new_bound(_attributeerror_reduce_entry, captures, cstr("__reduce__"), null()), 0)
+                | _object_namespace_add(namespace, cstr("__getstate__"), py_func_new_bound(_attributeerror_getstate_entry, captures, cstr("__getstate__"), null()), 0))
     if index == 8:
         return _object_namespace_add(namespace, cstr("__init__"), py_func_new_bound(_nameerror_init_entry, captures, cstr("__init__"), null()), 0)
     if index == 9:
@@ -3395,6 +3602,8 @@ def _builtin_namespace_build(index: int):
             status = status | _object_namespace_add(namespace, cstr("__init__"), py_func_new_bound(_exception_init_entry, captures, cstr("__init__"), null()), 0)
             status = status | _object_namespace_add(namespace, cstr("__str__"), py_func_new_bound(_exception_str_entry, captures, cstr("__str__"), null()), 0)
             status = status | _object_namespace_add(namespace, cstr("__repr__"), py_func_new_bound(_exception_repr_entry, captures, cstr("__repr__"), null()), 0)
+            status = status | _object_namespace_add(namespace, cstr("__reduce__"), py_func_new_bound(_exception_reduce_entry, captures, cstr("__reduce__"), null()), 0)
+            status = status | _object_namespace_add(namespace, cstr("__setstate__"), py_func_new_bound(_exception_setstate_entry, captures, cstr("__setstate__"), null()), 0)
             status = status | _object_namespace_add(namespace, cstr("add_note"), py_func_new_bound(_exception_add_note_entry, captures, cstr("add_note"), null()), 0)
             status = status | _object_namespace_add(namespace, cstr("with_traceback"), py_func_new_bound(_exception_with_traceback_entry, captures, cstr("with_traceback"), null()), 0)
         elif index == 1:
@@ -3549,7 +3758,10 @@ def _builtin_mro_member(cls, name, include_type: int):
     flags: int = load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET)
     if (flags & PY_FLAG_CLASS_DICT_SUBCLASS) != 0:
         return _builtin_namespace_get(2, name)
-    if ((flags & 16777216) == 0 and include_type == 0) or _names_contain(_builtin_namespace_names(0), name) == 0:
+    if (flags & 16777216) == 0 and include_type == 0:
+        return null()
+    # BaseException has every name that the others have, but for one.
+    if _names_contain(_builtin_namespace_names(0), name) == 0 and strcmp(name, cstr("__getstate__")) != 0:
         return null()
     n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
     mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
