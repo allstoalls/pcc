@@ -868,7 +868,10 @@ that has data is a field of its own type in the C record (`class_values.py`). A 
 virtual base, or with a member in the tail padding of a base, uses the caller's storage or is
 diagnosed ([tests](../tests/cpp/test_cpp_derived_class_values.py)). An object of a derived class
 initializes a base object, a parameter, a member or a result of the base type with a copy of its base part.
-A derived prvalue whose class has a destructor is diagnosed in the same place.
+When a base result has caller-owned storage, the selected constructor can bind
+the base part of a derived temporary, local, or reference. A derived temporary is
+destroyed after result construction. Initializing a trivial local from a derived
+prvalue with a destructor remains open.
 
 A conditional expression selects between objects, xvalues and class values of
 any kind. An operand of another type is converted to the class of the other one,
