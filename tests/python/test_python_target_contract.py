@@ -2,6 +2,8 @@
 
 import importlib
 import os
+from pathlib import Path
+import re
 import subprocess
 import sys as host_sys
 
@@ -15,6 +17,20 @@ import tests.python.pcc_sys_port  # noqa: F401  before pcc's sys
 from tests.python.python_target_canary import PYTHON_TARGET_SOURCE, PYTHON_TARGET_STDOUT
 
 platform, sys, sysconfig = (importlib.import_module("pcc.stdlib." + name) for name in ("platform", "sys", "sysconfig"))
+
+
+def test_extension_version_matches_python_target():
+    root = Path(__file__).resolve().parents[2] / "pcc"
+    header = (root / "include/python/Python.h").read_text()
+    macros = dict(re.findall(r"^#define (PY_\w+) (\S+)$", header, re.M))
+    target = python_target.PYTHON_TARGET_VERSION_INFO
+    assert tuple(int(macros[f"PY_{part}_VERSION"]) for part in ("MAJOR", "MINOR", "MICRO")) == target
+    assert macros["PY_VERSION"] == f'"{python_target.PYTHON_TARGET_FULL_VERSION}"'
+    runtime = (root / "runtime/py/py_capi_import_runtime.py").read_text()
+    version = int(re.search(r"^_CAPI_VERSION = (\w+)", runtime, re.M)[1], 0)
+    assert version == sys.hexversion
+    stable = (root / "runtime/py/py_capi_stable_runtime.py").read_text()
+    assert f'return cstr("{python_target.PYTHON_RUNTIME_VERSION}")' in stable
 
 
 class VersionEmitter(NativeSystemLoweringMixin):

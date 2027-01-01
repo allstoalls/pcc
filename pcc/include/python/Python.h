@@ -61,15 +61,13 @@ struct PyObject {
 #define Py_USING_UNICODE 1
 #endif
 
-/* Report a recent CPython version so version-gated compat shims (e.g. numpy's
- * bundled pythoncapi-compat/pythoncapi_compat.h) SKIP their static-inline
- * back-fills of functions pcc already provides — otherwise they static-redefine
- * pcc's non-static decls and poke fields of types pcc keeps opaque. 3.14.0 final
- * => PY_VERSION_HEX 0x030e00f0, above every back-fill gate. */
+/* Match Py_Version, Py_GetVersion() and the target in driver/python_target.py.
+ * Py_LIMITED_API independently selects the minimum version for a stable ABI. */
 #ifndef PY_MAJOR_VERSION
 #define PY_MAJOR_VERSION 3
-#define PY_MINOR_VERSION 14
-#define PY_MICRO_VERSION 0
+#define PY_MINOR_VERSION 15
+#define PY_MICRO_VERSION 3
+#define PY_VERSION "3.15.3"
 #define PY_RELEASE_LEVEL 0xF
 #define PY_RELEASE_SERIAL 0
 #endif
@@ -1041,11 +1039,8 @@ typedef struct PyBytesObject {
     char ob_sval[1];
 } PyBytesObject;
 
-/* Frame / free-threading / immortal surface. With PY_VERSION_HEX reported as
- * 3.14 the bundled pythoncapi-compat shim SKIPS its static-inline back-fills of
- * these (they would otherwise poke CPython-internal frame fields pcc keeps
- * opaque) and expects Python.h to declare them directly. All return opaque
- * pointers or scalars — none expose pcc's object layout. */
+/* Frame, free-threading and immortal APIs expose opaque pointers or scalars
+ * so extensions need not inspect the runtime's internal layouts. */
 #ifndef PyFrameObject_DEFINED
 #define PyFrameObject_DEFINED
 typedef struct _frame PyFrameObject;

@@ -81,7 +81,7 @@ py_incref = extern("py_incref", (c_ptr,), c_void)
 
 # C ABI version advertised in Python.h. Cython compares the linked runtime
 # with the headers it compiled against, independently of the host interpreter.
-_CAPI_VERSION = 0x030E00F0
+_CAPI_VERSION = 0x030F03F0
 define_global_i64("Py_Version", _CAPI_VERSION)
 
 # What a C extension gets for PyImport_ImportModule("sys").  pcc lowers a
