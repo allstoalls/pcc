@@ -184,6 +184,14 @@ def _freg(tok: str) -> tuple[int, str]:
     raise EncodeError(f"bad float register {tok!r}")
 
 
+def _scalar_freg(tok: str) -> tuple[int, str]:
+    """`_freg` for the instruction that also has half-precision registers."""
+    t = tok.strip().lower().rstrip(",")
+    if t[:1] == "h" and t[1:].isdigit() and int(t[1:]) <= 31:
+        return int(t[1:]), "h"
+    return _freg(tok)
+
+
 def _reg_kind(tok: str) -> str:
     """'x'/'w'/'d'/'s' for dispatching mixed-domain instructions."""
     t = tok.strip().lower().rstrip(",")
@@ -1383,8 +1391,11 @@ def _encode_one(line, at, labels, resolve_branch, relocations, undefined,
         raise EncodeError(f"fmov shape {line!r} not proven")
 
     if mn == "fcvt":
-        rd, kd = _freg(ops[0])
-        rn, ks = _freg(ops[1])
+        rd, kd = _scalar_freg(ops[0])
+        rn, ks = _scalar_freg(ops[1])
+        if "h" in (kd, ks) and kd != ks:  # Arm ARM, "FCVT": ftype 11 is half precision, opc the same of the result.
+            code = {"s": 0, "d": 1, "h": 3}
+            return 0x1E224000 | code[ks] << 22 | code[kd] << 15 | (rn << 5) | rd
         if kd == "d" and ks == "s":
             return 0x1E22C000 | (rn << 5) | rd
         if kd == "s" and ks == "d":

@@ -17,7 +17,7 @@ from pcc.backend.arm64_instruction import _SCALAR_FP_BINARY
 _OPERANDS = {
     "r": r"([wx])(?:[12]?[0-9]|30|zr)", "x": r"x(?:[12]?[0-9]|30|zr)", "w": r"w(?:[12]?[0-9]|30|zr)",
     "g": r"([wx])(?:[12]?[0-9]|30)", "f": r"([sd])(?:[12]?[0-9]|3[01])", "d": r"d(?:[12]?[0-9]|3[01])", "e": r"s(?:[12]?[0-9]|3[01])",
-    "q": r"q(?:[12]?[0-9]|3[01])", "i": r"#-?(?:0x[0-9a-f]+|[0-9]+)", "l": r"Lpcc_asm_[0-9]+_[0-9]+",
+    "h": r"h(?:[12]?[0-9]|3[01])", "q": r"q(?:[12]?[0-9]|3[01])", "i": r"#-?(?:0x[0-9a-f]+|[0-9]+)", "l": r"Lpcc_asm_[0-9]+_[0-9]+",
     "c": r"eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le", "z": r"lsl #[0-9]+", "s": r"(?:lsl|lsr|asr) #[0-9]+",
     "t": r"(?:lsl|lsr|asr|ror) #[0-9]+", "b": r"\[(?:x(?:[12]?[0-9]|30)|sp)\]",
     "m": r"\[(?:x(?:[12]?[0-9]|30)|sp)(?:, #-?(?:0x[0-9a-f]+|[0-9]+))?\]",
@@ -33,7 +33,7 @@ _FORMS = {
     "ldxrb ldxrh ldaxrb ldaxrh ldarb ldarh stlrb stlrh": "wb", "stxr stlxr": "wrb", "stxrb stxrh stlxrb stlxrh": "wwb",
     "adr": "xl", "b": "l", "cbz cbnz": "rl", "tbz tbnz": "ril", "br blr": "x", "nop yield clrex isb": "", "dmb": "y", "dsb": "y",
     "mrs": "xy", "msr": "yx", "svc brk": "i", " ".join(_SCALAR_FP_BINARY): "fff", "fcmp": "ff", "fcsel": "fffc",
-    "fneg fabs fsqrt frintn frintp frintm frintz": "ff", "fmov": "ff ew we dx xd", "fcvt": "de ed",
+    "fneg fabs fsqrt frintn frintp frintm frintz": "ff", "fmov": "ff ew we dx xd", "fcvt": "de ed eh dh he hd",
     "scvtf ucvtf": "fr", "fcvtzs fcvtzu": "rf",
 }
 FORMS = {mnemonic: tuple(forms.split()) or ("",) for names, forms in _FORMS.items() for mnemonic in names.split()}

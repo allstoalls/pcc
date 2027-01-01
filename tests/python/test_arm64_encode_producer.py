@@ -96,6 +96,14 @@ def test_register_literals_and_text_reference(args, text, word):
     assert assemble_text("  " + text + "\n").code == word.to_bytes(4, "little")
 
 
+@pytest.mark.parametrize("text, word", [  # The words are clang's. Only assembly text has these registers.
+    ("fcvt h9, s10", 0x1E23C149), ("fcvt s9, h10", 0x1EE24149),
+    ("fcvt d9, h10", 0x1EE2C149), ("fcvt h9, d10", 0x1E63C149),
+])
+def test_half_precision_conversions(text, word):
+    assert assemble_text("  " + text + "\n").code == word.to_bytes(4, "little")
+
+
 @pytest.mark.parametrize("args, text, word", [
     (("mov", "x9", "", -1), "mov x9, #-1", 0x92800009),
     (("mov", "w9", "", 65535), "mov w9, #65535", 0x529FFFE9),
@@ -127,7 +135,7 @@ def test_immediate_literals_and_text_reference(args, text, word):
     ("fmax", "d0", "d1", "s2"),
     ("fmov", "d0", "w1"), ("fmov", "d0", "SP"),
     ("scvtf", "d0", "sp"), ("fcvtzu", "wsp", "s1"),
-    ("fcvt", "s0", "s1"),
+    ("fcvt", "s0", "s1"), ("fcvt", "h0", "h1"), ("fadd", "h0", "h1", "h2"),
     ("csel", "x0", "x1", "x2", "invalid"),
     ("mul", "x0", "x1", "x2", "", 1),
     ("add", "x0", "x1", "x2", "", 1, 3),

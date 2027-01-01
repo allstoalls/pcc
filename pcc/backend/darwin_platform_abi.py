@@ -37,11 +37,12 @@ _madvise _mmap _mprotect _msync _munmap _getpagesize
 _clock_getres _clock_gettime _clock_settime _gettimeofday _nanosleep
 _alarm _getitimer _pause _setitimer _times _arc4random_buf _getentropy _CCRandomGenerateBytes
 _access _chdir _chflags _chmod _chown _chroot _close _close$NOCANCEL _closedir _dup _dup2
-_faccessat _fchdir _fchmod _fchmodat _fchown _fchownat _fcntl _fcopyfile
+_copyfile_state_alloc _copyfile_state_free _copyfile_state_get
+_faccessat _fchdir _fchmod _fchmodat _fchown _fchownat _fclonefileat _fcntl _fcopyfile
 _fdopendir _dirfd _flock _fpathconf _fstat _fstatat _fstatvfs _fsync _ftruncate
 _statfs _fstatfs _getfsstat _getmntinfo _futimens _lchown _lutimes _getcwd _ioctl _isatty _lchflags _lchmod _link _linkat _lockf
 _lseek _lstat _mkdir _mkdirat _mkfifoat _mknodat _open _openat _opendir
-_pathconf _pipe _pread _preadv _pwrite _pwritev _read _readdir _readlink
+_pathconf _pipe _pread _preadv _pwrite _pwritev _read _readdir _readdir_r _readlink
 _readlinkat _readv _rename _renameat _rewinddir _rmdir _stat _statvfs
 _symlink _symlinkat _sync _truncate _umask _unlink _unlinkat _utimensat
 _write _writev _grantpt _login_tty _posix_openpt _ptsname_r _tcdrain
@@ -70,7 +71,8 @@ _posix_spawn _posix_spawn_file_actions_addchdir_np
 _posix_spawn_file_actions_addclose _posix_spawn_file_actions_adddup2
 _posix_spawn_file_actions_addopen _posix_spawn_file_actions_destroy
 _posix_spawn_file_actions_init _posix_spawnattr_destroy _posix_spawnattr_init
-_posix_spawnattr_setflags _posix_spawnattr_setpgroup
+_posix_spawnattr_setflags _posix_spawnattr_setpgroup _posix_spawnattr_setsigdefault
+_posix_spawnattr_setsigmask _posix_spawnp
 _pthread_atfork _pthread_attr_destroy _pthread_attr_init _pthread_attr_setdetachstate _pthread_attr_setstacksize
 _pthread_cancel _pthread_cond_broadcast _pthread_cond_destroy _pthread_cond_init
 _pthread_cond_signal _pthread_cond_timedwait _pthread_cond_timedwait_relative_np
