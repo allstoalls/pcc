@@ -19,7 +19,7 @@ def test_current_cell_heap_sources():
 def test_independent_small_cell_heap_agreement(tmp_path):
     cert=tmp_path/"small-cell-heap-agreement.cert"
     for command in (
-        ["-m","pcc.proof","export",str(cert),str(PROOF/"gc_small_cell_heap_agreement.py")],
+        ["-m","pcc.proof","export",str(cert),str(PROOF/"gc_small_cell_heap_agreement.py"),str(PROOF/"gc_cell_reuse_heap_identity.py")],
         ["-m","pcc.proof.recheck",str(cert)],
     ):
         result=subprocess.run([sys.executable,*command],capture_output=True,text=True,timeout=1800)
