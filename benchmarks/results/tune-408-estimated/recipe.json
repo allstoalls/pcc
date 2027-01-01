@@ -1,0 +1,1 @@
+{"holdout_seed":"f3624b4955cb35110c6e3a87fdb9ba5f","holdout_sha256":"8960c24be3dc0afedc94e8512dcc0b2cc12129b042986e9b468460a77393078c","holdout_size":96,"rounds":6,"schema":"pcc.optimizer.evolution.v1","seal":"75082cfe065766f6072d58cfcddd5eae4799ee2f88088ce5e0bbd2c9e1cf5be5","target":"arm64-apple-darwin","training_seed":"3197c99dfc0f420d1ec5f43bf036c364","training_size":96}

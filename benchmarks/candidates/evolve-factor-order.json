@@ -7,9 +7,159 @@
     "direction": "decrease",
     "probe": "Freeze a policy on 96 serial arithmetic programs, then compare it to stock and use-count order on 96 independently generated balanced programs without another selection."
   },
-  "paths": ["scripts/pcc_tune.py", "scripts/tune_evolution"],
-  "commits": [],
-  "attempts": [],
+  "paths": [
+    "scripts/pcc_tune.py",
+    "scripts/tune_evolution"
+  ],
+  "commits": [
+    "2eac43cc9f6d33cc904101582ed27eb6cc8c2fda"
+  ],
+  "attempts": [
+    {
+      "date": "2027-01-02",
+      "base": "4da8d23da86da0bf70d3ac02614c438ff106fd87",
+      "trial": "2eac43cc9f6d33cc904101582ed27eb6cc8c2fda",
+      "workload": "estimated holdout-1, fixed vs learned, Darwin arm64 self",
+      "metric": "median retired instructions per batch",
+      "before": 119750382,
+      "after": 119541500,
+      "verdict": "inconclusive",
+      "evidence": "benchmarks/results/tune-408-estimated/counts.json",
+      "note": "4/5 wins, 1.5991% control noise. Relative to fixed within the same compiler."
+    },
+    {
+      "date": "2027-01-02",
+      "base": "4da8d23da86da0bf70d3ac02614c438ff106fd87",
+      "trial": "2eac43cc9f6d33cc904101582ed27eb6cc8c2fda",
+      "workload": "estimated holdout-1, stock vs learned, Darwin arm64 self",
+      "metric": "median retired instructions per batch",
+      "before": 129709461,
+      "after": 119541500,
+      "verdict": "gain",
+      "evidence": "benchmarks/results/tune-408-estimated/counts.json",
+      "note": "5/5 wins, 0.5498% control noise. Relative to stock within the same compiler."
+    },
+    {
+      "date": "2027-01-02",
+      "base": "4da8d23da86da0bf70d3ac02614c438ff106fd87",
+      "trial": "2eac43cc9f6d33cc904101582ed27eb6cc8c2fda",
+      "workload": "estimated holdout-16, fixed vs learned, Darwin arm64 self",
+      "metric": "median retired instructions per batch",
+      "before": 1748943309,
+      "after": 1748684772,
+      "verdict": "inconclusive",
+      "evidence": "benchmarks/results/tune-408-estimated/counts.json",
+      "note": "3/5 wins, 0.1456% control noise. Relative to fixed within the same compiler."
+    },
+    {
+      "date": "2027-01-02",
+      "base": "4da8d23da86da0bf70d3ac02614c438ff106fd87",
+      "trial": "2eac43cc9f6d33cc904101582ed27eb6cc8c2fda",
+      "workload": "estimated holdout-16, stock vs learned, Darwin arm64 self",
+      "metric": "median retired instructions per batch",
+      "before": 1913566386,
+      "after": 1748684772,
+      "verdict": "gain",
+      "evidence": "benchmarks/results/tune-408-estimated/counts.json",
+      "note": "5/5 wins, 0.1446% control noise. Relative to stock within the same compiler."
+    },
+    {
+      "date": "2027-01-02",
+      "base": "4da8d23da86da0bf70d3ac02614c438ff106fd87",
+      "trial": "2eac43cc9f6d33cc904101582ed27eb6cc8c2fda",
+      "workload": "estimated holdout-4, fixed vs learned, Darwin arm64 self",
+      "metric": "median retired instructions per batch",
+      "before": 445444903,
+      "after": 445165094,
+      "verdict": "inconclusive",
+      "evidence": "benchmarks/results/tune-408-estimated/counts.json",
+      "note": "2/5 wins, 0.2358% control noise. Relative to fixed within the same compiler."
+    },
+    {
+      "date": "2027-01-02",
+      "base": "4da8d23da86da0bf70d3ac02614c438ff106fd87",
+      "trial": "2eac43cc9f6d33cc904101582ed27eb6cc8c2fda",
+      "workload": "estimated holdout-4, stock vs learned, Darwin arm64 self",
+      "metric": "median retired instructions per batch",
+      "before": 486160998,
+      "after": 445165094,
+      "verdict": "gain",
+      "evidence": "benchmarks/results/tune-408-estimated/counts.json",
+      "note": "5/5 wins, 0.1156% control noise. Relative to stock within the same compiler."
+    },
+    {
+      "date": "2027-01-02",
+      "base": "4da8d23da86da0bf70d3ac02614c438ff106fd87",
+      "trial": "2eac43cc9f6d33cc904101582ed27eb6cc8c2fda",
+      "workload": "estimated training-1, fixed vs learned, Darwin arm64 self",
+      "metric": "median retired instructions per batch",
+      "before": 111792478,
+      "after": 110390231,
+      "verdict": "gain",
+      "evidence": "benchmarks/results/tune-408-estimated/counts.json",
+      "note": "5/5 wins, 0.4786% control noise. Relative to fixed within the same compiler."
+    },
+    {
+      "date": "2027-01-02",
+      "base": "4da8d23da86da0bf70d3ac02614c438ff106fd87",
+      "trial": "2eac43cc9f6d33cc904101582ed27eb6cc8c2fda",
+      "workload": "estimated training-1, stock vs learned, Darwin arm64 self",
+      "metric": "median retired instructions per batch",
+      "before": 119951144,
+      "after": 110390231,
+      "verdict": "gain",
+      "evidence": "benchmarks/results/tune-408-estimated/counts.json",
+      "note": "5/5 wins, 1.3379% control noise. Relative to stock within the same compiler."
+    },
+    {
+      "date": "2027-01-02",
+      "base": "4da8d23da86da0bf70d3ac02614c438ff106fd87",
+      "trial": "2eac43cc9f6d33cc904101582ed27eb6cc8c2fda",
+      "workload": "estimated training-16, fixed vs learned, Darwin arm64 self",
+      "metric": "median retired instructions per batch",
+      "before": 1623201760,
+      "after": 1603528017,
+      "verdict": "gain",
+      "evidence": "benchmarks/results/tune-408-estimated/counts.json",
+      "note": "5/5 wins, 0.1260% control noise. Relative to fixed within the same compiler."
+    },
+    {
+      "date": "2027-01-02",
+      "base": "4da8d23da86da0bf70d3ac02614c438ff106fd87",
+      "trial": "2eac43cc9f6d33cc904101582ed27eb6cc8c2fda",
+      "workload": "estimated training-16, stock vs learned, Darwin arm64 self",
+      "metric": "median retired instructions per batch",
+      "before": 1754852532,
+      "after": 1603528017,
+      "verdict": "gain",
+      "evidence": "benchmarks/results/tune-408-estimated/counts.json",
+      "note": "5/5 wins, 0.3505% control noise. Relative to stock within the same compiler."
+    },
+    {
+      "date": "2027-01-02",
+      "base": "4da8d23da86da0bf70d3ac02614c438ff106fd87",
+      "trial": "2eac43cc9f6d33cc904101582ed27eb6cc8c2fda",
+      "workload": "estimated training-4, fixed vs learned, Darwin arm64 self",
+      "metric": "median retired instructions per batch",
+      "before": 413893805,
+      "after": 408590720,
+      "verdict": "gain",
+      "evidence": "benchmarks/results/tune-408-estimated/counts.json",
+      "note": "5/5 wins, 0.1772% control noise. Relative to fixed within the same compiler."
+    },
+    {
+      "date": "2027-01-02",
+      "base": "4da8d23da86da0bf70d3ac02614c438ff106fd87",
+      "trial": "2eac43cc9f6d33cc904101582ed27eb6cc8c2fda",
+      "workload": "estimated training-4, stock vs learned, Darwin arm64 self",
+      "metric": "median retired instructions per batch",
+      "before": 446710899,
+      "after": 408590720,
+      "verdict": "gain",
+      "evidence": "benchmarks/results/tune-408-estimated/counts.json",
+      "note": "5/5 wins, 0.2009% control noise. Relative to stock within the same compiler."
+    }
+  ],
   "status": "open",
-  "next": "Run the registered two-cohort experiment and audit both native controls at three sizes."
+  "next": "The IR estimate improved but did not predict a resolved advantage against the fixed policy on holdout. Train against emitted loop work on two fresh cohorts. Keep the original receipts."
 }

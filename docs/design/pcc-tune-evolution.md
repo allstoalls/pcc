@@ -57,6 +57,15 @@ unseen application domains.
 
 ## Reproduction
 
+The [first recipe](../../benchmarks/results/tune-408-estimated/recipe.json)
+and [counts](../../benchmarks/results/tune-408-estimated/counts.json) belong
+to 2eac43cc9f. The first experiment failed its transfer criterion. At 16n
+the learned policy reduced instructions by 8.62% against stock on both
+cohorts. Against fixed it saved 1.21% in training and only 0.015% on the
+holdout with 0.146% control noise and three wins. A 1.49% improvement in
+estimated holdout cost did not establish an instruction win. The result
+includes all five holdout cases with a worse estimate than fixed.
+
 Run from the recorded checkout. The new directory must not exist. Save the
 printed seal outside the campaign before starting the judge. The coordinator
 runs the native measurement under the normal process-tree guard and lock.
