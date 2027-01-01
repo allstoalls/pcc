@@ -66,19 +66,28 @@ def type_start(tokens, end, names):
 
 
 def opening_of(tokens, index):
-    """The index of the bracket that the one at `index` closes, or None."""
-    depth = 0
+    """The index of the bracket that the one at `index` closes, or None.
+
+    Between two parentheses `<` and `>` can compare: there only a pair of them is a list."""
+    closing = []
     while index > 0:
         value = tokens[index].value
-        if value in (">", ")", "]", "}"):
-            depth += 1
+        if value in (")", "]", "}", ">"):
+            closing.append(value)
         elif value == ">>":
-            depth += 2
-        elif value in ("<", "(", "[", "{"):
-            depth -= 1
-            if depth <= 0:
-                return index
+            closing += (">", ">")
+        elif value == "<":
+            if closing[-1] == ">":
+                closing.pop()
+        elif value in ("(", "[", "{"):
+            while closing and closing[-1] == ">":
+                closing.pop()
+            if not closing:
+                return None  # A comparison.
+            closing.pop()
         elif value == ";":
             return None
+        if not closing:
+            return index
         index -= 1
     return None

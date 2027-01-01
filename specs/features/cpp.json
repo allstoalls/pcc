@@ -9609,7 +9609,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:824a150c0624149c9c284994a437cf239f97d84a4a3dc094b8f10d002e623656",
+        "source_revision": "sha256:c409323ad50c3e6e3684ae07f4c2668d54b5ffc54f3af9f3f9e93c2f1da47dfa",
         "sources": [
           {
             "path": "pcc/frontends/cpp/constinit.py",
@@ -9621,7 +9621,7 @@
           },
           {
             "path": "pcc/frontends/cpp/specifier_order.py",
-            "sha256": "4ec3c793445bde0c6413513cd940e2b0670e6ce934aada2eb2fd63842f896da8"
+            "sha256": "23dc3dafca1e920d3bad591e10f543b6758de3395806ec9ded64135444e107bf"
           }
         ]
       },

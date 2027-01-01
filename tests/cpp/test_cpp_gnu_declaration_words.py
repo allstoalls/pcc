@@ -91,6 +91,23 @@ int cpp_test_entry() {
   return r;
 }
 '''),
+    ('comparisons_in_a_template_header', 50, '''
+typedef unsigned long size_t;
+template <bool C> struct EnableIfT {}; template <> struct EnableIfT<true> { using type = void; };
+template <bool C> using EnableIf = typename EnableIfT<C>::type;
+template <class T, size_t N> struct Simd { using type = T; static constexpr size_t lanes() { return N; } };
+template <class T, size_t N> struct Vec { T raw[N]; };
+template <class D> using VecOf = Vec<typename D::type, D::lanes()>;
+template <class D, EnableIf<((sizeof(typename D::type) * D::lanes()) < (16) ? 8 : 16) / 4 == (2)> * = nullptr>
+inline VecOf<D> within(D, VecOf<D> v) { v.raw[0] += 10; return v; }
+template <class D, EnableIf<((16) > (4 * D::lanes()) ? 8 : 16) / 4 == (4)> * = nullptr>
+constexpr inline VecOf<D> within(D, VecOf<D> v) { v.raw[0] += 20; return v; }
+template <class T, int N = (1 < 2 ? 3 : 4)> T static pick(T a) { return a + N; }
+int cpp_test_entry() {
+  Vec<int, 2> a{{3, 4}}; Vec<int, 4> b{{5, 6, 7, 8}};
+  return within(Simd<int, 2>(), a).raw[0] + within(Simd<int, 4>(), b).raw[0] + pick(9);
+}
+'''),
 )
 VALID = (
     'struct S { int a; }; int f(const S & __restrict s, S &__restrict__ t, S *__restrict p, int '
