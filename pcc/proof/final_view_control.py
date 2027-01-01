@@ -15,7 +15,7 @@ from pcc.proof.collector_hold import Went,over
 from pcc.proof.collector_select import unmarked
 from pcc.proof.collector_batch import length
 from pcc.proof.collector_dispose import Deal,Retired,after,run_of,disposes_batch
-from pcc.proof.collector_end_to_end import Prepared,complete_ready,rebase_hold,transport_marks,marks_from_late_frame,node_word,subsequent
+from pcc.proof.collector_end_to_end import Prepared,complete_ready,rebase_hold,transport_marks,marks_from_late_frame,node_word,subsequent,rearm_site
 from pcc.proof.collector_verdict import listed,graph
 from pcc.proof.collector_progress import seen,covered_stays
 from pcc.proof.collector_safety import Marked
@@ -38,14 +38,14 @@ class Control[d:Deal,fuel:Nat,events:List[AdmissionEvent],middle:Memory,g:Fn[Nat
 class NoViews[d:Deal,fuel:Nat,events:List[AdmissionEvent],middle:Memory,g:Fn[Nat,Flags],
         prepare:Fn[Memory,Ptr,Out[Unit]]](Control[d,fuel,events,middle,g,prepare,middle]):
     zero:Eq[classify(events,False,False),nonneg(0)]
-    kept:Kept[d.j.s,g,d.counts,middle]
+    kept:Kept[rearm_site(d,middle),g,d.counts,middle]
     weak:Pi[Nat,lambda v:Fn[Eq[listed(v,d.items),True],Eq[weak_bit(g(v)),unmarked(g(v))]]]
 
 @dataclass(frozen=True)
 class DeadViews[d:Deal,fuel:Nat,events:List[AdmissionEvent],middle:Memory,g:Fn[Nat,Flags],
         prepare:Fn[Memory,Ptr,Out[Unit]],ending:Memory](Control[d,fuel,events,middle,g,prepare,ending]):
     positive:Eq[classify(events,False,False),nonneg(1)]
-    kept:Kept[d.j.s,g,d.counts,middle]
+    kept:Kept[rearm_site(d,middle),g,d.counts,middle]
     weak:Pi[Nat,lambda v:Fn[Eq[listed(v,d.items),True],Eq[weak_bit(g(v)),unmarked(g(v))]]]
     rows:List[PrepRow]
     selection:SelectionTrace[d.j.s.k,d.j.s.w,middle,d.j.desk,d.j.start,0,length(d.items),fuel,prepare,rows,ending]
@@ -54,7 +54,7 @@ class DeadViews[d:Deal,fuel:Nat,events:List[AdmissionEvent],middle:Memory,g:Fn[N
 class RetainedViews[d:Deal,fuel:Nat,events:List[AdmissionEvent],middle:Memory,g:Fn[Nat,Flags],
         prepare:Fn[Memory,Ptr,Out[Unit]],ending:Memory](Control[d,fuel,events,middle,g,prepare,ending]):
     negative:Eq[classify(events,False,False),nonneg(0)-nonneg(1)]
-    rearm:Went[d.j.s,over(lambda f:raw_rearmed(f),g,d.items),d.counts,
+    rearm:Went[rearm_site(d,middle),over(lambda f:raw_rearmed(f),g,d.items),d.counts,
         rearm_raw_weak_candidates(fuel,d.j.s.w,middle,At(d.j.desk,d.j.start),nonneg(length(d.items)))]
     rows:List[PrepRow]
     selection:SelectionTrace[d.j.s.k,d.j.s.w,rearm.after,d.j.desk,d.j.start,0,length(d.items),fuel,prepare,rows,ending]
@@ -75,7 +75,7 @@ def control_flags(d:Deal,fuel:Nat,events:List[AdmissionEvent],middle:Memory,g:Fn
 
 def control_kept(d:Deal,fuel:Nat,events:List[AdmissionEvent],middle:Memory,g:Fn[Nat,Flags],
         prepare:Fn[Memory,Ptr,Out[Unit]],ending:Memory,control:Control[d,fuel,events,middle,g,prepare,ending])->Kept[
-        d.j.s,control_flags(d,fuel,events,middle,g,prepare,ending,control),d.counts,
+        rearm_site(d,middle),control_flags(d,fuel,events,middle,g,prepare,ending,control),d.counts,
         control_memory(d,fuel,events,middle,g,prepare,ending,control)]:
     match control:
         case NoViews(_,kept,_):return kept
@@ -167,7 +167,7 @@ def physical_final_disposal(d:Deal,fuel:Nat,m:Memory,origin:Memory,left:Fn[Nat,I
                     trans(late.nodes(d.j.s.k.node(v))(16)(node_is_node(prep.index,v,live)),
                         control_frame(d,fuel,events,middle,g,prepare,ending,control,prep.index)(v)(live))))
             marks=transport_marks(d,held,g,checked,lambda v:lambda here:sym(trans(
-                marks_from_late_frame(d,control_flags(d,fuel,events,middle,g,prepare,ending,control),
+                marks_from_late_frame(d,middle,control_flags(d,fuel,events,middle,g,prepare,ending,control),
                     control_memory(d,fuel,events,middle,g,prepare,ending,control),
                     control_kept(d,fuel,events,middle,g,prepare,ending,control),prep,frame,tracked,v,here),
                 control_marks(d,fuel,events,middle,g,prepare,ending,control,v))))
@@ -237,21 +237,21 @@ def preserved_inputs(d:Deal,fuel:Nat,m:Memory,origin:Memory,left:Fn[Nat,Int],eve
         middle:Memory,f:Fn[Nat,Flags],g:Fn[Nat,Flags],
         overlay:Overlay[d.j.s.w,d.j.s.k,d.active,d.refs,origin,left,d.j.desk,d.j.start,0,length(d.items),fuel,m,nonneg(0),events,f,middle,g],
         unchanged:Eq[classify(events,False,False)<nonneg(0),False],
-        prior:Kept[d.j.s,f,d.counts,m],
+        prior:Kept[rearm_site(d,m),f,d.counts,m],
         weak:Pi[Nat,lambda v:Fn[Eq[listed(v,d.items),True],Eq[weak_bit(f(v)),unmarked(f(v))]]])->And[
-        Kept[d.j.s,g,d.counts,middle],
+        Kept[rearm_site(d,middle),g,d.counts,middle],
         Pi[Nat,lambda v:Fn[Eq[listed(v,d.items),True],Eq[weak_bit(g(v)),unmarked(g(v))]]]]:
     match nonnegative_admission_frame(d.j.s.w,d.j.s.k,d.active,d.refs,origin,left,d.j.desk,d.j.start,length(d.items),
             fuel,m,events,f,middle,g,overlay,unchanged):
         case Both(same_memory,same_flags):
-            kept=subst(lambda memory:Kept[d.j.s,f,d.counts,memory],sym(same_memory),prior)
-            return Both(subst(lambda labels:Kept[d.j.s,labels,d.counts,middle],sym(same_flags),kept),
+            kept=subst(lambda memory:Kept[rearm_site(d,memory),f,d.counts,memory],sym(same_memory),prior)
+            return Both(subst(lambda labels:Kept[rearm_site(d,middle),labels,d.counts,middle],sym(same_flags),kept),
                 subst(lambda labels:weak_motive(d,labels),sym(same_flags),weak))
 
 def no_view_control(d:Deal,fuel:Nat,m:Memory,origin:Memory,left:Fn[Nat,Int],events:List[AdmissionEvent],
         middle:Memory,f:Fn[Nat,Flags],g:Fn[Nat,Flags],
         overlay:Overlay[d.j.s.w,d.j.s.k,d.active,d.refs,origin,left,d.j.desk,d.j.start,0,length(d.items),fuel,m,nonneg(0),events,f,middle,g],
-        prior:Kept[d.j.s,f,d.counts,m],weak:Pi[Nat,lambda v:Fn[Eq[listed(v,d.items),True],Eq[weak_bit(f(v)),unmarked(f(v))]]],
+        prior:Kept[rearm_site(d,m),f,d.counts,m],weak:Pi[Nat,lambda v:Fn[Eq[listed(v,d.items),True],Eq[weak_bit(f(v)),unmarked(f(v))]]],
         zero:Eq[classify(events,False,False),nonneg(0)],prepare:Fn[Memory,Ptr,Out[Unit]])->Control[d,fuel,events,middle,g,prepare,middle]:
     unchanged:Eq[classify(events,False,False)<nonneg(0),False]=rewrite(zero,Refl())
     match preserved_inputs(d,fuel,m,origin,left,events,middle,f,g,overlay,unchanged,prior,weak):
@@ -260,7 +260,7 @@ def no_view_control(d:Deal,fuel:Nat,m:Memory,origin:Memory,left:Fn[Nat,Int],even
 def dead_view_control(d:Deal,fuel:Nat,m:Memory,origin:Memory,left:Fn[Nat,Int],events:List[AdmissionEvent],
         middle:Memory,f:Fn[Nat,Flags],g:Fn[Nat,Flags],
         overlay:Overlay[d.j.s.w,d.j.s.k,d.active,d.refs,origin,left,d.j.desk,d.j.start,0,length(d.items),fuel,m,nonneg(0),events,f,middle,g],
-        prior:Kept[d.j.s,f,d.counts,m],weak:Pi[Nat,lambda v:Fn[Eq[listed(v,d.items),True],Eq[weak_bit(f(v)),unmarked(f(v))]]],
+        prior:Kept[rearm_site(d,m),f,d.counts,m],weak:Pi[Nat,lambda v:Fn[Eq[listed(v,d.items),True],Eq[weak_bit(f(v)),unmarked(f(v))]]],
         positive:Eq[classify(events,False,False),nonneg(1)],prepare:Fn[Memory,Ptr,Out[Unit]],rows:List[PrepRow],ending:Memory,
         selection:SelectionTrace[d.j.s.k,d.j.s.w,middle,d.j.desk,d.j.start,0,length(d.items),fuel,prepare,rows,ending])->Control[
         d,fuel,events,middle,g,prepare,ending]:

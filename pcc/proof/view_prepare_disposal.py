@@ -12,7 +12,7 @@ from pcc.proof.prelude import Eq,List,Refl,Unit
 from pcc.proof.memory import Memory,Flags,Out,At,bind
 from pcc.proof.collector_verdict import listed,graph
 from pcc.proof.collector_refinement import covered
-from pcc.proof.collector_end_to_end import actual_recheck,Prepared
+from pcc.proof.collector_end_to_end import actual_recheck,Prepared,rearm_site
 from pcc.proof.collector_recheck import Judged
 from pcc.proof.collector_dispose import Deal,Retired,after,fuel_of
 from pcc.proof.collector_hold import Went,over
@@ -36,7 +36,7 @@ def disposal_with_scalar_frame(d:Deal,rows:List[Lease],initial:Memory,left:Fn[Na
         trace:RosterTrace[d.j.s.w,d.j.s.k,d.active,d.refs,initial,left,rows,verdict.after,verdict.g,scan_end,scan_flags],
         root_same:Eq[lambda v:oldroot(v) or external_seen(rows,v),d.rooted],
         cover:Pi[Nat,lambda v:Fn[Eq[listed(v,d.items),True],Eq[covered(d.j.s.k,d.active,verdict.g,v),True]]],
-        rearm:Went[d.j.s,over(lambda f:raw_rearmed(f),scan_flags,d.items),d.counts,
+        rearm:Went[rearm_site(d,scan_end),over(lambda f:raw_rearmed(f),scan_flags,d.items),d.counts,
             rearm_raw_weak_candidates(fuel_of(d),d.j.s.w,scan_end,At(d.j.desk,d.j.start),nonneg(length(d.items)))],
         scalar_rows:List[PrepRow],prepared_memory:Memory,
         preparation:PreparedRows[d.j.s.k,rearm.after,scalar_rows,prepared_memory],

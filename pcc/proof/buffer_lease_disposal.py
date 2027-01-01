@@ -69,7 +69,7 @@ from pcc.proof.collector_safety import Marked
 from pcc.proof.collector_dispose import Deal,Retired,after,fuel_of,run_of,disposes_batch
 from pcc.proof.collector_end_to_end import (
     Prepared,complete_ready,rebase_hold,transport_marks,marks_from_late_frame,
-    subsequent,node_word,actual_recheck,
+    subsequent,node_word,actual_recheck,rearm_site,rearm_apart,rearm_desk,
 )
 from pcc.proof.collector_ground import node_is_node,Parted,Kept,touched
 from pcc.proof.collector_hold import Went,Goes,Spread,over
@@ -83,10 +83,11 @@ from pcc.proof.late_weakref import Late,late_program
 
 def actual_raw_rearm(d:Deal,g:Fn[Nat,Flags],m:Memory,apart:Parted[d.j.s],
         desk:Pi[Nat,lambda o:Eq[touched(d.j.s,d.j.desk,o),False]],
-        cells:Spread[d.j.s,d.j.desk,d.j.start,0,d.items],
-        kept:Kept[d.j.s,g,d.counts,m])->Went[d.j.s,over(lambda f:raw_rearmed(f),g,d.items),d.counts,
+        cells:Spread[rearm_site(d,m),d.j.desk,d.j.start,0,d.items],
+        kept:Kept[rearm_site(d,m),g,d.counts,m])->Went[rearm_site(d,m),over(lambda f:raw_rearmed(f),g,d.items),d.counts,
         rearm_raw_weak_candidates(fuel_of(d),d.j.s.w,m,At(d.j.desk,d.j.start),nonneg(length(d.items)))]:
-    match raw_rearms_batch(d.j.s,g,d.counts,m,d.j.desk,d.j.start,0,length(d.items),d.items,d.spare,apart,desk,cells,kept,
+    match raw_rearms_batch(rearm_site(d,m),g,d.counts,m,d.j.desk,d.j.start,0,length(d.items),d.items,d.spare,
+            rearm_apart(d,m,apart),lambda o:rearm_desk(d,m,o,desk(o)),cells,kept,
             sym(zero_add(length(d.items)))):
         case Goes(next,ended,kept_):return Goes(next,step(ended,Refl()),kept_)
 
@@ -109,7 +110,7 @@ def roster_physical_disposal(d:Deal,rows:List[Lease],origin:Memory,left:Fn[Nat,I
             oldroot,d.finalized,lambda v:seen(base(v))],
         root_same:Eq[lambda v:oldroot(v) or external_seen(rows,v),d.rooted],
         cover:Pi[Nat,lambda v:Fn[Eq[listed(v,d.items),True],Eq[covered(d.j.s.k,d.active,base,v),True]]],
-        rearm:Went[d.j.s,over(lambda f:raw_rearmed(f),scan_flags,d.items),d.counts,
+        rearm:Went[rearm_site(d,scan_end),over(lambda f:raw_rearmed(f),scan_flags,d.items),d.counts,
             rearm_raw_weak_candidates(fuel_of(d),d.j.s.w,scan_end,At(d.j.desk,d.j.start),nonneg(length(d.items)))],
         prepare_phase:Fn[Memory,Out[Unit]],prepared_memory:Memory,
         prepare_ends:Eq[prepare_phase(rearm.after),Done(prepared_memory,Tt())],
@@ -132,7 +133,7 @@ def roster_physical_disposal(d:Deal,rows:List[Lease],origin:Memory,left:Fn[Nat,I
         lambda v:lambda live:trans(cong(lambda m:node_word(m,d.j.s.k.node(v)),sym(same_memory)),
             trans(late.nodes(d.j.s.k.node(v))(16)(node_is_node(prep.index,v,live)),prepare_nodes(v)(live))))
     marks=transport_marks(d,held,scan_flags,checked,lambda v:lambda here:sym(trans(
-        marks_from_late_frame(d,over(lambda f:raw_rearmed(f),scan_flags,d.items),rearm.after,rearm.kept,
+        marks_from_late_frame(d,scan_end,over(lambda f:raw_rearmed(f),scan_flags,d.items),rearm.after,rearm.kept,
             prep,late_frame_,tracked,v,here),raw_rearm_roster(scan_flags,d.items,v))))
     result=disposes_batch(d,complete_ready(d,prep,rebase_hold(d,held,marks)))
     through_rearm:Eq[raw_rearm_then_late(d,scan_end,prepare_phase,lambda next:late_program(next,weak_rows,hit,aux)),Done(d.m,Tt())]=trans(
@@ -157,7 +158,7 @@ def actual_recheck_roster_disposal(d:Deal,rows:List[Lease],initial:Memory,left:F
         trace:RosterTrace[d.j.s.w,d.j.s.k,d.active,d.refs,initial,left,rows,verdict.after,verdict.g,scan_end,scan_flags],
         root_same:Eq[lambda v:oldroot(v) or external_seen(rows,v),d.rooted],
         cover:Pi[Nat,lambda v:Fn[Eq[listed(v,d.items),True],Eq[covered(d.j.s.k,d.active,verdict.g,v),True]]],
-        rearm:Went[d.j.s,over(lambda f:raw_rearmed(f),scan_flags,d.items),d.counts,
+        rearm:Went[rearm_site(d,scan_end),over(lambda f:raw_rearmed(f),scan_flags,d.items),d.counts,
             rearm_raw_weak_candidates(fuel_of(d),d.j.s.w,scan_end,At(d.j.desk,d.j.start),nonneg(length(d.items)))],
         prepare_phase:Fn[Memory,Out[Unit]],prepared_memory:Memory,
         prepare_ends:Eq[prepare_phase(rearm.after),Done(prepared_memory,Tt())],
