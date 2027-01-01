@@ -155,6 +155,16 @@ def steps(result):
     return result
 
 
+def just_one():
+    yield 42
+
+
+one = just_one()
+assert c.generator(one) and list(one) == [42] and c.generator(one)
+assert not c.generator(iter([1])) and not c.generator(1)
+assert not c.generator(just_one)
+
+
 class Pause:
     def __await__(self):
         yield "pause"

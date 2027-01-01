@@ -1621,6 +1621,8 @@ PyObject *PyIter_Next(PyObject *obj);
 int PyIter_NextItem(PyObject *iter, PyObject **item);
 PySendResult PyIter_Send(PyObject *iter, PyObject *arg, PyObject **result);
 int PyIter_Check(PyObject *obj);
+int PyGen_Check(PyObject *obj);
+#define PyGen_CheckExact(op) PyGen_Check((PyObject *)(op))
 
 PyObject *PyNumber_InPlaceAdd(PyObject *left, PyObject *right);
 PyObject *PyNumber_InPlaceSubtract(PyObject *left, PyObject *right);

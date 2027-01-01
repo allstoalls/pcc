@@ -4175,6 +4175,7 @@ def test_c_api_recovered_drift_symbols_are_owned_by_pcc_python(
         "PyVectorcall_Call": "py_capi_object_call_runtime.o",
         "PyVectorcall_NARGS": "py_capi_object_call_runtime.o",
         "PyIter_Check": "py_capi_seqiter_runtime.o",
+        "PyGen_Check": "py_capi_seqiter_runtime.o",
         "PyIter_Next": "py_capi_seqiter_runtime.o",
         "PyIter_NextItem": "py_capi_seqiter_runtime.o",
         "PyIter_Send": "py_capi_seqiter_runtime.o",

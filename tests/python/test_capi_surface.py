@@ -1160,6 +1160,8 @@ def test_capi_report_is_json_ready():
         "PyIter_NextItem",
         "PyIter_Send",
         "PyIter_Check",
+        "PyGen_Check",
+        "PyGen_CheckExact",
         "PySequence_Contains",
         "PySequence_SetItem",
         "PySequence_Concat",

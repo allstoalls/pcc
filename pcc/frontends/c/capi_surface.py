@@ -565,6 +565,8 @@ _DEFAULT_SYMBOLS = (
     CApiSymbol("PyIter_NextItem", "abstract.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyIter_Send", "abstract.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyIter_Check", "abstract.h", CApiPriority.RUNTIME_CORE, True),
+    CApiSymbol("PyGen_Check", "genobject.h", CApiPriority.RUNTIME_CORE, True),
+    CApiSymbol("PyGen_CheckExact", "genobject.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyNumber_Add", "abstract.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyNumber_Subtract", "abstract.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyNumber_Multiply", "abstract.h", CApiPriority.RUNTIME_CORE, True),

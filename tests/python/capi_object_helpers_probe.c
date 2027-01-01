@@ -120,6 +120,10 @@ static PyType_Slot slots[] = {
     {Py_nb_matrix_multiply, matmul}, {Py_nb_inplace_add, inplace_add}, {0, NULL}};
 static PyType_Spec spec = {"objprobe.Number", sizeof(Number), 0, Py_TPFLAGS_DEFAULT, slots};
 
+static PyObject *generator(PyObject *self, PyObject *obj) {
+    return PyBool_FromLong(PyGen_Check(obj) && PyGen_CheckExact(obj));
+}
+
 /* The two ways C code drives a coroutine or generator it delegates to. */
 static PyObject *texts(PyObject *self, PyObject *o) {
     char longer[3000];
@@ -193,6 +197,7 @@ static PyMethodDef methods[] = {
     {"set_pop", set_pop, METH_O, NULL}, {"resize", resize, METH_VARARGS, NULL},
     {"str_equal", str_equal, METH_VARARGS, NULL}, {"decode", decode, METH_VARARGS, NULL},
     {"decode32", decode32, METH_VARARGS, NULL},
+    {"generator", generator, METH_O, NULL},
     {"contiguous", contiguous, METH_VARARGS, NULL}, {"is_contiguous", is_contiguous, METH_O, NULL},
     {"exception_state", exception_state, METH_O, NULL}, {"set_args", set_args, METH_VARARGS, NULL},
     {"print_error", print_error, METH_VARARGS, NULL}, {"replace_base", replace_base, METH_VARARGS, NULL},
