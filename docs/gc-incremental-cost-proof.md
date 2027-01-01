@@ -466,3 +466,38 @@ Binary SHA-256 (A full, A young, B full, B young):
 `166da14c245460060d670a240884d0b3b8ad0899f0c445f4c5b6531b0aa874fc`,
 `709ce354df39e5bf5c973fc65a61705c9e7a15cfadeb6e9eaeffa468b0c2910f`,
 `fefedd034e4724d32c80cbff57029ee962b7657974fd624408b7e6edd3ab2298`.
+
+## 7. What the full collections meet over a run
+
+Sections 1 to 3 bound the work of one cycle by what it meets. They do not say
+how much the cycles of a run meet together. `pcc/proof/gc_pacing_cost.py` does,
+for the automatic full collections, from the rule by which one becomes due:
+`due` and `pended` of `generations_source.py`, the translation of
+`_gc_generation_due` and `_gc_full_pending`.
+
+- `met_is_paid`: the tracked population when a full collection becomes due is
+  at most `5 * pending + 3`, where `pending` is what has come to the tracked
+  population since the last full collection.
+- `come_is_tracked`: `pending` is at most the number of objects tracked since
+  then, whatever died or was untracked in between.
+- `all_paid`: over any run, the populations that the full collections meet sum
+  to at most `5 * T + 3 * C`, for `T` objects tracked and `C` full collections.
+- `made_young_again`: the middle collections take in no more addresses than were
+  remembered and the young collections kept, each of them once.
+
+Five is reached: after a collection that left `4 q + 3` objects, `q` more and no
+death make the next one due at `5 q + 3`. Without the quarter in the rule the
+module is not accepted (`tests/proof/test_gc_pacing_cost.py` checks it against a
+translation with the quarter removed), and five million objects that all live
+are met 26.7 times each by a model of the counters, against 4.15 times with it.
+
+Premises: a full collection examines only what was tracked when it began; the
+readings are those of `_gc_maybe_auto_collect`; `quarter` is `after_full // 4`.
+The statement counts objects. It is not a bound on time, it says nothing of what
+one stop costs, and it is not a measurement: no benchmark was run for it, and no
+runtime source was changed. With section 1, the nodes `N` that the full cycles
+of a run admit sum to at most `5 * T + 3 * C`, so the terms of their work that
+count nodes are linear in what was tracked. The terms that count physical slots
+are not covered: an object's slots are examined each time it is met. Open as
+well: what the young collections cost when the log is lost, and what a large
+group costs in one stop.
