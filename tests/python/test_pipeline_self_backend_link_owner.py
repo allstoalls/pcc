@@ -460,6 +460,74 @@ def test_direct_route_without_a_worker_retains_each_serial_ir_module(monkeypatch
 
 
 @pytest.mark.usefixtures("host_compiler")
+@pytest.mark.parametrize(("target", "expected"), [
+    ("arm64-apple-darwin", True),
+    ("aarch64-unknown-linux-gnu", True),
+    ("x86_64-unknown-linux-gnu", True),
+    ("arm64-apple-ios17.0-simulator", False),
+    ("arm64-apple-ios17.0", False),
+    ("x86_64-pc-windows-msvc", False),
+    ("wasm64-unknown-unknown", False),
+])
+def test_dynamic_importer_exports_c_api_only_for_supported_programs(monkeypatch, target, expected):
+    monkeypatch.delenv("PCC_MACHO_SEMANTIC_LAYOUT", raising=False)
+    loader = pipeline._locate_native_stdlib_module_source("_imp")
+    assert loader and pipeline._links_dynamic_extension_loader([str(loader)], ["_imp"], target) is expected
+
+
+@pytest.mark.usefixtures("host_compiler")
+def test_dynamic_importer_preserves_restricted_link_modes(monkeypatch, tmp_path):
+    loader = pipeline._locate_native_stdlib_module_source("_imp")
+    args = ([str(loader)], ["_imp"], "arm64-apple-darwin")
+    monkeypatch.setattr(pipeline, "_macho_semantic_layout_enabled", lambda: False)
+    monkeypatch.setenv("PCC_DEFER_SELF_LINK_PLAN", str(tmp_path / "stage2.plan"))
+    assert not pipeline._links_dynamic_extension_loader(*args, direct=True)
+    assert pipeline._links_dynamic_extension_loader(*args)
+    monkeypatch.delenv("PCC_DEFER_SELF_LINK_PLAN")
+    assert pipeline._links_dynamic_extension_loader(*args, direct=True)
+    monkeypatch.setattr(pipeline, "_macho_semantic_layout_enabled", lambda: True)
+    assert not pipeline._links_dynamic_extension_loader(*args)
+
+
+@pytest.mark.usefixtures("host_compiler")
+@pytest.mark.parametrize(("provider", "static", "expected"), [
+    ("stdlib", False, True),
+    ("local", False, False),
+    ("absent", False, False),
+    ("absent", True, True),
+])
+def test_dynamic_importer_keeps_c_api_at_program_link(monkeypatch, tmp_path, provider, static, expected):
+    """Worker facts may predate a package installed into a running program."""
+    entry = tmp_path / "entry.py"
+    entry.write_text("print(1)\n")
+    sources, names = [str(entry)], ["entry"]
+    if provider != "absent":
+        local = tmp_path / "_imp.py"
+        local.write_text("VALUE = 1\n")
+        sources.append(str(pipeline._locate_native_stdlib_module_source("_imp"))
+                       if provider == "stdlib" else str(local))
+        names.append("_imp")
+    exports = []
+
+    def codegen(*args, **kwargs):
+        ir = 'target triple = "arm64-apple-darwin"\ndefine i32 @main() { ret i32 0 }'
+        return [("entry", ir)], False, static, len(ir), []
+
+    monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
+    monkeypatch.setenv("PCC_SELF_BACKEND_SKIP_LL_TEMP", "1")
+    monkeypatch.setattr(pipeline, "_prepare_multi_source_compile_closure", lambda *a, **k: (sources, names))
+    monkeypatch.setattr(pipeline, "_order_module_inits", lambda *a: [])
+    monkeypatch.setattr(pipeline, "_explicit_runtime_archive", lambda path, **kwargs: path)
+    monkeypatch.setattr(pipeline._pipeline_targets, "host_target_triple", lambda: "arm64-apple-darwin")
+    monkeypatch.setattr(pipeline, "_compile_python_multi_codegen_parallel", codegen)
+    monkeypatch.setattr(pipeline, "_link_with_self_backend_ir_texts",
+                        lambda *a, **kw: exports.append(kw["needs_native_extension_exports"]))
+    pipeline.compile_python_multi(sources, str(tmp_path / "program"), backend="self",
+                                  module_names=names, runtime_archive=str(tmp_path / "runtime.a"))
+    assert exports == [expected]
+
+
+@pytest.mark.usefixtures("host_compiler")
 def test_parallel_codegen_container_does_not_retain_prepass_ir(monkeypatch, tmp_path):
     """IR lifetime only; runtime admission, codegen and final linking are mocked."""
     import weakref

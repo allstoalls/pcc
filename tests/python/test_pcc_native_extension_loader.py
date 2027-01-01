@@ -3118,6 +3118,33 @@ def test_py_type_gives_every_object_a_type_object(tmp_path):
     ]
 
 
+def test_dynamic_import_of_extension_installed_after_link(tmp_path):
+    """The executable must supply PyArg_ParseTuple before it knows about demo."""
+    from pcc.package.environment import current_platform_tag
+    from pcc.package.schema import pcc_native_extension_suffix
+
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    main = tmp_path / "main.py"
+    main.write_text(
+        "import importlib, os, sys\n"
+        "sys.path.insert(0, os.environ['DEMO_SITE'])\n"
+        "mod = importlib.import_module(os.environ['DEMO_NAME'])\n"
+        "print(sys.implementation.name, mod.add(17, 25), mod.__file__)\n",
+        encoding="utf-8",
+    )
+    exe = tmp_path / "main_bin"
+    built = _compile_main(empty, main, exe)
+    assert built.returncode == 0, built.stderr
+    assert not any("libpython" in name.lower() for name in linked_libraries(exe.read_bytes()))
+    site = _compile_demo_extension(tmp_path)
+    extension = site / ("demo" + pcc_native_extension_suffix(current_platform_tag()))
+    (site / "demo.so").rename(extension)
+    run = _run_main(empty, exe, {"DEMO_SITE": str(site), "DEMO_NAME": "demo"})
+    assert run.returncode == 0, run.stderr
+    assert run.stdout.strip() == "pcc 42 " + str(extension)
+
+
 def test_pcc_native_extension_import_runs_under_self_backend_no_libpython(tmp_path):
     site = _compile_demo_extension(tmp_path)
     main = tmp_path / "main.py"

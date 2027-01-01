@@ -1115,7 +1115,8 @@ def test_mock_direct_artifact_branch_keeps_runtime_link_cleanup_order(
     namespace = dict(
         emit_llvm_only=False, native_backend="self", any_needs_libpython=False,
         libpython_modules=[],
-        any_needs_native_extension_exports=False, runtime_archive="runtime", target_triple=None,
+        any_needs_native_extension_exports=False, worker_needs_native_exports=False,
+        runtime_archive="runtime", target_triple=None,
         module_direct_artifacts=artifacts, module_ir_texts=[("sample", "")],
         object_inputs=object_inputs,
         total_ir_bytes_before_passes=7, out_path="out", verbose=False, link_args=["flag"],

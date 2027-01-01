@@ -1989,6 +1989,24 @@ _py_ast_field_value = _pipeline_libpython.ast_field_value
 _resolve_relative_import = _pipeline_libpython.resolve_relative_import
 
 
+def _links_dynamic_extension_loader(src_paths, module_names, target_triple, *, direct=False) -> bool:
+    """Keep C API exports for runtime imports on links that can supply them."""
+    if "_imp" not in module_names:
+        return False
+    loader_source = src_paths[module_names.index("_imp")]
+    if _native_stdlib_root_for_path(loader_source) is None:
+        return False
+    target = target_triple or _pipeline_targets.host_target_triple()
+    if not _pipeline_self_backend_link.native_extension_exports_supported(target):
+        return False
+    # The v1 deferred bootstrap plan has no export inventory. Mach-O semantic
+    # layout also has no export roots. Explicit extension imports still go
+    # through normal link admission, which rejects both combinations.
+    if direct and str(os.environ.get("PCC_DEFER_SELF_LINK_PLAN", "") or "").strip():
+        return False
+    return not _macho_semantic_layout_enabled()
+
+
 def _module_imports_pcc_native_extension(
     ast_module,
     native_modules=None,
@@ -4230,6 +4248,13 @@ def _compile_program(
             )
             total_ir_bytes_before_passes += len(ir_text)
             module_ir_texts.append((mod_name, ir_text))
+    # Checkpoint receipts describe imports known to individual workers.
+    # Keep the C API for the dynamic loader independently of those facts.
+    worker_needs_native_exports = any_needs_native_extension_exports
+    if not emit_llvm_only and not worker_needs_native_exports:
+        any_needs_native_extension_exports = _links_dynamic_extension_loader(
+            src_paths, module_names, target_triple, direct=module_direct_artifacts is not None
+        )
     if module_direct_artifacts is None and module_native_object_paths is None:
         _remove_direct_native_object_dir(direct_native_object_dir)
         direct_native_object_dir = ""
@@ -4262,7 +4287,7 @@ def _compile_program(
                 coordinator_timing.complete("runtime_verify", runtime_started)
             _validate_stage1_checkpoint_link(
                 module_direct_artifacts, runtime,
-                any_needs_native_extension_exports, total_ir_bytes_before_passes,
+                worker_needs_native_exports, total_ir_bytes_before_passes,
             )
             stage2_checkpoint_root = str(os.environ.get("PCC_STAGE2_CHECKPOINT_DIR", "") or "")
             if stage2_checkpoint_root:
@@ -4271,7 +4296,7 @@ def _compile_program(
                     raise PyPipelineError("Stage2 checkpoint output identity differs")
                 verify_stage2_checkpoint_link(
                     stage2_checkpoint_root, str(os.environ.get("PCC_STAGE2_CHECKPOINT_BUILD")),
-                    module_direct_artifacts, runtime, any_needs_native_extension_exports,
+                    module_direct_artifacts, runtime, worker_needs_native_exports,
                     total_ir_bytes_before_passes,
                 )
             assembly_count = 0
