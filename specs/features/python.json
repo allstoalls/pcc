@@ -661,6 +661,11 @@
       "id": "capi.type-dict",
       "title": "What a type itself defines",
       "url": "https://docs.python.org/3.15/c-api/type.html#c.PyType_GetDict"
+    },
+    {
+      "id": "library.enum-classes",
+      "title": "Enum classes and their metaclass",
+      "url": "https://docs.python.org/3.15/library/enum.html#enum.EnumType"
     }
   ],
   "features": [
@@ -5937,6 +5942,56 @@
           {
             "path": "pcc/runtime/py/py_capi_type_runtime.py",
             "sha256": "e60b4fa13c88158741d7a8cca6a2964f198e509b5ecb3c1ae9f2920ed2ad86dc"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.program-enum-classes",
+      "title": "Enums of literals in a program that contains enum",
+      "chapter_ids": [
+        "library.enum-classes"
+      ],
+      "scope": "A program that has the enum module for another module or for an extension keeps the enums of its application modules as classes of it, so isinstance with enum.Enum and type() of the class give CPython's answers anywhere. A program without that module still compiles its enums of literals without it, and there nothing can ask. Modules of pcc's library are not changed.",
+      "tests": [
+        "tests/python/test_program_annotations.py::test_annotations_reach_a_reader_in_another_module",
+        "tests/python/test_program_annotations.py::test_enums_are_classes_where_the_enum_module_is_there",
+        "tests/python/test_module_export_cache.py::test_whatever_its_worker_reads_makes_it_parse_again"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:6dafcb7163c1547873950d6c5b44dc332f64af8d7aaf86a7ab5d45068debe3ce",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/direct_object_cache.py",
+            "sha256": "b2007fac5033ec6f556c978301daf434d41a309bd850cc02b2b2b54f605537e7"
+          },
+          {
+            "path": "pcc/frontends/python/intenum_classes.py",
+            "sha256": "48d756db05c02b83686183ba2da3e831fb743636932c8a99ef9a4f7be1187120"
+          },
+          {
+            "path": "pcc/frontends/python/module_export_cache.py",
+            "sha256": "9fd4c5375506097df18c923c497a9172fad0840a81420b61238be813b20756d0"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline.py",
+            "sha256": "7de9f7005637932f90a3c0b171947e68a3c9f8fd82ee0c17f7d41f5aa2a848ea"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_dependency_closure.py",
+            "sha256": "b5dd5d494a21f1a031eb7f7cc2c487428f56d4a69a0ec42ba39a31c1599205ba"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_import_scan.py",
+            "sha256": "b9e62201400c1937f6d63f06ef9758326b58c8b965fbe52d8b8a15d4569e5a68"
+          },
+          {
+            "path": "pcc/frontends/python/program_annotations.py",
+            "sha256": "2e09e306c362354d183b8d9de0c73de72818b506dff06817191df81aaf1debc4"
           }
         ]
       },

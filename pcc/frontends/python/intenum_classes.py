@@ -8,7 +8,9 @@ from __future__ import annotations
 
 from pcc.frontends.python import py_ast as pa
 from pcc.frontends.python.pipeline_ast_wire import _py_ast_field_names, _py_ast_field_value
-from pcc.frontends.python.program_annotations import is_application_module, program_reads_annotations
+from pcc.frontends.python.program_annotations import (
+    is_application_module, program_has_enum, program_reads_annotations,
+)
 
 _DYN = pa.DynType("dyn")
 _STR = pa.StrType("str")
@@ -319,14 +321,17 @@ def lower_intenum_classes(module):
     a single enum is not one of literals, or the module names something else
     of ``enum``, the module gets its classes from pcc/stdlib/enum.py. So does
     one that imports ``inspect`` or ``pydoc``, which show how a class is made
-    and have ``enum`` in the program anyway, and every module of a program
-    where another one reads the annotations: what reads them asks for the
-    members and the bases of a class too. A module of pcc's library is
+    and have ``enum`` in the program anyway, every module of an application
+    with ``enum`` in the program for another one, which can ask for an
+    ``Enum``, and every module of a program where another one reads the
+    annotations: what reads them asks for the members and the bases of a class
+    too. A module of pcc's library is
     compiled once for every program (library_objects), with or without such a
     reader, so its enums are always classes of ``enum``.
     """
-    if (_imports_inspect(module.body) or program_reads_annotations()
-            or _is_library_module(module.body)):
+    if (not module.body or _imports_inspect(module.body) or program_reads_annotations()
+            or _is_library_module(module.body) or program_has_enum()
+            and is_application_module(module.name or "", module.body[0].span.file)):
         return module
     aliases = {}
     auto_names = set()

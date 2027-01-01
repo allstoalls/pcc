@@ -12,7 +12,9 @@ from pcc.frontends.python.builtin_function_values import (
 )
 from pcc.frontends.python.library_facts import LIBRARY_ENUM_SOURCES
 from pcc.frontends.python.private_names import mangle_private_name
-from pcc.frontends.python.program_annotations import program_reads_annotations, set_program_reads_annotations
+from pcc.frontends.python.program_annotations import (
+    program_keeps_enums, program_question, program_reads_annotations, set_program_has_enum, set_program_reads_annotations,
+)
 from pcc.frontends.python.py_parse import reads_annotations
 from pcc.frontends.python.typing_values import (
     COMPILE_TIME_DECORATORS, FINAL_MARK, RUNTIME_BASES, STAR_NAMES, VALUE_MODULES,
@@ -191,9 +193,7 @@ def _iter_source_import_specs(source: str, *, top_level_only: bool) -> list[str]
     """The modules that ``_scan_import_specs`` finds, scanned once per source."""
     if type(source) is not str:
         return _scan_import_specs(source, top_level_only)
-    question = "imports" if top_level_only else "imports in any scope"
-    if program_reads_annotations():
-        question += " with annotations"
+    question = ("imports" if top_level_only else "imports in any scope") + program_question()
     key = (question, source)
     kept = _IMPORT_SPECS.get(key)
     if kept is None:
@@ -699,7 +699,7 @@ def _lifts_without_enum(source: str) -> bool:
     from pcc.frontends.python.py_lift import parse_and_lift
     # The answer is kept for the text. _scan_import_specs adds what the
     # program changes.
-    outer = set_program_reads_annotations(False)
+    outer, has_enum = set_program_reads_annotations(False), set_program_has_enum(False)
     try:
         return not imports_enum(parse_and_lift(source, "<enum-import-scan>", "<scan>").body)
     except Exception:
@@ -707,6 +707,7 @@ def _lifts_without_enum(source: str) -> bool:
         return False
     finally:
         set_program_reads_annotations(outer)
+        set_program_has_enum(has_enum)
 
 
 def _is_library_enum_source(source: str) -> bool:
@@ -1024,7 +1025,7 @@ def _scan_import_specs(source: str, top_level_only: bool) -> list[str]:
     if _source_names_builtin(source, _EVALUATOR_BUILTINS) or ".exec_module(" in source:
         # A loader's exec_module runs its source file with the same module.
         out.append("_pcc_eval")
-    if program_reads_annotations() and _source_expands_every_enum(source):
+    if program_keeps_enums() and _source_expands_every_enum(source):
         # intenum_classes leaves the enums of such a program alone.
         out.append("enum")
     lines = _source_import_lines(source, top_level_only)
@@ -1770,13 +1771,13 @@ def _source_import_discovery_text(source: str) -> str:
     Import closure discovery needs lexical import statements, not a typed AST.
     Keeping newlines and indentation lets the caller distinguish module/class
     initialization from deferred function bodies. An import of ``enum`` that
-    lifting drops is blank, but not in a program that reads annotations, whose
-    enums stay classes of ``enum``.
+    lifting drops is blank, but not in a program whose enums stay classes of
+    ``enum`` (program_annotations).
     """
-    if program_reads_annotations() != bool(_DISCOVERY_TEXT_KEEPS_ENUM):
+    if program_keeps_enums() != bool(_DISCOVERY_TEXT_KEEPS_ENUM):
         _DISCOVERY_TEXT_CACHE.clear()
         _FORMATTED_EVALUATOR_CACHE.clear()
-        if program_reads_annotations():
+        if program_keeps_enums():
             _DISCOVERY_TEXT_KEEPS_ENUM.append(True)
         else:
             _DISCOVERY_TEXT_KEEPS_ENUM.clear()
@@ -1800,7 +1801,7 @@ def _source_import_discovery_text(source: str) -> str:
         out.append(masked_line)
         out.append("\n")
     masked = _without_lazy_keyword("".join(out))
-    if not program_reads_annotations() and _source_expands_every_enum(source):
+    if not program_keeps_enums() and _source_expands_every_enum(source):
         masked = _without_enum_imports(masked)
     if len(_DISCOVERY_TEXT_CACHE) >= _SCAN_CACHE_MAX_ENTRIES:
         _DISCOVERY_TEXT_CACHE.clear()

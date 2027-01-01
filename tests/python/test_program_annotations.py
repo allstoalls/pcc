@@ -68,6 +68,44 @@ print(paint(Colour.GREEN, 3), Colour(1), sorted(Colour.__members__), Colour.RED.
 '''
 
 
+_ENUM_CHECKER = '''
+import enum
+
+
+def kinds(value):
+    owner = type(value)
+    return (isinstance(value, enum.Enum), issubclass(owner, enum.IntEnum), type(owner) is enum.EnumType,
+            [member.name for member in owner], value.value)
+'''
+_LITERAL_ENUMS = '''
+from enum import Enum, IntEnum, auto
+
+import enum_checker
+
+
+class Colour(Enum):
+    RED = 1
+    GREEN = 2
+
+
+class Level(IntEnum):
+    LOW = auto()
+    HIGH = auto()
+
+
+class Word(str, Enum):
+    YES = "yes"
+
+
+for value in (Colour.RED, Level.HIGH, Word.YES, 3):
+    try:
+        print(enum_checker.kinds(value))
+    except TypeError as error:
+        print(type(error).__name__)
+print(Colour(2), Level.HIGH > Level.LOW, Word("yes") is Word.YES)
+'''
+
+
 def test_which_modules_belong_to_the_application():
     named = program_annotations.is_application_module
     assert named("app", "/x/app.py") and named("package.part", "/x/package/part.py")
@@ -99,6 +137,24 @@ def test_the_enums_of_such_a_program_stay_enums():
     assert "enum" not in _iter_source_import_specs(source, top_level_only=True)
 
 
+def test_enums_are_classes_where_the_enum_module_is_there():
+    source = "from enum import Enum\nclass Colour(Enum):\n    RED = 1\n"
+
+    def imports_enum(name, path):
+        return any(getattr(statement, "module", "") == "enum" for statement in parse_and_lift(source, path, name).body)
+
+    assert not imports_enum("app", "/x/app.py")
+    outer = program_annotations.set_program_has_enum(True)
+    try:
+        assert "enum" in _iter_source_import_specs(source, top_level_only=True)
+        assert imports_enum("app", "/x/app.py")
+        assert not imports_enum("pcc.ir.colours", "/x/pcc/ir/colours.py")
+    finally:
+        program_annotations.set_program_has_enum(outer)
+    assert "enum" not in _iter_source_import_specs(source, top_level_only=True)
+    assert not imports_enum("app", "/x/app.py")
+
+
 def test_a_module_of_such_a_program_keeps_its_annotations(monkeypatch):
     def stores(name, path):
         body = parse_and_lift("def f(x: int): pass\n", path, name).body
@@ -117,7 +173,8 @@ def test_a_module_of_such_a_program_keeps_its_annotations(monkeypatch):
 @pytest.mark.parametrize("reader, reader_text, program", (
     ("reader.py", _READER, _PROGRAM),
     ("enum_reader.py", _ENUM_READER, _ENUM_PROGRAM),
-), ids=("signatures", "enums"))
+    ("enum_checker.py", _ENUM_CHECKER, _LITERAL_ENUMS),
+), ids=("signatures", "enums", "kinds"))
 def test_annotations_reach_a_reader_in_another_module(
         tmp_path, pcc_runtime_archive, python_program_compiler, reader, reader_text, program):
     (tmp_path / reader).write_text(reader_text, encoding="utf-8")
@@ -127,6 +184,6 @@ def test_annotations_reach_a_reader_in_another_module(
         [sys.executable, str(source)], capture_output=True, text=True, timeout=60, cwd=tmp_path, check=True)
     binary = tmp_path / "program"
     python_program_compiler(str(source), str(binary), backend="self", runtime_archive=str(pcc_runtime_archive))
-    assert "PCC_PROGRAM_READS_ANNOTATIONS" not in os.environ
+    assert "PCC_PROGRAM_READS_ANNOTATIONS" not in os.environ and "PCC_PROGRAM_HAS_ENUM" not in os.environ
     ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60, cwd=tmp_path)
     assert (ran.returncode, ran.stdout, ran.stderr) == (0, expected.stdout, "")

@@ -34,7 +34,8 @@ from pcc.backend.self_backend_parse import parse_self_backend_target_triple as _
 from pcc.backend.self_backend_target_match import is_aarch64_darwin_triple as _is_aarch64_darwin_triple_native
 from pcc.frontends.python.inner_subclasses import needs_class_graph
 from pcc.frontends.python.program_annotations import (
-    a_module_reads_another, program_reads_annotations, set_program_reads_annotations,
+    a_module_reads_another, program_keeps_enums, program_reads_annotations, set_program_has_enum,
+    set_program_reads_annotations,
 )
 from pcc.frontends.python.symbol_names import set_program_modules
 from pcc.frontends.python.codegen.host_contract import PROBE_POLICY_CONTEXTUAL_MIXIN, contextual_host_for_module, contextual_per_module_modules, l1_codegen_lowering_host_contract, per_module_probe_policy
@@ -3821,8 +3822,8 @@ def _compile_python_multi_routed(
     object_inputs: tuple[str, ...] = (),
     profile: Optional[dict] = None,
 ) -> None:
-    """Compile with the program's own answer to whether it reads annotations."""
-    outer = set_program_reads_annotations(False)
+    """Compile with the program's own answers to what ``program_annotations`` asks."""
+    outer, has_enum = set_program_reads_annotations(False), set_program_has_enum(False)
     try:
         _compile_program(
             src_paths,
@@ -3842,6 +3843,7 @@ def _compile_python_multi_routed(
         )
     finally:
         set_program_reads_annotations(outer)
+        set_program_has_enum(has_enum)
 
 
 def _compile_program(
@@ -3902,6 +3904,9 @@ def _compile_program(
             profile=profile,
             entry_module=entry_module,
         )
+    if not program_keeps_enums() and "enum" in module_names:
+        # The module is there, so the closure stays the same.
+        set_program_has_enum(True)
     set_program_modules(module_names)
     t = _profile_begin(profile)
     _validate_package_site_native_abi(src_paths)

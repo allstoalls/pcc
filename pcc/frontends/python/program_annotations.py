@@ -6,6 +6,11 @@ that calls ``inspect.signature`` on the functions it is given, or ``help()``.
 Then every module of the application keeps its own. pcc's library and pcc
 itself decide by their own text: their functions are not what an application
 inspects. The workers of a compilation find the answer in their environment.
+
+The enums of literals are another such question. ``intenum_classes`` makes them
+without the ``enum`` module. Where that is in the program for another module or
+for an extension, those can ask whether a value is an ``Enum``. So then the
+enums of the application are classes of it.
 """
 
 from __future__ import annotations
@@ -15,6 +20,7 @@ import os
 from pcc.frontends.python.py_parse import reads_annotations
 
 _ENVIRONMENT = "PCC_PROGRAM_READS_ANNOTATIONS"
+_ENUM_ENVIRONMENT = "PCC_PROGRAM_HAS_ENUM"
 
 
 def program_reads_annotations() -> bool:
@@ -29,6 +35,33 @@ def set_program_reads_annotations(value: bool) -> bool:
     else:
         os.environ.pop(_ENVIRONMENT, None)
     return before
+
+
+def program_has_enum() -> bool:
+    return os.environ.get(_ENUM_ENVIRONMENT, "") == "1"
+
+
+def set_program_has_enum(value: bool) -> bool:
+    """Store the answer for this process and its workers; the previous one."""
+    before = program_has_enum()
+    if value:
+        os.environ[_ENUM_ENVIRONMENT] = "1"
+    else:
+        os.environ.pop(_ENUM_ENVIRONMENT, None)
+    return before
+
+
+def program_keeps_enums() -> bool:
+    """Whether the application's enums of literals are classes of ``enum``."""
+    return program_reads_annotations() or program_has_enum()
+
+
+def program_question() -> str:
+    """What the name of a question about a source text needs after it, if the
+    answer depends on the program in these ways."""
+    if program_reads_annotations():
+        return " with annotations"
+    return " with enum" if program_has_enum() else ""
 
 
 def is_application_module(name: str, path: str) -> bool:

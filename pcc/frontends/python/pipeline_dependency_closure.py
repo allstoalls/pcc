@@ -30,7 +30,7 @@ from pcc.driver import paths as _pipeline_paths
 from pcc.frontends.python.pipeline_modes import PyPipelineError
 from pcc.frontends.python.pipeline_memory import coordinator_memory_phase
 from pcc.frontends.python.pipeline_profile import profile_begin as _profile_begin, profile_end as _profile_end
-from pcc.frontends.python.program_annotations import program_reads_annotations
+from pcc.frontends.python.program_annotations import program_question
 
 _entry_module_name_from_src = _pipeline_paths.entry_module_name_from_src
 _module_root_from_src = _pipeline_paths.module_root_from_src
@@ -95,9 +95,7 @@ def _ask(question: str, source, make):
     whether the program reads annotations, or what an earlier compile kept.
     The passes ask about the text of the file, not about one made from it:
     a kept answer then needs nothing but the file's digest."""
-    if program_reads_annotations():
-        question += " with annotations"
-    return _source_question.answer(question, source, make)
+    return _source_question.answer(question + program_question(), source, make)
 
 
 def _source_text(path: str) -> str:
@@ -1711,9 +1709,7 @@ def _source_absolute_imports_for_discovery_with_field_state(
     Class bodies remain part of module initialization.  Function bodies are
     included only for the narrower pcc-owned-provider decision.
     """
-    question = "modules imported in any scope" if include_function_bodies else "modules imported"
-    if program_reads_annotations():
-        question += " with annotations"
+    question = ("modules imported in any scope" if include_function_bodies else "modules imported") + program_question()
     return list(_source_question.answer(
         question, source,
         lambda: _find_absolute_imports(source, include_function_bodies, field_state),
@@ -2638,9 +2634,7 @@ def _stdlib_absolute_imports_in(
     # The extension pass runs again when the graph gains providers. Keep only
     # import names for that discovery, never a lifted tree or a cross-build
     # answer. Reading annotations can change the imports that survive lifting.
-    kind = "lifted imports" if include_function_bodies else "lifted imports at initialization"
-    if program_reads_annotations():
-        kind += " with annotations"
+    kind = ("lifted imports" if include_function_bodies else "lifted imports at initialization") + program_question()
     found = _module_lookup.look(
         kind, str(src_path),
         lambda path: _lifted_absolute_imports(path, include_function_bodies),

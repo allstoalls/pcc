@@ -24,7 +24,7 @@ from pcc.frontends.python.module_object_cache import (
     _bytes_digest, _digest, _file_digest, _keep_newest, installed, limit_size, open_shared, portable,
     program_settings,
 )
-from pcc.frontends.python.program_annotations import program_reads_annotations
+from pcc.frontends.python.program_annotations import program_question
 
 _SCHEMA = "pcc.module-exports.v2"
 _SUFFIX = ".pcx"
@@ -65,10 +65,10 @@ class ProgramExports:
                 common, self._names[index], place or path, place or os.path.abspath(path), _file_digest(path),
                 # A program of one module may choose its functions' ABI itself.
                 "alone" if len(self._names) == 1 else "",
-                # Its functions keep their annotations, and its enums stay
+                # Its functions keep their annotations, or its enums stay
                 # classes, for a reader in another module. A library module
                 # does not ask (program_annotations).
-                "annotations" if not place.startswith(LIBRARY + "/") and program_reads_annotations() else "",
+                "" if place.startswith(LIBRARY + "/") else program_question(),
                 self._replaced.get(index, ""),
             ]))
             self._keys[(index, common)] = key
