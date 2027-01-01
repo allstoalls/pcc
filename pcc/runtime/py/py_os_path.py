@@ -918,9 +918,9 @@ def py_os_path_split(path):
     if ptr_is_null(out) == 0:
         py_tuple_set_item(out, 0, head)
         py_tuple_set_item(out, 1, tail)
-    else:
-        py_decref(head)
-        py_decref(tail)
+    # The tuple counts its own references.
+    py_decref(head)
+    py_decref(tail)
 
     if ptr_is_null(owned) == 0:
         py_decref(owned)
@@ -1537,9 +1537,9 @@ def py_os_path_splitext(path):
     if ptr_is_null(out) == 0:
         py_tuple_set_item(out, 0, base)
         py_tuple_set_item(out, 1, ext)
-    else:
-        py_decref(base)
-        py_decref(ext)
+    # The tuple counts its own references.
+    py_decref(base)
+    py_decref(ext)
 
     if ptr_is_null(owned) == 0:
         py_decref(owned)
@@ -1689,9 +1689,9 @@ def py_os_path_splitdrive(path):
     if ptr_is_null(out) == 0:
         py_tuple_set_item(out, 0, drive)
         py_tuple_set_item(out, 1, tail)
-    else:
-        py_decref(drive)
-        py_decref(tail)
+    # The tuple counts its own references.
+    py_decref(drive)
+    py_decref(tail)
     if ptr_is_null(owned) == 0:
         py_decref(owned)
     return out

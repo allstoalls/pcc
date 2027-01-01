@@ -86,6 +86,22 @@ NUMBER_BOXES = (
     "main(300000, 'hello')\n"
 )
 
+# struct_time() is made by a function of another library module, and the parts
+# of a path by the runtime.
+LIBRARY_RESULTS = (
+    "import os.path\n"
+    "import time\n"
+    "\n"
+    "def main(n):\n"
+    "    for _ in range(n):\n"
+    "        day = time.struct_time((2024, 1, 2, 3, 4, 5, 1, 2, -1))\n"
+    "        parts = os.path.splitext('archive.tar.gz')\n"
+    "        parts += os.path.split('a/b') + os.path.splitdrive('a/b')\n"
+    "    print(day.tm_year, *parts)\n"
+    "\n"
+    "main(200000)\n"
+)
+
 
 def _max_rss_of(tmp_path: Path, name: str, source: str) -> tuple[int, str]:
     src = tmp_path / f"{name}.py"
@@ -108,6 +124,7 @@ def _max_rss_of(tmp_path: Path, name: str, source: str) -> tuple[int, str]:
 @pytest.mark.parametrize(
     "name, source, expected",
     [
+        ("library_results", LIBRARY_RESULTS, "2024 archive.tar .gz a b  a/b"),
         ("number_boxes", NUMBER_BOXES, "1" * 30 + " 600000"),
         ("str_iadd", STR_IADD, "20000"),
         ("len_of_list_call", LEN_OF_LIST_CALL, "600000"),

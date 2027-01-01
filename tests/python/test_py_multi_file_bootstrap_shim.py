@@ -2982,9 +2982,11 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
         # ``s`` is only annotated as ``py_parse._Expr``, so ``s.expr`` reads the
         # declared slot after a check of the live class. Its name is there for
         # an object of another class: no other by-name lookup, no kind dispatch.
+        # It is an argument of a method of ``self``, which is called directly
+        # or, for an object of another class, by name. Each has the read once.
         self.assertEqual(
             re.findall(r"@(\w+)\([^\n]*@\.pyattr\.expr\b", expr_lifter_ir),
-            ["py_obj_get_declared_field"],
+            ["py_obj_get_declared_field"] * 2,
         )
         self.assertNotIn("@.pyattr.kind_id", expr_lifter_ir)
 

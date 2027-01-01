@@ -3363,13 +3363,21 @@ class NativeModuleAliasMixin:
                     expr.args,
                     expr.kwargs,
                 )
-            return self._emit_direct_user_function_call(
+            result = self._emit_direct_user_function_call(
                 display_name=attr.name,
                 fn=fn,
                 ast_func_def=ast_func_def,
                 args=expr.args,
                 kwargs=expr.kwargs,
             )
+            if (isinstance(result.type, ir.PointerType)
+                    and not info.get("manual_pointer_abi")
+                    and not self._keeps_raw_pointers()
+                    and self._user_return_type_is_owned_object(ast_func_def.return_ty)):
+                # As for a function of this module, the caller has the result's
+                # one reference. Its expression does not show that.
+                self._note_owned_object_value(result)
+            return result
         if kind != "class":
             return None
         if not isinstance(attr.obj, Name):

@@ -3,7 +3,6 @@ Path operations common to more than one OS
 Do not use directly.  The OS specific modules import the appropriate
 functions from this module themselves.
 """
-import os
 import stat
 
 # pcc: warnings would come into every program that uses os.
@@ -218,3 +217,8 @@ class ALLOW_MISSING:
         return 'os.path.ALLOW_MISSING'
     def __reduce__(self):
         return self.__class__.__name__
+
+
+# pcc: os imports this module, which a program may import first. CPython has
+# imported os before the program starts.
+import os

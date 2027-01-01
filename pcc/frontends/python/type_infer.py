@@ -3817,8 +3817,10 @@ def _tuple_target(target: Expr) -> Expr:
 def _starred_target_name(element: Expr) -> Optional[Name]:
     """The name that ``*name`` in an unpacking target binds to a new list."""
     if (isinstance(element, Call) and isinstance(element.func, Name) and element.func.ident in ("*", "__starred__")
-            and len(element.args) == 1 and isinstance(element.args[0], Name)):
-        return element.args[0]
+            and len(element.args) == 1):
+        name = element.args[0]
+        if isinstance(name, Name):
+            return name
     return None
 
 
