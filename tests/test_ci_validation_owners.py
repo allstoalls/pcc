@@ -29,16 +29,16 @@ CPP_DARWIN_FEATURES = {
     "array_and_swap_traits": 4, "array_argument_lists": 5, "array_members": 3, "array_references": 4,
     "array_results": 4, "array_types_in_template_headers": 0, "asm_statements": 4, "assignment_functions": 5,
     "assignment_lvalues": 5, "assignment_operands": 9, "assignment_order": 6, "atomic_header": 11,
-    "awaited_classes": 2, "base_tail_padding": 1, "bit_fields": 11, "bit_header": 2, "bitset_header": 6,
-    "block_alignment": 4, "block_function_declarations": 1, "block_thread_local": 6, "block_types": 34,
-    "bound_reference_members": 3, "braced_default_arguments": 5, "braced_lists": 22, "c_compatibility_headers": 1,
-    "c_header_declarations": 4, "c_library_additions": 3, "call_and_initialization_gaps": 4,
-    "callback_template_signatures": 3, "calls_of_dependent_objects": 0, "chrono_header": 2, "class_arrays": 1,
-    "class_assignment_operands": 1, "class_casts_and_queries": 5, "class_conversions": 16, "class_key_types": 2,
-    "class_layouts": 10, "class_member_constants_and_conversions": 8, "class_parameter_packs": 5,
-    "class_parameters": 9, "class_prvalues": 4, "class_result_objects": 5, "class_result_register": 3,
-    "class_rvalue_receivers": 2, "class_template_deduction": 1, "class_template_forms": 5, "class_temporaries": 10,
-    "class_values": 18, "closure_pointers": 10, "comma_expressions": 1, "common_type": 1,
+    "awaited_classes": 2, "base_class_chains": 1, "base_tail_padding": 1, "bit_fields": 11, "bit_header": 2,
+    "bitset_header": 6, "block_alignment": 4, "block_function_declarations": 1, "block_thread_local": 6,
+    "block_types": 34, "bound_reference_members": 3, "braced_default_arguments": 5, "braced_lists": 22,
+    "c_compatibility_headers": 1, "c_header_declarations": 4, "c_library_additions": 3,
+    "call_and_initialization_gaps": 4, "callback_template_signatures": 3, "calls_of_dependent_objects": 0,
+    "chrono_header": 2, "class_arrays": 2, "class_assignment_operands": 1, "class_casts_and_queries": 5,
+    "class_conversions": 16, "class_key_types": 2, "class_layouts": 10, "class_member_constants_and_conversions": 8,
+    "class_parameter_packs": 5, "class_parameters": 9, "class_prvalues": 4, "class_result_objects": 5,
+    "class_result_register": 3, "class_rvalue_receivers": 2, "class_template_deduction": 1, "class_template_forms": 5,
+    "class_temporaries": 10, "class_values": 18, "closure_pointers": 10, "comma_expressions": 1, "common_type": 1,
     "completed_lifetime_rows": 7, "complex_functions": 6, "condition_declarations": 1, "conditional_class_values": 2,
     "constant_block_objects": 4, "constant_calls": 3, "constant_evaluation": 5, "constant_namespace_objects": 1,
     "constant_packs": 2, "constant_static_members": 10, "constant_tables": 2, "constexpr_member_functions": 14,
@@ -59,7 +59,7 @@ CPP_DARWIN_FEATURES = {
     "function_pointers": 11, "function_references": 1, "function_results": 3, "function_template_arguments": 4,
     "function_template_definitions": 22, "function_template_ordering": 4, "function_template_specializations": 1,
     "function_try_blocks": 4, "function_type_qualifiers": 4, "functional_header": 5, "gnu_aligned_classes": 1,
-    "gnu_attributes": 9, "gnu_attributes_in_declarations": 0, "gnu_constant_p": 2, "gnu_declaration_words": 2,
+    "gnu_attributes": 9, "gnu_attributes_in_declarations": 0, "gnu_constant_p": 2, "gnu_declaration_words": 3,
     "gnu_sync_builtins": 1, "gnu_weak_functions": 4, "goto": 2, "half_storage": 8, "hidden_class_names": 17,
     "hint_attributes": 1, "implicit_members": 21, "incomplete_class_signatures": 12, "indirect_class_calls": 2,
     "inherited_constructor_templates": 1, "inherited_constructors": 2, "inherited_reference_members": 3,
@@ -468,9 +468,9 @@ def test_mixed_module_partition_preserves_raw_gate_metadata():
     native = [entry for entry in cpp_rows if entry in grouped_native or entry in vararg_native
               or entry in sdk_native or entry in library_native]
     reference = [entry for entry in cpp_rows if entry["groups"] == ["cpp-darwin-native"]]
-    assert len(grouped_native) == 1677 and len(vararg_native) == 15 and len(sdk_native) == 1
-    assert len(native) == 1730 and all(entry["lane"] == "ordinary" for entry in native)
-    assert sum(entry["lane"] == "ordinary" for entry in reference) == 663
+    assert len(grouped_native) == 1680 and len(vararg_native) == 15 and len(sdk_native) == 1
+    assert len(native) == 1733 and all(entry["lane"] == "ordinary" for entry in native)
+    assert sum(entry["lane"] == "ordinary" for entry in reference) == 664
     assert sum(entry["lane"] == "reference" for entry in reference) == 20
     # These independently reviewed external syntax-only functions add one
     # model row each; their original parametrizations and gates stay intact.
