@@ -6,7 +6,8 @@ Python callable. Method lookup lifetime, a caller-owned source, the native
 callee's return-owner contract and frame/root primitives remain premises.
 A class whose __init__ py_class_init_is_assigned names leaves this path before
 the lookup, with the instance in its root (_direct_assigned_init).
-py_obj_call_vector_borrowed_roots also asks pcc_inherited_member_call_roots, which
+py_obj_call_vector_borrowed_roots goes another way where the root of its result is not
+empty (method_roots.py), which this path never is. It asks pcc_inherited_member_call_roots, which
 leaves a constructor and an initializer of the program alone: neither has a member
 descriptor of list, dict, set, frozenset, tuple or str. It then answers 1 and has done
 nothing. The __init__ of list, dict, set and the builtin exception classes has one, and
@@ -44,7 +45,7 @@ PINS={
                               '_container_subclass_fill':'ec7c6cd0d88ad140ec094b8c53eaa24dd17f3b05471c73953f7a04200295dea6'},
  'py_class_members.py':{'_number_constructor':'1efa3685425c42677f307bb24e4331f603d133f600a0119790cc16cf9a3be1cd'},
  'py_obj_ops_dispatch.py':{'_constructed_class':'e1ca6c74f098265619727078c50171aa3c35fe66e066d26fd60c82ed7e0d5125'},
- 'py_class_create.py':{'py_obj_call_vector_borrowed_roots':'3f1fc2cf31cdf51f95170e8fde0212ca65046392daf051b7b2e333ae68186ed5',
+ 'py_class_create.py':{'py_obj_call_vector_borrowed_roots':'88d388420add59fbef97e1f4eb62d9a81d3f7f858318895a8eef83e903f3bb5c',
                        '_call_with_tuple_of_roots':'f0a108c8ba36bc89cf048ea1088f8999015f89d6228ab6fb4a1fe39aaa8e6269'},
  'py_inherited_members.py':{'pcc_inherited_member_call_roots':'48e046f41c271c4692a86c9b37c1e5e70fb282feaf756d0e2bc4a4c27153f6eb'},
  'py_func.py':{'py_func_try_vector_call_method_roots':'c5a1772a24b3e8f774944db579ab260ada227cd604cc0cb51872a055d71d0b8c',

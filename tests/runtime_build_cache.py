@@ -738,20 +738,25 @@ def cached_threaded_pcc_python_runtime(*, runtime_source: Path | None = None) ->
 def runtime_module_ir(archive, name: str) -> str:
     """The IR of one runtime member: what the archive's builder kept, or a compile of its source.
 
-    A downloaded archive has its objects only.
+    A downloaded archive has its objects only. The compile has no definitions
+    of other modules, but the last outlining that follows them in a build.
     """
     kept = Path(str(archive) + ".objects") / (name + ".ll")
     if kept.is_file():
         return kept.read_text(encoding="utf-8")
-    from pcc.frontends.python import owned_runtime_build
+    from pcc.frontends.python import owned_runtime_build, runtime_object_step
     from pcc.frontends.python.pipeline_targets import host_target_triple
     from pcc.ir.optimization.driver import optimize_ir
 
     runtime = _REPO_ROOT / "pcc" / "runtime"
+    target = host_target_triple()
+    source = runtime / "py" / (name + ".py")
+    passes = owned_runtime_build.runtime_ir_passes(str(runtime))
+    if (runtime_object_step.cross_module_inline_target(target)
+            and runtime_object_step.imports_cross_module_definitions(name, source.read_text(encoding="utf-8"))):
+        passes += "," + runtime_object_step.OUTLINE_LAST_PASS
     with tempfile.TemporaryDirectory(prefix="pcc-runtime-ir-") as directory:
         output = Path(directory) / (name + ".ll")
         owned_runtime_build._compile_runtime_module(
-            name, str(runtime / "py" / (name + ".py")), str(output), host_target_triple(),
-            runtime_dir=str(runtime))
-        return optimize_ir(output.read_text(encoding="utf-8"),
-                           owned_runtime_build.runtime_ir_passes(str(runtime)))
+            name, str(source), str(output), target, runtime_dir=str(runtime))
+        return optimize_ir(output.read_text(encoding="utf-8"), passes)

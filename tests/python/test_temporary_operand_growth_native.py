@@ -1,5 +1,6 @@
 """What a statement makes only for itself is gone after it: compared operands,
-added fields, printed values, a method of ``super()`` and a class attribute.
+added fields, printed values, a method of ``super()``, a class attribute and the
+class that a class method gets.
 
 Each statement runs the same number of times in two processes of its own. One
 object that stays per round would show as at least sixteen bytes per round.
@@ -39,6 +40,10 @@ class Meter:
         cls.count += 1
         cls.rate *= 1.5 if cls.rate < 100 else 0.01
         return cls.count
+
+    @classmethod
+    def read(cls, value):
+        return cls(), value / 2
 
 
 class Louder(Meter):
@@ -106,6 +111,14 @@ def of_class(a, b, i, out):
     return Meter.rate, Meter.__name__[0], Meter.__name__.lower(), Meter.bound(), Meter.bump()
 
 
+def by_class(a, b, i, out):
+    half = i + 0.5
+    try:
+        return [b.read(half + 1), b.read(b.read(half + 2)[1] + 1), b.read(str(half) + "s")]
+    except TypeError:
+        return b.read(half + 3)
+
+
 class Out:
     def write(self, text):
         return len(text)
@@ -115,13 +128,13 @@ class Out:
 
 
 which, rounds = sys.argv[1], int(sys.argv[2])
-statement = {"equal": equal, "ordered": ordered, "refused": refused, "added": added, "printed": printed, "inherited": inherited, "of_class": of_class}[which]
+statement = {"equal": equal, "ordered": ordered, "refused": refused, "added": added, "printed": printed, "inherited": inherited, "of_class": of_class, "by_class": by_class}[which]
 money, meter, out = Money(5), Louder(), Out()
 for i in range(rounds):
     statement(money, meter, i, out)
 print(which, "ran")
 '''
-STATEMENTS = ("equal", "ordered", "refused", "added", "printed", "inherited", "of_class")
+STATEMENTS = ("equal", "ordered", "refused", "added", "printed", "inherited", "of_class", "by_class")
 
 
 def _peak(binary, statement, rounds):

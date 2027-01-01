@@ -3313,6 +3313,7 @@ def _is_class_object(value) -> int:
 
 
 define_global_i32("pcc_call_value_roots_map", 2)
+define_global_i32("pcc_class_of_call_map", 1)
 
 
 @c_abi_export("py_obj_call_value_roots")
@@ -3455,9 +3456,10 @@ def py_obj_call_vector_borrowed_roots(callable_slot, receiver_slot, sources, cou
     """
     if (count <= 0 or count > 8 or ptr_is_null(callable_slot) != 0
             or ptr_is_null(sources) != 0 or ptr_is_null(result_slot) != 0
-            or ptr_is_null(load_ptr(result_slot, 0)) == 0
             or (loaded_method != 0 and loaded_method != 1)):
         return i64(_special_error(cstr("invalid borrowed vector call roots")))
+    if ptr_is_null(load_ptr(result_slot, 0)) == 0:
+        return _call_with_class_of_root(callable_slot, receiver_slot, sources, count, result_slot)
     receiver = null()
     if ptr_is_null(receiver_slot) == 0:
         receiver = load_ptr(receiver_slot, 0)
@@ -3513,6 +3515,34 @@ def py_obj_call_vector_borrowed_roots(callable_slot, receiver_slot, sources, cou
     # The rest is a function of its own: its loop took the registers that
     # keep the slots above over their calls.
     return _call_with_tuple_of_roots(callable_slot, receiver_slot, sources, count, result_slot, loaded_method, has_receiver)
+
+
+def _call_with_class_of_root(callable_slot, class_root, sources, count: i64, result_slot) -> i64:
+    """py_obj_call_vector_borrowed_roots for a function in a classmethod,
+    whose class py_load_method_roots put into the root of the result."""
+    if ptr_eq(class_root, result_slot) == 0:
+        return i64(_special_error(cstr("invalid borrowed vector call roots")))
+    cls = load_ptr(class_root, 0)
+    if py_err_occurred() == 0:
+        handled = stack_alloc(8)
+        result = py_func_try_vector_call_method_roots(load_ptr(callable_slot, 0), cls, sources, count, handled)
+        if load_i64(handled, 0) != 0:
+            if ptr_is_null(result) != 0:
+                py_cleanup_one_root_preserving_exception(result_slot)
+                return i64(-1)
+            store_ptr(result_slot, 0, result)
+            published: i64 = i64(pcc_gc_publish_owned_root(result_slot))
+            py_decref(cls)
+            return published
+    held = stack_alloc(C_POINTER_SIZE)
+    store_ptr(held, 0, null())
+    pcc_gc_frame_enter(global_addr("pcc_class_of_call_map"), held)
+    store_ptr(held, 0, cls)
+    store_ptr(result_slot, 0, null())
+    status: i64 = py_obj_call_vector_borrowed_roots(callable_slot, held, sources, count, result_slot, 1)
+    py_cleanup_one_root_preserving_exception(held)
+    pcc_gc_frame_leave(held)
+    return status
 
 
 def _call_with_tuple_of_roots(callable_slot, receiver_slot, sources, count: i64, result_slot, loaded_method: i64,

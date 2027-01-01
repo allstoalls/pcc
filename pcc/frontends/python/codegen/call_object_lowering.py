@@ -2411,13 +2411,41 @@ class CallObjectLoweringMixin:
                 and not any(isinstance(arg, Call) and isinstance(arg.func, Name)
                             and arg.func.ident in ("*", "__starred__") for arg in operands))
 
+    def _loads_method_of_roots(self, operands, receiver) -> bool:
+        """Whether a call loads its method with _emit_method_load_of_roots."""
+        return (len(operands) > 0 and self.builder._direct_indexed_no_text
+                and self._can_vector_loaded_method_call(operands, receiver))
+
+    def _emit_method_load_of_roots(self, receiver, name_ptr, attr_name, method, output, span, label):
+        """Load a method of ``receiver`` into the root ``method``, for a call
+        with its result in the root ``output``.
+
+        The address of the root of what comes before the arguments, or NULL.
+        It is ``output`` for a classmethod: that root, empty until the call,
+        owns the class while the arguments are evaluated. Who cleans up after
+        the call already has it. pcc/proof/method_roots.py."""
+        first = self._alloca_in_entry(_CSTR, self._fresh(label + ".first"), init_null=True)
+        self._publish_slot_call_owned(method, self.builder.call(
+            self.runtime["py_load_method_roots"],
+            [self._as_gc_ptr(receiver), name_ptr, self._as_gc_ptr(first), self._as_gc_ptr(output),
+             ir.new_call_site(self.module)],
+            name=self._fresh(label + ".loaded"),
+        ), label=label)
+        self._emit_post_call_err_check(span)
+        self._emit_attribute_error_if_null(
+            self.builder.load(method, name=self._fresh(label + ".checked.method")), attr_name, span,
+        )
+        return self.builder.load(first, name=self._fresh(label + ".first.root"))
+
     def _emit_vector_loaded_method_call(
         self, operands, roots, target, label, method, receiver, has_self, output, span,
-        guarded_runtime="",
+        guarded_runtime="", first_root=None,
     ):
         """Call the loaded method with the slots of its operands, in order.
 
-        An operand that a name keeps is read in the name's slot."""
+        An operand that a name keeps is read in the name's slot. ``receiver``
+        comes before them if ``has_self``, or what _emit_method_load_of_roots
+        gave, ``first_root``."""
         items = self._call_operand_sources(operands, roots, target, label + ".args", (output, receiver, method))
         if items is None:
             items = []
@@ -2464,10 +2492,12 @@ class CallObjectLoweringMixin:
         # A call without operands has no source array.
         kind = "borrowed" if items else "owned"
         source_array = self._source_slot_array(items, label + "." + kind + ".sources")
-        receiver_source = self.builder.select(
-            self.builder.icmp_unsigned("!=", has_self, ir.Constant(_I64, 0)),
-            self._as_gc_ptr(receiver), ir.Constant(_CSTR, None),
-        )
+        receiver_source = first_root
+        if receiver_source is None:
+            receiver_source = self.builder.select(
+                self.builder.icmp_unsigned("!=", has_self, ir.Constant(_I64, 0)),
+                self._as_gc_ptr(receiver), ir.Constant(_CSTR, None),
+            )
         arguments = [self._as_gc_ptr(method), receiver_source, source_array,
                      ir.Constant(_I64, len(items)), self._as_gc_ptr(output)]
         entry = "py_obj_call_loaded_method_owned_roots"
@@ -2508,6 +2538,14 @@ class CallObjectLoweringMixin:
         # The lookup fails at the attribute, the call at the whole call, as
         # CPython locates LOAD_ATTR and CALL.
         load_span = attr_span if attr_span is not None else span
+        if not keywords and self._loads_method_of_roots(positional, receiver):
+            first = self._emit_method_load_of_roots(
+                receiver, self._attr_name_ptr(attr_name), attr_name, method, output, load_span, label,
+            )
+            self._emit_vector_loaded_method_call(
+                positional, branch_roots, target, label, method, receiver, None, output, span, first_root=first,
+            )
+            return tuple(branch_roots[len(roots):])
         keyword_sources = self._can_call_keyword_sources(positional, keywords)
         if keywords and not keyword_sources:
             self._slot_call_runtime_call(

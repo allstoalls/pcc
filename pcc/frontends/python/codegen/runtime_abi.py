@@ -780,6 +780,7 @@ def _runtime_signatures_part_17():
     "py_obj_getattr_with_default": (_PYOBJ, [_PYOBJ, _PYOBJ, _CSTR], False),
     "py_obj_load_method": (_PYOBJ, [_PYOBJ, _CSTR, _CSTR_PTR], False),
     "py_obj_load_method_at": (_PYOBJ, [_PYOBJ, _CSTR, _CSTR_PTR, _PTR], False),
+    "py_load_method_roots": (_PYOBJ, [_PTR, _CSTR, _PTR, _PTR, _PTR], False),
     "py_call_method_at_0": (_PYOBJ, [_PYOBJ, _CSTR, _PTR], False),
     "py_call_method_at_1": (_PYOBJ, [_PYOBJ, _CSTR, _PYOBJ, _PTR], False),
     "py_call_method_at_2": (_PYOBJ, [_PYOBJ, _CSTR, _PYOBJ, _PYOBJ, _PTR], False),

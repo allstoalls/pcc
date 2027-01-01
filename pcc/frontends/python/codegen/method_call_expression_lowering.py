@@ -873,6 +873,25 @@ class MethodCallExpressionLoweringMixin:
         self._publish_slot_call_owned(output, made, label=label)
         return True
 
+    def _emit_method_call_of_roots(self, expr, label, receiver, output, roots, target) -> bool:
+        """``receiver.name(args)`` by a load and a call that take the roots of
+        the operands. Whether the call was emitted."""
+        attr = expr.func
+        if attr.name in ("send", "find") or not self._loads_method_of_roots(expr.args, receiver):
+            return False
+        method = self._new_slot_call_root(label + ".method")
+        roots.append(method)
+        self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+        self._cpy_operand_cleanup_block = self._try_err_block
+        first = self._emit_method_load_of_roots(
+            receiver, self._attr_name_ptr(self._slot_attribute_runtime_name(attr)), attr.name, method, output,
+            attr.span, label,
+        )
+        self._emit_vector_loaded_method_call(
+            expr.args, roots, target, label, method, receiver, None, output, expr.span, first_root=first,
+        )
+        return True
+
     def _emit_slot_loaded_method_call(self, expr, label, receiver_slot=None):
         """A positional ``obj.name(args)`` object operand without a bound method.
 
@@ -901,7 +920,8 @@ class MethodCallExpressionLoweringMixin:
                 receiver = borrowed_receiver_slot(self, attr.obj, label + ".receiver", roots, expr.args)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            if self._emit_method_call_at_once(expr, label, receiver, output):
+            if (self._emit_method_call_at_once(expr, label, receiver, output)
+                    or self._emit_method_call_of_roots(expr, label, receiver, output, roots, target)):
                 self._release_slot_call_roots(tuple(roots[1:]) if sink is None else tuple(roots))
                 if sink is None:
                     return self._take_slot_call_root(output)

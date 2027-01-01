@@ -2483,6 +2483,31 @@ def py_obj_load_method_at(o, name, out_self, site):
     return pcc_obj_load_method_by_record(o, name, out_self, site)
 
 
+@c_abi_export("py_load_method_roots")
+def py_load_method_roots(receiver_slot, name, first_out, class_root, site):
+    """py_obj_load_method_at for a call with its operands in roots.
+    ``first_out`` gets the root of what the call has before its arguments:
+    ``receiver_slot``; ``class_root``, empty until then, which owns the class
+    for the function in a classmethod; or NULL. pcc/proof/method_roots.py."""
+    o = load_ptr(receiver_slot, 0)
+    method = pcc_class_method_alone(o, name, site)
+    if ptr_is_null(method) == 0 and pcc_gc_retain_alone(method) != 0:
+        store_ptr(first_out, 0, receiver_slot)
+        return method
+    function = pcc_class_wrapped_method_alone(o, name, site, first_out)
+    if ptr_is_null(function) == 0:
+        cls = load_ptr(first_out, 0)
+        if ptr_is_null(cls) == 0:
+            pcc_gc_store_root(class_root, cls)
+            store_ptr(first_out, 0, class_root)
+        py_incref(function)
+        return function
+    found = py_obj_load_method_at(o, name, first_out, site)
+    if ptr_is_null(load_ptr(first_out, 0)) == 0:
+        store_ptr(first_out, 0, receiver_slot)
+    return found
+
+
 @c_abi_export("py_obj_method_has_native_entry_at")
 def py_obj_method_has_native_entry_at(o, name, entry, site) -> int:
     """py_obj_method_has_native_entry at a site, as py_obj_load_method_at."""

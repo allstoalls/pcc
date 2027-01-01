@@ -1153,6 +1153,7 @@ PyObject *py_obj_getattr_with_default(PyObject *o, PyObject *fallback, const cha
 const char *py_builtin_attr_name_text(PyObject *name); /* borrowed while name is owned */
 PyObject *py_obj_load_method(PyObject *obj, const char *name, PyObject **out_self);
 PyObject *py_obj_load_method_at(PyObject *obj, const char *name, PyObject **out_self, void *site);
+PyObject *py_load_method_roots(PyObject **receiver_slot, const char *name, PyObject ***first_out, PyObject **class_root, void *site);
 PyObject *py_obj_call_method(PyObject *method, PyObject *self_obj, PyObject *args);
 PyObject *py_obj_call_loaded_method(PyObject *method, PyObject *receiver, PyObject *args,
                                     int64_t has_self);
