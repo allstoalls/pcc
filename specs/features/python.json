@@ -6356,6 +6356,48 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "python.types.annotations-of-packages",
+      "title": "Annotations of installed packages",
+      "chapter_ids": [
+        "simple.annotated-assignment"
+      ],
+      "scope": "In a module of a package site, and with PCC_ANNOTATIONS=hints in every module of the application, an annotation that names a builtin type compares and converts no value: parameters, results, variables and fields hold the object that they are given. A module that imports pcc, pcc's own library and, by default, the user's own modules keep their contracts.",
+      "tests": [
+        "tests/python/test_annotations_of_packages.py::test_an_installed_package_gets_the_objects_that_it_is_given",
+        "tests/python/test_annotations_of_packages.py::test_a_program_can_take_its_own_annotations_as_hints",
+        "tests/python/test_annotations_of_packages.py::test_other_annotations_stay_contracts"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:22b1a36c7f5e6006c3cb77a597648d80a3f193e26bf99546b262ecb90bd92ba4",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/module_export_cache.py",
+            "sha256": "aebb838a293c5e6d7bb223f3da5214e8e308c04e1e9b3a00879286d70d31f38d"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_closed_world.py",
+            "sha256": "33c611e1361988d2adee8297ff78e3bab478a212046e42667ad53a6d8de36e27"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_packages.py",
+            "sha256": "daa244891171251b5573f79cda3892a4d280a09e35aa1a0b7bb58f3c4fff740c"
+          },
+          {
+            "path": "pcc/frontends/python/program_annotations.py",
+            "sha256": "38538559bdbe302b6faa2a2c226b1dc767f66e300a32009b149e9075fe3d99ff"
+          },
+          {
+            "path": "pcc/frontends/python/py_lift.py",
+            "sha256": "505cd880a5490df0b803b3c2c3f30fb584260af4a012efbbcc7d117a064e9a71"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {

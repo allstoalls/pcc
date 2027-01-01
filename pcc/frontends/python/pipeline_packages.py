@@ -34,12 +34,26 @@ def package_site_roots() -> list[str]:
 
 
 def _find_package_site_roots(_name: str) -> list[str]:
+    return [root for root in expanded_site_roots(_site_roots()) if os.path.isdir(root)]
+
+
+def _site_roots() -> tuple:
     fingerprint = environment_fingerprint()
     roots = _SITE_ROOTS_CACHE.get(fingerprint)
     if roots is None:
         roots = tuple(environment_site_roots())
         _SITE_ROOTS_CACHE[fingerprint] = roots
-    return [root for root in expanded_site_roots(roots) if os.path.isdir(root)]
+    return roots
+
+
+def is_installed_module(path: str) -> bool:
+    """Whether a source file lies in a package site. The directory that a
+    .pth file there names is a project's own."""
+    place = os.path.abspath(path)
+    for root in _site_roots():
+        if place.startswith(os.path.join(os.path.abspath(root), "")):
+            return True
+    return False
 
 
 def native_extension_name_uses_cpython_abi(path: str) -> bool:

@@ -16,17 +16,26 @@ enums of the application are classes of it.
 module of the application imports these and their submodules on the first use
 of a name, as if each had them in its ``__lazy_modules__``. It is a setting of
 the user: a program can so leave out what a run does not reach.
+
+An annotation that names a builtin type is a contract in the user's own code.
+An installed package was written for CPython, which compares no value with an
+annotation, and may pass a tuple for ``attrs: list``. In the modules of a
+package site these annotations are hints, and with ``PCC_ANNOTATIONS=hints``
+in every module of the application. A module that imports ``pcc`` was written
+for it and keeps its contracts.
 """
 
 from __future__ import annotations
 
 import os
 
+from pcc.frontends.python.pipeline_packages import is_installed_module
 from pcc.frontends.python.py_parse import reads_annotations
 
 _ENVIRONMENT = "PCC_PROGRAM_READS_ANNOTATIONS"
 _ENUM_ENVIRONMENT = "PCC_PROGRAM_HAS_ENUM"
 _LAZY_ENVIRONMENT = "PCC_LAZY_MODULES"
+_HINTS_ENVIRONMENT = "PCC_ANNOTATIONS"
 
 
 def program_reads_annotations() -> bool:
@@ -87,6 +96,18 @@ def is_application_module(name: str, path: str) -> bool:
     if name == "pcc" or name.startswith("pcc."):
         return False
     return "/pcc/stdlib/" not in os.path.abspath(path).replace("\\", "/")
+
+
+def annotations_are_hints(name: str, path: str) -> bool:
+    """Whether no annotation of a builtin type in the module is a contract."""
+    if not is_application_module(name, path):
+        return False
+    setting = os.environ.get(_HINTS_ENVIRONMENT, "").strip()
+    if setting == "hints":
+        return True
+    if setting not in ("", "contracts"):
+        raise ValueError(_HINTS_ENVIRONMENT + " is hints or contracts, not " + setting)
+    return setting == "" and is_installed_module(path)
 
 
 def keeps_program_annotations(name: str, path: str) -> bool:

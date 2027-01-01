@@ -80,6 +80,15 @@ The annotation of a variable is a hint: `x: str = 3` leaves 3 in `x`, as in
 CPython, and the name then holds any object. For a machine integer or a value
 class it is the layout, and a value of another type is an error.
 
+An installed package was written for CPython, which never looks at these
+annotations. In the modules of a package site all of them are hints: a
+parameter, a result, a variable and a field hold whatever object they are
+given, and its own operations answer, at the speed of code without annotations.
+A module that imports `pcc` keeps its contracts. `PCC_ANNOTATIONS=hints`
+compiles every module of the program in this way, as an application needs
+whose annotations were never checked, and `PCC_ANNOTATIONS=contracts` no
+module. pcc's own library is not affected.
+
 An annotation naming a class is a hint and is not checked. Any object passes,
 and its own attributes, properties and methods answer, as in CPython. A field
 annotated `int`, `float` or `bool` can hold None or another object, and stays

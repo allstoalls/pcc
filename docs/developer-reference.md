@@ -482,6 +482,12 @@ service can start without a package that only some of its requests need.
 Under CPython 3.15 `sys.set_lazy_imports("all")` with a filter makes the same
 choice.
 
+`PCC_ANNOTATIONS` chooses what an annotation with a builtin type means in the
+modules of the application: `hints` compiles them as CPython runs them, and
+`contracts` checks the arguments of every function. Without it the modules of
+a package site have hints and all others contracts
+([how-to](python-howto.md#1-run-a-typed-function-fast)).
+
 The executable holds the entry, every module that the entry imports anywhere,
 and every module that those modules import at module scope. Inside a function of
 a dependency, relative imports count and most absolute ones do not. One case has

@@ -95,7 +95,7 @@ from pcc.frontends.python.method_decorators import (
 )
 from pcc.frontends.python.private_names import mangle_class_body
 from pcc.frontends.python.program_annotations import (
-    is_application_module, keeps_program_annotations, program_lazy_modules,
+    annotations_are_hints, is_application_module, keeps_program_annotations, program_lazy_modules,
 )
 from pcc.frontends.python.string_escapes import decode_escapes as _decode_escapes
 from pcc.frontends.python.type_parameter_names import ALIAS, INTERPOLATION, TEMPLATE, is_type_parameter
@@ -203,7 +203,7 @@ def lift_module(mod: pp._Module, filename: str, module_name: str) -> pa.Module:
     L = _Lifter(filename)
     L.reads_annotations = mod.reads_annotations and not _is_raw(mod.body)
     L.keeps_overloads = mod.keeps_overloads
-    L.enter_marker_scope(mod)
+    L.enter_module(mod, module_name)
     if not _is_raw(mod.body):
         L.annotate_module(mod.body)
     for s in mod.body:
@@ -388,6 +388,9 @@ class _Lifter:
         self.type_checking_guards: list = []
         self.runtime_classes: dict = {}
         self.raw_module = False
+        # Whether a builtin type in an annotation says nothing about values
+        # (program_annotations.annotations_are_hints).
+        self.hints = False
         # What the imports bind of typing and dataclasses, the module's own
         # classes, and the scope depth of each dataclass body being lifted.
         self.dataclass_imports = DataclassImports()
@@ -456,6 +459,12 @@ class _Lifter:
         self.marker_scopes.append((is_class, bindings, global_names))
         return ret_ty
 
+    def enter_module(self, mod, module_name: str) -> None:
+        """Enter the scope of a module, and decide what its annotations mean."""
+        self.enter_marker_scope(mod)
+        self.hints = (not self.raw_module and annotations_are_hints(module_name, self.filename)
+                      and not _imports_pcc(mod.body))
+
     def exit_marker_scope(self) -> None:
         self.marker_scopes.pop()
 
@@ -489,7 +498,8 @@ class _Lifter:
         return tuple(spellings)
 
     def _lift_annotation(self, node) -> pa.Type:
-        return _lift_type_in(node, self)
+        annotation = _lift_type_in(node, self)
+        return _DYN if self.hints and _is_builtin_type(annotation) else annotation
 
     def decorated_annotation_candidates(self, raw_body):
         """``(key, entries, definitions)`` of each decorated module-level def
@@ -808,7 +818,7 @@ class _Lifter:
         }
         default_expr = self.lift_expr(default) if default is not None else None
         annotation = self._lift_annotation(ann) if ann is not None else None
-        contract = (ann is not None and _annotation_is_builtin_contract(ann)
+        contract = (ann is not None and not self.hints and _annotation_is_builtin_contract(ann)
                     and not _is_own_form_name(_annotation_head_name(ann), self))
         if (kind not in ("*args", "**kwargs") and not self.raw_module
                 and _parameter_holds_an_object(annotation, default_expr)):
@@ -1943,6 +1953,32 @@ _CONTRACT_BUILTIN_GENERICS = frozenset((
     "list", "dict", "tuple", "set", "frozenset",
     "List", "Dict", "Tuple", "Set", "FrozenSet",
 ))
+
+
+def _imports_pcc(body) -> bool:
+    """Whether a module imports pcc's own names, so that it is written for it."""
+    for statement in body:
+        names = []
+        if isinstance(statement, pp._ImportFrom) and not statement.level:
+            names = [statement.module]
+        elif isinstance(statement, pp._Import):
+            names = [entry[0] for entry in statement.names]
+        for name in names:
+            if name == "pcc" or name.startswith("pcc."):
+                return True
+    return False
+
+
+def _is_builtin_type(annotation) -> bool:
+    """Whether an annotation names a builtin type that has operations of its
+    own here. Machine numbers and the classes of a program are others."""
+    if isinstance(annotation, (pa.IntType, pa.StrType, pa.BytesType)):
+        return annotation.name in ("int", "str", "bytes")
+    if isinstance(annotation, pa.FloatType):
+        return annotation.name == "float"
+    return isinstance(annotation, (
+        pa.BoolType, pa.ByteArrayType, pa.ComplexType, pa.DictType, pa.ListType, pa.MemoryViewType, pa.SetType,
+        pa.TupleType))
 
 
 def _parameter_holds_an_object(annotation, default) -> bool:
