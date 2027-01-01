@@ -111,6 +111,30 @@ def test_prescanned_dynamic_macro_alias_is_not_cached_across_source_lines():
     result = preprocess('#define LINE __LINE__\n#define ID(x) x\nID(LINE)\nID(LINE)\n')
     assert result.splitlines() == ['3', '4']
 
+    # A single argument is expanded once even if it occurs twice. Retrying
+    # an incomplete call must not consume an extra counter value.
+    source = """#define TWICE(x) x x
+#define PASTE(a,b) a##b
+#define CAT(a,b) PASTE(a,b)
+#define NAME CAT(item_, __COUNTER__)
+#if !defined(__COUNTER__) || __COUNTER__ != 0
+#error counter
+#endif
+NAME
+NAME
+TWICE(__COUNTER__)
+__COUNTER__ TWICE(
+__COUNTER__)
+#define RAW(x) #x
+RAW(__COUNTER__)
+__COUNTER__
+#undef __COUNTER__
+__COUNTER__
+"""
+    assert preprocess(source).split() == [
+        "item_1", "item_2", "3", "3", "4", "5", "5", '"__COUNTER__"', "6", "__COUNTER__",
+    ]
+
 
 def test_invalid_paste_does_not_silently_become_two_tokens():
     with pytest.raises(RuntimeError, match='invalid token paste'):
