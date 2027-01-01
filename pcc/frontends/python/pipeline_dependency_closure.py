@@ -2473,7 +2473,15 @@ def _expand_native_extension_module_object_ports(
         extension_path = extension_paths[scanned]
         scanned += 1
         c_string_names: Optional[set[str]] = None
-        for module_name in _native_extension_literal_module_candidates(extension_path):
+        candidates = _native_extension_literal_module_candidates(extension_path)
+        if "PyCapsule_Import" in candidates or "_PyCapsule_Import" in candidates:
+            # Its argument, such as "datetime.datetime_CAPI", names an
+            # attribute of the module that it imports.
+            c_string_names = _native_extension_c_string_names(extension_path)
+            owners = {name.rpartition(".")[0] for name in c_string_names if "." in name}
+            c_string_names |= owners
+            candidates.extend(sorted(owners.difference(candidates)))
+        for module_name in candidates:
             if module_name.split(".")[-1] in ("__init__", "__main__"):
                 continue
             # These C API entry points call the same compiled warnings

@@ -666,6 +666,11 @@
       "id": "library.enum-classes",
       "title": "Enum classes and their metaclass",
       "url": "https://docs.python.org/3.15/library/enum.html#enum.EnumType"
+    },
+    {
+      "id": "capi.capsules",
+      "title": "Capsules",
+      "url": "https://docs.python.org/3.15/c-api/capsule.html#c.PyCapsule_Import"
     }
   ],
   "features": [
@@ -5992,6 +5997,30 @@
           {
             "path": "pcc/frontends/python/program_annotations.py",
             "sha256": "2e09e306c362354d183b8d9de0c73de72818b506dff06817191df81aaf1debc4"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.capi-capsule-modules",
+      "title": "Modules whose capsules an extension imports",
+      "chapter_ids": [
+        "capi.capsules"
+      ],
+      "scope": "An extension that calls PyCapsule_Import has the modules in its program whose attributes it names, such as datetime for datetime.datetime_CAPI. The names are read from the strings of the extension; a name that it computes is not found.",
+      "tests": [
+        "tests/python/test_native_extension_module_discovery.py::test_the_module_of_a_capsule_is_part_of_the_program"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:81c32ce1c77cb81f2c52f810d6a56d7e6da28e42fcb43969c4e9ef25cfc17088",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/pipeline_dependency_closure.py",
+            "sha256": "ef7233799c506ff8408d18566bc3bd71bb2d521383975c82060ed1b66a8802a0"
           }
         ]
       },

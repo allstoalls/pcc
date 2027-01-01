@@ -110,6 +110,18 @@ def test_modules_of_the_extension_s_own_package(site):
         "pkg.deeper", "pkg.helper", "pkg.sub", "pkg.used_by_helper"]
 
 
+@pytest.mark.parametrize("symbol, found", ((b"_PyCapsule_Import", True), (b"_PyCapsule_New", False)))
+def test_the_module_of_a_capsule_is_part_of_the_program(site, symbol, found):
+    """``PyCapsule_Import("datetime.datetime_CAPI", 0)`` imports ``datetime``."""
+    (site / "pkg" / "_native.so").write_bytes(
+        b"\0datetime.datetime_CAPI\0pkg.sub.table\0see calendar.month\0" + symbol + b"\0")
+    source = site / "pkg" / "user.py"
+    source.write_text("import pkg._native\n")
+    names = _modules(source, "pkg.user")
+    assert ("datetime" in names, "pkg.sub" in names) == (found, found)
+    assert "calendar" not in names
+
+
 @pytest.mark.parametrize("table", (
     _packed_table("secrets", "ordered"),
     _lzss_table([b"", b"expected a number", b"__name__", b"__test__", b"ordered", b"secrets"], [b"", b"\x80"]),
