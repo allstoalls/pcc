@@ -69,6 +69,11 @@ GLOBAL_READ = "<pcc.global.read>"
 NAME_UNDEFINED = "<pcc.name.undefined>"
 
 
+# ``(Name,)``: the value of the cell that holds a method's first parameter, for
+# the object that ``super()`` without arguments makes.
+CELL_RECEIVER = "<pcc.cell.receiver>"
+
+
 def cell_capture_key(name):
     return ".pcc.capture." + name
 
@@ -141,6 +146,19 @@ def _cell_read(name, span, suffix="", free=False):
               StrLit(span=span, ty=StrType(name="str"), value=name),
               BoolLit(span=span, ty=BoolType(name="bool"), value=free)),
     )
+
+
+def receiver_cell_read(name, span, kept):
+    """What ``super()`` without arguments takes from the cell of ``name``.
+
+    ``super().attribute`` reads the variable as any other use of its name does.
+    A ``super()`` that is ``kept`` as a value looks into the frame instead and
+    has an error of its own for a deleted variable.
+    """
+    if not kept:
+        return _cell_read(name, span)
+    return Call(span=span, ty=_DYN, func=Name(span=span, ty=_DYN, ident=CELL_RECEIVER),
+                args=(Name(span=span, ty=_DYN, ident=name),))
 
 
 def _cell_clear(name, span):

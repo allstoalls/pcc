@@ -17,6 +17,7 @@ from pcc.frontends.python.py_ast import (
 from pcc.frontends.python.codegen.hoist_boxing import (
     CELL_CAPTURE,
     CELL_READ,
+    CELL_RECEIVER,
     CELL_UNBOUND,
     CLASS_NAMESPACE,
     FUNCTION_REDEFINE,
@@ -97,15 +98,17 @@ def emit_closure_cell_expr(host, expr):
     if expr.func.ident == GLOBAL_READ:
         return _emit_global_read(host, expr)
     capture = expr.func.ident == CELL_CAPTURE
+    receiver = expr.func.ident == CELL_RECEIVER
     if capture:
         if len(expr.args) != 2 or expr.kwargs or not isinstance(expr.args[1], StrLit):
             raise ValueError("malformed compiler class-cell capture")
     else:
         if expr.func.ident == CELL_UNBOUND and not expr.args and not expr.kwargs:
             return ir.Constant(ir.IntType(8).as_pointer(), None)
-        if expr.func.ident != CELL_READ:
+        if expr.func.ident != CELL_READ and not receiver:
             return None
-        if (len(expr.args) != 3 or expr.kwargs
+        if not receiver and (
+                len(expr.args) != 3 or expr.kwargs
                 or not isinstance(expr.args[1], StrLit)
                 or not isinstance(expr.args[2], BoolLit)):
             raise ValueError("malformed compiler closure-cell read")
@@ -157,8 +160,11 @@ def emit_closure_cell_expr(host, expr):
             missing = host.current_function.append_basic_block(name=host._fresh("cell.bound.error"))
             host.builder.cbranch(bound, ready, missing)
             host.builder.position_at_end(missing)
-            name = expr.args[1].value
-            if expr.args[2].value:
+            name = "" if receiver else expr.args[1].value
+            if receiver:
+                exc = "RuntimeError"
+                message = "super(): arg[0] deleted"
+            elif expr.args[2].value:
                 exc = "NameError"
                 message = "cannot access free variable '" + name + "' where it is not associated with a value in enclosing scope"
             else:

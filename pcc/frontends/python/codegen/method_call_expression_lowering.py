@@ -62,7 +62,9 @@ from pcc.frontends.python.codegen.freestanding_abi_constants import (
 )
 from pcc.frontends.python.codegen.param_contract_lowering import continue_if_exact_type
 from pcc.frontends.python.codegen.errors import L1CodegenError
-from pcc.frontends.python.codegen.hoist_boxing import COMPREHENSION_SENTINELS
+from pcc.frontends.python.codegen.hoist_boxing import (
+    COMPREHENSION_SENTINELS, closure_boxed_parameters, receiver_cell_read,
+)
 from pcc.frontends.python.codegen.local_bound_lowering import is_bound_here
 from pcc.frontends.python.codegen.static_object_operands import emit_nonmoving_literal_operand
 from pcc.frontends.python.codegen.operand_owner import operand_can_lose_its_owner
@@ -3408,15 +3410,24 @@ class MethodCallExpressionLoweringMixin:
                 return arg
         return None
 
+    def _super_receiver_expr(self, name, span, kept=False):
+        """What zero-argument ``super()`` takes from the parameter ``name``: its
+        value now. A parameter that a nested function captures is a cell."""
+        if name in closure_boxed_parameters(self, self.current_func_def):
+            return receiver_cell_read(name, span, kept)
+        return Name(span=span, ty=DynType(name="dyn"), ident=name)
+
     def _super_receiver_needs_runtime_check(self, super_args, method_kind, receiver_name):
         """Whether only the receiver's run-time value decides its role.
 
         The direct path knows that an instance method's receiver is an
         instance and a classmethod's is a class. A staticmethod parameter or
         an arbitrary ``super(T, expr)`` operand can hold either, which
-        CPython's supercheck tells apart when the call runs.
+        CPython's supercheck tells apart when the call runs. So can a
+        captured parameter, which another function can assign.
         """
-        if not receiver_name or method_kind == "static":
+        if (not receiver_name or method_kind == "static"
+                or receiver_name in closure_boxed_parameters(self, self.current_func_def)):
             return True
         if len(super_args) == 2:
             receiver = super_args[1]
@@ -3433,7 +3444,7 @@ class MethodCallExpressionLoweringMixin:
                 self._emit_builtin_exception_and_branch("RuntimeError", message, expr.span)
                 return self._emit_none_literal()
             sources = (self.class_lowering.defining_class_expr(expr.span),
-                       Name(span=expr.span, ty=DynType(name="dyn"), ident=receiver_param.name))
+                       self._super_receiver_expr(receiver_param.name, expr.span, kept=True))
         elif len(sources) == 1:
             # An explicit class alone leaves super unbound, even in a method.
             sources = (sources[0], NoneLit(span=expr.span, ty=NoneType(name="None")))
@@ -3501,7 +3512,18 @@ class MethodCallExpressionLoweringMixin:
                 "super() receiver " + receiver_param.name + " is not bound in "
                 + self.current_func_def.name
             )
-        recv_val = self._emit_name(Name(span=span, ty=DynType(name="dyn"), ident=receiver_param.name))
+        receiver = self._super_receiver_expr(receiver_param.name, span)
+        if not isinstance(receiver, Name):
+            recv_val = self._emit_as_object(receiver)
+            from_val, owned_from = self._emit_releasing_on_error(
+                ((recv_val, True),), "super.receiver",
+                lambda: self.class_lowering.emit_defining_class(from_class, span),
+            )
+            if owned_from:
+                self._note_owned_object_value(from_val)
+                return from_val, recv_val, ((from_val, None), (recv_val, receiver))
+            return from_val, recv_val, ((recv_val, receiver),)
+        recv_val = self._emit_name(receiver)
         from_val, owned_from = self.class_lowering.emit_defining_class(from_class, span)
         if not owned_from:
             # A module-scope class's cell is borrowed: releasing it here
@@ -3648,7 +3670,7 @@ class MethodCallExpressionLoweringMixin:
             if param is None:
                 self._emit_builtin_exception_and_branch("RuntimeError", "super(): no arguments", expr.span)
                 return self._emit_none_literal()
-            receiver_expr = Name(span=expr.span, ty=DynType(name="dyn"), ident=param.name)
+            receiver_expr = self._super_receiver_expr(param.name, expr.span)
         else:
             receiver_expr = super_args[1]
         previous = self._current_try_err_block()
@@ -3836,9 +3858,7 @@ class MethodCallExpressionLoweringMixin:
             raise L1CodegenError("super() allocator has no receiver parameter")
         if len(super_args) not in (0, 2):
             raise L1CodegenError("super() allocator requires zero or two arguments")
-        receiver_expr = super_args[1] if super_args else Name(
-            span=expr.span, ty=DynType(name="dyn"), ident=fd.args[0].name,
-        )
+        receiver_expr = super_args[1] if super_args else self._super_receiver_expr(fd.args[0].name, expr.span)
         previous = self._current_try_err_block()
         target = previous if previous is not None else self._ensure_fn_err_exit()
         saved_cpy = self._cpy_operand_cleanup_block

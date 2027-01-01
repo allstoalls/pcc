@@ -6671,6 +6671,38 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "python.classes.super-captured-receiver",
+      "title": "super() in a method whose receiver a nested function captures",
+      "chapter_ids": [
+        "compound.class-definitions"
+      ],
+      "scope": "A method's first parameter that a nested function, lambda or coroutine captures is held in a cell, and super() without arguments reads the cell's value when it runs, for method calls, attributes, __new__ and a super object kept as a value, in functions, generators and coroutines. An assignment from the nested function is seen, and the errors for a deleted parameter and for a receiver of another type are CPython's. Limit: for a receiver that is None, CPython answers AttributeError the first time and TypeError once the instruction is specialized; pcc always answers as the first time. Evidence: one native program compared with CPython on host pcc0.",
+      "tests": [
+        "tests/python/test_super_of_a_captured_receiver.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:f516b80d18c580b9ebfb9d080e4a6e13c224067a9eac3af95504542e5d361cbd",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/closure_cell_lowering.py",
+            "sha256": "dd89aca60f4a253ffe068e1537f5f27c28053bfe5da821e95dc95ff7d922f231"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/hoist_boxing.py",
+            "sha256": "34bf6b17fed6b66ebec4f4b0cdf7a01564f79d94f55ef8abc8c9d3694231df89"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/method_call_expression_lowering.py",
+            "sha256": "e8c623804bbc7d8a57b62c4109c90aec7609c1925bf6e4314b0478a7f3692277"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {
