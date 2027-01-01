@@ -934,6 +934,9 @@ class MethodCallLoweringMixin:
         _method_release_arg_provenance(self, arg_provenance)
         if result is None:
             return self.builder.load(result_slot, name=self._fresh("super.result.current"))
+        if ast_fd is not None and returns_object and not isinstance(ast_fd.return_ty, RawPointerType):
+            # Both arms give a new reference, which the join does not show.
+            self._note_owned_dynamic_call_value(result)
         return result
 
     def _emit_method_value_call(self, method, method_self, shape, label, result_slot):

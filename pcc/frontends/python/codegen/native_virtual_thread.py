@@ -774,6 +774,7 @@ class NativeVirtualThreadLoweringMixin:
                 source_expr,
                 source_expr.ty,
                 False,
+                value_obj,
             )
             value_root_slot = self._enter_container_temp_root(
                 value_obj,

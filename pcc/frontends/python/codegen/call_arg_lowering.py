@@ -223,6 +223,21 @@ class CallArgLoweringMixin:
                     cpy_live_owned,
                     rooted_pcc_on_error,
                 )
+                if not isinstance(inner.type, ir.PointerType):
+                    inner = self._note_scalar_box(inner, marshal.marshal_to_object(
+                        self.builder, self.module, self.runtime, inner, arg.args[0].ty,
+                    ))
+                if cpy_live_owned is not None:
+                    star_status = self.builder.call(
+                        self.runtime["py_call_require_star_iterable"], [inner], name=self._fresh("call.star.status"),
+                    )
+                    self._emit_post_call_err_check(
+                        getattr(arg, "span", None),
+                        release_on_error=(inner,) if inner_bridged else self._owned_operands(((inner, arg.args[0]),)),
+                        cpy_release_on_error=tuple(cpy_live_owned),
+                        rooted_release_on_error=rooted_pcc_on_error,
+                        error_status=star_status,
+                    )
                 # CPython makes the tuple of a lone ``*source`` directly; only
                 # a list with more in it asks the source for its length.
                 self.builder.call(
@@ -255,13 +270,13 @@ class CallArgLoweringMixin:
                     rooted_pcc_on_error,
                 )
             else:
-                v_obj = marshal.marshal_to_object(
+                v_obj = self._note_scalar_box(v, marshal.marshal_to_object(
                     self.builder,
                     self.module,
                     self.runtime,
                     v,
                     arg.ty,
-                )
+                ))
                 v_bridged = False
             self.builder.call(
                 self.runtime["py_list_append"],
@@ -271,6 +286,7 @@ class CallArgLoweringMixin:
                 arg,
                 arg.ty,
                 False,
+                v_obj,
             ):
                 self._gc_release(v_obj)
             if cpy_live_owned is not None:

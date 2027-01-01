@@ -116,7 +116,7 @@ def emit_guarded_loop_counter(host, expr: Call):
 
 def _value_is_owned_after_object_projection(host, expr: Expr, value) -> bool:
     is_cpy = value in host._cpy_values
-    return host._container_store_temp_needs_release(expr, expr.ty, is_cpy)
+    return host._container_store_temp_needs_release(expr, expr.ty, is_cpy, value)
 
 
 def emit_i64_buffer_constructor(host, expr: Call):
@@ -179,7 +179,7 @@ def _input_value(host, expr: Expr, cleanup=()):
         )
     if not isinstance(value.type, ir.PointerType):
         raise L1CodegenError("pcc.i64_buffer did not lower to a PyObject pointer")
-    owned = host._container_store_temp_needs_release(expr, expr.ty, False)
+    owned = host._container_store_temp_needs_release(expr, expr.ty, False, value)
     return value, owned
 
 

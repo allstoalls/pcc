@@ -268,8 +268,17 @@ class CompareMembershipLoweringMixin:
         joined.add_incoming(result, slow_end)
         return joined
 
+    def _emit_rhs_beside(self, lhs, expr, as_pcc_object=False):
+        """The right operand of ``expr``; an error there ends the left one's
+        temporary ``lhs`` too."""
+        owned = tuple((value, True) for value in self._owned_operands(((lhs, expr.lhs),)))
+        if owned:
+            return self._emit_expr_with_cpy_operand_cleanup(expr.rhs, (), (), owned, as_pcc_object=as_pcc_object)
+        return self._emit_expr_as_pcc_object(expr.rhs) if as_pcc_object else self._emit_expr(expr.rhs)
+
     def _emit_object_equality_bit(self, expr, lhs_obj, rhs_obj, label):
         """``lhs == rhs`` or ``!=`` as a bit, by the objects' own protocol.
+        It ends the operands that the comparison made.
 
         ``!=`` selects ``__ne__`` (``py_obj_ne_value``): negating ``__eq__``
         is only ``object``'s default, and a str subclass that defines just
@@ -279,7 +288,9 @@ class CompareMembershipLoweringMixin:
         status = self.builder.call(
             self.runtime[symbol], [lhs_obj, rhs_obj], name=self._fresh(label + ".eq"),
         )
-        self._emit_post_call_err_check(self._expr_span_or_none(expr))
+        owned = self._owned_operands(((lhs_obj, expr.lhs), (rhs_obj, expr.rhs)))
+        self._emit_post_call_err_check(self._expr_span_or_none(expr), release_on_error=owned)
+        self._release_operands(owned)
         return self.builder.icmp_signed(
             "!=", status, ir.Constant(status.type, 0), name=self._fresh(label + ".eq.i1"),
         )
@@ -933,12 +944,8 @@ class CompareMembershipLoweringMixin:
                     and lhs_ty.name == "int"
                     else self._emit_expr(expr.lhs)
                 )
-                rhs = (
-                    self._emit_expr_as_pcc_object(expr.rhs)
-                    if project_ints
-                    and isinstance(rhs_ty, IntType)
-                    and rhs_ty.name == "int"
-                    else self._emit_expr(expr.rhs)
+                rhs = self._emit_rhs_beside(
+                    lhs, expr, project_ints and isinstance(rhs_ty, IntType) and rhs_ty.name == "int",
                 )
                 lhs_dyn_obj = isinstance(lhs_ty, DynType) and isinstance(
                     lhs.type,
@@ -949,20 +956,20 @@ class CompareMembershipLoweringMixin:
                     ir.PointerType,
                 )
                 if lhs_dyn_obj or rhs_dyn_obj:
-                    lhs_obj = marshal.marshal_to_object(
+                    lhs_obj = self._note_scalar_box(lhs, marshal.marshal_to_object(
                         self.builder,
                         self.module,
                         self.runtime,
                         lhs,
                         lhs_ty,
-                    )
-                    rhs_obj = marshal.marshal_to_object(
+                    ))
+                    rhs_obj = self._note_scalar_box(rhs, marshal.marshal_to_object(
                         self.builder,
                         self.module,
                         self.runtime,
                         rhs,
                         rhs_ty,
-                    )
+                    ))
                     tagged_pair = None
                     if isinstance(lhs_ty if rhs_dyn_obj else rhs_ty, IntType):
                         # As in _emit_runtime_object_compare: two tagged
@@ -1046,7 +1053,7 @@ class CompareMembershipLoweringMixin:
             isinstance(lhs_ty, StrType) or isinstance(rhs_ty, StrType)
         ):
             lhs = self._emit_expr(expr.lhs)
-            rhs = self._emit_expr(expr.rhs)
+            rhs = self._emit_rhs_beside(lhs, expr)
             if not isinstance(lhs.type, ir.PointerType):
                 lhs = marshal.marshal_to_object(
                     self.builder,
@@ -1083,7 +1090,7 @@ class CompareMembershipLoweringMixin:
             return self._emit_owned_predicate(expr, False, object_compare=True)
 
         lhs = self._emit_expr(expr.lhs)
-        rhs = self._emit_expr(expr.rhs)
+        rhs = self._emit_rhs_beside(lhs, expr)
         if (
             isinstance(lhs.type, ir.IntType)
             and isinstance(rhs.type, ir.IntType)
@@ -1113,13 +1120,18 @@ class CompareMembershipLoweringMixin:
             # arithmetic dispatch in binary_op_lowering. Set operands are
             # DynType too, so ``set <= set`` reaches py_obj_le/lt/gt/ge, which
             # dispatch SET&&SET to py_set_issubset/issuperset (subset order).
-            lo = marshal.marshal_to_object(
+            lo = self._note_scalar_box(lhs, marshal.marshal_to_object(
                 self.builder, self.module, self.runtime, lhs, lhs_ty
-            )
-            ro = marshal.marshal_to_object(
+            ))
+            ro = self._note_scalar_box(rhs, marshal.marshal_to_object(
                 self.builder, self.module, self.runtime, rhs, rhs_ty
+            ))
+            owned = self._owned_operands(((lo, expr.lhs), (ro, expr.rhs)))
+            answer = self._emit_runtime_object_compare(
+                expr, lo, ro, "dyn", pinned_release_on_error=tuple((value, True) for value in owned),
             )
-            return self._emit_runtime_object_compare(expr, lo, ro, "dyn")
+            self._release_operands(owned)
+            return answer
         lv = self._to_int64(lhs, lhs_ty)
         rv = self._to_int64(rhs, rhs_ty)
         if (

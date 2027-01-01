@@ -2816,6 +2816,9 @@ class AssignmentStatementLoweringMixin:
                 and target.obj.ident == "self"
                 and isinstance(target.ty, (IntType, FloatType))
             )
+            if isinstance(target.ty, FloatType) and not isinstance(stmt.value.ty, (IntType, FloatType, BoolType)):
+                # The other operand can make the result something else.
+                typed_self = False
             # Only the typed-self branch keeps these numeric types. Other
             # attribute branches pass dyn/dyn, including float annotations.
             if op_bare == "**" and (not typed_self or (

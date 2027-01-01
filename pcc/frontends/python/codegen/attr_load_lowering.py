@@ -1431,14 +1431,8 @@ class AttrLoadLoweringMixin:
                     expr.name,
                 )
                 if metaclass_descr is not None:
-                    if isinstance(expr.ty, (IntType, FloatType, BoolType)):
-                        return marshal.marshal_from_object(
-                            self.builder,
-                            self.module,
-                            self.runtime,
-                            metaclass_descr,
-                            expr.ty,
-                        )
+                    if isinstance(metaclass_descr.type, ir.PointerType):
+                        return self._class_attr_result(metaclass_descr, expr.ty)
                     return metaclass_descr
                 method_owner = self._resolve_method_mro(info.name, expr.name)
                 class_attr_known = (
@@ -1510,15 +1504,11 @@ class AttrLoadLoweringMixin:
                             runtime_value,
                             name=self._fresh(f"cls.{expr.obj.ident}.{expr.name}.value"),
                         )
-                        if isinstance(expr.ty, (IntType, FloatType, BoolType)):
-                            return marshal.marshal_from_object(
-                                self.builder,
-                                self.module,
-                                self.runtime,
-                                result,
-                                expr.ty,
-                            )
-                        return result
+                        self._gc_release(self.builder.select(
+                            runtime_is_raw_method, ir.Constant(_CSTR, None), static_fallback,
+                            name=self._fresh(f"cls.{expr.obj.ident}.{expr.name}.unused"),
+                        ))
+                        return self._class_attr_result(result, expr.ty)
                     if method_kind == "static":
                         return self._emit_static_method_value(
                             method_owner,
@@ -1547,15 +1537,7 @@ class AttrLoadLoweringMixin:
                     name=self._fresh(f"cls.{expr.obj.ident}.{expr.name}"),
                 )
                 self._emit_attribute_error_if_null(result, expr.name, expr.span)
-                if isinstance(expr.ty, (IntType, FloatType, BoolType)):
-                    return marshal.marshal_from_object(
-                        self.builder,
-                        self.module,
-                        self.runtime,
-                        result,
-                        expr.ty,
-                    )
-                return result
+                return self._class_attr_result(result, expr.ty)
         # CPython-backed fast path: if the object evaluates to a
         # CPython ``PyObject*`` (either bound directly via a Name in
         # _cpy_env_flags, or through a nested ``a.b.c`` chain where an
@@ -1804,15 +1786,7 @@ class AttrLoadLoweringMixin:
                 name=self._fresh(f"cls.attr.{expr.name}"),
             )
             self._emit_attribute_error_if_null(result, expr.name, expr.span)
-            if isinstance(expr.ty, (IntType, FloatType, BoolType)):
-                return marshal.marshal_from_object(
-                    self.builder,
-                    self.module,
-                    self.runtime,
-                    result,
-                    expr.ty,
-                )
-            return result
+            return self._class_attr_result(result, expr.ty)
 
         # A receiver whose class is known statically -- a hinted local, or an
         # attribute chain such as ``self.parent.env`` whose inferred type is a
@@ -1870,6 +1844,17 @@ class AttrLoadLoweringMixin:
                 self._gc_release(boxed, self._release_context_label("attr.scalar.receiver"))
             return result
         return self._emit_runtime_attr_read(expr, obj, runtime_attr_name)
+
+    def _class_attr_result(self, value: ir.Value, ty) -> ir.Value:
+        """The value of an attribute that a class gave: a new reference, or
+        what a number of a native type unboxes from it."""
+        if isinstance(ty, (IntType, FloatType, BoolType)):
+            number = marshal.marshal_from_object(self.builder, self.module, self.runtime, value, ty)
+            if number is not value:
+                self._gc_release(value)
+                return number
+        self._note_owned_object_value(value)
+        return value
 
     def _instance_field_shadows_class_value(self, info, attr_name: str) -> bool:
         """True when an instance's declared field hides a plain class value.
