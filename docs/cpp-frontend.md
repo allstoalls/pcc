@@ -1417,7 +1417,7 @@ as `long double`, with size and alignment of eight bytes. The
 identity and execute the same program with independent platform headers.
 The Linux and Windows types remain incomplete.
 
-A class converts to an arithmetic, enumeration, object pointer or class type, or
+A class converts to an arithmetic, enumeration, `std::nullptr_t`, object pointer or class type, or
 to a reference to one, by its conversion functions, which can be defined in the
 class or outside it. An `&` or `&&` qualifier restricts the object that calls
 the conversion, including when an implicit conversion selects it. They apply

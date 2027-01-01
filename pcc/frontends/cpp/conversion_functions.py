@@ -48,9 +48,9 @@ def _declarator(parser):
     coord = parser._expect("operator").coord
     dtype = unqualified(parser._abstract_pointer_type(parser._type(check_lowering=False)))
     given = result_type(dtype)
-    if not (parser.types.arithmetic_operand(given) or is_enum_type(given) or is_class_type(given)
+    if not (given == "nullptr" or parser.types.arithmetic_operand(given) or is_enum_type(given) or is_class_type(given)
             or pointer_type(given) or isinstance(dtype, ReferenceType) and function_type(given)):
-        _unsupported("conversion functions are implemented for arithmetic, enumeration, pointer and class types only",
+        _unsupported("conversion functions are implemented for arithmetic, enumeration, nullptr, pointer and class types only",
                      coord)
     parser._expect("(")
     if parser._peek().value != ")":
