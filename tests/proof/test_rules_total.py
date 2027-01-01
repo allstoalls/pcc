@@ -1,4 +1,4 @@
-"""The first stage of the bound on the decision: what keeps a derivation within the first universes."""
+"""What keeps a derivation within the first universes."""
 
 from __future__ import annotations
 
@@ -14,11 +14,14 @@ CLAIMS = '''
 from pcc.proof.prelude import Cons, List
 from pcc.proof.rules_consistent import Less, Within
 from pcc.proof.rules_normal import Tower, ValidWithin
-from pcc.proof.rules_terms import Prod, Rename, Sort, Subst, Term, first, rename, shift, subst
+from pcc.proof.rules_terms import Lam, Prod, Rename, Sort, Subst, Term, first, rename, shift, subst
 from pcc.proof.rules_total import (
-    FillsWithin, ProdWithin, level_low, prod_parts_within, put_in_within, rename_within, shift_within, subst_within,
+    FillsWithin, LamWithin, ProdWithin, Room, SortWithin, lam_parts_within, level_low, prod_parts_within, put_in_within, rename_within,
+    shift_within, sort_within, subst_within, var_sort_within,
 )
-from pcc.proof.rules_typing import Fills, Renames, Typed, Valid, prod_parts, typed_put_in, typed_rename, typed_shift, typed_subst
+from pcc.proof.rules_typing import (
+    At, Fills, Renames, Typed, Valid, lam_parts, prod_parts, type_sort, typed_put_in, typed_rename, typed_shift, typed_subst, var_sort,
+)
 from pcc.proof.runtime import Fn, Level, Nat, Type
 
 
@@ -60,6 +63,25 @@ def the_universe_of_a_type_is_in_the_tower[u: Level](
     d: Typed[ctx, a, Sort(i)], within: Within(n, Sort(i), d),
 ) -> Less[i, n]:
     return level_low(n, low, tower, ctx, a, i, valid, fine, d, within)
+
+
+def claim_lam_parts_within(n: Nat, ctx: List[Term], a: Term, b: Term, c: Term, d: Typed[ctx, Lam(a, b), c], within: Within(n, c, d)) -> LamWithin(
+    n, lam_parts(ctx, a, b, c, d)
+):
+    return lam_parts_within(n, ctx, a, b, c, d, within)
+
+
+def claim_var_sort_within(n: Nat, ctx: List[Term], x: Nat, a: Term, valid: Valid[ctx], at: At[ctx, x, a], fine: ValidWithin(n, valid)) -> SortWithin(
+    n, var_sort(ctx, x, a, valid, at)
+):
+    return var_sort_within(n, ctx, x, a, valid, at, fine)
+
+
+def claim_sort_within[u: Level](
+    n: Nat, low: Fn[Nat, Term, Type[u]], tower: Tower[n, low], ctx: List[Term], t: Term, c: Term, valid: Valid[ctx], fine: ValidWithin(n, valid),
+    d: Typed[ctx, t, c], within: Within(n, c, d), room: Room(n, c, d),
+) -> SortWithin(n, type_sort(ctx, t, c, valid, d)):
+    return sort_within(n, low, tower, ctx, t, c, valid, fine, d, within, room)
 '''
 
 #: Lemmas that say more than is true, each as a change of the module's text.
@@ -81,7 +103,7 @@ def test_the_claims_hold():
 
 def test_the_module_says_what_it_leaves_open():
     text = Path(rules_total.__file__).read_text("utf-8")
-    assert "first stage" in text and "Not proved here" in text
+    assert "Still to prove" in text and "induction" in text
     assert "def total" not in text
 
 

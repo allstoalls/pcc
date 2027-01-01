@@ -1,4 +1,4 @@
-"""Toward the decision of the core rules answering below its tower: first stage.
+"""Universe bounds for the derivations used by the decision of the core rules.
 
 ``decide`` of ``rules_decide`` asks for the normal form of each type it meets.
 With ``in_universes`` the proof that typed terms halt is a tower of ``n``
@@ -12,28 +12,31 @@ bound followed through all of these.
 of the first ``n`` universes only. Proved here: renaming and shifting keep it,
 substitution keeps it where what is put for the variables has it, so does putting
 a term for the first variable and changing the type of the first variable for one
-alike, and the parts of a derivation of a product or of a successor have it.
+alike, and the parts of a derivation of a product, a function or a successor have it.
 ``level_low`` is the one fact taken from the model: the universe of a type is one
 of the tower's. ``Room`` names the exception: the type of a universe is the next
 universe, so the type of a type may speak of one universe more.
 
-Not proved here: the same for the type of a type (``type_sort``) and for
-reduction (``typed_par``), and the induction along ``decide``.
+Where there is room, ``sort_within`` proves that the type of a type stays
+within the tower too. In a dependent match the hypothesis goes first so
+that its type is generalized over the next subject.
+
+Still to prove are preservation by reduction and the induction along ``decide``.
 """
 from __future__ import annotations
 from pcc.proof.prelude import And, Both, Cons, Eq, List, Pair, Refl, Tt, Unit, sym, trans
-from pcc.proof.rules_consistent import Less, Within
+from pcc.proof.rules_consistent import Less, Within, second_part
 from pcc.proof.rules_fits import Same, larger
-from pcc.proof.rules_normal import Tower, ValidWithin, belongs, filled_up, in_universe, up
 from pcc.proof.rules_reduction import Alike, alike_rename
+from pcc.proof.rules_normal import Tower, ValidWithin, belongs, filled_up, in_universe, up
 from pcc.proof.rules_terms import (
     App, Lam, Num, Prod, Rec, Rename, Sort, Subst, Succ, Term, Var, Zero, ext, exts, first, ids, rename, rename_step_type, shift, step_type,
     subst, subst_ids, subst_step_type,
 )
 from pcc.proof.rules_typing import (
-    At, Convert, Fills, HasSort, Here, OfApp, OfLam, OfNum, OfProd, OfRec, OfSort, OfSucc, OfVar, OfZero, ProdPart, ProdParts, Renames, There,
-    Typed, Valid, as_type, fills_alike, fills_exts, fills_first, in_place, other_domain, prod_parts, renames_ext, shifted_in, succ_part,
-    typed_put_in, typed_rename, typed_shift, typed_subst, unshifted,
+    At, Convert, Fills, HasSort, Here, LamPart, LamParts, More, OfApp, OfLam, OfNum, OfProd, OfRec, OfSort, OfSucc, OfVar, OfZero, ProdPart,
+    ProdParts, Renames, There, Typed, Valid, as_type, fills_alike, fills_exts, fills_first, in_place, lam_parts, motive_at, other_domain,
+    prod_parts, renames_ext, shifted_in, succ_part, type_sort, typed_put_in, typed_rename, typed_shift, typed_subst, unshifted, var_sort,
 )
 from pcc.proof.runtime import Fn, Level, Nat, Pi, Type, impossible, suc
 
@@ -258,6 +261,24 @@ def prod_parts_within(n: Nat, ctx: List[Term], a: Term, b: Term, c: Term, d: Typ
             return prod_parts_within(n, ctx, a, b, old, d1, one)
 
 
+def LamWithin[ctx: List[Term], a: Term, b: Term, c: Term](n: Nat, parts: LamParts[ctx, a, b, c]) -> Type:
+    match parts:
+        case LamPart(result, i, j, da, dc, db, _):
+            return And[Within(n, Sort(i), da), And[Within(n, Sort(j), dc), Within(n, result, db)]]
+
+
+def lam_parts_within(n: Nat, ctx: List[Term], a: Term, b: Term, c: Term, d: Typed[ctx, Lam(a, b), c], within: Within(n, c, d)) -> LamWithin(
+    n, lam_parts(ctx, a, b, c, d)
+):
+    match d, within:
+        case (OfLam(_, _, _, _, _, _, _), _):
+            return within
+        case (Convert(old, _, d1, _, _), Both(one, _)):
+            match lam_parts_within(n, ctx, a, b, old, d1, one), lam_parts(ctx, a, b, old, d1):
+                case (found, LamPart(_, _, _, _, _, _, _)):
+                    return found
+
+
 def succ_part_within(n: Nat, ctx: List[Term], m: Term, c: Term, d: Typed[ctx, Succ(m), c], within: Within(n, c, d)) -> Within(
     n, Num(), succ_part(ctx, m, c, d)
 ):
@@ -275,6 +296,18 @@ def SortWithin[ctx: List[Term], a: Term](n: Nat, found: HasSort[ctx, a]) -> Type
     match found:
         case Pair(i, d):
             return Within(n, Sort(i), d)
+
+
+def var_sort_within(n: Nat, ctx: List[Term], x: Nat, a: Term, valid: Valid[ctx], at: At[ctx, x, a], fine: ValidWithin(n, valid)) -> SortWithin(
+    n, var_sort(ctx, x, a, valid, at)
+):
+    match ctx, x, valid, at, fine:
+        case (Cons(b, rest), 0, More(i, _, db), Here(e), Both(one, _)):
+            return within_in_place(n, e, typed_shift(rest, b, b, Sort(i), db), shift_within(n, rest, b, b, Sort(i), db, one))
+        case (Cons(b, rest), _, More(_, outer, _), There(below, at1, e), Both(_, two)):
+            match var_sort_within(n, rest, x - 1, below, outer, at1, two), var_sort(rest, x - 1, below, outer, at1):
+                case (found, Pair(i, d)):
+                    return within_in_place(n, e, typed_shift(rest, b, below, Sort(i), d), shift_within(n, rest, b, below, Sort(i), d, found))
 
 
 def level_low[u: Level](
@@ -338,3 +371,41 @@ def fn_room(n: Nat, ctx: List[Term], f: Term, a: Term, b: Term, d: Typed[ctx, f,
             return Tt()
         case OfRec(_, _, _, _, _, _, _, _):
             return Tt()
+
+
+def sort_within[u: Level](
+    n: Nat, low: Fn[Nat, Term, Type[u]], tower: Tower[n, low], ctx: List[Term], t: Term, c: Term, valid: Valid[ctx], fine: ValidWithin(n, valid),
+    d: Typed[ctx, t, c], within: Within(n, c, d), room: Room(n, c, d),
+) -> SortWithin(n, type_sort(ctx, t, c, valid, d)):
+    """The type of a type speaks of no more universes, where there is room."""
+    match t, d, within:
+        case (Var(x), OfVar(at), _):
+            return var_sort_within(n, ctx, x, c, valid, at, fine)
+        case (Sort(_), OfSort(), _):
+            return room
+        case (Prod(_, _), OfProd(_, _, _, _, e), _):
+            return within_in_place(n, e, OfSort(), room)
+        case (Lam(a, _), OfLam(result, i, j, da, dc, _, e), Both(one, Both(two, _))):
+            return within_in_place(n, e, OfProd(i, j, da, dc, Refl()), Both(
+                level_low(n, low, tower, Cons(a, ctx), result, j, More(i, valid, da), Both(one, fine), dc, two), Both(one, two)
+            ))
+        case (App(f, a), OfApp(domain, codomain, df, da, e), Both(one, two)):
+            match sort_within(
+                n, low, tower, ctx, f, Prod(domain, codomain), valid, fine, df, one, fn_room(n, ctx, f, domain, codomain, df)
+            ), type_sort(ctx, f, Prod(domain, codomain), valid, df):
+                case (found, Pair(k, dp)):
+                    match prod_parts_within(n, ctx, domain, codomain, Sort(k), dp, found), prod_parts(ctx, domain, codomain, Sort(k), dp):
+                        case (parts, ProdPart(_, j, _, dc)):
+                            return within_in_place(n, e, typed_put_in(ctx, domain, codomain, Sort(j), a, dc, da), put_in_within(
+                                n, ctx, domain, codomain, Sort(j), a, dc, da, second_part(second_part(parts)), two
+                            ))
+        case (Num(), OfNum(), _):
+            return room
+        case (Zero(), OfZero(), _):
+            return room
+        case (Succ(_), OfSucc(_), _):
+            return room
+        case (Rec(p, _, _, k), OfRec(level, _, dp, _, _, dk, Refl(), e), Both(one, Both(_, Both(_, four)))):
+            return within_in_place(n, e, motive_at(ctx, p, k, level, dp, dk), Both(one, four))
+        case (_, Convert(_, _, _, _, _), Both(_, two)):
+            return two
