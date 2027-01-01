@@ -16,7 +16,7 @@ from pcc.runtime.py.py_abi_constants import (
     PYINSTANCEOBJECT_CLS_OFFSET, PYOBJECTHEADER_FLAGS_OFFSET, PYOBJECTHEADER_TYPE_TAG_OFFSET,
 )
 
-from pcc.extern import c_abi_export, c_int32, c_int64, c_ptr, c_void, extern
+from pcc.extern import c_abi_export, c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     atomic_cas_i64, atomic_load_i32, atomic_load_i64, atomic_rmw_i32, cstr, define_global_null_ptr_array,
     global_addr, global_load_ptr, int_to_ptr, is_tagged_int, load_i32, load_ptr, null, ptr_add,
@@ -143,6 +143,64 @@ def py_weakref_is_proxy(value) -> int:
     if address == atomic_load_i64(classes, 0, "acquire"):
         return 1
     return 1 if address == atomic_load_i64(classes, C_POINTER_SIZE, "acquire") else 0
+
+
+def _reference_or_proxy(value):
+    if _tag_of(value) == PY_TYPE_WEAKREF:
+        return value
+    return _held_weakref(value)
+
+
+PyErr_BadInternalCall = extern("PyErr_BadInternalCall", (), c_void)
+pcc_capi_type_to_value = extern("pcc_capi_type_to_value", (c_ptr,), c_ptr)
+pcc_capi_class_to_type_new = extern("pcc_capi_class_to_type_new", (c_ptr,), c_ptr)
+
+
+@c_abi_typed_export("PyWeakref_Check", "i32", ("ptr",))
+def PyWeakref_Check(value) -> int:
+    return 1 - ptr_is_null(_reference_or_proxy(value))
+
+
+@c_abi_typed_export("PyWeakref_NewRef", "ptr", ("ptr", "ptr"))
+def PyWeakref_NewRef(target, callback) -> c_ptr:
+    if ptr_is_null(target):
+        PyErr_BadInternalCall()
+        return null()
+    return py_weakref_new(pcc_capi_type_to_value(target), pcc_capi_type_to_value(callback))
+
+
+def _referent_new(value):
+    """The same atomic promotion as ref(), translated back to the C type token."""
+    held = _reference_or_proxy(value)
+    if ptr_is_null(held):
+        py_raise_owned(py_exc_new(3, cstr("expected a weak reference")))
+        return null()
+    return pcc_capi_class_to_type_new(py_weakref_call(held))
+
+
+@c_abi_typed_export("PyWeakref_GetRef", "i32", ("ptr", "ptr"))
+def PyWeakref_GetRef(value, target) -> int:
+    if ptr_is_null(target):
+        PyErr_BadInternalCall()
+        return -1
+    store_ptr(target, 0, null())
+    obj = _referent_new(value)
+    if ptr_is_null(obj):
+        return -1
+    if ptr_eq(obj, global_load_ptr("py_None")):
+        py_decref(obj)
+        return 0
+    store_ptr(target, 0, obj)
+    return 1
+
+
+@c_abi_typed_export("PyWeakref_GetObject", "ptr", ("ptr",))
+def PyWeakref_GetObject(value) -> c_ptr:
+    """The legacy borrowed result. GetRef keeps the strong reference instead."""
+    result = _referent_new(value)
+    if not ptr_is_null(result):
+        py_decref(result)
+    return result
 
 
 @c_abi_export("py_weakref_payload")

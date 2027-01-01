@@ -764,7 +764,7 @@ extern PyTypeObject PyType_Type, PyBaseObject_Type, PyTuple_Type, PyList_Type,
     PyBytes_Type, PyByteArray_Type, PySet_Type, PyFrozenSet_Type, PySlice_Type,
     PyRange_Type, PyComplex_Type, PyModule_Type, PyFunction_Type, PyCFunction_Type,
     PyMemberDescr_Type, PyGetSetDescr_Type, PyMethodDescr_Type, PyWrapperDescr_Type,
-    PyClassMethodDescr_Type,
+    PyClassMethodDescr_Type, PyInstanceMethod_Type,
     PyDictProxy_Type, PyMemoryView_Type, PyEllipsis_Type;
 
 /* --- numpy full-core long-tail C-API decls (B-P0-PKG, 2026-05-29). */
@@ -1112,6 +1112,21 @@ int PyList_SetSlice(PyObject *list, Py_ssize_t low, Py_ssize_t high, PyObject *i
 int PyList_Extend(PyObject *list, PyObject *iterable);
 PyObject *PyNumber_Divmod(PyObject *o1, PyObject *o2);
 PyObject *PyMethod_New(PyObject *func, PyObject *self);
+PyObject *PyStaticMethod_New(PyObject *func);
+PyObject *PyClassMethod_New(PyObject *func);
+PyTypeObject *_PyStaticMethod_TypeToken(void);
+PyTypeObject *_PyClassMethod_TypeToken(void);
+#define PyStaticMethod_Type (*_PyStaticMethod_TypeToken())
+#define PyClassMethod_Type (*_PyClassMethod_TypeToken())
+int PyMethod_Check(PyObject *obj);
+PyObject *PyMethod_Function(PyObject *method);
+PyObject *PyMethod_Self(PyObject *method);
+#define PyMethod_GET_FUNCTION(m) PyMethod_Function((PyObject *)(m))
+#define PyMethod_GET_SELF(m) PyMethod_Self((PyObject *)(m))
+int PyInstanceMethod_Check(PyObject *obj);
+PyObject *PyInstanceMethod_New(PyObject *func);
+PyObject *PyInstanceMethod_Function(PyObject *method);
+#define PyInstanceMethod_GET_FUNCTION(m) PyInstanceMethod_Function((PyObject *)(m))
 PyObject *PySeqIter_New(PyObject *seq);
 int PyContextVar_Get(PyObject *var, PyObject *default_value, PyObject **value);
 PyObject *PyContextVar_Set(PyObject *var, PyObject *value);
@@ -1147,6 +1162,8 @@ Py_ssize_t PyString_GET_SIZE(PyObject *op);
 /* deeper C-API surface (numpy umath / scalartypes / dtype meta) */
 int PyType_IsSubtype(PyTypeObject *a, PyTypeObject *b);
 int PyWeakref_Check(PyObject *ob);
+PyObject *PyWeakref_NewRef(PyObject *ob, PyObject *callback);
+int PyWeakref_GetRef(PyObject *ref, PyObject **target);
 PyObject *PyWeakref_GetObject(PyObject *ref);
 int _PyFloat_Pack4(double x, unsigned char *p, int le);
 int _PyFloat_Pack8(double x, unsigned char *p, int le);
@@ -1784,6 +1801,7 @@ void PyBuffer_Release(Py_buffer *view);
 int PyBuffer_FillInfo(Py_buffer *view, PyObject *exporter, void *buf, Py_ssize_t len, int readonly, int flags);
 int PyMemoryView_Check(PyObject *obj);
 PyObject *PyMemoryView_FromObject(PyObject *obj);
+PyObject *PyMemoryView_FromBuffer(const Py_buffer *view);
 PyObject *PyMemoryView_FromMemory(char *mem, Py_ssize_t size, int flags);
 PyObject *PyMemoryView_GetContiguous(PyObject *obj, int buffertype, char order);
 int PyBuffer_IsContiguous(const Py_buffer *view, char order);
@@ -1795,6 +1813,9 @@ PyObject *PyObject_Call(PyObject *callable, PyObject *args, PyObject *kwargs);
 PyObject *PyObject_CallObject(PyObject *callable, PyObject *args);
 PyObject *PyObject_CallNoArgs(PyObject *callable);
 PyObject *PyObject_CallOneArg(PyObject *callable, PyObject *arg);
+static inline PyObject *PyByteArray_FromObject(PyObject *source) {
+    return PyObject_CallOneArg((PyObject *)&PyByteArray_Type, source);
+}
 PyObject *PyObject_Vectorcall(PyObject *callable, PyObject *const *args, size_t nargsf, PyObject *kwnames);
 PyObject *PyObject_VectorcallDict(PyObject *callable, PyObject *const *args, size_t nargsf, PyObject *kwargs);
 PyObject *PyObject_VectorcallMethod(PyObject *name, PyObject *const *args, size_t nargsf, PyObject *kwnames);

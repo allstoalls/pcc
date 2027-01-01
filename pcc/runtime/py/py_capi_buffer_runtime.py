@@ -671,6 +671,41 @@ def PyMemoryView_FromObject(obj) -> c_ptr:
     return py_memoryview_new(obj)
 
 
+@c_abi_typed_export("PyMemoryView_FromBuffer", "ptr", ("ptr",))
+def PyMemoryView_FromBuffer(view) -> c_ptr:
+    """Copy the description. The caller keeps both the memory and its export lease."""
+    if ptr_is_null(view) or ptr_is_null(load_ptr(view, 0)):
+        _value_error(cstr("PyMemoryView_FromBuffer(): info->buf must not be NULL"))
+        return null()
+    ndim: int = load_i32(view, 36)
+    if ndim < 0 or ndim > 64 or load_i64(view, 16) < 0 or load_i64(view, 24) <= 0:
+        _value_error(cstr("invalid memoryview dimensions or item size"))
+        return null()
+    if ndim > 1 and ptr_is_null(load_ptr(view, 48)):
+        _value_error(cstr("a multidimensional buffer requires a shape"))
+        return null()
+    # Py_buffer can be stack-local. Copy its arrays alongside the private
+    # record without retaining obj or releasing the exporter's internal state.
+    width: int = ndim * 8
+    buffer = PyMem_Malloc(80 + 3 * width)
+    if ptr_is_null(buffer):
+        _runtime_error(cstr("out of memory creating memoryview"))
+        return null()
+    memcpy(buffer, view, 80)
+    store_ptr(buffer, 8, null())
+    store_ptr(buffer, 72, null())
+    index: int = 0
+    while index < 3:
+        field: int = 48 + index * 8  # shape, strides, suboffsets
+        source = load_ptr(view, field)
+        if not ptr_is_null(source):
+            dest = ptr_add(buffer, 80 + index * width)
+            memcpy(dest, source, width)
+            store_ptr(buffer, field, dest)
+        index = index + 1
+    return _view_of_record(buffer)
+
+
 @c_abi_typed_export("PyMemoryView_FromMemory", "ptr", ("ptr", "i64", "i32"))
 def PyMemoryView_FromMemory(mem, size: int, flags: int) -> c_ptr:
     if size < 0:

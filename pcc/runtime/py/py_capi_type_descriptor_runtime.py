@@ -28,11 +28,15 @@ Owned surface (stable C ABI names):
 
 __pcc_runtime_port__ = True
 
-from pcc.runtime.py.py_abi_constants import PY_TYPE_COMPLEX, PY_TYPE_FLOAT, PY_TYPE_STR
+from pcc.runtime.py.py_abi_constants import (
+    PY_TYPE_CLASSMETHOD, PY_TYPE_COMPLEX, PY_TYPE_FLOAT, PY_TYPE_STATICMETHOD, PY_TYPE_STR,
+)
 
 from pcc.extern import c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     cstr,
+    define_global_cstr,
+    define_global_struct_words,
     function_addr,
     global_addr,
     global_load_ptr,
@@ -586,6 +590,185 @@ def pcc_capi_type_descriptor_new(kind, owner, name, definition, slot) -> c_ptr:
     py_decref(label)
     store_ptr(obj, 40, definition)
     store_ptr(obj, 48, slot)
+    return obj
+
+
+# Classes and extensions must see the same descriptor type and wrapped callable.
+py_classmethod_new = extern("py_classmethod_new", (c_ptr,), c_ptr)
+py_builtin_type_for_tag = extern("py_builtin_type_for_tag", (c_int64,), c_ptr)
+
+
+@c_abi_typed_export("PyStaticMethod_New", "ptr", ("ptr",))
+def PyStaticMethod_New(func) -> c_ptr:
+    return py_staticmethod_new(pcc_capi_type_to_value(func))
+
+
+@c_abi_typed_export("PyClassMethod_New", "ptr", ("ptr",))
+def PyClassMethod_New(func) -> c_ptr:
+    return py_classmethod_new(pcc_capi_type_to_value(func))
+
+
+def _descriptor_token(tag: int) -> c_ptr:
+    cls = py_builtin_type_for_tag(tag)
+    if ptr_is_null(cls):
+        return null()
+    token = pcc_capi_class_to_type(cls)
+    py_decref(cls)
+    return token
+
+
+@c_abi_typed_export("_PyStaticMethod_TypeToken", "ptr", ())
+def _static_method_type() -> c_ptr:
+    return _descriptor_token(PY_TYPE_STATICMETHOD)
+
+
+@c_abi_typed_export("_PyClassMethod_TypeToken", "ptr", ())
+def _class_method_type() -> c_ptr:
+    return _descriptor_token(PY_TYPE_CLASSMETHOD)
+
+
+# A method exposes the original callable and receiver as borrowed objects.
+# The internal accessors return new references, also for a method of a
+# callable that has no function object of its own.
+py_bound_method_self = extern("py_bound_method_self", (c_ptr,), c_ptr)
+py_bound_method_function = extern("py_bound_method_function", (c_ptr,), c_ptr)
+PyErr_BadInternalCall = extern("PyErr_BadInternalCall", (), c_void)
+
+
+@c_abi_typed_export("PyMethod_Check", "i32", ("ptr",))
+def PyMethod_Check(obj) -> int:
+    receiver = py_bound_method_self(obj)
+    if ptr_is_null(receiver):
+        return 0
+    py_decref(receiver)
+    return 1
+
+
+def _borrow_method_part(value) -> c_ptr:
+    if ptr_is_null(value):
+        PyErr_BadInternalCall()
+        return null()
+    result = pcc_capi_class_to_type(value)
+    py_decref(value)
+    return result
+
+
+@c_abi_typed_export("PyMethod_Function", "ptr", ("ptr",))
+def PyMethod_Function(method) -> c_ptr:
+    return _borrow_method_part(py_bound_method_function(method))
+
+
+@c_abi_typed_export("PyMethod_Self", "ptr", ("ptr",))
+def PyMethod_Self(method) -> c_ptr:
+    return _borrow_method_part(py_bound_method_self(method))
+
+
+# An instancemethod is a non-data descriptor. The wrapper owns one edge
+# to its callable. Class access returns that callable, instance access
+# creates an ordinary bound method, and direct calls retain their keywords.
+define_global_cstr("pcc_capi_instance_method_name", "instancemethod")
+define_global_struct_words(
+    "PyInstanceMethod_Type",
+    1, 0x100000000, 0, 0, "pcc_capi_instance_method_name",
+    24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0x4000,  # Py_TPFLAGS_HAVE_GC
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyBaseObject_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+)
+_INSTANCE_CALLABLE = 16
+PyCallable_Check = extern("PyCallable_Check", (c_ptr,), c_int32)
+PyType_Ready = extern("PyType_Ready", (c_ptr,), c_int32)
+PyMethod_New = extern("PyMethod_New", (c_ptr, c_ptr), c_ptr)
+PyObject_Call = extern("PyObject_Call", (c_ptr, c_ptr, c_ptr), c_ptr)
+PyObject_GetAttr = extern("PyObject_GetAttr", (c_ptr, c_ptr), c_ptr)
+pcc_capi_visit_slot = extern("pcc_capi_visit_slot", (c_ptr, c_ptr, c_ptr), c_int32)
+py_gc_untrack = extern("py_gc_untrack", (c_ptr,), c_void)
+
+
+@c_abi_typed_export("PyInstanceMethod_Check", "i32", ("ptr",))
+def PyInstanceMethod_Check(obj) -> int:
+    return ptr_eq(pcc_capi_cext_type_for_object(obj), global_addr("PyInstanceMethod_Type"))
+
+
+@c_abi_typed_export("PyInstanceMethod_Function", "ptr", ("ptr",))
+def PyInstanceMethod_Function(obj) -> c_ptr:
+    if PyInstanceMethod_Check(obj) != 0:
+        target = pcc_gc_load_ptr(obj, ptr_add(obj, _INSTANCE_CALLABLE))
+        if not ptr_is_null(target):
+            return pcc_capi_class_to_type(target)
+    PyErr_BadInternalCall()
+    return null()
+
+
+@c_abi_typed_export("pcc_capi_im_traverse", "i32", ("ptr", "ptr", "ptr"))
+def _im_traverse(obj, visit, arg) -> int:
+    return pcc_capi_visit_slot(ptr_add(obj, _INSTANCE_CALLABLE), visit, arg)
+
+
+@c_abi_typed_export("pcc_capi_im_clear", "i32", ("ptr",))
+def _im_clear(obj) -> int:
+    pcc_gc_store_ptr(obj, ptr_add(obj, _INSTANCE_CALLABLE), null())
+    return 0
+
+
+@c_abi_typed_export("pcc_capi_im_dealloc", "void", ("ptr",))
+def _im_dealloc(obj) -> None:
+    py_gc_untrack(obj)
+    _im_clear(obj)
+
+
+@c_abi_typed_export("pcc_capi_im_call", "ptr", ("ptr", "ptr", "ptr"))
+def _im_call(obj, args, kwargs) -> c_ptr:
+    target = PyInstanceMethod_Function(obj)
+    if ptr_is_null(target):
+        return null()
+    return PyObject_Call(target, args, kwargs)
+
+
+@c_abi_typed_export("pcc_capi_im_get", "ptr", ("ptr", "ptr", "ptr"))
+def _im_get(obj, receiver, owner) -> c_ptr:
+    target = PyInstanceMethod_Function(obj)
+    if ptr_is_null(target):
+        return null()
+    if ptr_is_null(receiver):
+        py_incref(target)
+        return target
+    return PyMethod_New(target, receiver)
+
+
+@c_abi_typed_export("pcc_capi_im_getattro", "ptr", ("ptr", "ptr"))
+def _im_getattro(obj, key) -> c_ptr:
+    name = PyUnicode_AsUTF8(key)
+    if ptr_is_null(name):
+        return null()
+    target = PyInstanceMethod_Function(obj)
+    if ptr_is_null(target):
+        return null()
+    if strcmp(name, cstr("__func__")) == 0:
+        py_incref(target)
+        return target
+    if strcmp(name, cstr("__class__")) == 0 or strcmp(name, cstr("__get__")) == 0:
+        return PyObject_GenericGetAttr(obj, key)
+    return PyObject_GetAttr(target, key)
+
+
+@c_abi_typed_export("PyInstanceMethod_New", "ptr", ("ptr",))
+def PyInstanceMethod_New(func) -> c_ptr:
+    if ptr_is_null(func) or PyCallable_Check(func) == 0:
+        _type_error(cstr("instancemethod requires a callable"))
+        return null()
+    kind = global_addr("PyInstanceMethod_Type")
+    if (load_i64(kind, 176) & 0x1000) == 0:  # Py_TPFLAGS_READY
+        store_ptr(kind, 56, function_addr("pcc_capi_im_dealloc"))
+        store_ptr(kind, 136, function_addr("pcc_capi_im_call"))
+        store_ptr(kind, 152, function_addr("pcc_capi_im_getattro"))
+        store_ptr(kind, 192, function_addr("pcc_capi_im_traverse"))
+        store_ptr(kind, 200, function_addr("pcc_capi_im_clear"))
+        store_ptr(kind, 280, function_addr("pcc_capi_im_get"))
+        if PyType_Ready(kind) != 0:
+            return null()
+    obj = PyType_GenericAlloc(kind, 0)
+    if not ptr_is_null(obj):
+        pcc_gc_store_ptr(obj, ptr_add(obj, _INSTANCE_CALLABLE), pcc_capi_type_to_value(func))
     return obj
 
 
