@@ -118,6 +118,7 @@ from pcc.frontends.python.codegen.hoist_boxing import (
 )
 from pcc.frontends.python.method_decorators import (
     decorator_name,
+    has_no_receiver_parameter,
     hidden_definition_name,
     native_method_decorator,
     public_method_name,
@@ -590,12 +591,18 @@ def _definition(block, definition):
         parameters.append(arg)
         if arg.name != "":
             defaults.append(none if default is None else default)
-    # Published, in class_gen's source order, before S runs.
+    # Published, in class_gen's source order, before S runs. As in
+    # split_general_method_decorators, a function without a receiver
+    # parameter is a static method there, and S takes its ``__func__``.
+    unreceived = has_no_receiver_parameter(replace(definition, decorators=()))
+    kind = (_name(span, "staticmethod"),) if unreceived else ()
     block.hoisted.append(replace(
-        definition, name=hidden, args=tuple(parameters), decorators=(), span=block.span))
+        definition, name=hidden, args=tuple(parameters), decorators=kind, span=block.span))
     parameter = block.prefix + "f" + str(len(block.hoisted))
     block.parameters.append(parameter)
     value = _name(span, parameter)
+    if unreceived:
+        value = Attr(span, _dyn(), value, "__func__")
     if redefine:
         elements = []
         for default in defaults:

@@ -49,6 +49,8 @@ from pcc.frontends.python.py_ast import (
 def mangle_private_name(class_name: str, name: str) -> str:
     if not name.startswith("__") or name.endswith("__") or "." in name:
         return name
+    if name.startswith("__pcc_"):
+        return name  # The compiler made it; no class body wrote it.
     owner = class_name.lstrip("_")
     if not owner:
         return name

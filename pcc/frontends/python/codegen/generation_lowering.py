@@ -756,6 +756,16 @@ class GenerationLoweringMixin:
                         self._module_del_target_names = set()
                     self._module_del_target_names.add(local_name)
 
+        # A variable that another module's variable is imported into holds what
+        # that one holds, even if a statement before gives it a number or a bool.
+        if not self._freestanding_module and not getattr(self, "_runtime_port_module", False):
+            for stmt in self.ast_module.body:
+                for import_stmt in _iter_module_import_froms(stmt):
+                    for attr_name, as_name in import_stmt.names:
+                        local_name = as_name or attr_name
+                        if attr_name != "*" and self._compile_time_import_name_is_assigned(local_name):
+                            self._ensure_module_global_name(local_name, DynType(name="dyn"))
+
         # A function may run before the module binds a variable that it reads.
         if not self._freestanding_module and not getattr(self, "_runtime_port_module", False):
             if getattr(self, "_module_del_target_names", None) is None:

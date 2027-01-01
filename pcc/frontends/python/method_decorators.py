@@ -269,7 +269,7 @@ def _ignored_by_class_gen(dec, abstract) -> bool:
             and not name.endswith(".setter") and not name.endswith(".deleter"))
 
 
-def _has_no_receiver_parameter(fd) -> bool:
+def has_no_receiver_parameter(fd) -> bool:
     """Whether a plain function of a class body declares no positional
     parameter that could be the receiver: ``def f():``, ``def f(*args):``.
 
@@ -304,7 +304,7 @@ def split_general_method_decorators(body, abstract):
     split = []
     for index in range(len(body)):
         stmt = body[index]
-        unreceived = isinstance(stmt, FuncDef) and _has_no_receiver_parameter(stmt)
+        unreceived = isinstance(stmt, FuncDef) and has_no_receiver_parameter(stmt)
         if isinstance(stmt, FuncDef) and (
                 index in replaced or index in others or unreceived or _splittable(stmt, abstract)):
             hidden = HIDDEN_METHOD_PREFIX + stmt.name

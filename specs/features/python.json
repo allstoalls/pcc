@@ -6242,6 +6242,68 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "python.imports.names-bound-twice",
+      "title": "Names that an import and another statement or function both bind",
+      "chapter_ids": [
+        "statements.local-import"
+      ],
+      "scope": "A module variable that a statement gives a number, a bool or a string and that `from M import X` binds again holds any object, so the value of the other module replaces it whatever its type is. A function whose body imports a function under its own name calls the imported one, in the entry module and in an imported one. Names that start with __pcc_ are made by the compiler, and private name mangling leaves them alone.",
+      "tests": [
+        "tests/python/test_names_imported_twice.py::test_imported_variables_replace_numbers",
+        "tests/python/test_names_imported_twice.py::test_functions_import_their_own_name",
+        "tests/python/test_names_imported_twice.py::test_names_of_the_compiler_are_not_private"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:70e531cb9bab2d71759346f7505e056d8fd940cb036f47ff76be97dbadaa44b1",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/extern_func_info_lowering.py",
+            "sha256": "1699791deb115375302014aed1d53e32f6c09410c2049b21ff4b6cb77f8061c7"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/generation_lowering.py",
+            "sha256": "4522566ad32981c36cdc872a868d23900353683645d7ea258f46f8ecf9a6e7b3"
+          },
+          {
+            "path": "pcc/frontends/python/private_names.py",
+            "sha256": "f27007ab127f03af8698179575566f1f1d647f37796d506b4e2e8e5b49add72c"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.classes.definitions-in-blocks",
+      "title": "Functions without a receiver in a statement of a class body",
+      "chapter_ids": [
+        "compound.class-definitions"
+      ],
+      "scope": "A function that an if statement or a loop of a class body defines can have no positional parameter: with @staticmethod, with *args or keyword-only parameters, or called only through the class. The class gets what the decorators make of it, and a call through an instance reports the extra argument as CPython does.",
+      "tests": [
+        "tests/python/test_definitions_in_class_blocks.py::test_functions_without_a_receiver"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:012ee5d343838f07403a55510ad607640e44161624adeeef18f3a4355699a96f",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/class_body_statements.py",
+            "sha256": "13c30e2a46b8823ab4ad4a969c160659346ad37e2d151a570da4bb7eb4f9404a"
+          },
+          {
+            "path": "pcc/frontends/python/method_decorators.py",
+            "sha256": "7ca358f3eae75686e5bd961f044edcc1dd48eedd533f19aeba5c22346dcdab56"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {

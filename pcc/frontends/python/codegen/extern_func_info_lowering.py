@@ -106,6 +106,11 @@ class ExternFuncInfoLoweringMixin:
         )
 
     def _find_user_funcdef(self, name: str) -> FuncDef:
+        # An import inside the current function can take the name of a function
+        # of this module; ``self.functions`` has the imported one until then.
+        for entry in getattr(self, "_function_import_alias_undo", ()):
+            if entry[0] == name and self._cross_module_func_defs.get(name) is not None:
+                return self._cross_module_func_defs[name]
         # ``ast_module.body`` is authoritative after nested-function hoisting.
         # The `_ast_body` compatibility alias can remain stale in a compiled
         # stage when `setattr(self, "_ast_body", ...)` and fixed instance slots
