@@ -33,6 +33,48 @@ def stuck(t: Term, found: Maybe[Normal[t]]) -> Maybe[Neutral[t]]:
             return Nothing()
 
 
+def product(a: Term, b: Term, left: Maybe[Normal[a]], right: Maybe[Normal[b]]) -> Maybe[Normal[Prod(a, b)]]:
+    match left, right:
+        case (Just(x), Just(y)):
+            return Just(NfProd(x, y))
+        case _:
+            return Nothing()
+
+
+def abstraction(a: Term, b: Term, left: Maybe[Normal[a]], right: Maybe[Normal[b]]) -> Maybe[Normal[Lam(a, b)]]:
+    match left, right:
+        case (Just(x), Just(y)):
+            return Just(NfLam(x, y))
+        case _:
+            return Nothing()
+
+
+def application(f: Term, a: Term, fn: Maybe[Normal[f]], arg: Maybe[Normal[a]]) -> Maybe[Normal[App(f, a)]]:
+    match stuck(f, fn), arg:
+        case (Just(x), Just(y)):
+            return Just(NfNeutral(NeApp(x, y)))
+        case _:
+            return Nothing()
+
+
+def successor(n: Term, before: Maybe[Normal[n]]) -> Maybe[Normal[Succ(n)]]:
+    match before:
+        case Just(h):
+            return Just(NfSucc(h))
+        case Nothing():
+            return Nothing()
+
+
+def recursion(
+    p: Term, z: Term, s: Term, n: Term, a: Maybe[Normal[p]], b: Maybe[Normal[z]], c: Maybe[Normal[s]], d: Maybe[Normal[n]],
+) -> Maybe[Normal[Rec(p, z, s, n)]]:
+    match a, b, c, stuck(n, d):
+        case (Just(hp), Just(hz), Just(hs), Just(hn)):
+            return Just(NfNeutral(NeRec(hp, hz, hs, hn)))
+        case _:
+            return Nothing()
+
+
 def normal(t: Term) -> Maybe[Normal[t]]:
     match t:
         case Var(_):
@@ -40,55 +82,43 @@ def normal(t: Term) -> Maybe[Normal[t]]:
         case Sort(_):
             return Just(NfSort())
         case Prod(a, b):
-            match normal(a), normal(b):
-                case (Just(x), Just(y)):
-                    return Just(NfProd(x, y))
-                case _:
-                    return Nothing()
+            return product(a, b, normal(a), normal(b))
         case Lam(a, b):
-            match normal(a), normal(b):
-                case (Just(x), Just(y)):
-                    return Just(NfLam(x, y))
-                case _:
-                    return Nothing()
+            return abstraction(a, b, normal(a), normal(b))
         case App(f, a):
-            match stuck(f, normal(f)), normal(a):
-                case (Just(x), Just(y)):
-                    return Just(NfNeutral(NeApp(x, y)))
-                case _:
-                    return Nothing()
+            return application(f, a, normal(f), normal(a))
         case Num():
             return Just(NfNum())
         case Zero():
             return Just(NfZero())
         case Succ(n):
-            match normal(n):
-                case Just(h):
-                    return Just(NfSucc(h))
-                case Nothing():
-                    return Nothing()
+            return successor(n, normal(n))
         case Rec(p, z, s, n):
-            match normal(p), normal(z), normal(s), stuck(n, normal(n)):
-                case (Just(hp), Just(hz), Just(hs), Just(hn)):
-                    return Just(NfNeutral(NeRec(hp, hz, hs, hn)))
-                case _:
-                    return Nothing()
+            return recursion(p, z, s, n, normal(p), normal(z), normal(s), normal(n))
 
 
-def run(fuel: Nat, t: Term) -> Maybe[Halts[t]]:
-    match normal(t):
+def progress(t: Term, result: Maybe[Halts[develop(t)]]) -> Maybe[Halts[t]]:
+    match result:
+        case Nothing():
+            return Nothing()
+        case Just(Pair(k, Both(path, done))):
+            return Just(Pair(k, Both(Go(triangle(t, par_same(t)), path), done)))
+
+
+def stop(t: Term, seen: Maybe[Normal[t]], more: Fn[Unit, Maybe[Halts[t]]]) -> Maybe[Halts[t]]:
+    match seen:
         case Just(h):
             return Just(Pair(t, Both(Stay(), h)))
         case Nothing():
-            match fuel:
-                case 0:
-                    return Nothing()
-                case _:
-                    match run(fuel - 1, develop(t)):
-                        case Nothing():
-                            return Nothing()
-                        case Just(Pair(k, Both(path, done))):
-                            return Just(Pair(k, Both(Go(triangle(t, par_same(t)), path), done)))
+            return more(Tt())
+
+
+def run(fuel: Nat, t: Term) -> Maybe[Halts[t]]:
+    match fuel:
+        case 0:
+            return stop(t, normal(t), lambda u: Nothing())
+        case _:
+            return stop(t, normal(t), lambda u: progress(t, run(fuel - 1, develop(t))))
 
 
 def unique(t: Term, k: Term, b: Term, r: Pars[t, k], n: Normal[k], s: Pars[t, b], m: Normal[b]) -> Eq[b, k]:
