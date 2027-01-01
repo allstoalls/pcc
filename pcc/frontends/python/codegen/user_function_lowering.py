@@ -3690,7 +3690,7 @@ class UserFunctionLoweringMixin:
         )
 
         accessor = ACCESSOR_PREFIX + decorated_accessor_key(
-            ast_func_def.name, ast_func_def.span.line,
+            _source_name(ast_func_def), ast_func_def.span.line,
         )
         accessor_fn = self.functions.get(accessor)
         if accessor_fn is None:

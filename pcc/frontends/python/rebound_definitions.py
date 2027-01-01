@@ -28,7 +28,8 @@ A name with two class statements, a class and a ``def``, or a class and a
 ``del`` is ambiguous in the same way. So is a class that an assignment
 replaces, in the module (``C = decorated(C)``) or in a function that declares
 the name global. Functions alone are not: codegen reads a function name with
-several definitions as a variable. A name imported from a module whose
+several definitions as a variable. Generators and coroutines are: a call of
+one makes its object from the definition that the name resolves to. A name imported from a module whose
 members the compiler lowers itself (typing, threading's locks) has no value
 to assign, so its statements stay as they are.
 
@@ -53,6 +54,7 @@ from dataclasses import replace
 
 from pcc.frontends.python.assigned_bases import BASES, assigned_bases
 from pcc.frontends.python.codegen.module_block_definitions import map_statement_blocks
+from pcc.frontends.python.generator_functions import funcdef_has_source_yield
 from pcc.frontends.python.pipeline_import_policy import owned_base
 from pcc.frontends.python.private_names import source_name
 from pcc.frontends.python.py_ast import (
@@ -86,7 +88,8 @@ def lower_rebound_definitions(module, star_names, replaced_names):
         if "owned" in kinds:
             continue
         if name in replaced_names or (
-                len(kinds) > 1 and ("class" in kinds or ("def" in kinds and "import" in kinds))):
+                len(kinds) > 1 and ("class" in kinds or "generator" in kinds or (
+                    "def" in kinds and "import" in kinds))):
             names.add(name)
     body = module.body
     declared = [name for name in replaced_names if name in star_names and name not in bindings]
@@ -207,7 +210,8 @@ def _collect_bindings(body, bindings):
         if isinstance(stmt, ClassDef):
             bindings.setdefault(stmt.name, []).append("class")
         elif isinstance(stmt, FuncDef):
-            bindings.setdefault(stmt.name, []).append("def")
+            bindings.setdefault(stmt.name, []).append(
+                "generator" if stmt.is_async or funcdef_has_source_yield(stmt) else "def")
         elif isinstance(stmt, Delete):
             for target in stmt.targets:
                 if isinstance(target, Name):

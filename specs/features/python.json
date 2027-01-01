@@ -5411,6 +5411,35 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "python.functions.repeated-definitions",
+      "title": "Functions and classes defined more than once",
+      "chapter_ids": [
+        "compound.function-definitions"
+      ],
+      "scope": "Where branches of a module define one name several times, the definition that ran is the one that counts, for other modules too. A decorator of each definition gets that one, with its annotations.",
+      "tests": [
+        "tests/python/test_repeated_definitions.py::test_the_executed_definition_counts",
+        "tests/python/test_repeated_definitions.py::test_each_decorator_gets_its_definition_with_annotations"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:938973cb202ffa766f26454c7da42f862a3bceff1cf229127adb0ec406792474",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/user_function_lowering.py",
+            "sha256": "d11f2ee57672f9808871d80d3c9d7c608df113b0afbeb9f8f4dc3383ba27a7f4"
+          },
+          {
+            "path": "pcc/frontends/python/rebound_definitions.py",
+            "sha256": "a48b0f47f8e18372a92fd6866e806b36fdb2027991f86e040963b056366eec06"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {
