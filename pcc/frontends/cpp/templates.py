@@ -632,7 +632,7 @@ def _deduce_array(formal, actual, bindings, explicit_count, exact):
     return _deduce_type_pattern(element, inner, bindings, explicit_count, True)
 
 
-def _deduce_member_pointer(formal, actual, bindings, explicit_count):
+def _deduce_member_pointer(formal, actual, bindings, explicit_count, exact):
     """`T U::*` ([temp.deduct.type]/8), where T can also be the type of a member function."""
     actual = unqualified(actual)
     named_class = _non_deduced(formal.owner)
@@ -648,9 +648,15 @@ def _deduce_member_pointer(formal, actual, bindings, explicit_count):
                      if dependent(formal.owner) else same_type(formal.owner, actual.owner)))
     if formal.const != actual.const:
         return False
+    member = actual.function
+    if not exact and isinstance(formal.function, ConstType) and not isinstance(member, FunctionType):
+        # [temp.deduct.call]/4 permits qualification conversion of the
+        # pointed-to data member. The owner type must still match exactly.
+        from pcc.frontends.cpp.types import qualify_const
+        member = qualify_const(member)
     return all(_deduce_type_pattern(pattern, argument, bindings, explicit_count, True)
                if dependent(pattern) else same_type(pattern, argument)
-               for pattern, argument in ((formal.function, actual.function), (formal.owner, actual.owner)))
+               for pattern, argument in ((formal.function, member), (formal.owner, actual.owner)))
 
 
 def _non_deduced(dtype):
@@ -840,7 +846,7 @@ def _deduce_type_pattern(formal, actual, bindings, explicit_count, exact=False):
                         for parameter, argument in zip((formal.result, *formal.parameters),
                                                        (actual.result, *actual.parameters))))
     if isinstance(formal, MemberPointerType) and dependent(formal):
-        return _deduce_member_pointer(formal, actual, bindings, explicit_count)
+        return _deduce_member_pointer(formal, actual, bindings, explicit_count, exact)
     if dependent(formal):
         raise CppDiagnostic('cpp.unsupported.non-type-template-deduction',
                             'this dependent parameter shape is not implemented', getattr(formal, 'coord', None))
