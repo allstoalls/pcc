@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from pcc.proof import rules_check, rules_decide, rules_normal
+from pcc.proof import rules_check, rules_decide, rules_normal, rules_syntax
 from pcc.proof.kernel import Context, KernelError
 from pcc.proof.prelude import Cons, Inl, Just, Nil
 from pcc.proof.rules_falsity import finished
@@ -85,7 +85,9 @@ MUTANTS = {
 @pytest.mark.parametrize("name", MUTANTS)
 def test_a_wrong_decision_is_refused(name):
     old, new = MUTANTS[name]
-    text = Path(rules_decide.__file__).read_text("utf-8")
+    syntax = ("terms of two kinds are the same", "zero is the type of numbers", "a recursion is a successor")
+    source = rules_syntax if name in syntax else rules_decide
+    text = Path(source.__file__).read_text("utf-8")
     assert text.count(old) == 1
     with pytest.raises(CheckError):
         Session()._check_source("<mutant>", "mutant", text.replace(old, new))
