@@ -9,6 +9,7 @@ typedef struct _frame PyFrameObject;
 #endif
 
 /* The runtime owns the traceback class and creates it on demand. */
+typedef struct _traceback PyTracebackObject;
 #ifdef __cplusplus
 extern "C" {
 #endif
