@@ -563,8 +563,8 @@ machine ends in the numeral that the proved reduction ends in.
 What is not covered:
 
 - The kernel also equates a function with its expansion `x -> f(x)` and a
-  record with its constructor applied to its fields. The proved rules leave
-  both out, and a test shows the difference for functions.
+  record with its constructor applied to its fields. The conversion used by
+  the decision leaves both out. A test shows the difference for functions.
 - Numbers are the one data type of these rules, with one recursion. The rules
   leave out inductive families in general, case trees, level parameters and
   numerals written as literals. What is proved about them stands in the next
@@ -575,6 +575,30 @@ What is not covered:
 - `kernel.py` and `machine.py` are compared with the proved checker by tests,
   not by a proof about their source. Two of the kernel's decisions are made by
   proved programs: that recursion ends, and that a branch can be left out.
+
+### Function equality at a common type
+
+`rules_eta.py` checks expansion at a dependent product. Applying a shifted
+function to the newest variable gives the codomain. The expansion has the
+original type and agrees with the function on every argument. Contracting
+eta on raw annotated terms would lose the domain. The module gives two
+different normal identities that such a step would identify.
+
+`rules_eta_compare.py` decides beta agreement after one fresh application.
+`rules_eta_results.py` normalizes the common type and continues at each
+leading product. Both work within the tower of the supplied derivations.
+The second comparison handles functions returning functions and types
+that compute to products.
+
+`rules_eta_index.py` checks the indices of a neutral family `Q`. It proves
+that `Q f` and `Q (lambda x: f(x))` are types in the example and that the
+old fitting rule cannot relate them. While the head remains neutral the
+model reads both types as the terms that reduce to a neutral term. A typed
+substitution can turn the head into a constant function and the application
+into a number type. The missing step is transport through such substitutions
+for general families. These comparisons have not changed `Fits` or `Typed`.
+The application in `test_only_the_kernel_equates_a_function_with_its_expansion`
+still separates inference from the running kernel.
 
 ### A condition inside a function can be used in its proof
 
