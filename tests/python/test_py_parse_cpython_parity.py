@@ -149,6 +149,8 @@ SAME_EXPRESSIONS = [
     "a = 'b\\\nc\\\n'; d\nf('\\\n', g)\nh", "a = b'\\\\'; c\nd",
     "f'''{a =\\\n}{b \\\n= :04}{c\\\n}'''; t'''{a =\\\n\\\n!r}'''; d\ne",
     "Rb'a' rB'b'; Fr'{a}' rF'{b}' 'c' u'd'", "rb = tr = t = f = b = u = 1; tr, rb, t",
+    "def f():\n    try: a\n    except b: raise;c()\n    finally: return;d()", "def f(): return; a", "def f(): yield; a",
+    "def f(): yield a,; b", "def f(): return a,; b", "del a,; b", "a = b,; c", "raise; a", "for a in b: a,; c",
 ]
 
 

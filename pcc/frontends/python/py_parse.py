@@ -1286,7 +1286,7 @@ class Parser:
     def _parse_del(self) -> _Del:
         kw = self._expect(TK_KEYWORD, "del")
         targets = [self._parse_expr()]
-        while self._accept(TK_OP, ",") and self._peek().kind != TK_NEWLINE:
+        while self._accept(TK_OP, ",") and not self._at_statement_end():
             targets.append(self._parse_expr())
         for target in targets:
             self._require_target(target, kw.line, "delete")
@@ -1573,6 +1573,10 @@ class Parser:
     def _at_op(self, text: str) -> bool:
         token = self._peek()
         return token.kind == TK_OP and token.text == text
+
+    def _at_statement_end(self) -> bool:
+        token = self._peek()
+        return token.kind in (TK_NEWLINE, TK_EOF) or token.kind == TK_OP and token.text == ";"
 
     def _pattern_error(self, message: str = "invalid syntax") -> ParseError:
         return ParseError(f"{self.filename}:{self._peek().line}: {message}")
@@ -1995,7 +1999,7 @@ class Parser:
                 p = self._peek()
                 if p.kind == TK_NEWLINE:
                     break
-                if p.kind == TK_OP and p.text in ("=", ":"):
+                if p.kind == TK_OP and p.text in ("=", ":", ";"):
                     break
                 elems.append(self._parse_list_item())
             line = self._peek().line
@@ -2292,7 +2296,7 @@ class Parser:
         kw = self._expect(TK_KEYWORD, "raise")
         exc = None
         cause = None
-        if self._peek().kind != TK_NEWLINE:
+        if not self._at_statement_end():
             exc = self._parse_expr()
             if self._accept(TK_KEYWORD, "from"):
                 cause = self._parse_expr()
@@ -2618,8 +2622,8 @@ class Parser:
 
     def _parse_return(self) -> _Return:
         kw = self._expect(TK_KEYWORD, "return")
-        if self._peek().kind == TK_NEWLINE:
-            self._advance()
+        if self._at_statement_end():
+            self._expect(TK_NEWLINE)
             return _Return(value=None, line=kw.line)
         value = self._parse_star_expressions(kw.line)
         end = self._expect(TK_NEWLINE)
@@ -2900,7 +2904,7 @@ class Parser:
         # Empty ``yield`` allowed as a standalone expression.
         t = self._peek()
         if t.kind == TK_NEWLINE or (
-            t.kind == TK_OP and t.text in (")", "]", "}", ",", ":")
+            t.kind == TK_OP and t.text in (")", "]", "}", ",", ":", ";")
         ):
             return _Yield(value=None, is_from=False, line=kw.line)
         value_start = self.pos
@@ -2914,7 +2918,7 @@ class Parser:
             while self._accept(TK_OP, ","):
                 nt = self._peek()
                 if nt.kind == TK_NEWLINE or (
-                    nt.kind == TK_OP and nt.text in (")", "]", "}", ":", "=")
+                    nt.kind == TK_OP and nt.text in (")", "]", "}", ":", "=", ";")
                 ):
                     break
                 elems.append(self._parse_list_item())
