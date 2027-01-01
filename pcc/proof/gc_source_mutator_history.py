@@ -24,6 +24,7 @@ from pcc.proof.collector_counted_heap import longer,one
 from pcc.proof.gc_counted_root_moves import root_replaced,root_retaining_replace,root_transferred,root_transfer_replace
 from pcc.proof.gc_field_store_plan_moves import committed_state,commit_run
 from pcc.proof.gc_mutator_field_moves import field_insert,field_remove
+from pcc.proof.gc_field_publish_word_agreement import publish_state,publish_run
 from pcc.proof.callback_hold_ownership_source import Captured,valid
 from pcc.proof.gc_callback_hold_reclassify import reclassified,dropped_record_transfer
 from pcc.proof.gc_bound_method_publication import regular_method,address_method,regular_run,address_run,callable_field,receiver_immediate_run,no_heap_targets_run,retained_callable,failure_run
@@ -65,6 +66,14 @@ class StoreField(Event):
     old:Nat
     new:Nat
     deferred:Bool
+
+
+@dataclass(frozen=True)
+class PublishField(Event):
+    """The locked middle step, between a separate Retain and Drop."""
+    source:Nat
+    old:Nat
+    new:Nat
 
 
 @dataclass(frozen=True)
@@ -141,6 +150,7 @@ def effect(h:Heap,event:Event)->Heap:
         case StoreRoot(old,new):return root_replaced(h,old,new)
         case TransferRoot(old,_):return root_transferred(h,old)
         case StoreField(s,old,new,deferred):return committed_state(h,s,old,new,deferred)
+        case PublishField(s,old,new):return publish_state(h,s,old,new)
         case FieldInsert(s,new):return perform(perform(h,Acquire(new)),Give(s,new))
         case FieldRemove(s,old):return perform(perform(h,Take(s,old)),Release(old))
         case TakeHold(v):return perform(h,Hold(v))
@@ -162,6 +172,7 @@ def Admitted(h:Heap,event:Event)->Type:
         case StoreRoot(old,new):return And[Eq[h.live(new),True],Eq[1<=h.owners(old),True]]
         case TransferRoot(old,new):return And[Eq[1<=h.owners(old),True],And[Eq[1<=h.owners(new),True],Eq[not (old==new) or 2<=h.owners(new),True]]]
         case StoreField(s,old,new,_):return And[Eq[h.live(s),True],And[Eq[h.live(new),True],Member[Ref(s,old),h.edges]]]
+        case PublishField(s,old,new):return And[Eq[h.live(s),True],And[Member[Ref(s,old),h.edges],Eq[1<=h.owners(new),True]]]
         case FieldInsert(s,new):return And[Eq[h.live(s),True],Eq[h.live(new),True]]
         case FieldRemove(s,old):return Member[Ref(s,old),h.edges]
         case TakeHold(v):return And[Eq[h.live(v),True],Eq[h.held(v),False]]
@@ -186,6 +197,7 @@ def source_step_run(h:Heap,event:Event,admitted:Admitted(h,event))->Run[h,effect
         case StoreRoot(old,new):return root_retaining_replace(h,old,new,admitted.left,admitted.right)
         case TransferRoot(old,new):return root_transfer_replace(h,old,new,admitted.left,admitted.right.left)
         case StoreField(s,old,new,deferred):return commit_run(h,s,old,new,deferred,admitted.left,admitted.right.left,admitted.right.right)
+        case PublishField(s,old,new):return publish_run(h,s,old,new,admitted.left,admitted.right.left,admitted.right.right)
         case FieldInsert(s,new):return field_insert(h,s,new,admitted.left,admitted.right)
         case FieldRemove(s,old):return field_remove(h,s,old,admitted)
         case TakeHold(v):return one(h,Hold(v),admitted)
