@@ -686,6 +686,11 @@
       "id": "expressions.power",
       "title": "The power operator",
       "url": "https://docs.python.org/3.15/reference/expressions.html#the-power-operator"
+    },
+    {
+      "id": "library.functools",
+      "title": "functools: Higher-order functions and operations on callable objects",
+      "url": "https://docs.python.org/3.15/library/functools.html"
     }
   ],
   "features": [
@@ -6570,6 +6575,55 @@
           {
             "path": "pcc/runtime/py/py_pickle_copy_runtime.py",
             "sha256": "1696f2963ca53d4f23892ca7d02cc36c6bb25457c917f27c4eb3fda735608d10"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.stdlib.functools-cache-parts",
+      "title": "functools._make_key and _CacheInfo",
+      "chapter_ids": [
+        "library.functools"
+      ],
+      "scope": "The key of a cached call and the named tuple of its counters, which packages with a cache of their own import.",
+      "tests": [
+        "tests/python/test_owned_functools_cache_provider.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:85c3804893ab30e31a30ec2e5814fddac92ee5df838b8ece925201b6e7d81d01",
+        "sources": [
+          {
+            "path": "pcc/stdlib/functools.py",
+            "sha256": "e0db4234501d17d52c212f6fc83d9840d15a1e503555226ab9c8788ffce44c2e"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.statements.import-typing-shared-name",
+      "title": "import typing under a name with other bindings",
+      "chapter_ids": [
+        "library.typing",
+        "statements.local-import"
+      ],
+      "scope": "An import of typing binds its name at run time if its scope also binds that name to something else.",
+      "tests": [
+        "tests/python/test_typing_runtime_values.py::test_an_import_binds_a_name_that_something_else_binds_too"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:f726c4c99dde219bdb0b6a067ec5d99fd33f912d784b0355d3bc017f13808299",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/typing_values.py",
+            "sha256": "201fe2b59e93c5f68519bd7b5045ea3c20b67def30fb206f46bec9f2d901e7f5"
           }
         ]
       },
