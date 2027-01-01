@@ -16,6 +16,17 @@ from tests.cpp.owned_execution import compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
 PROGRAMS = (
+    ('unary-member-before-conversion-template', 42, '''
+struct Parent { int operator~() const { return 40; } };
+struct Number : Parent {
+    template<class T> operator T() const { return T(1); }
+};
+struct Fallback {
+    int operator~() & { return 99; }
+    operator int() const { return -3; }
+};
+int cpp_test_entry() { return ~Number{} + ~Fallback{}; }
+'''),
     ('nullptr-conversions', 42, '''
 #include <cstddef>
 template<class T> struct Held {

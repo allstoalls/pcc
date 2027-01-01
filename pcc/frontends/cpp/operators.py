@@ -116,6 +116,15 @@ def named_assignment(parser, naming, receiver, coord):
     arguments = parser._call_arguments()
     if len(arguments) != 1:
         raise CppDiagnostic('cpp.no-viable-overload', "'operator=' takes one argument", coord)
+    # Explicit calls sequence the receiver before the argument. An overload
+    # set with templates needs normal member deduction and the original
+    # receiver category, not the capture order of infix assignment.
+    group = naming.definition.scope.names.get('operator=')
+    if group is not None and any(method.template_parameters for method in group.overloads):
+        from pcc.frontends.cpp.members import call_member
+        require_explicit_assignment_candidates(naming, group, arguments, coord)
+        address = parser._unary_expression('&', receiver, coord)
+        return call_member(parser, group, address, arguments, coord, address_available=True, object_class=owner)
     if _observable(receiver.node) or getattr(arguments[0].dtype, 'cpp_braced_list', False):
         raise CppDiagnostic('cpp.unsupported.class-operators',
                             'this call of operator= by its qualified name is not implemented', coord)
@@ -389,15 +398,26 @@ def _prefers_builtin(parser, operator, operands, group, functions, coord):
     from pcc.frontends.cpp.parser import Expression
     from pcc.frontends.cpp.sema import resolve_overload
     from pcc.frontends.cpp.types import PointerType, ReferenceType
-    builtin = builtin_operands(parser, operator, operands)
-    if builtin is None and operator != ',':
-        return False
     receiver, arguments = operands[0], [parser._decay_array(operand) for operand in operands[1:]]
     selected = parameters = None
+    # [over.ics.rank] A viable unary member takes the receiver by a
+    # standard conversion. Every built-in arithmetic or indirection
+    # candidate needs a user-defined conversion of that same operand.
+    unary = group is not None and not arguments and operator in ('+', '-', '~', '!', '*')
+    if not unary:
+        builtin = builtin_operands(parser, operator, operands)
+        if builtin is None and operator != ',':
+            return False
     if group is not None:
         address = Expression(receiver.node, PointerType(receiver.dtype))
         address.rvalue_object = receiver.rvalue_object or not receiver.lvalue
         selected = _selected(lambda: select_member_overload(parser, group, address, arguments, coord))
+        if unary:
+            if selected is not None:
+                return False
+            builtin = builtin_operands(parser, operator, operands)
+            if builtin is None:
+                return False
         if selected is not None:
             parameters = [ReferenceType(object_pointer_type(selected).pointee), *selected.parameters]
     if selected is None and functions is not None:

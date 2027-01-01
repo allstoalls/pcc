@@ -15,6 +15,24 @@ from tests.cpp.owned_execution import TRAPPING_LIBRARY as LIBRARY, compile_host_
 from tests.cpp.test_cpp_owned_execution import owned_only
 
 PROGRAMS = (
+    ('explicit-ref-qualified-template', 42, r'''
+#include <utility>
+template<class T> struct Holder {
+    int n;
+    void operator=(const Holder &other) && { std::move(*this).operator=(other.n); }
+    void operator=(const Holder &other) & { operator=(other.n); }
+    template<class U> void operator=(U &&v) && { n = v + 2; }
+    template<class U> void operator=(U &&v) & { n = v; }
+};
+int cpp_test_entry() {
+    Holder<int> h{0};
+    const Holder<int> from{20};
+    h.operator=(from);
+    int first = h.n;
+    std::move(h).operator=(from);
+    return first + h.n;
+}
+'''),
     ('braced-lists', 1936304008, r'''
 #include <string>
 #include <vector>
