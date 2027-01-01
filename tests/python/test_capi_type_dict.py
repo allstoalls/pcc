@@ -87,6 +87,7 @@ class Table(dict):
 table = {"a": 1, "b": 2, "c": 3}
 del table["b"]
 print([typedict.size(value) for value in ({}, table, Table(a=1), dict.fromkeys(range(100)))])
+print(typedict.size(frozendict(a=1, b=2)), typedict.size(frozendict()))
 """
 EXPECTED = """Plain [(1, 3), (1, None), (0, None), (0, None), (0, None), (0, None), (0, None), (0, None), (1, None), (0, None)]
 Child [(0, None), (0, None), (1, 4), (0, None), (0, None), (0, None), (1, None), (0, None), (1, None), (0, None)]
@@ -98,6 +99,7 @@ int [(0, None), (0, None), (0, None), (0, None), (0, None), (0, None), (0, None)
 ValueError [(0, None), (0, None), (0, None), (0, None), (0, None), (0, None), (0, None), (0, None), (0, None), (0, None)]
 [(1, 9), (1, 10), (0, None)]
 [0, 2, 1, 100]
+2 0
 """
 
 

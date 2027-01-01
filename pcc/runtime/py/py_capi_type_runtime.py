@@ -588,6 +588,10 @@ define_global_null_ptr_array("pcc_capi_static_type_slots", 32)
 _RANGE_CLASS_KIND = 8
 _RANGE_CLASS_TAG = -7
 
+# The member types of structmember.h that the bridge reads or makes.
+_T_OBJECT_EX = 16
+_T_PYSSIZET = 19
+
 
 def _static_type_index(o) -> int:
     """The builtin token o is, as its index in pcc_capi_static_type_slots,
@@ -1286,7 +1290,7 @@ def pcc_capi_size(o) -> int:
     held = py_list_payload(o)
     if not ptr_is_null(held):
         return py_list_len(held)
-    held = py_dict_payload(o)
+    held = pcc_capi_dict_to_read(o)  # a frozendict as well
     if not ptr_is_null(held):
         return py_dict_len(held)
     return 0
@@ -1406,7 +1410,7 @@ py_bytearray_payload = extern("py_bytearray_payload", (c_ptr,), c_ptr)
 py_bytes_payload = extern("py_bytes_payload", (c_ptr,), c_ptr)
 py_complex_payload = extern("py_complex_payload", (c_ptr,), c_ptr)
 py_list_payload = extern("py_list_payload", (c_ptr,), c_ptr)
-py_dict_payload = extern("py_dict_payload", (c_ptr,), c_ptr)
+pcc_capi_dict_to_read = extern("pcc_capi_dict_to_read", (c_ptr,), c_ptr)
 py_tuple_payload = extern("py_tuple_payload", (c_ptr,), c_ptr)
 py_complex_new = extern("py_complex_new", (c_double, c_double), c_ptr)
 PyFloat_AsDouble = extern("PyFloat_AsDouble", (c_ptr,), c_double)
@@ -2625,7 +2629,7 @@ def _fill_slot_members(type_obj, solid, type_dict, names, members) -> int:
                 return _build_error(2, cstr("'"), text, cstr("' in __slots__ conflicts with class variable"))
             member = ptr_add(members, filled * 40)
             store_ptr(member, 0, text)
-            store_i32(member, 8, 16)  # Py_T_OBJECT_EX
+            store_i32(member, 8, _T_OBJECT_EX)
             store_i64(member, 16, offset)
             offset += 8
             filled += 1
@@ -2919,7 +2923,7 @@ def _build_members(type_obj, given, start: int, extra: int) -> int:
             offset += start
             store_i64(member, 16, offset)
             store_i32(member, 24, flags & ~8)
-        if load_i32(member, 8) == 19:  # Py_T_PYSSIZET
+        if load_i32(member, 8) == _T_PYSSIZET:
             _spec_offset_member(type_obj, load_ptr(member, 0), offset)
         member = ptr_add(member, 40)
     return 0

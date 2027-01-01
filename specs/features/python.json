@@ -5917,7 +5917,7 @@
       "chapter_ids": [
         "capi.type-dict"
       ],
-      "scope": "PyType_GetDict of an extension type gives its dictionary. Of a Python class or a builtin type it gives a new dictionary with the same names, so a change of that dictionary does not change the class. Py_SIZE of a dictionary is the number of its items.",
+      "scope": "PyType_GetDict of an extension type gives its dictionary. Of a Python class or a builtin type it gives a new dictionary with the same names, so a change of that dictionary does not change the class. Py_SIZE of a dictionary or a frozendict is the number of its items.",
       "tests": [
         "tests/python/test_capi_type_dict.py::test_cpython_type_dict",
         "tests/python/test_capi_type_dict.py::test_native_type_dict"
@@ -5926,11 +5926,11 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:6f22c6dfe2a5564c13de644bf0057ccac465fd6e703db6c2bef0f43c834f90b7",
+        "source_revision": "sha256:d2b216af8634800bf9b417db6b231454ad589c3eef43ecbb88c52e080b81d7c0",
         "sources": [
           {
             "path": "pcc/driver/cli_bootstrap.py",
-            "sha256": "1e1543b8b8b78d51e285c55a561c3ac80346cdc266ffec403dcc3bb7e43bf682"
+            "sha256": "69b637f576a5a3cda612a251b4ef0f13a6495829dce0865efd5d25a7baf8f184"
           },
           {
             "path": "pcc/frontends/c/capi_surface.py",
@@ -5946,7 +5946,7 @@
           },
           {
             "path": "pcc/runtime/py/py_capi_type_runtime.py",
-            "sha256": "e60b4fa13c88158741d7a8cca6a2964f198e509b5ecb3c1ae9f2920ed2ad86dc"
+            "sha256": "1c4601cd35c9314e99f6a7b571253ec0e4bfe29e4635e3db2bff345ef0042c6c"
           }
         ]
       },

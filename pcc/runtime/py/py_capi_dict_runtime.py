@@ -101,6 +101,7 @@ def _is_dict(obj) -> int:
     return 0
 
 
+@c_abi_typed_export("pcc_capi_dict_to_read", "ptr", ("ptr",))
 def _dict_to_read(obj):
     """The dict of a dict or of a frozendict, borrowed; NULL for the rest.
     The functions that only read accept both."""
