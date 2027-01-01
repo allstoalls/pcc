@@ -17,6 +17,25 @@ LIBRARY = TRAPPING_LIBRARY + ''.join('.globl %s\n%s:\n  ud2\n' % (name, name) fo
     '_ZdlPvSt11align_val_t', '_ZnwmSt11align_val_t', 'free', 'malloc', 'strcpy', 'strlen'))
 
 PROGRAMS = (
+    ('pointer-reference-assignment', 42, r'''
+#include <algorithm>
+#include <iterator>
+#include <vector>
+struct Sink {
+    int n;
+    Sink &operator=(int *&&p) { n = *p; p = nullptr; return *this; }
+};
+int cpp_test_entry() {
+    int a = 21, b = 13;
+    int *items[] = {&a, &b};
+    std::vector<int *> out;
+    std::move(items, items + 2, std::back_inserter(out));
+    Sink s{0};
+    s = std::move(items[0]);
+    if (items[0] != nullptr || out[1] != &b) return 1;
+    return *out[0] + s.n;
+}
+'''),
     ('order-of-operands', 140458483, r'''
 #include <algorithm>
 #include <iterator>
