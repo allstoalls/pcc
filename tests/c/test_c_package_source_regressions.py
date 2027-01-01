@@ -210,8 +210,12 @@ def test_macos_package_headers_execute():
     #include <execinfo.h>
     #include <stdio.h>
     #include <xlocale.h>
+    #include <zlib.h>
     int visible(void) { return 1; }
     int main(void) {
+        z_stream stream = {0};
+        if (sizeof(stream) != 112 || offsetof(z_stream, next_out) != 24 ||
+            offsetof(z_stream, msg) != 48 || offsetof(z_stream, opaque) != 80) return 5;
         void *frames[4];
         char *end;
         Dl_info info;

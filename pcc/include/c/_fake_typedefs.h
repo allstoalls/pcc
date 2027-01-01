@@ -93,7 +93,6 @@ typedef struct { long __sig; char __opaque[8]; } pthread_once_t;
 typedef int pthread_once_t;
 #endif
 typedef int pthread_spinlock_t;
-typedef int z_stream;
 
 typedef struct { int quot; int rem; } div_t;
 typedef struct { long quot; long rem; } ldiv_t;
