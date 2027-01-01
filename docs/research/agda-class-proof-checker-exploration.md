@@ -720,6 +720,28 @@ What is not proved: a bound on the universes a derivation needs in terms of the
 term alone, which would turn the answer for `n` universes into a decision, and
 that the kernel's own checker in `kernel.py` is this program.
 
+### What closed terms reduce to
+
+`pcc/proof/rules_canonical.py` draws the consequences of normal forms for terms
+without free variables:
+
+- A neutral term has a variable at its head, so no closed typed term is neutral
+  (`closed_not_neutral`), and a closed typed term reduces to a universe, a
+  function type or a function (`canonical`).
+- A closed term of a function type reduces to a function (`closed_function`), and
+  a closed type to a universe or a function type (`closed_type`).
+- Falsity has no proof (`nothing_proves_falsity`): a proof would reduce to one
+  without a redex, which `rules_falsity.py` excludes. This is a second proof of
+  what `rules_consistent.py` shows, by normal forms and the fact that reduction
+  keeps types, and like it for each number of universes.
+
+`tests/proof/test_canonical.py` states the claims again for four universes, sees
+three wrong claims refused, and runs the proofs on every closed term of up to five
+symbols that has a type: each reduces to the kind of value its type asks for.
+
+The core has no data types, so there is no statement here about numbers or other
+data reducing to constructors.
+
 ### Why recursion ends, proved and run
 
 `pcc/proof/terminate.py` holds the kernel's test on recursive calls. The kernel
