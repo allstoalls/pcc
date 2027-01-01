@@ -6304,6 +6304,34 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "python.imports.functions-as-values",
+      "title": "Functions that an import statement of a function gives as values",
+      "chapter_ids": [
+        "statements.local-import"
+      ],
+      "scope": "A name that a from-import inside a function binds to a function of another compiled module is that module's one function object wherever the importing function uses it as a value: it has the same identity, attributes, defaults and module name everywhere. A name that is only called keeps its direct call. Runtime ports and freestanding modules are left out.",
+      "tests": [
+        "tests/python/test_imported_functions_as_values.py::test_the_value_is_the_object_of_the_module"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:a820a2b8c76d3cf58ad422ec69b612a314f48e9e2e40328883aa844e7b27a5fd",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/hoist_boxing.py",
+            "sha256": "86d0074bb3f307d4a19f1be86fb45e61d162a4d1254d3e764a88b3bf102f523e"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/native_modules.py",
+            "sha256": "b8cea32dd2ed83781bd03122c20a23d2d5a35996277de16eadf03e414f45ca7c"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {

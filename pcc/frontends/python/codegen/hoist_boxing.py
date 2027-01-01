@@ -379,6 +379,27 @@ def function_import_conflict_names(fd):
     return tuple(conflicts)
 
 
+def names_read_as_values(body):
+    """Names that the code reads for anything else than to call them, nested functions included."""
+    found = set()
+    pending = list(body)
+    while pending:
+        node = pending.pop()
+        if node is None or _is_scalar(node):
+            continue
+        if isinstance(node, (tuple, list)):
+            pending.extend(node)
+            continue
+        if isinstance(node, Name):
+            found.add(node.ident)
+            continue
+        called = isinstance(node, Call) and isinstance(node.func, Name)
+        for field in _dataclass_field_names(node):
+            if field not in _CELL_SKIP_FIELDS and not (called and field == "func"):
+                pending.append(_dataclass_field_value(node, field, None))
+    return frozenset(found)
+
+
 def module_import_conflict_names(statements):
     """Names that imports of the module, in any function, take from different
     providers. The static alias of such a name is the module's, so that the
