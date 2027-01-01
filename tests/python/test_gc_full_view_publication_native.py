@@ -91,3 +91,25 @@ int main(void) {
 def test_actual_full_view_publication_then_concurrent_untrack(tmp_path,pcc_runtime_archive):
     assert run_witness(tmp_path,"full-view-publication",SOURCE,pcc_runtime_archive)==(
         b"published, held, invalidated, retracked without stale view\n")
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(unavailable=NATIVE_PROOF_UNAVAILABLE)
+def test_subset_candidates_do_not_steal_full_view_nodes(tmp_path,pcc_runtime_archive):
+    declaration = 'extern void *pcc_gc_cycle_full_find(PyObject *,int64_t);'
+    source = SOURCE.replace(declaration, declaration + '\nextern int64_t pcc_gc_cycle_collect_candidates(void *,int64_t);')
+    anchor = '    void *thread=0,*result=0;'
+    assert source.count(anchor) == 1
+    check = r'''
+    struct {void *node;PyObject *obj;} duplicates[2]={{node,target},{node,target}};
+    int32_t before_bits=__atomic_load_n((int32_t*)((char*)node+16),__ATOMIC_ACQUIRE);
+    // An actual full-view node is not eligible for a stopped subset:
+    // neither duplicate may overwrite its phase bits or index identity.
+    if(pcc_gc_cycle_collect_candidates(duplicates,2)!=0||
+       pcc_gc_cycle_full_find(target,0)!=node||
+       __atomic_load_n((int32_t*)((char*)node+16),__ATOMIC_ACQUIRE)!=before_bits||
+       Py_REFCNT(target)!=2)return 14;
+'''
+    source = source.replace(anchor, check + anchor)
+    assert run_witness(tmp_path,"subset-rejects-full-view",source,pcc_runtime_archive)==(
+        b"published, held, invalidated, retracked without stale view\n")
