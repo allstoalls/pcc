@@ -1048,8 +1048,27 @@ and inside another family that uses it in these ways. Each gives a shape with
 places for members, at every universe level, and the two forms are translated
 into each other. One family, `Made`, then stands for every such declaration, with
 its constructor, matching and induction. A group of families is one family whose
-index says which member is meant. The step from the kernel's syntax to this list
-is made by reading the rule, not by a proof.
+index says which member is meant.
+
+### Deciding strict positivity
+
+A field of type `D` in a constructor of `D` rules out record eta. It is
+perfectly legal for an inductive type. A field of type `D -> D` is illegal
+even there. `rules_inductive_gap.py` proves why the record test rejects
+both. `rules_strict.py` distinguishes them and proves that its executable
+test accepts exactly the views satisfying the structural rules. For a
+recursive reference it checks full application, uniform parameters and
+absence from indices. For an older family it follows only the permitted
+parameter positions, opening arguments of higher kind at fresh variables.
+
+`rules_strict_group.py` checks each constructor's fields and result indices.
+For a parameter to be positive, every constructor of every sibling must
+pass and every later header domain must omit it. The live kernel calls
+these checked programs. It still supplies normalized heads, fresh variables,
+occurrence and conversion tests, and signature information. The independent
+certificate reader computes its own answer. Relating the full machine to
+these observations and interpreting all accepted declarations as semantic
+`Field` descriptions remain separate proof obligations.
 
 ### A second kernel: equality as a path
 

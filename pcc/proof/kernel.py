@@ -58,7 +58,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from pcc.proof import rules_record_eligible, rules_record_prefix, terminate, unify
+from pcc.proof import (
+    rules_record_eligible, rules_record_prefix, rules_strict, rules_strict_group, terminate, unify,
+)
 from pcc.proof.machine import Machine
 from pcc.proof.prelude import Cons, Just, Nil
 from pcc.proof.pretty import show
@@ -792,29 +794,21 @@ class Kernel:
                     )
         group = tuple(names)
         added = []
+        views = []
         try:
             for info in infos:
                 self.sig.datas[info.name] = info
             for info, (_, _, constructors) in zip(infos, families):
                 for cname, ctype in constructors:
-                    con = self._check_constructor(info, group, cname, ctype)
+                    con, view = self._check_constructor(info, group, cname, ctype)
+                    views.append(view)
                     self.sig.constructors[cname] = con
                     added.append(cname)
                 info.constructors = tuple(cname for cname, _ in constructors)
             # An occurrence of a member uses a parameter the way the whole
             # group does, so a parameter is positive in all of them or in none.
             positive = tuple(
-                not any(
-                    self._mentions(ctx, kind, position)
-                    for ctx in contexts
-                    for kind in ctx.types[position + 1 :]
-                )
-                and all(
-                    self._parameter_is_positive(info, group, cname, position)
-                    for info in infos
-                    for cname in info.constructors
-                )
-                for position in range(nparams)
+                self._positive_parameter(contexts, views, position) for position in range(nparams)
             )
             for info in infos:
                 info.positive = positive
@@ -891,20 +885,17 @@ class Kernel:
             raise KernelError(f"{name}: a data type must end in a universe")
         return telescope.level
 
-    def _parameter_is_positive(self, data, group, cname, position):
-        """Whether a constructor uses parameter ``position`` strictly positively."""
-        machine = self.machine(Context())
-        ctx = Context()
-        telescope = machine.force(machine.evaluate(self.sig.constructors[cname].type, ()))
-        while isinstance(telescope, VPi):
-            if ctx.size >= data.nparams and not self._strictly_positive(
-                ctx, telescope.domain, position, data, group
-            ):
-                return False
-            ctx = ctx.extend(telescope.name, telescope.domain)
-            telescope = machine.force(machine.apply_closure(telescope.closure, var(ctx.size - 1)))
-        return not any(
-            self._mentions(ctx, index, position) for index in telescope.args[data.nparams :]
+    def _positive_parameter(self, contexts, views, position):
+        later = [
+            (ctx, kind) for ctx in contexts for kind in ctx.types[position + 1 :]
+        ]
+
+        def hit(i):
+            ctx, kind = later[i]
+            return self._mentions(ctx, kind, position)
+
+        return rules_strict_group.parameter(
+            len(later), hit, len(views), lambda i: views[i](position)
         )
 
     def _check_constructor(self, data, group, cname, ctype):
@@ -922,14 +913,13 @@ class Kernel:
             mine = machine.force(machine.apply_closure(mine.closure, var(position)))
             theirs = machine.force(machine.apply_closure(theirs.closure, var(position)))
         family_level = self._family_level(data.name, data.type)
-        nargs = 0
+        fields = []
         while isinstance(mine, VPi):
             if not level_at_most(self.sort_of_value(ctx, mine.domain), family_level):
                 raise KernelError(f"{cname}: argument {mine.name} has a large type")
-            self._check_positive(ctx, data, group, cname, mine.domain)
+            fields.append((ctx, mine.domain))
             ctx = ctx.extend(mine.name, mine.domain)
             mine = machine.force(machine.apply_closure(mine.closure, var(ctx.size - 1)))
-            nargs += 1
         if not (
             isinstance(mine, VData)
             and mine.name == data.name
@@ -939,38 +929,46 @@ class Kernel:
         for position in range(data.nparams):
             if not machine.conv(mine.args[position], var(position), ctx.size):
                 raise KernelError(f"{cname}: result does not use the data parameters")
-        for index in mine.args[data.nparams :]:
-            for member in group:
-                if mentions_const(machine.quote(index, ctx.size), member):
-                    raise KernelError(f"{cname}: {member} occurs in its own index")
-        return ConInfo(
-            cname, data.name, ctype, data.nparams, nargs, data.nlevels, ctx.names[data.nparams :]
-        )
+        indices = mine.args[data.nparams :]
 
-    def _check_positive(self, ctx, data, group, cname, argument_type):
-        """Strict positivity of the ``group`` in one constructor argument type."""
-        machine = self.machine(ctx)
-        current = machine.force(argument_type)
-        while isinstance(current, VPi):
-            for member in group:
-                if self._mentions(ctx, current.domain, member):
-                    raise KernelError(f"{cname}: {member} occurs negatively")
-            ctx = ctx.extend(current.name, current.domain)
-            current = machine.force(machine.apply_closure(current.closure, var(ctx.size - 1)))
-        if isinstance(current, VData) and current.name in group:
-            if len(current.args) != self.sig.datas[current.name].arity:
-                raise KernelError(f"{cname}: {current.name} is not fully applied")
-            for position in range(data.nparams):
-                if not machine.conv(current.args[position], var(position), ctx.size):
-                    raise KernelError(f"{cname}: recursive occurrence changes a parameter")
-            for index in current.args[data.nparams :]:
-                for member in group:
-                    if self._mentions(ctx, index, member):
-                        raise KernelError(f"{cname}: {member} occurs in its own index")
-            return
+        # Reuse exactly these field scopes when inferring the group's
+        # parameter permissions. Only the target changes.
+        def view(target):
+            def field(i):
+                scope, domain = fields[i]
+                return self._field_view(scope, domain, target, group)
+
+            return rules_strict_group.Telescope(
+                len(fields), field, len(indices), lambda i: self._mentions(ctx, indices[i], target)
+            )
+
         for member in group:
-            if not self._strictly_positive(ctx, current, member, data, group):
-                raise KernelError(f"{cname}: {member} does not occur strictly positively")
+            observed = view(member)
+            if not rules_strict_group.constructor(observed):
+                raise KernelError(f"{cname}: {self._positivity_error(member, observed)}")
+        return ConInfo(
+            cname, data.name, ctype, data.nparams, len(fields), data.nlevels, ctx.names[data.nparams :]
+        ), view
+
+    @staticmethod
+    def _positivity_error(member, observed):
+        """Explain a refusal. Only the checked decision admits a constructor."""
+        for i in range(observed.count):
+            v = observed.fields(i)
+            if rules_strict.accepts(v):
+                continue
+            if isinstance(v, rules_strict.Through):
+                if not rules_strict.clear(v.count, v.domains):
+                    return f"{member} occurs negatively"
+                v = v.result
+            if isinstance(v, rules_strict.Member):
+                if v.supplied != v.params + v.indices:
+                    return f"{member} is not fully applied"
+                if not rules_strict.every(v.params, v.uniform):
+                    return "recursive occurrence changes a parameter"
+                return f"{member} occurs in its own index"
+            return f"{member} does not occur strictly positively"
+        return f"{member} occurs in its own index"
 
     def _mentions(self, ctx, value, target):
         """Whether ``target``, a data type's name or a level, occurs in ``value``."""
@@ -979,66 +977,73 @@ class Kernel:
             return mentions_const(term, target)
         return target in free_levels(term, ctx.size)
 
-    def _strictly_positive(self, ctx, value, target, data, group):
-        """Whether ``target`` occurs only strictly positively in the type ``value``.
-
-        ``target`` is the name of a family of the ``group`` being declared or
-        the level of a parameter of ``data``, one of them.  A member keeps the
-        group's parameters, so an occurrence of it uses every parameter the
-        way the whole declaration does, which is what is being established.
-        """
-        if not self._mentions(ctx, value, target):
-            return True
+    def _field_view(self, ctx, value, target, group):
+        """Expose products and a normalized head for one name or parameter level."""
         machine = self.machine(ctx)
         value = machine.force(value)
-        if isinstance(value, VPi):
-            if self._mentions(ctx, value.domain, target):
-                return False
-            inner = ctx.extend(value.name, value.domain)
-            codomain = machine.apply_closure(value.closure, var(ctx.size))
-            return self._strictly_positive(inner, codomain, target, data, group)
+        domains = []
+        while isinstance(value, VPi):
+            domains.append(self._mentions(ctx, value.domain, target))
+            ctx = ctx.extend(value.name, value.domain)
+            value = machine.force(machine.apply_closure(value.closure, var(ctx.size - 1)))
+        head = self._head_view(ctx, value, target, group)
+        if domains:
+            return rules_strict.Through(len(domains), domains.__getitem__, head)
+        return head
+
+    def _head_view(self, ctx, value, target, group):
+        if not self._mentions(ctx, value, target):
+            return rules_strict.Unused()
         if isinstance(value, VNeutral):
-            return (
-                isinstance(value.head, HVar)
-                and value.head.level == target
-                and not any(self._mentions(ctx, arg, target) for arg in value.spine)
+            return rules_strict.Variable(
+                isinstance(value.head, HVar) and value.head.level == target,
+                len(value.spine), lambda i: self._mentions(ctx, value.spine[i], target),
             )
         if not isinstance(value, VData):
-            return False
-        family = self.sig.datas[value.name]
-        if len(value.args) != family.arity:
-            return False
-        if any(self._mentions(ctx, index, target) for index in value.args[family.nparams :]):
-            return False
-        if value.name in group:
-            return all(
-                machine.conv(value.args[position], var(position), ctx.size)
-                for position in range(data.nparams)
-            )
-        telescope = machine.force(machine.evaluate(family.at(value.levels).type, ()))
-        for position in range(family.nparams):
-            argument = value.args[position]
-            if self._mentions(ctx, argument, target) and not (
-                family.positive[position]
-                and self._positive_argument(ctx, argument, telescope.domain, target, data, group)
-            ):
-                return False
-            telescope = machine.force(machine.apply_closure(telescope.closure, argument))
-        return True
+            return rules_strict.Other()
 
-    def _positive_argument(self, ctx, argument, kind, target, data, group):
-        """Strict positivity of a type, or of a function that returns types."""
+        machine = self.machine(ctx)
+        family = self.sig.datas[value.name]
+        p = family.nparams
+
+        def hit(i):
+            return self._mentions(ctx, value.args[p + i], target)
+
+        if value.name in group:
+            return rules_strict.Member(
+                p, family.nindices, len(value.args),
+                lambda i: machine.conv(value.args[i], var(i), ctx.size), hit,
+            )
+
+        # A later parameter's kind can depend on earlier arguments.
+        kinds = []
+        telescope = machine.force(machine.evaluate(family.at(value.levels).type, ()))
+        for argument in value.args[:p]:
+            kinds.append(telescope.domain)
+            telescope = machine.force(machine.apply_closure(telescope.closure, argument))
+
+        def slot(i):
+            argument = value.args[i]
+            if not self._mentions(ctx, argument, target):
+                return rules_strict.Unused()
+            return self._argument_view(ctx, argument, kinds[i], family.positive[i], target, group)
+
+        return rules_strict.Older(p, family.nindices, len(value.args), hit, slot)
+
+    def _argument_view(self, ctx, argument, kind, positive, target, group):
+        """Open a higher-order argument and its kind at the same fresh variables."""
         machine = self.machine(ctx)
         kind = machine.force(kind)
+        domains = []
         while isinstance(kind, VPi):
-            if self._mentions(ctx, kind.domain, target):
-                return False
+            domains.append(self._mentions(ctx, kind.domain, target))
             fresh = var(ctx.size)
             ctx = ctx.extend(kind.name, kind.domain)
             argument = machine.apply(machine.force(argument), fresh)
             kind = machine.force(machine.apply_closure(kind.closure, fresh))
-        return isinstance(kind, VSort) and self._strictly_positive(
-            ctx, argument, target, data, group
+        return rules_strict.Argument(
+            positive, len(domains), domains.__getitem__, isinstance(kind, VSort),
+            lambda _: self._field_view(ctx, argument, target, group),
         )
 
     # -- declarations: functions ---------------------------------------------
