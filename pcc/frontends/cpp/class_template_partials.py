@@ -30,6 +30,12 @@ def parse_arguments(parser, primary, parameters, parent):
     from pcc.frontends.cpp.inheritance import unchecked_access
     start, coord = parser.cursor.position, parser._peek().coord
     parser.partial_template_patterns = (parameters, parent)
+    # [temp.expl.spec] An empty template header introduces no dependent
+    # names. Its template-id may contain a concrete decltype expression,
+    # including one that performs class template argument deduction.
+    previous = parser.parsing_template
+    if not parameters:
+        parser.parsing_template = False
     try:
         for parser.partial_template_ids in (False, True):
             parser.cursor.position = start
@@ -40,6 +46,7 @@ def parse_arguments(parser, primary, parameters, parent):
                 break
         return args
     finally:
+        parser.parsing_template = previous
         parser.partial_template_patterns, parser.partial_template_ids = None, False
 
 
