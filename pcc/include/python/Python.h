@@ -1315,6 +1315,12 @@ typedef size_t Py_uhash_t;
 #ifndef SIZEOF_VOID_P
 #define SIZEOF_VOID_P 8
 #endif
+#ifndef HAVE_PROTOTYPES
+#define HAVE_PROTOTYPES 1
+#endif
+#ifndef STDC_HEADERS
+#define STDC_HEADERS 1
+#endif
 #define PyExceptionInstance_Class(x) ((PyObject *)Py_TYPE(x))
 PyObject *PyLong_FromString(const char *text, char **end, int base);
 PyObject *PyLong_FromUnicodeObject(PyObject *u, int base);
@@ -1375,8 +1381,8 @@ void PyObject_Free(void *ptr);
 #define PyObject_MALLOC(size) PyObject_Malloc((size))
 #define PyObject_REALLOC(ptr, size) PyObject_Realloc((ptr), (size))
 #define PyObject_FREE(ptr) PyObject_Free((ptr))
-#define PyObject_Del(ptr) PyObject_Free((ptr))
-#define PyObject_DEL(ptr) PyObject_Free((ptr))
+#define PyObject_Del PyObject_Free
+#define PyObject_DEL PyObject_Free
 int PyOS_snprintf(char *str, size_t size, const char *format, ...);
 int PyOS_vsnprintf(char *str, size_t size, const char *format, va_list va);
 
