@@ -39,6 +39,16 @@ def annotated_statements(body) -> list:
     return out
 
 
+def declares_only(body) -> bool:
+    """Whether a class body as parsed has nothing but annotations of names and
+    a docstring, like that of a typed dictionary."""
+    at = 1 if isinstance(body[0], pp._Expr) and isinstance(body[0].expr, pp._Str) else 0
+    for statement in body[at:]:
+        if not _is_annotated(statement) or statement.has_value:
+            return False
+    return True
+
+
 def note_conditional_annotations(body, line) -> None:
     """Make each compound statement of a class or module body record in the
     namespace which of its annotated statements ran. ``line`` is the class's: a

@@ -51,11 +51,14 @@ class DataclassImports:
     def __init__(self):
         self.modules = {}
         self.members = {}
+        self.others = set()  # names that imports of other modules bind
         self.future = False
 
     def note_import(self, module, alias):
         if module in ("typing", "typing_extensions", "dataclasses"):
             self.modules[alias or module] = module
+        else:
+            self.others.add(alias or module.split(".")[0])
 
     def note_import_from(self, module, name, alias):
         if name == "*" and module in _STAR_MEMBERS:
@@ -63,8 +66,16 @@ class DataclassImports:
                 self.members[member] = (module, member)
         elif module in ("typing", "typing_extensions", "dataclasses"):
             self.members[alias or name] = (module, name)
-        elif module == "__future__" and name == "annotations":
-            self.future = True
+        elif module == "__future__":
+            self.future = self.future or name == "annotations"
+        else:
+            self.others.add(alias or name)
+
+    def is_foreign(self, node) -> bool:
+        """Whether another module of the program defines what ``node`` names."""
+        while isinstance(node, pp._Attr):
+            node = node.obj
+        return isinstance(node, pp._Name) and node.ident in self.others
 
     def member(self, node):
         """``(module, name)`` of the member that ``node`` names, or empty."""

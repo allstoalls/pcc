@@ -1,6 +1,7 @@
 """The classes that TypedDict makes: for a class statement of compiled code
-the call of _typed_dict that pcc/frontends/python/typeddict_classes.py writes,
-for one of running source the metaclass."""
+the call of _typed_dict or the metaclass _typed_dict_class that
+pcc/frontends/python/typeddict_classes.py writes, for one of running source
+the metaclass _TypedDictMeta."""
 
 from _typing import Generic, _GenericAlias, _module_of_caller, _type_check
 from _typing_forms import NotRequired, ReadOnly, Required, _AnnotatedAlias
@@ -55,23 +56,24 @@ def _typed_dict_statement(name, bases, namespace, total, closed, extra_items):
     names = dict(namespace)
     types = names.pop("__annotations__", None)
     if types is None:
-        import annotationlib
-
-        annotate = annotationlib.get_annotate_from_class_namespace(names)
+        own_annotations = names.get("__annotate__") or names.get("__annotate_func__")
         types = {}
-        if annotate is not None:
-            types = annotationlib.call_annotate_function(annotate, annotationlib.Format.FORWARDREF)
+        if own_annotations is not None:
+            try:
+                types = own_annotations(1)
+            except Exception:
+                # A name that is bound later. Most classes name none, and
+                # then the program does without the module.
+                import annotationlib
 
-            def own_annotations(format):
-                return annotationlib.call_annotate_function(annotate, format)
-        else:
-            own_annotations = None
+                types = annotationlib.call_annotate_function(own_annotations, annotationlib.Format.FORWARDREF)
     else:
         def own_annotations(format):
             return types
     for key in ("__annotate_func__", "__annotate__", "__classcell__", "__classdictcell__"):
         names.pop(key, None)
-    keys = _qualified_keys({key: _type_check(value, _TOTALITY_MESSAGE, True) for key, value in types.items()})
+    keys = _qualified_keys({key: _type_check(value, _TOTALITY_MESSAGE, module=namespace["__module__"])
+                            for key, value in types.items()})
     return _typed_dict(names.pop("__module__"), name, names.pop("__orig_bases__", bases), keys, own_annotations,
                        total, closed, extra_items, names)
 
@@ -141,7 +143,7 @@ def _typed_dict(module, name, bases, keys, annotate, total=True, closed=None, ex
             merged.update(base.__annotations__ if format == 1 else base.__annotate_func__(format))
         if annotate is not None:
             for key, value in annotate(format).items():
-                merged[key] = value if format == 4 else _type_check(value, _TOTALITY_MESSAGE, True)
+                merged[key] = value if format == 4 else _type_check(value, _TOTALITY_MESSAGE, module=module)
         return merged
 
     return _TypedDictMeta(name, real_bases, {
@@ -157,6 +159,17 @@ def _typed_dict(module, name, bases, keys, annotate, total=True, closed=None, ex
         "__extra_items__": extra_items,
         "__orig_bases__": tuple(bases),
     })
+
+
+def _typed_dict_class(name, bases, namespace, *, written, keys, **options):
+    """The metaclass of a class statement in a scope or with a body that
+    _typed_dict cannot serve. ``written`` holds its bases; the body ran in
+    ``namespace``."""
+    names = dict(namespace)
+    annotate = names.pop("__annotate_func__", None)
+    for key in ("__annotate__", "__classcell__", "__classdictcell__"):
+        names.pop(key, None)
+    return _typed_dict(names.pop("__module__"), name, written, keys, annotate, names=names, **options)
 
 
 def _functional_typed_dict(module, typename, fields, *, total=True, closed=None, extra_items=NoExtraItems):

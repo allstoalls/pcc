@@ -1558,6 +1558,7 @@ def structural_class_names(module, bindings=None) -> tuple:
 
 def _add_structural_class_names(body, module_name, bindings, protocols, records) -> None:
     from pcc.frontends.python.py_ast import ClassDef, If, Name
+    from pcc.frontends.python.typeddict_classes import makes_typed_dict
 
     for statement in body:
         if _closed_world_is_node(statement, If):
@@ -1568,6 +1569,8 @@ def _add_structural_class_names(body, module_name, bindings, protocols, records)
             continue
         if not _closed_world_is_node(statement, ClassDef):
             continue
+        if makes_typed_dict(statement):
+            records.add(statement.name)
         for written in statement.bases:
             base = _annotation_base(written)
             path = _typing_base_path(base, bindings)

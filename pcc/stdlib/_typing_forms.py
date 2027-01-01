@@ -68,8 +68,12 @@ def _one_type(form, parameters):
 
 
 def _one_type_or_form(form, parameters):
-    item = _type_check(parameters, repr(form) + " accepts only single type.", True)
+    item = _type_check(parameters, repr(form) + " accepts only single type.", allow_special_forms=True)
     return _GenericAlias(form, (item,))
+
+
+def _one_key_type(form, parameters):
+    return _GenericAlias(form, (_type_check(parameters, form._name + " accepts only a single type."),))
 
 
 def _optional(form, parameters):
@@ -84,9 +88,9 @@ LiteralString = _special_form("LiteralString", _no_arguments)
 TypeAlias = _special_form("TypeAlias", _no_arguments)
 ClassVar = _special_form("ClassVar", _one_type_or_form)
 Final = _special_form("Final", _one_type_or_form)
-Required = _special_form("Required", _one_type_or_form)
-NotRequired = _special_form("NotRequired", _one_type_or_form)
-ReadOnly = _special_form("ReadOnly", _one_type_or_form)
+Required = _special_form("Required", _one_key_type)
+NotRequired = _special_form("NotRequired", _one_key_type)
+ReadOnly = _special_form("ReadOnly", _one_key_type)
 TypeGuard = _special_form("TypeGuard", _one_type)
 TypeIs = _special_form("TypeIs", _one_type)
 TypeForm = _special_form("TypeForm", _one_type)
@@ -167,7 +171,7 @@ class _AnnotatedAlias(_NotIterable, _GenericAlias, _root=True):
 def _annotated(form, parameters):
     if not isinstance(parameters, tuple) or len(parameters) < 2:
         raise TypeError("Annotated[...] should be used with at least two arguments (a type and an annotation).")
-    origin = _type_check(parameters[0], "Annotated[t, ...]: t must be a type.", True)
+    origin = _type_check(parameters[0], "Annotated[t, ...]: t must be a type.", allow_special_forms=True)
     return _AnnotatedAlias(origin, tuple(parameters[1:]))
 
 

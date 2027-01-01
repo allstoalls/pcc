@@ -70,6 +70,7 @@ from pcc.frontends.python.class_annotations import (
     ANNOTATE_FUNCTION,
     annotate_function,
     annotated_statements,
+    declares_only,
     first_statement,
     module_annotate_function,
     note_conditional_annotations,
@@ -849,6 +850,9 @@ class _Lifter:
                 # typeddict_classes.py reads its keys from the function.
                 self.typed_dicts.add(s.name)
                 typed_dict = True
+            elif self.dataclass_imports.is_foreign(base) and declares_only(s.body):
+                # If this is a TypedDict class, its metaclass reads the keys.
+                typed_dict = True
         # The dataclasses module reads the annotations of the class.
         if not self.reads_annotations and not typed_dict and not completed_at_run_time(s.decorators):
             for statement in statements:
@@ -984,6 +988,8 @@ class _Lifter:
             names_list.append((m, a))
             if not s.level:
                 self.dataclass_imports.note_import_from(s.module, m, a)
+            else:
+                self.dataclass_imports.others.add(a or m)
             if (
                 m == "overload"
                 and not s.level

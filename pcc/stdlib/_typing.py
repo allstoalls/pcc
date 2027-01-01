@@ -198,12 +198,12 @@ class ForwardRef:
 ForwardRef.__module__ = "annotationlib"
 
 
-def _type_convert(arg):
+def _type_convert(arg, module=None, *, allow_special_forms=False, owner=None):
     """None is type(None) and a string is a ForwardRef."""
     if arg is None:
         return type(None)
     if isinstance(arg, str):
-        return ForwardRef(arg)
+        return ForwardRef(arg, module=module, is_class=allow_special_forms, owner=owner)
     return arg
 
 
@@ -286,12 +286,16 @@ def _union(left, right):
     return union_of(_type_convert(left), _type_convert(right))
 
 
-def _type_check(arg, msg, allow_special_forms=False):
-    arg = _type_convert(arg)
+def _type_check(arg, msg, is_argument=True, module=None, *, allow_special_forms=False, owner=None):
+    """``arg``, if it can stand where a type is expected. ClassVar and Final
+    cannot, but for ``allow_special_forms`` and for a Final that is no
+    argument."""
+    arg = _type_convert(arg, module=module, allow_special_forms=allow_special_forms, owner=owner)
     if isinstance(arg, _BaseGenericAlias):
         origin = arg.__origin__
         if (origin is Generic or origin is Protocol
-                or isinstance(origin, _SpecialForm) and origin._plain == 2 and not allow_special_forms):
+                or isinstance(origin, _SpecialForm) and origin._plain == 2 and not allow_special_forms
+                and (is_argument or origin._name != "Final")):
             raise TypeError(str(arg) + " is not valid as type argument")
         return arg
     if isinstance(arg, _SpecialForm):

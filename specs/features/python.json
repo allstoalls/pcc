@@ -671,6 +671,11 @@
       "id": "capi.capsules",
       "title": "Capsules",
       "url": "https://docs.python.org/3.15/c-api/capsule.html#c.PyCapsule_Import"
+    },
+    {
+      "id": "library.typed-dict",
+      "title": "TypedDict",
+      "url": "https://docs.python.org/3.15/library/typing.html#typing.TypedDict"
     }
   ],
   "features": [
@@ -6021,6 +6026,62 @@
           {
             "path": "pcc/frontends/python/pipeline_dependency_closure.py",
             "sha256": "ef7233799c506ff8408d18566bc3bd71bb2d521383975c82060ed1b66a8802a0"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.typed-dict-statements",
+      "title": "TypedDict class statements",
+      "chapter_ids": [
+        "library.typed-dict"
+      ],
+      "scope": "A TypedDict class statement in a function or a class, one with decorators, a docstring, attributes or the keywords closed and extra_items, one over a TypedDict of another module, and one whose import has a fallback make the class that CPython makes: its keys, annotations, qualified name and bases. A class with annotations alone over a name from another module keeps them for that metaclass. Forward references have the module of the class. repr(typing.TypedDict) has no address.",
+      "tests": [
+        "tests/python/test_typed_dict_statements.py::test_typed_dict_statements"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:5626612d405fba0ccfd95634143ae1100bc45553639a8feaeb4cf0a7d72121eb",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/class_annotations.py",
+            "sha256": "58bd868b1c03bba79276a06691d30506930049866aa338bb8ccec2f338ce5959"
+          },
+          {
+            "path": "pcc/frontends/python/class_statement_scopes.py",
+            "sha256": "14f1c59caa7dee2eabb8655f843a0ef5283c9a595a745770ef66be191990d722"
+          },
+          {
+            "path": "pcc/frontends/python/dataclass_bodies.py",
+            "sha256": "02461d9aa3f475ec9a773a64c40331dec17bf9cc9ece9743eaafcda51f5e2015"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_exports.py",
+            "sha256": "01421dd080ba9c44903294306929202bcd2246fa68c79605e86b08181325e599"
+          },
+          {
+            "path": "pcc/frontends/python/py_lift.py",
+            "sha256": "3c3e8eab5a92df61f6a7a132d3cedc5c84c9f14ee39dd587b68c5496dcd1a07e"
+          },
+          {
+            "path": "pcc/frontends/python/typeddict_classes.py",
+            "sha256": "6396e6e2bab8dca8b62e646d32b91f83715c6e9af250c8baed15fd403179fcf1"
+          },
+          {
+            "path": "pcc/stdlib/_typing.py",
+            "sha256": "cf0b19785a1fa14ecef4bf9b5a12e080748e73fc99f141c15f24eeadb55b0019"
+          },
+          {
+            "path": "pcc/stdlib/_typing_dicts.py",
+            "sha256": "657b0be495fd2052c898dd68570f7bc4f34373a717561bcfb43f437e646c30e3"
+          },
+          {
+            "path": "pcc/stdlib/_typing_forms.py",
+            "sha256": "7cd7de52ec38a597913413ed0bf83d013f44dbc6f5a0d1f946ea2d79219c7ead"
           }
         ]
       },
