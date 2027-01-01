@@ -315,6 +315,17 @@ def test_the_pools_run_and_stop_forked_workers(package, tmp_path):
     assert not fork_server._server.workers
 
 
+def test_a_pool_tells_of_each_worker_that_ended_well(package, tmp_path):
+    env = [name + "=" + value for name, value in os.environ.items()]
+    specs = [(command(name, tmp_path / (name + str(index))), env) for index, name in enumerate(("ok", "0", "9", "ok"))]
+    ended = []
+    assert pool._host_pool([specs[0], specs[1], specs[3]], 2, ended.append) == 0
+    assert sorted(ended) == [0, 1, 2]
+    ended.clear()
+    assert pool._host_pool(specs, 1, ended.append) == (3 << 32) | 9
+    assert ended == [0, 1]
+
+
 def test_the_pools_do_not_poll_for_forked_workers(package, tmp_path):
     def polled(_seconds):
         raise AssertionError("a pool slept while a server could wake it")

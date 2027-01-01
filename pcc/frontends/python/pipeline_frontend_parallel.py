@@ -6,6 +6,7 @@ import hashlib
 import os
 import json
 import subprocess
+import sys
 from typing import Optional
 
 from pcc.frontends.python import module_action_dag as _module_action_dag
@@ -1288,9 +1289,43 @@ def _packed_module_charges(worker_prefix, src_paths, chunks, ast_dir, exports_pa
 _SHARED_EXPORTS_WORKERS = 32
 
 
+class _FinishedObjects:
+    """Keeps the object of each worker as soon as it ends, so a compile that
+    fails or is stopped later does not make the finished ones again."""
+
+    def __init__(self, kept_objects, artifact_directory, result_paths, serial_count):
+        self.kept_objects = kept_objects
+        self.artifact_directory = artifact_directory
+        self.result_paths = result_paths
+        self.serial_count = serial_count
+        self.stored = set()
+
+    def regular(self, position):
+        self.finish(self.serial_count + position)
+
+    def finish(self, position):
+        # The reader of all results says what is wrong with one.
+        try:
+            with open(self.result_paths[position], "r", encoding="utf-8") as stream:
+                text = stream.read()
+        except (OSError, ValueError):
+            return
+        for line in text.splitlines():
+            parts = line.split("\t")
+            if parts[0] != "OK" or "PCO" not in parts[7:-1] or not (parts[1] + parts[5]).isdigit():
+                continue
+            index = int(parts[1])
+            self.kept_objects.store(
+                index, self.artifact_directory, parts[parts.index("PCO", 7) + 1],
+                parts[3] == "1", parts[4] == "1", int(parts[5]),
+            )
+            self.stored.add(index)
+
+
 def _run_regular_codegen_worker_pools(
     commands, oversized_count, serial_count, safe_jobs, run_worker_commands,
     profile, profile_begin, profile_end, *, packed=False, auto_jobs=0, regular_charges=(),
+    finished=None,
 ) -> int:
     """Dispatch the manifest inventory and return the weighted width, or zero."""
     if serial_count:
@@ -1312,12 +1347,18 @@ def _run_regular_codegen_worker_pools(
                 _run_weighted_worker_commands(commands, weights, width, capacity)
                 profile_end(profile, "multi_frontend_codegen_weighted_workers", started)
                 return width
-        run_worker_commands(commands[:serial_count], max_parallel=1)
+        if finished is None:
+            run_worker_commands(commands[:serial_count], max_parallel=1)
+        else:
+            run_worker_commands(commands[:serial_count], max_parallel=1, finished=finished.finish)
         profile_end(profile, "multi_frontend_codegen_oversized_workers", started)
     remaining = commands[serial_count:]
     if remaining:
         started = profile_begin(profile)
-        run_worker_commands(remaining, max_parallel=safe_jobs)
+        if finished is None:
+            run_worker_commands(remaining, max_parallel=safe_jobs)
+        else:
+            run_worker_commands(remaining, max_parallel=safe_jobs, finished=finished.regular)
         phase = ("multi_frontend_codegen_guarded_workers"
                  if oversized_count and not serial_count
                  else "multi_frontend_codegen_safe_workers")
@@ -1925,7 +1966,7 @@ def compile_parallel_uncached(
                 module_native_object_by_index = [None for _source in src_paths]
                 action_hits = 0
 
-        kept_objects = None
+        kept_objects = finished = None
         if keeps_modules:
             from pcc.frontends.python import module_object_cache
 
@@ -2272,6 +2313,8 @@ def compile_parallel_uncached(
                     regular_charges = _packed_module_charges(
                         worker_prefix, src_paths, safe_chunks, ast_dir, exports_path,
                     )
+                if kept_objects is not None and sys.implementation.name != "pcc":
+                    finished = _FinishedObjects(kept_objects, ir_dir, result_paths, serial_codegen_count)
                 if len(commands) >= _SHARED_EXPORTS_WORKERS:
                     share_exports_with_host_workers(exports_path)
                 try:
@@ -2279,7 +2322,7 @@ def compile_parallel_uncached(
                         commands, oversized_chunk_count, serial_codegen_count,
                         safe_jobs, run_worker_commands, profile, profile_begin, profile_end,
                         packed=packed, auto_jobs=jobs if native_auto_source_lanes else 0,
-                        regular_charges=regular_charges,
+                        regular_charges=regular_charges, finished=finished,
                     )
                 finally:
                     share_exports_with_host_workers("")
@@ -2422,6 +2465,8 @@ def compile_parallel_uncached(
         if kept_objects is not None:
             store_started = profile_begin(profile)
             for index in pending_indices:
+                if finished is not None and index in finished.stored:
+                    continue
                 native_item = module_native_object_by_index[index]
                 module_meta_item = module_meta_by_index[index]
                 if native_item is not None and module_meta_item is not None:

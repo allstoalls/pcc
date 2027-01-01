@@ -930,24 +930,26 @@ def run_resource_worker_processes(commands, tasks, width, tree_budget,
                 shared_admission_stream.close()
 
 
-def _host_pool(specs, width):
+def _host_pool(specs, width, finished=None):
     """Keep the host compatibility entry outside native dependency discovery."""
     import sys as execution_runtime
     if execution_runtime.implementation.name != "pcc":
         from pcc.frontends.python.worker_process_host_pool import host_pool
 
         return host_pool(
-            specs, width, os=os, subprocess=subprocess, sys=sys, time=time,
+            specs, width, os=os, subprocess=subprocess, sys=sys, time=time, finished=finished,
         )
     raise RuntimeError("host worker pool is unavailable under native pcc")
 
 
-def run_worker_processes(commands, width):
+def run_worker_processes(commands, width, finished=None):
+    """Run the commands, ``width`` at once. On a CPython host ``finished``
+    hears the index of each that ended well, as soon as it did."""
     specs = _pool_specs(commands)
     if sys.implementation.name == "pcc":
         result = _native_pool(specs, width)
     else:
-        result = _host_pool(specs, width)
+        result = _host_pool(specs, width, finished)
     if result:
         index = (result >> 32) - 1
         code = result & 4294967295

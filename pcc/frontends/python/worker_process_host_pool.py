@@ -77,8 +77,10 @@ def _wait_for_exit(active, *, sys, time):
     time.sleep(0.01)
 
 
-def host_pool(specs, width, *, os, subprocess, sys, time):
-    """CPython's standard process API implements the host platform boundary."""
+def host_pool(specs, width, *, os, subprocess, sys, time, finished=None):
+    """CPython's standard process API implements the host platform boundary.
+
+    ``finished(index)`` hears of each worker that ended well."""
     active = []
     next_index = 0
 
@@ -93,6 +95,8 @@ def host_pool(specs, width, *, os, subprocess, sys, time):
                     _signal_group(process, 9, os=os, subprocess=subprocess, sys=sys)
                     if result:
                         return ((index + 1) << 32) | (result & 4294967295)
+                    if finished is not None:
+                        finished(index)
             active = pending
             while next_index < len(specs) and len(active) < width:
                 argv, env_vector = specs[next_index]
