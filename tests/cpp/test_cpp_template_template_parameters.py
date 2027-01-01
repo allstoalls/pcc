@@ -19,6 +19,23 @@ from tests.cpp.test_cpp_owned_execution import owned_only
 
 LIBRARY = TRAPPING_LIBRARY
 PROGRAMS = (
+    ('template-predicates', 42, r'''
+template <template <class> class... C> struct H {};
+template <class T> struct First { static constexpr int value = sizeof(T); };
+template <class T> struct Second { static constexpr int value = 40; };
+template <class T> using Alias = Second<T>;
+template <class... Args> struct Sum { static constexpr int value = (0 + ... + Args::value); };
+template <class T, template <class> class... Predicates>
+using Result = Sum<Predicates<T>...>;
+template <template <class> class... Args>
+struct Holder { using type = Sum<Args<short>...>; };
+int cpp_test_entry() {
+  H<> h;
+  if (Result<int>::value != 0) return 1;
+  if (Result<short,First,Alias>::value != 42) return 2;
+  return Holder<First,Second>::type::value;
+}
+'''),
     ('class-templates', 194907391, r'''
 ''' + RECORDER + r'''
 template <class T> struct Box { T v; int size() const { return sizeof(T); } };
@@ -340,6 +357,8 @@ int cpp_test_entry() {
 '''),
 )
 INVALID = (
+    'template <template<class> class... C> struct S {}; S<int> s;',
+    'template <int> struct A {}; template <template<class> class... C> struct S {}; S<A> s;',
     'template <template <class> class C> struct H {}; template <int N> struct I {}; H<I> h;',
     'template <template <class> class C> struct H {}; template <class A, class B> struct I {}; H<I> h;',
     'template <template <class> class C> struct H {}; template <class A> struct I {}; H<I<int>> h;',
@@ -380,7 +399,6 @@ INVALID = (
     'template <class T> struct A {}; template <class T> struct B {}; template <template <class> class C, class T> int f(C<T>); int x = f<B>(A<int>());',
 )
 GAPS = (
-    ('template <template <class> class... C> struct H {};', 'cpp.unsupported.template-template-parameters'),
     ('template <template <class = int> class C> struct H { C<> c; };', 'cpp.unsupported.template-template-parameters'),
     ('template <class T, template <T> class C> struct H {};', 'cpp.unsupported.template-template-parameters'),
     ('template <class T> struct A {}; template <class T> using L = A<T>; template <template <class> class C, class T> int f(C<T>); int x = f<L>(A<int>());', 'cpp.unsupported.template-template-parameters'),

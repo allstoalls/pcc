@@ -1672,7 +1672,11 @@ class CppParser:
             while True:
                 if self._peek().value == "template":
                     from pcc.frontends.cpp.template_template_parameters import parse_parameter
-                    parameter = parse_parameter(self, len(parameters))
+                    parameter = parse_parameter(self, len(parameters), allow_pack=True)
+                    if self._peek().value == "...":
+                        from pcc.frontends.cpp.variadic_templates import parse_declaration as parse_variadic
+                        parse_variadic(self, tuple(parameters), parent, member_definition, parameter)
+                        return
                 elif self._type_parameter_ahead():
                     self.cursor.take()
                     if self._peek().value == "...":

@@ -537,9 +537,11 @@ A template parameter can be a template itself, as in `template<template<class> c
 accepts what the parameter accepts, so its other parameters need defaults. A partial specialization
 and a call deduce `C<T>` from a specialization. The arguments that `C<T>` leaves out must be the
 defaults (CWG 2398). A specialization or a function whose list matches only because a pack of the
-argument takes several parameters comes after all others, as in the reference compiler. A pack of
-such parameters, a default in their list and a value parameter there whose type depends on another
-parameter are diagnosed
+argument takes several parameters comes after all others, as in the reference compiler. A class or
+alias template can take a trailing pack of templates. Each template must match the declared
+parameter list before the body expands uses such as `Predicates<T>...`. A nested pack of templates,
+a default in the inner list and a value parameter there whose type depends on another parameter
+are diagnosed
 ([template template parameter tests](../tests/cpp/test_cpp_template_template_parameters.py)).
 
 A function template, a member template or a constructor template can have packs of
@@ -1592,7 +1594,7 @@ particular, none of these are implemented merely by accepting their syntax:
 | Types and names | Remaining fundamental types/literals, extended long-double values/call ABI, volatile, multilevel pointers/references/arrays, remaining recursive declarators, namespaces, qualified/dependent lookup, using declarations, ADL and access checks |
 | Expressions | Value categories, conversions and sequencing, full Pratt/operator coverage, casts, constant evaluation and constexpr |
 | Functions | Remaining overload conversions and tie-breaks, defaults, operators, member pointers, linkage and complete target ABI |
-| Templates | Remaining dependent types/lookup, ADL, explicit/default arguments, NTTPs, packs of template template parameters, SFINAE, partial ordering, class/variable templates, specialization and complete ODR/COMDAT publication |
+| Templates | Remaining dependent types/lookup, ADL, explicit/default arguments, NTTPs, nested packs of template template parameters, SFINAE, partial ordering, class/variable templates, specialization and complete ODR/COMDAT publication |
 | Objects | Extend bounded complete-object construction/normal-exit cleanup to copy/move, temporaries, arrays/subobjects and inline ODR |
 | Exceptions | Function-try-blocks of constructors and destructors, `std::exception_ptr`, Windows; never erase handlers or destructors |
 | Statements | Remaining control flow and statement attributes |

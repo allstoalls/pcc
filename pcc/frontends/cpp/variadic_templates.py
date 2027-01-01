@@ -1,6 +1,6 @@
 """Templates with one parameter pack ([temp.variadic]).
 
-The pack of a class, alias or variable template is its last parameter, of types or of
+The pack of a class, alias or variable template is its last parameter, of types, of templates or of
 constants of one integral or enumeration type, which can be an earlier parameter. The
 definition of the template is kept as tokens and bound for each specialization
 (retained_class_templates.py, retained_variable_templates.py). pack_expansion.py first
@@ -89,9 +89,12 @@ def _parse_class(parser, parameters, pack, pack_type, parent, coord, member_defi
 
 def bind_arguments(pattern, explicit, bind):
     """The fixed arguments, then those of the pack, as one flat tuple."""
-    from pcc.frontends.cpp.templates import TypeParameter, ValueParameter, substitute
+    from pcc.frontends.cpp.templates import TemplateParameter, TypeParameter, ValueParameter, substitute
     count = len(pattern.parameters)
     fixed = bind(pattern.parameters, explicit[:count])
+    if isinstance(pattern.pack_type, TemplateParameter):
+        from pcc.frontends.cpp.template_template_parameters import bind_argument
+        return fixed + tuple(bind_argument(pattern.pack_type, arg) for arg in explicit[count:])
     dtype = None if pattern.pack_type is None else substitute(pattern.pack_type, fixed)
     elements = tuple(
         TypeParameter(index, "", argument.coord) if dtype is None else ValueParameter(index, "", dtype, argument.coord)
@@ -102,11 +105,16 @@ def bind_arguments(pattern, explicit, bind):
 def element_parameters(pattern, count):
     """The parameters of a template for `count` arguments, one for each element of its pack."""
     from pcc.frontends.cpp.pack_expansion import element_name
-    from pcc.frontends.cpp.templates import TypeParameter, ValueParameter
+    from pcc.frontends.cpp.templates import TemplateParameter, TypeParameter, ValueParameter
     fixed = len(pattern.parameters)
     if not pattern.variadic or pattern.pack_name is None:
         return pattern.parameters
     names = [element_name(pattern.pack_name, index) for index in range(count - fixed)]
+    prototype = pattern.pack_type
+    if isinstance(prototype, TemplateParameter):
+        return (*pattern.parameters, *[
+            TemplateParameter(index, name, pattern.coord, prototype.symbol, prototype.parser)
+            for index, name in enumerate(names, fixed)])
     return (*pattern.parameters, *[
         TypeParameter(index, name, pattern.coord) if pattern.pack_type is None
         else ValueParameter(index, name, pattern.pack_type, pattern.coord) for index, name in enumerate(names, fixed)])

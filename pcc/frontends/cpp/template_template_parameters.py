@@ -15,7 +15,8 @@ arguments that the parameter accepts. Its other parameters need defaults. A
 pack in the list of the parameter takes any number of parameters of its kind.
 
 A list whose value parameters have a type that depends on another parameter, a
-default in such a list and a pack of templates are not implemented.
+default in such a list are not implemented. The trailing pack of a class or
+alias template is bound element by element in variadic_templates.py.
 """
 from pcc.frontends.cpp.diagnostics import CppDiagnostic, SubstitutionFailure
 from pcc.frontends.cpp.sema import Scope, Symbol
@@ -41,7 +42,7 @@ class ParameterList:
         self.qualified_name = (name,)
 
 
-def parse_parameter(parser, position):
+def parse_parameter(parser, position, *, allow_pack=False):
     """The parameter whose `template` is at the cursor. Its name, if any, is declared."""
     coord = parser.cursor.take().coord
     parameters, variadic, pack_type = _parse_list(parser)
@@ -49,7 +50,15 @@ def parse_parameter(parser, position):
         parser._unsupported(parser._peek(), "expected 'class' in a template template parameter")
     parser.cursor.take()
     if parser._peek().value == "...":
-        unsupported(coord, "a pack of template template parameters is not implemented")
+        if not allow_pack:
+            unsupported(coord, "a template parameter pack nested in a parameter list is not implemented")
+        # Leave the ellipsis and name to the pack parser. Every element
+        # must accept this same parameter list.
+        pattern = ParameterList("", parameters, parser.scope, coord, variadic, pack_type)
+        symbol = Symbol("", "class-template", coord, dtype=pattern)
+        parameter = TemplateParameter(position, "", coord, symbol, parser)
+        symbol.template_parameter = parameter
+        return parameter
     name = parser._template_parameter_name(coord)
     if parser._peek().value not in (",", ">", "="):
         parser._unsupported(parser._peek(), "expected ',' or '>' after a template template parameter")
