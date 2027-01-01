@@ -22,7 +22,7 @@ Owned surface (stable C ABI names):
   pcc_capi_super_start, pcc_capi_super_getattr,
   pcc_capi_type_object_repr, pcc_capi_cext_object_type_name,
   PyType_GetName, PyType_GetQualName, PyType_GetModuleName,
-  PyType_GetFullyQualifiedName, PyType_GetDict, pcc_capi_descriptor_getattro,
+  PyType_GetFullyQualifiedName, PyType_GetDict, _PyType_Lookup, pcc_capi_descriptor_getattro,
   pcc_capi_descriptor_call, pcc_capi_descriptor_dealloc
 """
 
@@ -95,6 +95,7 @@ py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
 py_type_builtin = extern("py_type_builtin", (c_ptr,), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
+py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
 py_staticmethod_new = extern("py_staticmethod_new", (c_ptr,), c_ptr)
 PyErr_GetRaisedException = extern("PyErr_GetRaisedException", (), c_ptr)
 PyErr_SetRaisedException = extern("PyErr_SetRaisedException", (c_ptr,), c_void)
@@ -926,6 +927,31 @@ def pcc_capi_type_lookup(type_obj, name_obj, start: int, value_type) -> c_ptr:
             return null()
         index += 1
     return null()
+
+
+@c_abi_typed_export("_PyType_Lookup", "ptr", ("ptr", "ptr"))
+def _PyType_Lookup(type_obj, name_obj) -> c_ptr:
+    """Borrow the raw member retained by the defining class, without binding it.
+
+    The MRO walk takes a temporary reference. Only entries held in a
+    namespace or method table can be borrowed, never a bound method made
+    by reading an attribute from a value. Preserve the caller's error.
+    """
+    if ptr_is_null(type_obj) or ptr_is_null(name_obj) or is_tagged_int(name_obj):
+        return null()
+    raised = PyErr_GetRaisedException()
+    result = null()
+    name = py_str_utf8(name_obj)
+    # The class method table uses C strings. Do not alias a shorter name.
+    if not ptr_is_null(name) and strlen(name) == py_str_byte_len(name_obj):
+        value_type = stack_alloc(8)
+        member = pcc_capi_type_lookup(type_obj, name_obj, 0, value_type)
+        if not ptr_is_null(member):
+            result = pcc_capi_class_to_type(member)
+            if not is_tagged_int(member):
+                py_decref(member)
+    PyErr_SetRaisedException(raised)
+    return result
 
 
 @c_abi_typed_export("pcc_capi_value_is_data_descriptor", "i64", ("ptr",))

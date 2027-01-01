@@ -4030,6 +4030,7 @@ def test_c_api_type_descriptor_is_owned_by_pcc_python(
     expected_owner = {"py_capi_type_descriptor_runtime.o"}
     for symbol in (
         "PyType_GetFullyQualifiedName",
+        "_PyType_Lookup",
         "pcc_capi_type_object_getattr",
         "pcc_capi_descriptor_getattro",
         "pcc_capi_descriptor_call",

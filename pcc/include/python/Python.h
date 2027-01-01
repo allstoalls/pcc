@@ -912,6 +912,8 @@ PyObject *PyType_GetQualName(PyTypeObject *type);
 PyObject *PyType_GetModuleName(PyTypeObject *type);
 PyObject *PyType_GetFullyQualifiedName(PyTypeObject *type);
 PyObject *PyType_GetDict(PyTypeObject *type);
+/* Borrow the raw attribute from the first defining class in the MRO. */
+PyObject *_PyType_Lookup(PyTypeObject *type, PyObject *name);
 PyObject *PyType_FromModuleAndSpec(
     PyObject *module,
     PyType_Spec *spec,
