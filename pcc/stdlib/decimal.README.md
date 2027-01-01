@@ -23,8 +23,6 @@ Differences from CPython's C module that a program can see:
   the `ROUND_HALF_*` ones.
 - When a trapped signal ends an operation, the flag `Clamped` of a zero result
   can be missing.
-- An exponent beyond `MAX_EMAX` in the text of a number is kept, where the C
-  module signals `InvalidOperation`.
 - The module has `__all__`, and `__libmpdec_version__` is that of
   `_pydecimal.py`.
 - `flags` and `traps` are a subclass of `dict`. Assigning an unknown key to one

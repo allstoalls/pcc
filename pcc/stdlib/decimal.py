@@ -98,6 +98,7 @@ ROUND_05UP = 'ROUND_05UP'
 # Compatibility with the C version
 HAVE_THREADS = True
 HAVE_CONTEXTVAR = True
+_SSIZE_MAX = sys.maxsize
 if sys.maxsize == 2**63-1:
     MAX_PREC = 999999999999999999
     MAX_EMAX = 999999999999999999
@@ -599,6 +600,73 @@ def _is_less_than_pow10a(q, a, *, exact=True, ulp_order=20):
     return ndigits <= a
 
 
+def _set_text(self, value):
+    """Give a new Decimal the number that a text says; False if it is none."""
+    parts = _parse_number(value.strip().replace("_", ""))
+    if parts is None:
+        return False
+    self._sign, intpart, fracpart, exp, diag, signal = parts
+    self._is_special = intpart is None
+    if intpart is not None:
+        # finite number
+        self._int = _str(_int(intpart+fracpart))
+        self._exp = int(exp) - len(fracpart)
+    elif diag is not None:
+        # NaN
+        self._int = _str(_int(diag or '0')).lstrip('0')
+        self._exp = 'N' if signal else 'n'
+    else:
+        # infinity
+        self._int = '0'
+        self._exp = 'F'
+    return True
+
+def _set_parts(self, value):
+    """Give a new Decimal the number of a (sign, digits, exponent) sequence."""
+    if len(value) != 3:
+        raise ValueError("argument must be a sequence of length 3")
+    sign, coefficient, exponent = value
+    # The isinstance test rejects floats.
+    if not (isinstance(sign, int) and sign in (0,1)):
+        raise ValueError("sign must be an integer with the value 0 or 1")
+    if isinstance(exponent, str):
+        if exponent not in ('F', 'n', 'N'):
+            raise ValueError("string argument in the third position "
+                             "must be 'F', 'n' or 'N'")
+    elif not isinstance(exponent, int):
+        raise ValueError("exponent must be an integer")
+    elif not -_SSIZE_MAX - 1 <= exponent <= _SSIZE_MAX:
+        raise OverflowError("Python int too large to convert to C ssize_t")
+    self._sign = int(sign)
+    self._is_special = isinstance(exponent, str)
+    self._exp = exponent if self._is_special else int(exponent)
+    if not isinstance(coefficient, (list,tuple)):
+        raise ValueError("coefficient must be a tuple of digits")
+    digits = []
+    for digit in coefficient:
+        if not (isinstance(digit, int) and 0 <= digit <= 9):
+            raise ValueError("coefficient must be a tuple of digits")
+        # skip leading zeros
+        if digits or digit != 0:
+            digits.append(int(digit))
+    if exponent == 'F':
+        digits = [0]
+    # The digits of a NaN are its diagnostic.
+    self._int = ''.join(map(str, digits or ([] if self._is_special else [0])))
+
+def _is_in_range(number):
+    """Whether a Decimal can have this number exactly, whatever the context."""
+    if number._is_special:
+        return True
+    if number._int == '0':
+        return MIN_ETINY <= number._exp <= MAX_EMAX
+    return number._exp >= MIN_ETINY and number._exp + len(number._int) - 1 <= MAX_EMAX
+
+def _out_of_range(context):
+    if context is None:
+        context = getcontext()
+    return context._raise_error(InvalidOperation, "exponent out of range")
+
 # Do not subclass Decimal from numbers.Real and do not register it as such
 # (because Decimals are not interoperable with floats).  See the notes in
 # numbers.py for more detail.
@@ -642,33 +710,12 @@ class Decimal(object):
 
         # From a string
         if isinstance(value, str):
-            parts = _parse_number(value.strip().replace("_", ""))
-            if parts is None:
+            if not _set_text(self, value):
                 if context is None:
                     context = getcontext()
                 return context._raise_error(ConversionSyntax,
                                 "Invalid literal for Decimal: %r" % value)
-
-            self._sign, intpart, fracpart, exp, diag, signal = parts
-            if intpart is not None:
-                # finite number
-                self._int = _str(_int(intpart+fracpart))
-                self._exp = int(exp) - len(fracpart)
-                self._is_special = False
-            else:
-                if diag is not None:
-                    # NaN
-                    self._int = _str(_int(diag or '0')).lstrip('0')
-                    if signal:
-                        self._exp = 'N'
-                    else:
-                        self._exp = 'n'
-                else:
-                    # infinity
-                    self._int = '0'
-                    self._exp = 'F'
-                self._is_special = True
-            return self
+            return self if _is_in_range(self) else _out_of_range(context)
 
         # From an integer
         if isinstance(value, int):
@@ -699,45 +746,8 @@ class Decimal(object):
 
         # tuple/list conversion (possibly from as_tuple())
         if isinstance(value, (list,tuple)):
-            if len(value) != 3:
-                raise ValueError("argument must be a sequence of length 3")
-            # process sign.  The isinstance test rejects floats
-            if not (isinstance(value[0], int) and value[0] in (0,1)):
-                raise ValueError("sign must be an integer with the value 0 or 1")
-            self._sign = value[0]
-            if value[2] == 'F':
-                # infinity: value[1] is ignored
-                self._int = '0'
-                self._exp = value[2]
-                self._is_special = True
-            else:
-                # process and validate the digits in value[1]
-                digits = []
-                if not isinstance(value[1], (list,tuple)):
-                    raise ValueError("coefficient must be a tuple of digits")
-                for digit in value[1]:
-                    if isinstance(digit, int) and 0 <= digit <= 9:
-                        # skip leading zeros
-                        if digits or digit != 0:
-                            digits.append(digit)
-                    else:
-                        raise ValueError("coefficient must be a tuple of digits")
-                if value[2] in ('n', 'N'):
-                    # NaN: digits form the diagnostic
-                    self._int = ''.join(map(str, digits))
-                    self._exp = value[2]
-                    self._is_special = True
-                elif isinstance(value[2], int):
-                    # finite number: digits give the coefficient
-                    self._int = ''.join(map(str, digits or [0]))
-                    self._exp = value[2]
-                    self._is_special = False
-                elif isinstance(value[2], str):
-                    raise ValueError("string argument in the third position "
-                                     "must be 'F', 'n' or 'N'")
-                else:
-                    raise ValueError("exponent must be an integer")
-            return self
+            _set_parts(self, value)
+            return self if _is_in_range(self) else _out_of_range(context)
 
         if isinstance(value, float):
             if context is None:
@@ -4270,7 +4280,16 @@ class Context(object):
                                      "trailing or leading whitespace and "
                                      "underscores are not permitted.")
 
-        d = Decimal(num, context=self)
+        if isinstance(num, (str, list, tuple)):
+            # An exponent out of any context's range is rounded as well.
+            d = object.__new__(Decimal)
+            if not isinstance(num, str):
+                _set_parts(d, num)
+            elif not _set_text(d, num):
+                return self._raise_error(ConversionSyntax,
+                                         "Invalid literal for Decimal: %r" % num)
+        else:
+            d = Decimal(num, context=self)
         if d._isnan() and len(d._int) > self.prec - self.clamp:
             return self._raise_error(ConversionSyntax,
                                      "diagnostic info too long in NaN")

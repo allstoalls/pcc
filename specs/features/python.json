@@ -611,6 +611,11 @@
       "id": "library.signal-handlers",
       "title": "Standard library: execution of Python signal handlers",
       "url": "https://docs.python.org/3.15/library/signal.html#execution-of-python-signal-handlers"
+    },
+    {
+      "id": "library.decimal",
+      "title": "Standard library: decimal",
+      "url": "https://docs.python.org/3.15/library/decimal.html"
     }
   ],
   "features": [
@@ -5586,6 +5591,30 @@
           {
             "path": "pcc/stdlib/_contextvars.py",
             "sha256": "d52e3f4a65bdd16248eeec1a7492ff57f23ab5814be1fab400a0fcaf8e2f0101"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.decimal.context-limits",
+      "title": "Exponents beyond the limits of decimal",
+      "chapter_ids": [
+        "library.decimal"
+      ],
+      "scope": "Results outside Emin and Emax overflow, underflow, clamp or become subnormal as with libmpdec, also at MAX_EMAX and MIN_ETINY.",
+      "tests": [
+        "tests/python/test_native_decimal_module.py::test_exponents_beyond_the_limits"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:7d42db92b7a147a211bb5c2576328064a8ea133ffb7f08cdbd905763deb75e75",
+        "sources": [
+          {
+            "path": "pcc/stdlib/decimal.py",
+            "sha256": "e3a0b870879a49f64625ba26455edef272f800f1ed668d6110aa5593daa6ebc0"
           }
         ]
       },
