@@ -49,7 +49,8 @@ def test_multirow_revalidation_preserves_earlier_rows_and_original_objects():
 def test_independent_record_custody(tmp_path):
     certificate = tmp_path / "record-custody.cert"
     for command in (
-        ["-m", "pcc.proof", "export", str(certificate), str(PROOF / "gc_callback_record_window_objects.py")],
+        ["-m", "pcc.proof", "export", str(certificate), str(PROOF / "gc_callback_record_window_objects.py"),
+         str(PROOF / "gc_callback_actual_post_revalidation.py")],
         ["-m", "pcc.proof.recheck", str(certificate)],
     ):
         result = subprocess.run([sys.executable, *command], capture_output=True, text=True, timeout=1800)
