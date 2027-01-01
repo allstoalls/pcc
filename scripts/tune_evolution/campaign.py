@@ -14,7 +14,7 @@ from scripts import pcc_optimization_rules as rules
 from scripts import pcc_optimization_trials as trials
 from scripts.pcc_optimization_opportunities import require
 
-from . import corpus, engine, learn
+from . import corpus, engine, lab, learn
 
 
 SCHEMA = "pcc.optimizer.evolution.v2"
@@ -57,9 +57,12 @@ def _lineage(search):
 
 
 def train(folder, *, count, rounds, source=None, target=plan.TARGET, parent=None,
-          parent_seal=None, recorded_seed=None):
+          parent_seal=None, recorded_seed=None, initial_rank=None):
     require((parent is None) == (parent_seal is None), "parent and parent seal must be paired")
+    require(parent is None or initial_rank is None, "use either a parent or an initial rank")
     initial = engine.SECOND
+    if initial_rank is not None:
+        initial = lab.read_policy(initial_rank)
     if parent is not None:
         # Keep only code. In particular no score or holdout data from the
         # previous experiment enters the new optimization.
@@ -123,7 +126,8 @@ def judge(folder, seal, *, count, source=None, recorded_seed=None):
     report = dict(seal=seal, seed=seed, results=evaluation)
     save(folder / "holdout.json", report)
     if record["seed"] and seed and record["parent"] is None:
-        save(folder / "recipe.json", dict(schema=SCHEMA, seal=seal, target=record["target"],
+        origin = {} if record["initial"] == engine.SECOND else {"initial": record["initial"]}
+        save(folder / "recipe.json", dict(**origin, schema=SCHEMA, seal=seal, target=record["target"],
             training_seed=record["seed"], holdout_seed=seed, rounds=record["rounds"],
             training_size=len(training), holdout_size=len(held),
             holdout_sha256=trials.sha(folder / "holdout.json")))
@@ -136,7 +140,8 @@ def reproduce(folder, seal, recipe):
     seeds = [recipe[key] for key in ("training_seed", "holdout_seed")]
     require(all(isinstance(seed, str) and len(seed) == 32 for seed in seeds)
             and seeds[0] != seeds[1], "invalid seeds")
-    result = train(folder, count=recipe["training_size"], rounds=recipe["rounds"],
+    start = learn.policy_text(engine.compile_score(recipe["initial"])) if "initial" in recipe else None
+    result = train(folder, count=recipe["training_size"], rounds=recipe["rounds"], initial_rank=start,
                    target=recipe["target"], recorded_seed=seeds[0])
     require(result["seal"] == seal, "reconstructed selection differs")
     observed = judge(folder, seal, count=recipe["holdout_size"], recorded_seed=seeds[1])
@@ -175,11 +180,17 @@ def _run(args):
     folder, action = args.folder, args.action_name
     if action == "train":
         result = train(folder, source=args.source, rounds=args.rounds, count=args.count,
-                       parent=args.parent, parent_seal=args.parent_seal)
+                       parent=args.parent, parent_seal=args.parent_seal,
+                       initial_rank=args.initial_rank.read_text() if args.initial_rank else None)
     elif action == "judge":
         result = judge(folder, args.seal, count=args.count, source=args.source)
     elif action == "reproduce":
         result = reproduce(folder, args.seal, _read(args.recipe))
+    elif action == "refine":
+        record, scorer = frozen(folder, args.seal, portable=True)
+        code, result = lab.refine(args.program.read_text(), scorer, record["target"])
+        with args.output.open("x") as f:
+            f.write(code)
     elif action == "apply":
         record, scorer = frozen(folder, args.seal, portable=True)
         case = corpus.parse(args.program.name, args.program.read_text(), record["target"])
@@ -188,6 +199,8 @@ def _run(args):
             with args.emit_ir.open("x") as f:
                 f.write(str(lower_cpu(optimized, record["target"])))
         result = dict(stock=engine.work(case.state.incumbent, record["target"]), **trace)
+        if args.inspect:
+            result["inspection"] = lab.inspect(case.state, scorer)
     elif action == "replay":
         outputs = replay(folder, args.seal)
         result = {label: len(row[0]) for label, row in outputs.items()}
@@ -200,13 +213,14 @@ def _run(args):
 def register(commands):
     cmd = commands.add_parser("evolve", help="learn a checked optimizer on a sealed corpus")
     actions = cmd.add_subparsers(dest="action_name", required=True)
-    for name in ("train", "judge", "replay", "apply", "measure", "audit", "reproduce"):
+    for name in ("train", "judge", "replay", "apply", "refine", "measure", "audit", "reproduce"):
         sub = actions.add_parser(name)
         sub.add_argument("folder", type=Path)
         if name == "train":
             sub.add_argument("--rounds", type=int, default=6)
             sub.add_argument("--parent", type=Path)
             sub.add_argument("--parent-seal")
+            sub.add_argument("--initial-rank", type=Path, help="bounded Python scoring program")
         else:
             sub.add_argument("--seal", required=True, help="SHA-256 printed at the end of training")
         if name in ("train", "judge"):
@@ -214,9 +228,13 @@ def register(commands):
             sub.add_argument("--count", type=int, default=64)
         if name == "reproduce":
             sub.add_argument("--recipe", type=Path, required=True)
-        if name == "apply":
+        if name in ("apply", "refine"):
             sub.add_argument("program", type=Path)
+        if name == "refine":
+            sub.add_argument("--output", type=Path, required=True)
+        if name == "apply":
             sub.add_argument("--emit-ir", type=Path)
+            sub.add_argument("--inspect", action="store_true", help="show proof, IR and first forks")
         if name in ("measure", "audit"):
             sub.add_argument("--iterations", type=int, default=1 << 15)
             sub.add_argument("--pairs", type=int, default=5)

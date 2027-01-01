@@ -143,6 +143,48 @@ scores are imported. For a published generated experiment, `evolve reproduce
 "$NEW" --recipe "$OUT/recipe.json" --seal "$SEAL"` re-creates both source
 sets and checks their results. This is a reproduction, not a new blind test.
 
+## Start the next generation
+
+Each measured receipt binds the compiler and the entire learning engine.
+Use its recorded revision for strict replay. The two portable files can
+move forward independently. Every import checks the digest, projects the
+scorer and proves it against the frozen policy. The selected second policy
+can be used directly in this checkout.
+
+```sh
+POLICY=benchmarks/results/tune-408-emitted
+SEAL=61cbe058d983f153b3c270c3a20d6a7c2fe0c48db5622a7641d37e89343f88ea
+uv run --frozen python -m scripts.pcc_tune evolve apply "$POLICY" \
+  --seal "$SEAL" task.py --inspect --emit-ir result.ll
+uv run --frozen python -m scripts.pcc_tune evolve train "$NEW" \
+  --parent "$POLICY" --parent-seal "$SEAL" --source "$TRAINING"
+```
+
+Inspection exposes original, stock and selected IR with SSA use sites,
+block exits, movable values, proof and cost. Ownership is empty only
+because admission rejects everything outside pure scalar arithmetic.
+The extra forks explore every legal first choice on this input. They
+cannot change the selected output. Keep inspection outside a blind test.
+
+To submit a new scoring algorithm, copy the signature of `rank.py`. Use a
+single return over the eight features, with at most eight additions,
+subtractions or multiplications. `train --initial-rank proposal.py` uses
+the checked expression as the initial strategy instead of inheriting a
+parent. The driver never executes the supplied Python module. To apply
+one optimizer to another, run
+`evolve refine "$POLICY" --seal "$SEAL" proposal.py --output reduced.py`.
+The output is reprojected and checked against the supplied expression.
+The receipt distinguishes input, stock, optimized and reprojected costs.
+
+In the [continuation](../../benchmarks/results/tune-408-continuation/summary.json),
+the second winner received the first experiment's training files only.
+It explored 24 more proposals. Total loop cost fell from 2,955 to 2,951
+and then 2,948. It also reduced two of the successor scoring programs
+from three arithmetic operations to one and from four to two beyond the
+stock optimizer. The second blind experiment itself had no such reductions.
+The successor is training-only. Do not substitute it for the judged policy.
+No compiler bootstrap was performed.
+
 ## Compiler overhead
 
 After auditing a campaign, run the command below under the coordinator's
