@@ -55,7 +55,7 @@ def test_prefix_suffix_and_record_retirement():
 
 def test_independent_callback_append(tmp_path):
     certificate=tmp_path/"callback-append.cert"
-    for command in (["-m","pcc.proof","export",str(certificate),str(PROOF/"gc_callback_append_run.py"),str(PROOF/"gc_callback_append_actual_suffix.py"),str(PROOF/"gc_callback_append_cost.py"),str(PROOF/"gc_callback_append_to_release.py")],
+    for command in (["-m","pcc.proof","export",str(certificate),str(PROOF/"gc_callback_append_run.py"),str(PROOF/"gc_callback_append_actual_suffix.py"),str(PROOF/"gc_callback_append_cost.py"),str(PROOF/"gc_callback_append_to_release.py"),str(PROOF/"gc_callback_actual_verdict_annotation.py")],
                     ["-m","pcc.proof.recheck",str(certificate)]):
         result=subprocess.run([sys.executable,*command],capture_output=True,text=True,timeout=1800)
         assert result.returncode==0,(result.stdout,result.stderr)

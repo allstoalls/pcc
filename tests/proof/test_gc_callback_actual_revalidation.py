@@ -50,7 +50,7 @@ def test_independent_record_custody(tmp_path):
     certificate = tmp_path / "record-custody.cert"
     for command in (
         ["-m", "pcc.proof", "export", str(certificate), str(PROOF / "gc_callback_record_window_objects.py"),
-         str(PROOF / "gc_callback_actual_post_revalidation.py"),str(PROOF / "gc_callback_entry_to_revalidation.py"),str(PROOF / "gc_callback_revalidation_physical_reads.py")],
+         str(PROOF / "gc_callback_actual_post_revalidation.py"),str(PROOF / "gc_callback_entry_to_revalidation.py"),str(PROOF / "gc_callback_revalidation_physical_reads.py"),str(PROOF / "gc_callback_revalidation_early_input.py")],
         ["-m", "pcc.proof.recheck", str(certificate)],
     ):
         result = subprocess.run([sys.executable, *command], capture_output=True, text=True, timeout=1800)
