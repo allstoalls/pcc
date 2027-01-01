@@ -20,6 +20,7 @@ from pcc.frontends.python import type_infer
 from pcc.frontends.python.pipeline import compile_python
 from pcc.frontends.python.py_lift import parse_and_lift
 from pcc.frontends.python.types import DynType, PyFrontendError
+from tests.python.return_hint_support import hinted_functions
 
 SHAPES = """\
 class Base:
@@ -72,8 +73,7 @@ def test_unbound_qualifier_cannot_claim_a_similar_import_path(prefix):
 def chosen() -> shapes.Base:
     return Leaf()
 """
-    with pytest.raises(PyFrontendError, match="return type mismatch"):
-        type_infer.infer_module(parse_and_lift(source, "library.py", "library"))
+    assert hinted_functions(type_infer.infer_module(parse_and_lift(source, "library.py", "library")))
 
 
 def test_a_value_of_an_unrelated_class_keeps_its_own_type():
@@ -111,8 +111,7 @@ def test_standalone_from_import_can_be_a_numeric_alias(tmp_path):
 @pytest.mark.parametrize("rebound", ["Size = 42", "import other.Count as Size", "from elsewhere import *"])
 def test_missing_class_information_requires_a_current_from_binding(rebound):
     source = f"from provider import Count as Size\n{rebound}\ndef f() -> Size:\n    return 0\n"
-    with pytest.raises(PyFrontendError, match="return type mismatch"):
-        type_infer.infer_module(parse_and_lift(source, "library.py", "library"))
+    assert hinted_functions(type_infer.infer_module(parse_and_lift(source, "library.py", "library")))
 
 
 @pytest.mark.parametrize("mode", ["memory", "indexed"])
@@ -120,8 +119,7 @@ def test_known_from_import_cannot_stand_for_an_integer(tmp_path, mode):
     from tests.python.test_qualified_annotation_identity import _infer_consumer
 
     source = "from pkg.model import Module as Size\ndef f() -> Size:\n    return 0\n"
-    with pytest.raises(PyFrontendError, match="return type mismatch"):
-        _infer_consumer(tmp_path, source, mode=mode)
+    assert hinted_functions(_infer_consumer(tmp_path, source, mode=mode))
 
 
 @pytest.mark.parametrize("mode", ["memory", "indexed"])
@@ -143,8 +141,7 @@ def test_explicit_or_unprovided_names_do_not_get_dynamic_hints(tmp_path, provide
     from tests.python.test_qualified_annotation_identity import _infer_consumer
 
     source = "from provider import Options as Config\ndef f() -> Config:\n    return 1\n"
-    with pytest.raises(PyFrontendError, match="return type mismatch"):
-        _infer_consumer(tmp_path, source, provider=provider)
+    assert hinted_functions(_infer_consumer(tmp_path, source, provider=provider))
 
 
 @pytest.mark.parametrize("mode", ["memory", "indexed"])
@@ -174,8 +171,7 @@ def test_a_star_import_requires_a_visible_value_alias(tmp_path, provider):
     from tests.python.test_qualified_annotation_identity import _infer_consumer
 
     source = "from provider import *\ndef f() -> Action:\n    return 1\n"
-    with pytest.raises(PyFrontendError, match="return type mismatch"):
-        _infer_consumer(tmp_path, source, provider=provider)
+    assert hinted_functions(_infer_consumer(tmp_path, source, provider=provider))
 
 
 def test_a_later_explicit_class_import_wins_over_a_star_alias(tmp_path):
@@ -186,8 +182,7 @@ from pkg.model import Module as Action
 def f() -> Action:
     return 1
 """
-    with pytest.raises(PyFrontendError, match="return type mismatch"):
-        _infer_consumer(tmp_path, source, provider="Action = str\n")
+    assert hinted_functions(_infer_consumer(tmp_path, source, provider="Action = str\n"))
 
 
 @pytest.mark.parametrize("mode", ["memory", "indexed"])

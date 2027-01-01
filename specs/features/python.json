@@ -676,6 +676,11 @@
       "id": "library.typed-dict",
       "title": "TypedDict",
       "url": "https://docs.python.org/3.15/library/typing.html#typing.TypedDict"
+    },
+    {
+      "id": "language.return-annotations",
+      "title": "Function definitions: annotations",
+      "url": "https://docs.python.org/3.15/reference/compound_stmts.html#function-definitions"
     }
   ],
   "features": [
@@ -6082,6 +6087,36 @@
           {
             "path": "pcc/stdlib/_typing_forms.py",
             "sha256": "7cd7de52ec38a597913413ed0bf83d013f44dbc6f5a0d1f946ea2d79219c7ead"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.return-annotation-hints",
+      "title": "Return annotations as hints",
+      "chapter_ids": [
+        "language.return-annotations"
+      ],
+      "scope": "A function whose annotation names another type than it returns gives the object as it is, in functions, methods, properties, class and static methods, and out of nested loops, with and try statements. A C function, a machine integer, a value class and the modules of the runtime still need a value of the annotated type. Arithmetic on a local variable that holds the float of a function annotated int raises TypeError.",
+      "tests": [
+        "tests/python/test_return_hints.py::test_a_result_of_another_type_is_returned_as_it_is",
+        "tests/python/test_return_hints.py::test_only_the_returns_of_another_type_are_changed",
+        "tests/python/test_return_hints.py::test_a_result_with_a_machine_layout_must_have_its_type"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:ff64813980f273f963d55c34497747a45f81bf5edf024c3b829d65a835129920",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/return_hints.py",
+            "sha256": "e921df94e0b810957e15fe2b2391afa3ea6ba88dd977cf71d483dd81b0aa6b5c"
+          },
+          {
+            "path": "pcc/frontends/python/type_infer.py",
+            "sha256": "774c4d970c43b6f87435f055eef2e944066bc0e45482d635d478200b4a5c20f5"
           }
         ]
       },

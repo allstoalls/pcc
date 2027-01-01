@@ -6,6 +6,8 @@ import subprocess
 
 import pytest
 
+from tests.python.return_hint_support import hinted_functions
+
 
 RECORD = """class Payload:
     def __init__(self, value: int):
@@ -92,15 +94,13 @@ def test_provider_private_qualified_return_executes_natively(tmp_path, pcc_runti
     assert result.stdout == EXPECTED, f"{result.stdout}"
 
 
-def test_wrong_class_qualified_return_is_rejected(tmp_path):
+def test_a_wrong_class_in_a_qualified_return_is_a_hint(tmp_path):
     from pcc.frontends.python.pipeline_context import build_closed_world_context
     from pcc.frontends.python.type_infer import infer_module
-    from pcc.frontends.python.types import PyFrontendError
 
     parsed, exports, derived = build_closed_world_context(package_sources(tmp_path, wrong=True), MODULES)
-    with pytest.raises(PyFrontendError, match="return type mismatch"):
-        infer_module(
-            parsed[-1],
-            external_exports={name: info for name, info in exports.items() if name != "consumer"},
-            derived_class_map=derived,
-        )
+    assert hinted_functions(infer_module(
+        parsed[-1],
+        external_exports={name: info for name, info in exports.items() if name != "consumer"},
+        derived_class_map=derived,
+    ))

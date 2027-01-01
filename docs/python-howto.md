@@ -69,6 +69,13 @@ function annotated `-> bool` gives the object that it returns, except where
 every `return` is a test, such as a comparison or `not x`. The generated
 `__init__` of a dataclass stores any object in any field.
 
+A return annotation is a hint too: a function annotated `-> str` that returns 3
+returns 3. `-> float` gives a float for an integer and raises TypeError for
+what is no number. Where a local variable holds the result of a function
+annotated `-> int`, arithmetic on it takes an integer, and a float raises
+TypeError. For a machine integer, a value class or a C function the annotation
+is the layout of the result, and a value of another type is an error.
+
 The annotation of a variable is a hint: `x: str = 3` leaves 3 in `x`, as in
 CPython, and the name then holds any object. For a machine integer or a value
 class it is the layout, and a value of another type is an error.

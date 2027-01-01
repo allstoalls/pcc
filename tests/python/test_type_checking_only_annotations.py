@@ -10,8 +10,8 @@ from pcc.frontends.python.py_ast import ClassType, DynType, FuncDef, ListType
 from pcc.frontends.python.py_lift import parse_and_lift
 from pcc.frontends.python.py_parse import parse
 from pcc.frontends.python.type_infer import infer_module
-from pcc.frontends.python.types import PyFrontendError
 from tests.python.owned_regression_support import assert_owned_program, explicit_owned_runtime
+from tests.python.return_hint_support import hinted_functions
 
 
 PROGRAM = """from __future__ import annotations
@@ -103,7 +103,7 @@ def test_a_guard_cannot_use_a_later_import():
     assert isinstance(_functions(source, False)["get"].return_ty, ClassType)
 
 
-def test_a_runtime_declaration_still_rejects_an_unrelated_class():
+def test_a_runtime_declaration_is_not_its_type_checking_import():
     source = """import typing as T
 if T.TYPE_CHECKING:
     from checker import Record
@@ -113,8 +113,7 @@ class Other: pass
 def make() -> Record:
     return Other()
 """
-    with pytest.raises(PyFrontendError, match="return type mismatch"):
-        infer_module(parse_and_lift(source, "app.py", "app"))
+    assert hinted_functions(infer_module(parse_and_lift(source, "app.py", "app")))
 
 
 @pytest.mark.parametrize("hint", ["List[str]", "Set[int]", "FrozenSet[int]", "Tuple[int]", "Dict[str, int]"])
@@ -129,8 +128,7 @@ def test_builtin_list_contract_survives():
     function = _functions(source, False)["get"]
     assert function.args[0].annotation_contract
     assert isinstance(function.return_ty, ListType)
-    with pytest.raises(PyFrontendError, match="return type mismatch"):
-        infer_module(parse_and_lift(source, "app.py", "app"))
+    assert hinted_functions(infer_module(parse_and_lift(source, "app.py", "app")))
 
 
 @pytest.mark.integration

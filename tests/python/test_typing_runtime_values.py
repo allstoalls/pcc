@@ -17,6 +17,7 @@ from pcc.frontends.python.py_ast import Assign, DynType, FuncDef
 from pcc.frontends.python.py_lift import parse_and_lift
 from pcc.frontends.python.type_infer import infer_module
 from tests.python import owned_regression_support
+from tests.python.return_hint_support import hinted_functions
 
 explicit_owned_runtime = owned_regression_support.explicit_owned_runtime
 
@@ -262,11 +263,8 @@ def test_record_hints_accept_dictionaries_across_modules(tmp_path, mutable, impo
     "from typing_extensions import TypedDict\nclass TypedDict: pass",
 ])
 def test_unrelated_typed_dict_names_do_not_erase_class_checks(imports):
-    from pcc.frontends.python.types import PyFrontendError
-
-    source = imports + "\nclass Row(TypedDict): pass\ndef f():\n    value: Row = {}\n"
-    with pytest.raises(PyFrontendError, match="cannot assign"):
-        infer_module(parse_and_lift(source, "table.py", "table"))
+    source = imports + "\nclass Row(TypedDict): pass\ndef f() -> Row:\n    return 3\n"
+    assert hinted_functions(infer_module(parse_and_lift(source, "table.py", "table"))) == ["f"]
 
 
 def test_subclass_of_an_imported_record_keeps_structural_annotations(tmp_path):

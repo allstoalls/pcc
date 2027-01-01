@@ -8,6 +8,7 @@ import pytest
 
 from pcc.frontends.python.pipeline import compile_python
 from tests.python import owned_regression_support
+from tests.python.return_hint_support import hinted_functions
 
 explicit_owned_runtime = owned_regression_support.explicit_owned_runtime
 
@@ -91,11 +92,9 @@ def outer(wrap) -> str:
 def test_without_a_decorator_a_local_function_stays_a_function():
     from pcc.frontends.python.py_lift import parse_and_lift
     from pcc.frontends.python.type_infer import infer_module
-    from pcc.frontends.python.types import PyFrontendError
 
     source = DECORATED.replace("    @Handler\n", "")
-    with pytest.raises(PyFrontendError, match="return type mismatch"):
-        infer_module(parse_and_lift(source, "callbacks.py", "callbacks"))
+    assert hinted_functions(infer_module(parse_and_lift(source, "callbacks.py", "callbacks")))
 
 
 @pytest.mark.integration

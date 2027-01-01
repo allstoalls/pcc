@@ -11,8 +11,8 @@ from pcc.frontends.python.py_ast import ClassType, DynType, FuncDef
 from pcc.frontends.python.py_lift import parse_and_lift
 from pcc.frontends.python.py_parse import parse
 from pcc.frontends.python.type_infer import infer_module
-from pcc.frontends.python.types import PyFrontendError
 from tests.python.owned_regression_support import assert_owned_program, explicit_owned_runtime
+from tests.python.return_hint_support import hinted_functions
 
 
 PROVIDER = """import typing as T
@@ -119,12 +119,11 @@ class Number(Node): pass
             assert value == ("dyn",)
 
     def infer_reader():
-        infer_module(modules[1], external_exports={"nodes": exports["nodes"]},
-                     derived_class_map=derived, own_exports=exports["main"])
+        return infer_module(modules[1], external_exports={"nodes": exports["nodes"]},
+                            derived_class_map=derived, own_exports=exports["main"])
 
     if nominal:
-        with pytest.raises(PyFrontendError, match="return type mismatch: expected 'str', got 'Symbol'"):
-            infer_reader()
+        assert hinted_functions(infer_reader())
     else:
         infer_reader()
 

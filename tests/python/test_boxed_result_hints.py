@@ -11,8 +11,8 @@ from pcc.frontends.python.py_ast import ClassDef, ClassType, DynType, FuncDef, N
 from pcc.frontends.python.py_lift import parse_and_lift
 from pcc.frontends.python.py_parse import parse
 from pcc.frontends.python.type_infer import infer_module
-from pcc.frontends.python.types import PyFrontendError
 from tests.python import owned_regression_support
+from tests.python.return_hint_support import hinted_functions
 
 explicit_owned_runtime = owned_regression_support.explicit_owned_runtime
 
@@ -129,7 +129,7 @@ def test_an_inner_return_cannot_change_the_outer_abi():
     assert isinstance(_module(source, True).body[-1].return_ty, NoneType)
 
 
-def test_a_rebound_container_local_does_not_erase_a_nominal_error():
+def test_a_rebound_container_local_does_not_erase_the_annotation():
     source = """class Item: pass
 class Other: pass
 def make() -> Item:
@@ -139,8 +139,7 @@ def make() -> Item:
 """
     module = _module(source, False)
     assert isinstance(module.body[-1].return_ty, ClassType)
-    with pytest.raises(PyFrontendError, match="return type mismatch"):
-        infer_module(module)
+    assert hinted_functions(infer_module(module))
 
 
 FACTORY = """from __future__ import annotations
@@ -194,8 +193,7 @@ def test_ignored_nominal_factory_results_keep_the_runtime_object(tmp_path, resul
 def test_only_return_directives_on_the_functions_own_value_paths_count(result):
     module = _module(FACTORY.replace("return read(value)  # type: ignore", result), False)
     assert isinstance(module.body[-1].return_ty, ClassType)
-    with pytest.raises(PyFrontendError, match="return type mismatch"):
-        infer_module(module)
+    assert hinted_functions(infer_module(module))
 
 
 def test_return_directives_cannot_change_a_native_result_contract():
@@ -279,8 +277,7 @@ def test_proven_scalar_and_explicit_abi_results_stay_typed(body):
     "def f(value: str) -> tuple[int]:\n    if value is None:\n        value = 'x'\n        return value\n",
 ])
 def test_only_the_none_arm_can_return_the_guarded_name(source):
-    with pytest.raises(PyFrontendError, match="return type mismatch"):
-        infer_module(_module(source, False))
+    assert hinted_functions(infer_module(_module(source, False)))
 
 
 @pytest.mark.integration

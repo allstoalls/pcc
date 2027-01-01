@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import pytest
 
+from tests.python.return_hint_support import hinted_functions
+
 
 def _context(tmp_path, consumer, *, aliases=False, provider=None):
     from pcc.frontends.python.pipeline_context import build_closed_world_context
@@ -100,23 +102,17 @@ def test_qualified_reexport_alias_preserves_original_class_name(tmp_path, mode):
 
 @pytest.mark.parametrize("mode", ["memory", "indexed"])
 def test_distinct_same_name_class_cannot_satisfy_qualified_annotation(tmp_path, mode):
-    from pcc.frontends.python.types import PyFrontendError
-
-    with pytest.raises(PyFrontendError, match="return type mismatch"):
-        _infer_consumer(tmp_path, (
-            "from pkg import model as pa\nfrom pkg.other import Module\n"
-            "def wrong() -> pa.Module:\n    return Module()\n"
-        ), mode=mode)
+    assert hinted_functions(_infer_consumer(tmp_path, (
+        "from pkg import model as pa\nfrom pkg.other import Module\n"
+        "def wrong() -> pa.Module:\n    return Module()\n"
+    ), mode=mode))
 
 
 def test_unresolved_qualified_annotation_does_not_use_local_leaf(tmp_path):
-    from pcc.frontends.python.types import PyFrontendError
-
-    with pytest.raises(PyFrontendError, match="return type mismatch"):
-        _infer_consumer(tmp_path, (
-            "class Module:\n    token: int\n"
-            "def wrong() -> missing.Module:\n    return Module()\n"
-        ))
+    assert hinted_functions(_infer_consumer(tmp_path, (
+        "class Module:\n    token: int\n"
+        "def wrong() -> missing.Module:\n    return Module()\n"
+    )))
 
 
 @pytest.mark.parametrize("mode", ["memory", "indexed"])
@@ -157,30 +153,26 @@ def test_return_alias_uses_the_providers_value_binding(tmp_path, mode, binding, 
 
 @pytest.mark.parametrize("mode", ["memory", "indexed"])
 def test_real_class_return_is_still_distinct_from_bool(tmp_path, mode):
-    from pcc.frontends.python.types import PyFrontendError
-
-    with pytest.raises(PyFrontendError, match="return type mismatch"):
-        _infer_consumer(tmp_path, (
-            "from provider import provide\n"
-            "def relay() -> bool:\n    return provide()\n"
-        ), mode=mode, provider=(
-            "from pkg.model import Module as Result\n"
-            "def provide() -> Result:\n    return Result()\n"
-        ))
+    typed = _infer_consumer(tmp_path, (
+        "from provider import provide\n"
+        "def relay() -> bool:\n    return provide()\n"
+    ), mode=mode, provider=(
+        "from pkg.model import Module as Result\n"
+        "def provide() -> Result:\n    return Result()\n"
+    ))
+    returned = typed.body[-1].body[-1].value.ty
+    assert (returned.module, returned.name) == ("pkg.model", "Module")
 
 
 @pytest.mark.parametrize("mode", ["memory", "indexed"])
 def test_consumer_alias_cannot_hijack_exported_return(tmp_path, mode):
-    from pcc.frontends.python.types import PyFrontendError
-
-    with pytest.raises(PyFrontendError, match="return type mismatch"):
-        _infer_consumer(tmp_path, (
-            "from pkg import other as origin\nfrom provider import provide\n"
-            "def wrong() -> origin.Module:\n    return provide()\n"
-        ), mode=mode, provider=(
-            "from pkg import model as origin\n"
-            "def provide() -> origin.Module:\n    return origin.Module()\n"
-        ))
+    assert hinted_functions(_infer_consumer(tmp_path, (
+        "from pkg import other as origin\nfrom provider import provide\n"
+        "def wrong() -> origin.Module:\n    return provide()\n"
+    ), mode=mode, provider=(
+        "from pkg import model as origin\n"
+        "def provide() -> origin.Module:\n    return origin.Module()\n"
+    )))
 
 
 def test_export_descriptors_preserve_provider_alias_in_nested_surfaces(tmp_path):
@@ -218,13 +210,10 @@ def test_shadowed_module_binding_does_not_qualify_export_descriptor(tmp_path, sh
 
 @pytest.mark.parametrize("shadow", ["pa = None", "class pa:\n    pass"])
 def test_local_shadow_cannot_reuse_cached_module_annotation(tmp_path, shadow):
-    from pcc.frontends.python.types import PyFrontendError
-
-    with pytest.raises(PyFrontendError, match="return type mismatch"):
-        _infer_consumer(tmp_path, (
-            "from pkg import model as pa\nfrom provider import provide\n"
-            + shadow + "\ndef wrong() -> pa.Module:\n    return provide()\n"
-        ))
+    assert hinted_functions(_infer_consumer(tmp_path, (
+        "from pkg import model as pa\nfrom provider import provide\n"
+        + shadow + "\ndef wrong() -> pa.Module:\n    return provide()\n"
+    )))
 
 
 def test_worker_shard_and_monolithic_export_annotations_agree(tmp_path):
@@ -290,10 +279,7 @@ def test_unrelated_ir_alias_does_not_select_owned_scaffold(tmp_path):
     "from pkg import model as origin\nfrom missing import *\n",
 ])
 def test_unresolved_provider_prefix_never_uses_consumer_alias(tmp_path, prefix):
-    from pcc.frontends.python.types import PyFrontendError
-
-    with pytest.raises(PyFrontendError, match="return type mismatch"):
-        _infer_consumer(tmp_path, (
-            "from pkg import model as origin\nfrom provider import provide\n"
-            "def wrong() -> origin.Module:\n    return provide()\n"
-        ), provider=prefix + "def provide() -> origin.Module:\n    return None\n")
+    assert hinted_functions(_infer_consumer(tmp_path, (
+        "from pkg import model as origin\nfrom provider import provide\n"
+        "def wrong() -> origin.Module:\n    return provide()\n"
+    ), provider=prefix + "def provide() -> origin.Module:\n    return None\n"))

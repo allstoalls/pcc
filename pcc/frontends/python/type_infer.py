@@ -124,8 +124,11 @@ from pcc.frontends.python.field_stores import FieldStores
 from pcc.frontends.python.item_stores import binds_mixed_items, item_type, mixed_item_names
 from pcc.frontends.python.import_alternatives import import_fallbacks, import_statement_key
 from pcc.frontends.python.function_annotations import has_future_annotations
-from pcc.frontends.python.raw_pointer_types import raw_pointer_annotation_names, resolve_raw_pointer_annotation
+from pcc.frontends.python.raw_pointer_types import (
+    raw_pointer_annotation_names, resolve_raw_pointer_annotation, verified_c_abi_export_symbol,
+)
 from pcc.frontends.python.type_parameter_names import TYPING_VALUE
+from pcc.frontends.python.return_hints import map_returns, return_object_as_it_is
 from pcc.frontends.python.types import (
     PyFrontendError,
     common_type,
@@ -8021,7 +8024,7 @@ def _infer_funcdef(
 
     # Type-check ``return`` against ``ret_ty``.
     if not fn.is_async and not isinstance(ret_ty, DynType):
-        _check_returns(new_body, ret_ty, ctx)
+        new_body = _checked_returns(new_body, ret_ty, ctx, fn)
 
     return FuncDef(
         span=fn.span,
@@ -8342,156 +8345,72 @@ def _class_type_assignable(declared: ClassType, got: ClassType) -> bool:
     return False
 
 
-def _contextualize_raw_int_returns(
-    body: tuple[Stmt, ...],
-    ret_ty: Type,
-) -> tuple[Stmt, ...]:
+def _contextualize_raw_int_returns(body: tuple[Stmt, ...], ret_ty: Type) -> tuple[Stmt, ...]:
     if not _is_raw_int_type(ret_ty):
         return body
-    out: list[Stmt] = []
-    for stmt in body:
-        if isinstance(stmt, Return) and stmt.value is not None:
-            out.append(
-                replace(
-                    stmt,
-                    value=_contextualize_raw_int_constant(stmt.value, ret_ty),
-                )
-            )
-        elif isinstance(stmt, If):
-            out.append(
-                replace(
-                    stmt,
-                    body=_contextualize_raw_int_returns(stmt.body, ret_ty),
-                    else_body=_contextualize_raw_int_returns(
-                        stmt.else_body,
-                        ret_ty,
-                    ),
-                )
-            )
-        elif isinstance(stmt, While):
-            out.append(
-                replace(
-                    stmt,
-                    body=_contextualize_raw_int_returns(stmt.body, ret_ty),
-                    else_body=_contextualize_raw_int_returns(
-                        stmt.else_body,
-                        ret_ty,
-                    ),
-                )
-            )
-        elif isinstance(stmt, For):
-            out.append(
-                replace(
-                    stmt,
-                    body=_contextualize_raw_int_returns(stmt.body, ret_ty),
-                    else_body=_contextualize_raw_int_returns(
-                        stmt.else_body,
-                        ret_ty,
-                    ),
-                )
-            )
-        elif isinstance(stmt, Try):
-            handlers = []
-            for handler in stmt.handlers:
-                handlers.append(
-                    replace(
-                        handler,
-                        body=_contextualize_raw_int_returns(
-                            handler.body,
-                            ret_ty,
-                        ),
-                    )
-                )
-            out.append(
-                replace(
-                    stmt,
-                    body=_contextualize_raw_int_returns(stmt.body, ret_ty),
-                    handlers=tuple(handlers),
-                    else_body=_contextualize_raw_int_returns(
-                        stmt.else_body,
-                        ret_ty,
-                    ),
-                    finally_body=_contextualize_raw_int_returns(
-                        stmt.finally_body,
-                        ret_ty,
-                    ),
-                )
-            )
-        elif isinstance(stmt, With):
-            out.append(
-                replace(
-                    stmt,
-                    body=_contextualize_raw_int_returns(stmt.body, ret_ty),
-                )
-            )
-        else:
-            out.append(stmt)
-    return tuple(out)
+
+    def contextualized(stmt: Return) -> tuple:
+        if stmt.value is None:
+            return (stmt,)
+        return (replace(stmt, value=_contextualize_raw_int_constant(stmt.value, ret_ty)),)
+
+    return map_returns(body, contextualized)
 
 
-def _check_returns(body: tuple[Stmt, ...], ret_ty: Type, ctx) -> None:
-    for s in body:
-        if isinstance(s, Return):
-            if s.value is None:
-                # A bare return has the same Python result as return None.
-                # Only an ordinary object slot can represent it as-is.
-                if _is_none_type(ret_ty):
-                    continue
-                if (not ctx.pointer_lane and not _is_valueclass_type(ret_ty)
-                        and not isinstance(ret_ty, (RawPointerType, ValueArrayType))
-                        and _is_assignable(ret_ty, TYPE_NONE)):
-                    continue
-                _raise_frontend_error(
-                    s.span,
-                    f"function annotated to return {ret_ty.name!r} but returns no value",
-                    f"return a value of type {ret_ty.name!r}",
-                )
-            else:
-                vty = s.value.ty
-                if isinstance(vty, DynType) or isinstance(ret_ty, DynType):
-                    continue
-                if type_eq(ret_ty, vty):
-                    continue
-                # ``Optional[T]`` is unwrapped to ``T`` at parse time
-                # (see ``pcc/frontends/python/py_lift.py``). A bare ``return None``
-                # against any non-``NoneType`` annotation is treated as
-                # the ``Optional[T]`` legitimate-None branch. This
-                # preserves Python's documented ``Optional[T]`` ≡
-                # ``T | None`` semantics without introducing a Union
-                # type into Phase 1.
-                if _is_none_type(vty):
-                    continue
-                if isinstance(ret_ty, FloatType) and isinstance(
-                    vty, (IntType, BoolType)
-                ):
-                    continue
-                if isinstance(ret_ty, IntType) and isinstance(vty, BoolType):
-                    continue
-                if (_is_assignable(ret_ty, vty, ctx)
-                        or _class_schema_unavailable(ctx, ret_ty) or _class_schema_unavailable(ctx, vty)):
-                    continue
-                _raise_frontend_error(
-                    s.span,
-                    f"return type mismatch: expected {ret_ty.name!r}, got {vty.name!r}",
-                    "change the annotation or convert the value",
-                )
-        elif isinstance(s, If):
-            _check_returns(s.body, ret_ty, ctx)
-            _check_returns(s.else_body, ret_ty, ctx)
-        elif isinstance(s, While):
-            _check_returns(s.body, ret_ty, ctx)
-            _check_returns(s.else_body, ret_ty, ctx)
-        elif isinstance(s, For):
-            _check_returns(s.body, ret_ty, ctx)
-            _check_returns(s.else_body, ret_ty, ctx)
-        elif isinstance(s, Try):
-            _check_returns(s.body, ret_ty, ctx)
-            for h in s.handlers:
-                _check_returns(h.body, ret_ty, ctx)
-            _check_returns(s.else_body, ret_ty, ctx)
-            _check_returns(s.finally_body, ret_ty, ctx)
-        elif isinstance(s, With):
-            _check_returns(s.body, ret_ty, ctx)
+def _checked_returns(body: tuple[Stmt, ...], ret_ty: Type, ctx, fn: FuncDef) -> tuple[Stmt, ...]:
+    """``body``, that of ``fn``, with return statements fit for a result of ``ret_ty``.
+
+    The annotation of an ordinary function is a hint: a value of another type
+    is returned as it is. Where it is the layout of the result, as in the
+    runtime and for a C function, such a value is an error.
+    """
+    changed = []
+
+    def checked(s: Return) -> tuple:
+        if s.value is None:
+            # A bare return has the same Python result as return None.
+            # Only an ordinary object slot can represent it as-is.
+            if _is_none_type(ret_ty):
+                return (s,)
+            if (not ctx.pointer_lane and not _is_valueclass_type(ret_ty)
+                    and not isinstance(ret_ty, (RawPointerType, ValueArrayType))
+                    and _is_assignable(ret_ty, TYPE_NONE)):
+                return (s,)
+            _raise_frontend_error(
+                s.span,
+                f"function annotated to return {ret_ty.name!r} but returns no value",
+                f"return a value of type {ret_ty.name!r}",
+            )
+        vty = s.value.ty
+        # ``Optional[T]`` is unwrapped to ``T`` at parse time
+        # (see ``pcc/frontends/python/py_lift.py``). A bare ``return None``
+        # against any non-``NoneType`` annotation is treated as
+        # the ``Optional[T]`` legitimate-None branch. This
+        # preserves Python's documented ``Optional[T]`` ≡
+        # ``T | None`` semantics without introducing a Union
+        # type into Phase 1.
+        if (isinstance(vty, DynType) or isinstance(ret_ty, DynType) or type_eq(ret_ty, vty) or _is_none_type(vty)
+                or isinstance(ret_ty, FloatType) and isinstance(vty, (IntType, BoolType))
+                or isinstance(ret_ty, IntType) and isinstance(vty, BoolType)
+                or _is_assignable(ret_ty, vty, ctx)
+                or _class_schema_unavailable(ctx, ret_ty) or _class_schema_unavailable(ctx, vty)):
+            return (s,)
+        if (not isinstance(ret_ty, (RawPointerType, ValueArrayType))
+                and not isinstance(vty, (RawPointerType, ValueArrayType)) and _is_only_a_hint(ctx, ret_ty, vty)
+                and not verified_c_abi_export_symbol(ctx.module, fn)):
+            # What a generator function gives is the generator, not this value.
+            if _funcdef_contains_yield_sentinel(fn):
+                return (s,)
+            changed.append(s)
+            return return_object_as_it_is(s)
+        _raise_frontend_error(
+            s.span,
+            f"return type mismatch: expected {ret_ty.name!r}, got {vty.name!r}",
+            "change the annotation or convert the value",
+        )
+
+    new_body = map_returns(body, checked)
+    return new_body if changed else body
 
 
 # ---------------------------------------------------------------------------

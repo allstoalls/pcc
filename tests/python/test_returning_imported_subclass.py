@@ -14,6 +14,7 @@ from pcc.frontends.python.pipeline_exports import (
 from pcc.frontends.python.type_infer import build_unique_external_class_preload, infer_module
 from pcc.frontends.python.types import PyFrontendError
 from tests.python import owned_regression_support
+from tests.python.return_hint_support import hinted_functions
 
 explicit_owned_runtime = owned_regression_support.explicit_owned_runtime
 
@@ -92,8 +93,7 @@ def test_the_excluded_module_still_owns_the_base(tmp_path, mode):
 
 @pytest.mark.parametrize("mode", ["memory", "preload", "indexed"])
 def test_the_same_leaf_in_a_different_module_cannot_satisfy_the_hint(tmp_path, mode):
-    with pytest.raises(PyFrontendError, match="return type mismatch"):
-        _infer(tmp_path, mode, "other")
+    assert hinted_functions(_infer(tmp_path, mode, "other"))
 
 
 @pytest.mark.integration
@@ -163,11 +163,6 @@ def test_runtime_bases_leave_the_instance_in_its_own_layout(tmp_path, same_modul
 
 
 @pytest.mark.parametrize("source, message", [
-    ("def f() -> Parent:\n    return Other()\n", "return type mismatch"),
-    ("def f() -> Child:\n    return Other()\n", "return type mismatch"),
-    ("def f():\n    item: Parent = Other()\n", "cannot assign"),
-    ("def f():\n    item: float = Child()\n", "cannot assign"),
-    ("def f() -> int:\n    return Child()\n", "return type mismatch"),
     ("__pcc_runtime_port__ = True\ndef f() -> Parent:\n    return Child()\n", "return type mismatch"),
     ("import pcc\n@pcc.valueclass\nclass Point:\n    x: int\ndef f() -> Point:\n    return Child()\n",
      "return type mismatch"),
@@ -175,6 +170,17 @@ def test_runtime_bases_leave_the_instance_in_its_own_layout(tmp_path, same_modul
 def test_only_the_value_can_have_unknown_ancestry(tmp_path, source, message):
     with pytest.raises(PyFrontendError, match=message):
         _infer_mutable(tmp_path, False, source)
+
+
+@pytest.mark.parametrize("annotation, value", (("Parent", "Other()"), ("Child", "Other()"), ("int", "Child()")))
+def test_the_annotation_of_a_result_is_a_hint(tmp_path, annotation, value):
+    module = _infer_mutable(tmp_path, False, f"def f() -> {annotation}:\n    return {value}\n")
+    assert hinted_functions(module) == ["f"]
+
+
+@pytest.mark.parametrize("annotation, value", (("Parent", "Other()"), ("float", "Child()")))
+def test_the_annotation_of_a_variable_is_a_hint(tmp_path, annotation, value):
+    _infer_mutable(tmp_path, False, f"def f():\n    item: {annotation} = {value}\n")
 
 
 @pytest.mark.integration
@@ -278,8 +284,7 @@ def value() -> str:
 """
     path.write_text(source)
     modules, exports, _ = build_closed_world_context([str(path)], ["models"])
-    with pytest.raises(PyFrontendError, match="return type mismatch"):
-        infer_module(modules[0], own_exports=exports["models"])
+    assert hinted_functions(infer_module(modules[0], own_exports=exports["models"]))
 
 
 def test_a_subscripted_local_base_keeps_its_resolved_origin(tmp_path):
@@ -396,8 +401,7 @@ def test_successful_guard_keeps_an_instance_with_open_bases(tmp_path, separate):
     GUARDED_READ.replace("def content(", "def content(isinstance, "),
 ])
 def test_open_bases_do_not_replace_a_negative_or_shadowed_guard(tmp_path, reader):
-    with pytest.raises(PyFrontendError, match="return type mismatch"):
-        _infer_guard(tmp_path, GUARDED_MODEL, reader, False)
+    assert hinted_functions(_infer_guard(tmp_path, GUARDED_MODEL, reader, False))
 
 
 def test_check_against_an_open_parent_keeps_a_known_subclass(tmp_path):
@@ -409,8 +413,7 @@ def test_check_against_an_open_parent_keeps_a_known_subclass(tmp_path):
 
 def test_a_metaclass_can_accept_an_unrelated_object(tmp_path):
     model = "class Meta(type): pass\n" + GUARDED_MODEL.replace("str, Element", "str, Element, metaclass=Meta")
-    with pytest.raises(PyFrontendError, match="expected 'str', got 'Element'"):
-        _infer_guard(tmp_path, model, GUARDED_READ, False)
+    assert hinted_functions(_infer_guard(tmp_path, model, GUARDED_READ, False)) == ["content"]
 
 
 @pytest.mark.integration
