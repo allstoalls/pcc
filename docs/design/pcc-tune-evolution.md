@@ -1,0 +1,85 @@
+# Learning an optimizer policy
+
+[Issue 408](https://github.com/allstoalls/pcc/issues/408) tests whether
+an optimizer can improve its decisions and transfer the improvement to
+new programs. The scope is the straight-line wrapping integer domain of
+[PCC's checked expression optimizer](pcc-ir-optimization.md#checked-equality-saturation).
+The ordinary compiler remains the incumbent. This experiment does not
+install a compiler or modify any production default.
+
+## Protocol fixed before drawing the programs
+
+Use 96 Python functions per cohort, four positional `pcc.i64` inputs and
+one arithmetic return per function. A uses serial sums of signed monomials.
+B uses independently generated balanced expressions with different degree
+bounds and occasional products of affine terms. Generation checks only
+structural uniqueness and the proof budget. It cannot inspect costs.
+The selector knows the task domain and the generator design. It never sees
+B's seed, inputs or results. These are synthetic programs. Results here do
+not establish transfer to Python packages, unannotated object operations or
+unseen application domains.
+
+1. Run the trusted CPython expression and project the same source through
+   PCC's parser, type inference and structured IR. Compare modulo 2^64 for
+   256 input tuples and four signed boundary cases. Check the entire original
+   and each selected replacement with the independent polynomial certificate.
+2. Compare three optimizers. Stock is the existing e-graph. Fixed and
+   learned each start from that result, have the same recursive Horner
+   factorization, common-subexpression reuse, 12-partition budget and
+   strict cost checks. Fixed chooses the variable dividing the most terms.
+   Learned synthesizes arithmetic programs over eight local features. Both
+   keep stock on a tie or loss. Compiler search cost is separate from the
+   generated program's cost. Record visited partitions, scored alternatives
+   and the arithmetic cost of evaluating a learned policy.
+3. Fork the first decision of each train case, simulate other choices under
+   the current policy and retain the competing costs. Rank new scoring
+   expressions using observed regret. Compare up to eight on the original
+   IR per round, for at most six rounds. Only a strict aggregate cost
+   improvement advances. Each winner optimizes the next scoring programs
+   under the same checker. This recursive step operates on the optimizer's
+   decision code. A full compiler bootstrap is a separate acceptance.
+4. Save the learning history, emitted rank function and frozen digest.
+   Open a single evaluation slot before drawing B. Reject overlaps by
+   commutative syntax shape and by normalized polynomials under all
+   argument permutations. Retain all B losses. A changed strategy needs
+   a new experiment and new inputs. Replay checks even losing trials.
+5. Measure on Darwin arm64 with the self backend. Emit independent stock
+   and fixed controls, require byte identity, then execute all five arms
+   in rotating and reversed order. Each function checks its own sum. The
+   native scoring function must agree with the host on every distinct
+   observed feature vector. Use 32,768 iterations per program at n and
+   scale by 4 and 16. Discard one warmup and collect five pairs at each size.
+   Primary metric is retired instructions per batch at 16n. Require wins
+   against both controls on both cohorts, above the worst control noise,
+   at least four of five pairs, and no resolved losses at any scale. Report
+   other gains separately if this fails. The result is an instruction
+   count, without a claim about elapsed time.
+
+## Reproduction
+
+Run from the recorded checkout. The new directory must not exist. Save the
+printed seal outside the campaign before starting the judge. The coordinator
+runs the native measurement under the normal process-tree guard and lock.
+No archive or model service is needed.
+
+```sh
+uv run --frozen python -m scripts.pcc_tune evolve train "$OUT" --count 96 --rounds 6
+uv run --frozen python -m scripts.pcc_tune evolve judge "$OUT" --seal "$SEAL" --count 96
+uv run --frozen python -m scripts.pcc_tune evolve replay "$OUT" --seal "$SEAL"
+uv run --frozen python -m scripts.pcc_tune evolve measure "$OUT" --seal "$SEAL"
+uv run --frozen python -m scripts.pcc_tune evolve audit "$OUT" --seal "$SEAL"
+```
+
+For external inputs supply `--source DIRECTORY` separately to train and
+judge. Each file must import pcc and define one four-argument function with
+a single pure return using addition, subtraction, multiplication and integer
+literals. Parameter and function names are arbitrary. Unsupported programs
+are errors. The implementation evaluates only validated arithmetic.
+
+To inspect another kernel, use `evolve apply "$OUT" --seal "$SEAL" task.py
+--emit-ir result.ll`. The portable policy consists of `frozen.json` and
+`rank.py`. Its target and digest are fixed. A new run can inherit the code
+with `evolve train "$NEW" --parent "$OUT" --parent-seal "$SEAL"`. No test
+scores are imported. For a published generated experiment, `evolve reproduce
+"$NEW" --recipe "$OUT/recipe.json" --seal "$SEAL"` re-creates both source
+sets and checks their results. This is a reproduction, not a new blind test.

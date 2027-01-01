@@ -1,0 +1,15 @@
+{
+  "schema": "pcc.improvement_candidate.v1",
+  "issue": 408,
+  "hypothesis": "A scoring program learned from missed common-factor choices can reduce instructions on new straight-line i64 Python kernels under a fixed partition budget.",
+  "mechanism": {
+    "metric": "aggregate target arithmetic cost before emission",
+    "direction": "decrease",
+    "probe": "Freeze a policy on 96 serial arithmetic programs, then compare it to stock and use-count order on 96 independently generated balanced programs without another selection."
+  },
+  "paths": ["scripts/pcc_tune.py", "scripts/tune_evolution"],
+  "commits": [],
+  "attempts": [],
+  "status": "open",
+  "next": "Run the registered two-cohort experiment and audit both native controls at three sizes."
+}

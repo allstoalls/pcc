@@ -151,6 +151,13 @@ check uses the same images and launch order, discards the warmup and reads
 retired instructions from Darwin time. It needs no idle preflight. A lower
 count justifies a timing trial and cannot establish an elapsed speedup.
 
+## Learn when to apply a transformation
+
+The [optimizer evolution experiment](pcc-tune-evolution.md) learns an
+executable factor-ranking program from alternative decisions on frozen
+IR. It holds the transformation and proof checker fixed, compares with a
+handwritten ranking, and opens independent Python inputs after selection.
+
 ## Independent ways to improve the compiler
 
 ### Reduce generated code
