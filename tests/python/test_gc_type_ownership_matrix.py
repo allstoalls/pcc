@@ -66,6 +66,7 @@ UNREGISTERED_ON_PURPOSE = {
     ("py_tuple.py", "py_tuple_new"): "empty; py_tuple_set_item registers it with the first item that needs it",
     ("py_substrate.py", "py_subs_object_root"): "the class object lives as long as the process",
     ("py_file.py", "_std_stream_new"): "the standard streams live as long as the process",
+    ("py_deferred_counts.py", "pcc_rt_deferred_alloc"): "the first settling of counts that it survives registers it",
     ("py_dlpack_runtime.py", "pcc_dlpack_metal_capsule_new"): "a DLManagedTensor; its word at 8 is a device type",
 }
 

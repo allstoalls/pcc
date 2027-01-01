@@ -51,6 +51,7 @@ from pcc.unsafe import (
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_str_forget_interned = extern("py_str_forget_interned", (c_ptr,), c_void)
 pcc_gc_release_nonterminal_tail = extern("pcc_gc_release_nonterminal_tail", (c_ptr, c_int64), c_int64)
+pcc_rt_deferred_gone = extern("pcc_rt_deferred_gone", (c_ptr,), c_void)
 pcc_gc_free_object_memory = extern("pcc_gc_free_object_memory", (c_ptr,), c_void)
 pcc_gc_free_terminal_leaf = extern("pcc_gc_free_terminal_leaf", (c_ptr,), c_int64)
 pcc_gc_granule_is_object_start = extern("pcc_gc_granule_is_object_start", (c_ptr,), c_int64)
@@ -617,6 +618,7 @@ def py_dealloc_described_layout(o) -> None:
     # until this function frees them. Sweep has cleared candidate edges;
     # ordinary terminal release clears each remaining owned reference once.
     pcc_gc_visit_object_slots(o,_described_release_slot,o)
+    pcc_rt_deferred_gone(o)
     pcc_gc_free_object_memory(o)
 
 

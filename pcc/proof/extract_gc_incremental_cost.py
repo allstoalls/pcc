@@ -55,7 +55,7 @@ FILES={
     },
     'freestanding_gc_described_layout.py': {
         '_visit_counted_slots': '72347b62f9db5ed82c10095369f8d3e89117264fcaa823bb4bacf9672ecb96a1',
-        'pcc_gc_described_visit_slots_slice': 'cf7d4d3c4f10340a6743c0104d51631111290aa51587d7989a4dd1cdd09761fe',
+        'pcc_gc_described_visit_slots_slice': '81eb124efc3f46b942cdfa55cd06e6dc96e0185ad75c181a989a4346713c5751',
     },
     'freestanding_allocator.py': {
         'pcc_allocator_object_cells_enumerate_slice': 'e817bf94b6567457551fb9827dd2e71eb2f58fd5bd015431d616e4a1b918d037',

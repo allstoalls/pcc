@@ -2234,6 +2234,7 @@ def _cross_object_signatures_part_6():
     "pcc_gc_index_reclaim_retired": ((), "c_int64"),
     "pcc_gc_reclaim_retired_index_tables": ((), "c_int64"),
     "pcc_gc_described_visit_slots_slice": (("c_ptr", "c_int64", "c_int64", "c_ptr", "c_ptr", "c_ptr"), "c_int64"),
+    "pcc_gc_deferred_visit_slots_slice": (("c_ptr", "c_int64", "c_int64", "c_ptr", "c_ptr", "c_ptr"), "c_int64"),
     "pcc_gc_visit_object_slots_slice": (
         ("c_ptr", "c_int64", "c_int64", "c_ptr", "c_ptr", "c_ptr"),
         "c_int64",

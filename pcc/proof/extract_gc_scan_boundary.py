@@ -41,7 +41,7 @@ PINS = {
         "pcc_capi_is_cext_type_tag": "72729bbc8a38a38e34081b8b45a5c1f59b09228ed257a13e81d157fd2d7dfe7b",
     },
     "freestanding_gc_described_layout.py": {
-        "pcc_gc_described_visit_slots_slice": "cf7d4d3c4f10340a6743c0104d51631111290aa51587d7989a4dd1cdd09761fe",
+        "pcc_gc_described_visit_slots_slice": "81eb124efc3f46b942cdfa55cd06e6dc96e0185ad75c181a989a4346713c5751",
         "_visit_counted_slots": "72347b62f9db5ed82c10095369f8d3e89117264fcaa823bb4bacf9672ecb96a1",
     },
 }

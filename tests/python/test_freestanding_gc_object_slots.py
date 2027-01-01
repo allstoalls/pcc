@@ -119,7 +119,7 @@ def _compile_object(tmp_path: Path, emitter: str) -> Path:
     return obj
 
 
-def _described_object(tmp_path: Path) -> Path:
+def _described_objects(tmp_path: Path) -> list[str]:
     # This is a real second owner, not a test stub for the new dispatch.
     from pcc.backend.owned_object_emit import emit_owned_object
     from tests.owned_runtime_c_fixture import runtime_ir
@@ -130,7 +130,11 @@ def _described_object(tmp_path: Path) -> Path:
     runtime_ir(owner, ir, target)
     output = tmp_path / "described.o"
     output.write_bytes(emit_owned_object(ir.read_text(),target))
-    return output
+    # No object of these programs has a descriptor of version 3, whose visitor
+    # needs the allocator (tests/python/test_deferred_counts_native.py).
+    other = tmp_path / "deferred.c"
+    other.write_text("void abort(void);\nlong pcc_gc_deferred_visit_slots_slice(void) { abort(); }\n")
+    return [str(output), str(other)]
 
 
 def _exported_symbols(source: str) -> set[str]:
@@ -281,7 +285,7 @@ int main(void) {
         encoding="utf-8",
     )
     build = subprocess.run(
-        ["clang", str(harness), str(obj), str(_described_object(tmp_path)), "-o", str(executable)],
+        ["clang", str(harness), str(obj), *_described_objects(tmp_path), "-o", str(executable)],
         capture_output=True,
         text=True,
         timeout=30,
@@ -367,7 +371,7 @@ int main(void) {
         encoding="utf-8",
     )
     build = subprocess.run(
-        ["clang", str(harness), str(obj), str(_described_object(tmp_path)), "-o", str(executable)],
+        ["clang", str(harness), str(obj), *_described_objects(tmp_path), "-o", str(executable)],
         capture_output=True,
         text=True,
         timeout=30,
@@ -522,7 +526,7 @@ int main(void) {
         encoding="utf-8",
     )
     build = subprocess.run(
-        ["clang", str(harness), str(obj), str(_described_object(tmp_path)), "-o", str(executable)],
+        ["clang", str(harness), str(obj), *_described_objects(tmp_path), "-o", str(executable)],
         capture_output=True,
         text=True,
         timeout=30,
@@ -641,7 +645,7 @@ int main(void) {
         encoding="utf-8",
     )
     build = subprocess.run(
-        ["clang", str(harness), str(obj), str(_described_object(tmp_path)), "-o", str(executable)],
+        ["clang", str(harness), str(obj), *_described_objects(tmp_path), "-o", str(executable)],
         capture_output=True,
         text=True,
         timeout=30,

@@ -9,7 +9,7 @@ from pcc.proof import extract_described_fixed as extract
 from pcc.proof.described_fixed_slots import amd64_actual_slots, arm64_actual_slots
 from pcc.proof.memory import At, Count, Field, Link, Null
 from pcc.proof.prelude import Cons, Nil
-from pcc.proof.described_fixed_slots_source import described_counted_branch, fixed_extent_projection, fixed_bind_trace, Write
+from pcc.proof.described_fixed_slots_source import described_counted_branch, described_deferred_branch, fixed_extent_projection, fixed_bind_trace, Write
 from pcc.proof.session import CheckError, Session
 from tests.proof.support import confirm_natively
 
@@ -86,6 +86,8 @@ def mutate_source_function(text, function, old, new):
      "ptr_is_null(load_ptr(owner, _OBJECT_DESCRIPTOR_OFFSET)) != 0"),
     ("if load_i64(descriptor, 0) == _COUNTED_VERSION:", "if load_i64(descriptor, 0) == _DESC_VERSION:"),
     ("_COUNTED_VERSION = 2", "_COUNTED_VERSION = 1"),
+    ("if load_i64(descriptor, 0) == _DEFERRED_VERSION:", "if load_i64(descriptor, 0) != _DEFERRED_VERSION:"),
+    ("_DEFERRED_VERSION = 3", "_DEFERRED_VERSION = 1"),
     ("total: i64 = fixed_refs + element_refs * load_i64(owner, _OBJECT_REPEAT_COUNT_OFFSET)",
      "total: i64 = fixed_refs + element_refs * load_i64(descriptor, _OBJECT_REPEAT_COUNT_OFFSET)"),
     ("if value != 0 and (value & 3) == 0:", "if value != 0 and (value & 3) != 0:"),
@@ -104,16 +106,17 @@ def test_fixed_extractor_refuses_unreviewed_source(tmp_path, old, new):
         extract.translate(changed)
 
 
-def test_validated_v1_never_takes_counted_branch():
-    assert not described_counted_branch(1)
-    assert described_counted_branch(2)
+@pytest.mark.parametrize("branch,version", [(described_counted_branch, 2), (described_deferred_branch, 3)])
+def test_validated_v1_never_takes_another_branch(branch, version):
+    assert [branch(number) for number in range(5)] == [number == version for number in range(5)]
     # Even a hypothetical re-extraction that made version 1 take the counted
     # path would invalidate the checked claim, not merely change the receipt.
     source = extract.translate()
-    assert source.count("return version == 2") == 1
+    returned = f"return version == {version}"
+    assert source.count(returned) == 1
     session = Session()
     session._check_source("<wrong-dispatch>", "pcc.proof.described_fixed_slots_source",
-                          source.replace("return version == 2", "return version == 1"))
+                          source.replace(returned, "return version == 1"))
     with pytest.raises(CheckError) as error:
         session.load("pcc.proof.described_fixed_slots")
     assert Path(error.value.path).name == "described_fixed_slots.py"
