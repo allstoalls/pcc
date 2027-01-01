@@ -681,6 +681,11 @@
       "id": "language.return-annotations",
       "title": "Function definitions: annotations",
       "url": "https://docs.python.org/3.15/reference/compound_stmts.html#function-definitions"
+    },
+    {
+      "id": "expressions.power",
+      "title": "The power operator",
+      "url": "https://docs.python.org/3.15/reference/expressions.html#the-power-operator"
     }
   ],
   "features": [
@@ -6117,6 +6122,36 @@
           {
             "path": "pcc/frontends/python/type_infer.py",
             "sha256": "774c4d970c43b6f87435f055eef2e944066bc0e45482d635d478200b4a5c20f5"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.numbers.kinds-at-run-time",
+      "title": "Numbers keep the kind of their value",
+      "chapter_ids": [
+        "expressions.power"
+      ],
+      "scope": "A power of a power, of literals, names, calls and augmented assignments, asks both operands for their kind at run time: an int to a negative exponent is a float there. |, ^ and & of bool operands and their augmented forms take results of functions of other modules that are annotated bool, and give what the function returned where that is no bool. A parameter annotated float that the body also binds to an int or another object keeps that object. Two differences from CPython remain: an int given to such a parameter becomes a float, and arithmetic on a local variable that holds the float of an int power with a negative variable exponent raises TypeError.",
+      "tests": [
+        "tests/python/test_numbers_keep_their_kind.py::test_numbers_are_those_of_cpython",
+        "tests/python/test_nested_power_slot_boundary.py::test_outer_power_of_a_power_goes_through_the_runtime",
+        "tests/python/test_nested_power_slot_boundary.py::test_real_consumers_take_the_runtime_power"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:7e09c402615598c27afb08e0f707193ad694e2d88a3aeb9e2c4f78af77850974",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/binary_op_lowering.py",
+            "sha256": "09b9c8053c9ab8320302d232ad66d7b64508875faa355ff65d6c250b5c1ca9b4"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/exact_int_lowering.py",
+            "sha256": "bf7716c1bddad621299d77faa381fb7455054d2b2e98eef8c439b38e85a79283"
           }
         ]
       },

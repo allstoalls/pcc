@@ -182,7 +182,7 @@ from pcc.frontends.python.pipeline_import_policy import dataclasses_field_bindin
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.exact_int_lowering import (
     allocate_forced_exact_int_locals,
-    bind_forced_exact_int_parameter,
+    bind_planned_object_parameter,
     collect_function_bindings,
     forced_exact_int_local_names,
     mixed_scalar_object_local_names,
@@ -5684,7 +5684,7 @@ class ClassLowering:
                         ir_arg, ast_arg, ir_ty, bind_ty,
                     ):
                         continue
-                    if bind_forced_exact_int_parameter(
+                    if bind_planned_object_parameter(
                         parent,
                         ast_arg,
                         ir_arg,
@@ -5750,7 +5750,7 @@ class ClassLowering:
                     recv_bind_ty,
                 ):
                     pass
-                elif runtime_args and bind_forced_exact_int_parameter(
+                elif runtime_args and bind_planned_object_parameter(
                     parent,
                     runtime_args[0],
                     recv_arg,
@@ -5801,7 +5801,7 @@ class ClassLowering:
                         ir_arg, ast_arg, ir_ty, bind_ty,
                     ):
                         continue
-                    if bind_forced_exact_int_parameter(
+                    if bind_planned_object_parameter(
                         parent,
                         ast_arg,
                         ir_arg,

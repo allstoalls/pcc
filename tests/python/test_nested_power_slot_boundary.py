@@ -1,18 +1,16 @@
-"""Fail closed before a visible float-capable power reaches an int kernel.
+"""A power of a power takes the kind of the inner result at run time.
 
-This is bounded expression provenance and owned-IR evidence, not general
-power dispatch or native qualification. Names, aliases and callback returns
-can hide value provenance; those still require an actual runtime-tag owner.
+An int to a negative exponent is a float, so an expression that inference
+types int can hold one. py_int_pow and py_obj_pow look at both operands; the
+programs of test_numbers_keep_their_kind.py compare the values with CPython.
 """
 from __future__ import annotations
 
 import pytest
 
-from pcc.frontends.python.codegen.errors import L1CodegenError
 from tests.owned_ir_validation import verify_ir_text
 from tests.python.test_dynamic_power_comparison_boundary import assert_rooted_power
 from tests.python.test_slot_call_operand_roots import (
-    SlotProbeCodegen,
     _emit,
     _probe_function,
 )
@@ -34,33 +32,22 @@ def _source(expression):
             "    return slot_operand_probe(" + expression + ")\n")
 
 
+POWERS = ("py_int_pow", "py_obj_pow")
+
+
+def _power_calls(text):
+    from tests.python.test_slot_call_operand_roots import _calls
+
+    return [len(_calls(text, name)) for name in POWERS]
+
+
 @pytest.mark.parametrize("outer", OUTER)
-@pytest.mark.parametrize("inner", INNER)
+@pytest.mark.parametrize("inner", INNER + ("base ** exponent", "pow(base, exponent)"))
 @pytest.mark.parametrize("wrapper", WRAPPERS)
-def test_visible_float_capable_power_never_reaches_outer_integer_kernel(
-    monkeypatch, outer, inner, wrapper,
-):
-    expression = outer.format(value=wrapper.format(power=inner))
-    calls = []
-    original = SlotProbeCodegen._slot_call_runtime_call
-
-    def record(self, runtime_name, *args, **kwargs):
-        calls.append(runtime_name)
-        return original(self, runtime_name, *args, **kwargs)
-
-    monkeypatch.setattr(SlotProbeCodegen, "_slot_call_runtime_call", record)
-    with pytest.raises(L1CodegenError, match="power operand may be non-integer.*generic power dispatch"):
-        _emit(_source(expression))
-    # Reject the unsupported outer consumer before evaluating either nested
-    # operand, rather than letting its integer-layout helper see a float.
-    assert "py_int_pow" not in calls
-
-
-@pytest.mark.parametrize("inner", ("base ** exponent", "pow(base, exponent)"))
-@pytest.mark.parametrize("outer", OUTER)
-def test_dynamic_inner_power_also_needs_a_result_kind_proof(inner, outer):
-    with pytest.raises(L1CodegenError, match="power operand may be non-integer.*generic power dispatch"):
-        _emit(_source(outer.format(value=inner)))
+def test_outer_power_of_a_power_goes_through_the_runtime(outer, inner, wrapper):
+    text = _emit(_source(outer.format(value=wrapper.format(power=inner))))
+    verify_ir_text(text)
+    assert sum(_power_calls(_probe_function(text))) == 2
 
 
 @pytest.mark.parametrize("expression,powers,expected", (
@@ -116,7 +103,7 @@ def test_supported_power_values_keep_their_owned_route(expression, powers, expec
     "2 ** (2 ** -1)", "pow(2, pow(2, -1))",
 ))
 @pytest.mark.parametrize("consumer", ("return", "assignment", "argument", "default", "comparison"))
-def test_real_consumers_reject_before_their_integer_power_path(expression, consumer):
+def test_real_consumers_take_the_runtime_power(expression, consumer):
     from tests.python.test_lambda_constructor_roots import emit
 
     prefix = "def take(*, value, **extras):\n    return value\n"
@@ -127,47 +114,14 @@ def test_real_consumers_reject_before_their_integer_power_path(expression, consu
         "default": "    def target(value=" + expression + "):\n        return value\n    return target()\n",
         "comparison": "    return " + expression + " < 1.0\n",
     }
-    with pytest.raises(L1CodegenError, match="power operand may be non-integer.*generic power dispatch"):
-        emit(prefix + "def probe():\n" + bodies[consumer])
-
-
-@pytest.mark.usefixtures("host_compiler")
-@pytest.mark.parametrize("expression", ("(2 ** -1) ** -1", "pow(pow(2, -1), -1)"))
-def test_pipeline_rejects_reported_nested_power(tmp_path, monkeypatch, expression):
-    from tests.python.test_dynamic_power_comparison_boundary import compile_ir
-
-    source = "def probe():\n    value = " + expression + "\n    return value\n"
-    with pytest.raises(L1CodegenError, match="power operand may be non-integer.*generic power dispatch"):
-        compile_ir(tmp_path, monkeypatch, source, "nested_power")
-
-
-@pytest.mark.parametrize("name,parameters", (
-    ("_guard_integer_power_operand_provenance", ("self", "lhs", "rhs")),
-    ("_slot_call_power_provenance_expr", ("self", "expr")),
-))
-def test_guard_host_and_native_method_contracts_match(name, parameters):
-    from inspect import Parameter, signature
-    from pcc.frontends.python.codegen._l1_codegen_static_methods import L1_CODEGEN_STATIC_METHODS
-    from pcc.frontends.python.codegen.host_contract import L1_CODEGEN_HOST_METHODS
-    from pcc.frontends.python.codegen.layer1 import L1CodeGen
-    from pcc.frontends.python.codegen.layer1_support import _default_native_module_exports
-
-    assert name in L1_CODEGEN_HOST_METHODS
-    static = {entry["name"]: entry for entry in L1_CODEGEN_STATIC_METHODS}
-    exports = _default_native_module_exports("pcc.frontends.python.codegen.layer1")
-    native = {entry["name"]: entry for entry in exports["pcc.frontends.python.codegen.layer1"]["L1CodeGen"]["methods"]}
-    assert static[name] == native[name]
-    assert tuple(item["name"] for item in static[name]["call_sig"]) == parameters
-    assert all(item["kind"] == "pos" and not item["has_default"] for item in static[name]["call_sig"])
-    actual = signature(getattr(L1CodeGen, name)).parameters
-    assert tuple(actual) == parameters
-    assert all(item.kind == Parameter.POSITIONAL_OR_KEYWORD
-               and item.default == Parameter.empty for item in actual.values())
+    text = emit(prefix + "def probe():\n" + bodies[consumer])
+    verify_ir_text(text)
+    assert sum(_power_calls(text)) == 2
 
 
 @pytest.mark.parametrize("target", ("name", "attribute", "subscript"))
 @pytest.mark.parametrize("exponent", ("2 ** -1", "pow(2, -1)", "(2 ** -1) + 1"))
-def test_augmented_power_rejects_visible_noninteger_exponent(target, exponent):
+def test_augmented_power_takes_a_noninteger_exponent(target, exponent):
     from tests.python.test_lambda_constructor_roots import emit
 
     prefix = ""
@@ -180,8 +134,7 @@ def test_augmented_power_rejects_visible_noninteger_exponent(target, exponent):
         setup, name = "    value = 2\n", "value"
     source = (prefix + "def probe():\n" + setup + "    " + name
               + " **= " + exponent + "\n    return " + name + "\n")
-    with pytest.raises(L1CodegenError, match="power operand may be non-integer.*generic power dispatch"):
-        emit(source)
+    verify_ir_text(emit(source))
 
 
 @pytest.mark.parametrize("target", ("name", "attribute", "subscript"))
@@ -209,7 +162,7 @@ def test_augmented_power_keeps_proven_integer_exponent(target, exponent):
 
 @pytest.mark.parametrize("kind,value", (("int", "2"), ("float", "2.0"), ("complex", "2j")))
 @pytest.mark.parametrize("target", ("attribute", "subscript"))
-def test_dynamic_augmented_power_cannot_trust_target_annotation(kind, value, target):
+def test_augmented_power_of_an_annotated_target(kind, value, target):
     from tests.python.test_lambda_constructor_roots import emit
 
     if target == "attribute":
@@ -218,8 +171,7 @@ def test_dynamic_augmented_power_cannot_trust_target_annotation(kind, value, tar
     else:
         source = ("def probe():\n    box = [" + value + "]\n"
                   "    box[0] **= 2 ** -1\n    return box[0]\n")
-    with pytest.raises(L1CodegenError, match="power operand may be non-integer.*generic power dispatch"):
-        emit(source)
+    verify_ir_text(emit(source))
 
 
 @pytest.mark.parametrize("target", ("name", "typed-self"))
@@ -274,7 +226,7 @@ def test_augmented_power_preserves_actual_float_target_route(target):
     "pow(value, 2 ** -1)", "pow(2 ** -1, value)",
 ))
 @pytest.mark.parametrize("consumer", ("return", "assignment", "argument", "comparison"))
-def test_dynamic_peer_does_not_hide_visible_power_provenance(expression, consumer):
+def test_dynamic_peer_decides_the_power_by_its_tag(expression, consumer):
     from tests.python.test_lambda_constructor_roots import emit
 
     prefix = "def take(*, value, **extras):\n    return value\n"
@@ -284,8 +236,9 @@ def test_dynamic_peer_does_not_hide_visible_power_provenance(expression, consume
         "argument": "    return take(value=" + expression + ")\n",
         "comparison": "    return " + expression + " < 1.0\n",
     }
-    with pytest.raises(L1CodegenError, match="power operand may be non-integer.*generic power dispatch"):
-        emit(prefix + "def probe(value):\n" + bodies[consumer])
+    text = emit(prefix + "def probe(value):\n" + bodies[consumer])
+    verify_ir_text(text)
+    assert _power_calls(text) == [1, 1]
 
 
 @pytest.mark.parametrize("peer", ("value", "(value + 0j)"))

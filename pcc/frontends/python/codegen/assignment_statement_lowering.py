@@ -28,7 +28,6 @@ from pcc.frontends.python.py_ast import (
     BytesType,
     Call,
     ClassType,
-    ComplexType,
     DictExpr,
     DictType,
     DynType,
@@ -389,9 +388,6 @@ def _emit_local_augassign(host, stmt, op, slot):
 
 def _emit_rooted_name_augassign(host, stmt, op, declared):
     """Own both operands and replace the binding through the root protocol."""
-    if (op == "**" and not isinstance(stmt.target.ty, (FloatType, ComplexType))
-            and not isinstance(stmt.value.ty, (FloatType, ComplexType))):
-        host._guard_integer_power_operand_provenance(stmt.target, stmt.value)
     slot = _updated_local_slot(host, stmt, op)
     if slot is not None:
         _emit_local_augassign(host, stmt, op, slot)
@@ -2569,13 +2565,6 @@ class AssignmentStatementLoweringMixin:
                     alloca,
                     name=self._fresh(stmt.target.ident),
                 )
-            # Match the types actually passed to the numeric dispatcher;
-            # a float/complex RHS selects that route even for an int target.
-            if (op_bare == "**" and not isinstance(declared_ty, (FloatType, ComplexType))
-                    and not isinstance(stmt.value.ty, (FloatType, ComplexType))
-                    and not self._expr_looks_cpython(stmt.target)
-                    and not self._expr_looks_cpython(stmt.value)):
-                self._guard_integer_power_operand_provenance(stmt.target, stmt.value)
             # If the augassign target holds a CPython value (e.g. ``a`` after
             # ``a = np.ones(3)``), the freshly loaded ``cur`` is a new SSA value
             # that is not in ``_cpy_values`` even though the variable is cpy
@@ -2643,10 +2632,6 @@ class AssignmentStatementLoweringMixin:
             )
             return
         if isinstance(stmt.target, Subscript):
-            # These branches erase both operand types to dyn before their
-            # numeric dispatcher, regardless of the inferred element type.
-            if op_bare == "**":
-                self._guard_integer_power_operand_provenance(stmt.target, stmt.value)
             # ``d[k] += rhs`` → d[k] = d[k] <op> rhs
             obj_val = self._emit_expr(stmt.target.obj)
             obj_ty = stmt.target.obj.ty
@@ -2819,12 +2804,6 @@ class AssignmentStatementLoweringMixin:
             if isinstance(target.ty, FloatType) and not isinstance(stmt.value.ty, (IntType, FloatType, BoolType)):
                 # The other operand can make the result something else.
                 typed_self = False
-            # Only the typed-self branch keeps these numeric types. Other
-            # attribute branches pass dyn/dyn, including float annotations.
-            if op_bare == "**" and (not typed_self or (
-                    not isinstance(target.ty, (FloatType, ComplexType))
-                    and not isinstance(stmt.value.ty, (FloatType, ComplexType)))):
-                self._guard_integer_power_operand_provenance(target, stmt.value)
             object_int_field = (
                 typed_self and isinstance(target.ty, IntType)
                 and self._int_expr_needs_exact_object_boundary(target)

@@ -636,7 +636,7 @@ def _part_53(out):
     _append_method(out, '_emit_slot_call_operand_lowered', (('self', 'pos', False), ('expr', 'pos', False), ('label', 'pos', False), ('borrow_stable', 'pos', True), ('callee', 'pos', True)))
     _append_method(out, '_ordinary_call_needs_runtime_binding', (('self', 'pos', False), ('expr', 'pos', False), ('fd', 'pos', False), ('skip_self', 'pos', True), ('require_object_result', 'pos', True)))
     _append_method(out, '_super_call_needs_runtime_binding', (('self', 'pos', False), ('args', 'pos', False), ('kwargs', 'pos', False), ('fd', 'pos', False), ('skip_self', 'pos', False)))
-    _append_method(out, '_emit_runtime_bound_user_call', (('self', 'pos', False), ('expr', 'pos', False), ('name', 'pos', False), ('fn', 'pos', False), ('return_type', 'pos', True), ('', 'kw_only', False), ('loaded_positional_method', 'kw_only', True), ('method_receiver', 'kw_only', True)))
+    _append_method(out, '_emit_runtime_bound_user_call', (('self', 'pos', False), ('expr', 'pos', False), ('name', 'pos', False), ('fn', 'pos', False), ('return_type', 'pos', True), ('', 'kw_only', False), ('loaded_positional_method', 'kw_only', True), ('method_receiver', 'kw_only', True), ('operation', 'kw_only', True)))
 
 
 def _part_54(out):
@@ -806,29 +806,27 @@ def _part_68(out):
 
 def _part_69(out):
     _append_method(out, '_slot_call_status_report_helper', (('self', 'pos', False),))
-    _append_method(out, '_guard_integer_power_operand_provenance', (('self', 'pos', False), ('lhs', 'pos', False), ('rhs', 'pos', False)))
-    _append_method(out, '_slot_call_power_provenance_expr', (('self', 'pos', False), ('expr', 'pos', False)))
     _append_method(out, '_shared_return_pinned_cleanup', (('self', 'pos', False), ('slots', 'pos', False), ('target', 'pos', False)))
     _append_method(out, '_has_one_exit', (('self', 'pos', False),))
     _append_method(out, '_one_exit', (('self', 'pos', False),))
     _append_method(out, '_return_by_one_exit', (('self', 'pos', False), ('value', 'pos', False), ('skip_name', 'pos', False)))
     _append_method(out, '_emit_frame_rooted_object_compare', (('self', 'pos', False), ('expr', 'pos', False)))
+    _append_method(out, '_frame_root_slot_for_operand', (('self', 'pos', False), ('expr', 'pos', False)))
+    _append_method(out, '_emit_frame_rooted_membership', (('self', 'pos', False), ('expr', 'pos', False), ('runtime_name', 'pos', False)))
 
 
 def _part_70(out):
-    _append_method(out, '_frame_root_slot_for_operand', (('self', 'pos', False), ('expr', 'pos', False)))
-    _append_method(out, '_emit_frame_rooted_membership', (('self', 'pos', False), ('expr', 'pos', False), ('runtime_name', 'pos', False)))
     _append_method(out, '_try_inline_error_edge', (('self', 'pos', False), ('condition', 'pos', False), ('target', 'pos', False), ('span', 'pos', False), ('payload', 'pos', False)))
     _append_method(out, '_failure_report_helper', (('self', 'pos', False), ('attribute', 'pos', False)))
     _append_method(out, '_emit_failure_report', (('self', 'pos', False), ('text', 'pos', False), ('span', 'pos', False), ('attribute', 'pos', False)))
     _append_method(out, '_emit_attribute_failure', (('self', 'pos', False), ('failed', 'pos', False), ('attr_name', 'pos', False), ('span', 'pos', False), ('setting', 'pos', False), ('release_on_error', 'pos', True), ('module_name', 'pos', True)))
     _append_method(out, '_emit_error_releases', (('self', 'pos', False), ('values', 'pos', False)))
     _append_method(out, '_branch_with_exception', (('self', 'pos', False), ('span', 'pos', False)))
+    _append_method(out, '_fn_err_exit_empties_operands', (('self', 'pos', False), ('target', 'pos', False)))
+    _append_method(out, '_fn_err_exit_empty_operand', (('self', 'pos', False), ('slot', 'pos', False)))
 
 
 def _part_71(out):
-    _append_method(out, '_fn_err_exit_empties_operands', (('self', 'pos', False), ('target', 'pos', False)))
-    _append_method(out, '_fn_err_exit_empty_operand', (('self', 'pos', False), ('slot', 'pos', False)))
     _append_method(out, '_call_is_int_builtin', (('self', 'pos', False), ('expr', 'pos', False)))
     _append_method(out, '_stands_for_c_code', (('self', 'pos', False),))
     _append_method(out, '_module_source_filename', (('self', 'pos', False),))

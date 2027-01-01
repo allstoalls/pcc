@@ -75,7 +75,7 @@ from pcc.frontends.python.codegen.literal_lowering import emit_static_aggregate_
 from pcc.frontends.python.codegen.str_default_cells import str_default_cell_ref
 from pcc.frontends.python.codegen.exact_int_lowering import (
     allocate_forced_exact_int_locals,
-    bind_forced_exact_int_parameter,
+    bind_planned_object_parameter,
     collect_function_bindings,
     forced_exact_int_local_names,
     mixed_scalar_object_local_names,
@@ -1576,7 +1576,7 @@ class UserFunctionLoweringMixin:
                 )
                 if contract_tag is not None:
                     contract_checks.append((ir_arg, ast_arg, contract_tag))
-                if bind_forced_exact_int_parameter(
+                if bind_planned_object_parameter(
                     self,
                     ast_arg,
                     ir_arg,

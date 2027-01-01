@@ -425,6 +425,7 @@ def mixed_scalar_object_local_names(host, fd: FuncDef, global_names, binding_typ
 
     scalar_bindings = set()
     float_bindings = None
+    int_bindings = set()
     object_bindings = set()
     order = []
     seen = set()
@@ -443,6 +444,8 @@ def mixed_scalar_object_local_names(host, fd: FuncDef, global_names, binding_typ
         elif isinstance(binding_ty, IntType):
             # An int binding is an object only when ints are boxed; either way
             # the int planner owns that name.
+            if binding_ty.name == "int":
+                int_bindings.add(name)
             continue
         elif host._is_object(binding_ty):
             object_bindings.add(name)
@@ -450,6 +453,8 @@ def mixed_scalar_object_local_names(host, fd: FuncDef, global_names, binding_typ
     if (float_bindings and not getattr(host, "_runtime_port_module", False)
             and not getattr(host, "_module_has_c_abi_export", False)):
         object_bindings.update(_observed_float_locals(fd.body, float_bindings))
+        # ``size = 12`` leaves an int in a parameter annotated float.
+        object_bindings.update(float_bindings & int_bindings)
     out = []
     for name in order:
         if name in scalar_bindings and name in object_bindings:
@@ -560,17 +565,24 @@ def forced_exact_int_local_names(
     return tuple(name for name in ordered_names if name in forced_lookup)
 
 
-def bind_forced_exact_int_parameter(
+def bind_planned_object_parameter(
     host,
     ast_arg,
     ir_arg,
     ir_ty,
     bind_ty,
 ) -> bool:
-    """Bind a planned exact-int parameter as one owned, rooted object local."""
-    if not isinstance(bind_ty, IntType):
-        return False
-    if not host._exact_int_env_flags.get(ast_arg.name, False):
+    """Bind a parameter that its function's plan keeps in an object slot as
+    one owned, rooted object local: an exact int, or a float or bool that the
+    body also binds to another kind of value."""
+    local_ty = bind_ty
+    if isinstance(bind_ty, (FloatType, BoolType)):
+        if (isinstance(ir_ty, ir.PointerType) or ast_arg.name not in host._planned_object_local_names
+                or getattr(host, "_runtime_port_module", False)
+                or getattr(host, "_module_has_c_abi_export", False)):
+            return False
+        local_ty = DynType(name="dyn")
+    elif not isinstance(bind_ty, IntType) or not host._exact_int_env_flags.get(ast_arg.name, False):
         return False
 
     if isinstance(ir_ty, ir.PointerType):
@@ -596,7 +608,7 @@ def bind_forced_exact_int_parameter(
         init_null=True,
     )
     host.builder.store(param_value, slot)
-    host.env[ast_arg.name] = (slot, _CSTR, bind_ty)
+    host.env[ast_arg.name] = (slot, _CSTR, local_ty)
     host._owned_local_names.add(ast_arg.name)
     host._owned_local_has_value.add(ast_arg.name)
     host._ensure_local_gc_frame_root(
@@ -787,8 +799,6 @@ class ExactIntLoweringMixin:
                 and isinstance(expr.rhs.ty, (IntType, BoolType))
             ):
                 return None
-            if expr.op == "**":
-                self._guard_integer_power_operand_provenance(expr.lhs, expr.rhs)
             lhs = self._emit_exact_int_operand_object(expr.lhs)
             lhs_owned = (
                 isinstance(lhs.type, ir.PointerType)
