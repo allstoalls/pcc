@@ -892,6 +892,7 @@ def test_capi_report_is_json_ready():
         "PyObject_GenericSetDict",
         "Py_Version",
         "PyType_GetFullyQualifiedName",
+        "PyType_GetDict",
         "PyType_FromMetaclass",
         "PyObject_DelAttr",
         "PyObject_DelAttrString",

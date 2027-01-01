@@ -22,7 +22,7 @@ Owned surface (stable C ABI names):
   pcc_capi_super_start, pcc_capi_super_getattr,
   pcc_capi_type_object_repr, pcc_capi_cext_object_type_name,
   PyType_GetName, PyType_GetQualName, PyType_GetModuleName,
-  PyType_GetFullyQualifiedName, pcc_capi_descriptor_getattro,
+  PyType_GetFullyQualifiedName, PyType_GetDict, pcc_capi_descriptor_getattro,
   pcc_capi_descriptor_call, pcc_capi_descriptor_dealloc
 """
 
@@ -110,6 +110,7 @@ PyTuple_GetItem = extern("PyTuple_GetItem", (c_ptr, c_int64), c_ptr)
 PyUnicode_AsUTF8 = extern("PyUnicode_AsUTF8", (c_ptr,), c_ptr)
 PyLong_FromUnsignedLong = extern("PyLong_FromUnsignedLong", (c_int64,), c_ptr)
 PyDictProxy_New = extern("PyDictProxy_New", (c_ptr,), c_ptr)
+PyDict_Update = extern("PyDict_Update", (c_ptr, c_ptr), c_int32)
 PyObject_GenericGetAttr = extern("PyObject_GenericGetAttr", (c_ptr, c_ptr), c_ptr)
 pcc_capi_raise_joined = extern(
     "pcc_capi_raise_joined", (c_int64, c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_void
@@ -1203,6 +1204,26 @@ def PyType_GetModuleName(type_object) -> c_ptr:
 @c_abi_typed_export("PyType_GetFullyQualifiedName", "ptr", ("ptr",))
 def PyType_GetFullyQualifiedName(type_object) -> c_ptr:
     return _type_display_text(type_object, cstr(""), 0, cstr(""), 0, 1, 46)
+
+
+@c_abi_typed_export("PyType_GetDict", "ptr", ("ptr",))
+def PyType_GetDict(type_object) -> c_ptr:
+    """NEW reference to what the type itself defines, as a dict to read: that
+    of a C type, or a copy for a class or a builtin type, which hold theirs in
+    other ways."""
+    type_dict = load_ptr(type_object, 272)  # tp_dict
+    if not ptr_is_null(type_dict) and pcc_capi_type_has_class(type_object) == 0:
+        py_incref(type_dict)
+        return type_dict
+    namespace = py_obj_getattr(pcc_capi_type_to_value(type_object), cstr("__dict__"))
+    if ptr_is_null(namespace):
+        return null()
+    copied = py_dict_new()
+    if not ptr_is_null(copied) and PyDict_Update(copied, namespace) != 0:
+        py_decref(copied)
+        copied = null()
+    py_decref(namespace)
+    return copied
 
 
 @c_abi_typed_export("pcc_capi_type_name_with_colon", "ptr", ("ptr",))

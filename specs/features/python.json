@@ -656,6 +656,11 @@
       "id": "capi.types",
       "title": "Python/C API: type objects",
       "url": "https://docs.python.org/3.15/c-api/type.html"
+    },
+    {
+      "id": "capi.type-dict",
+      "title": "What a type itself defines",
+      "url": "https://docs.python.org/3.15/c-api/type.html#c.PyType_GetDict"
     }
   ],
   "features": [
@@ -5891,6 +5896,47 @@
           {
             "path": "pcc/stdlib/_pcc_reduce.py",
             "sha256": "7ae08fe5fa8f00fe114a553c4a642f480a321d7a936d1eded3699564c7772658"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.capi-type-dict",
+      "title": "What a type defines and the size of a dictionary",
+      "chapter_ids": [
+        "capi.type-dict"
+      ],
+      "scope": "PyType_GetDict of an extension type gives its dictionary. Of a Python class or a builtin type it gives a new dictionary with the same names, so a change of that dictionary does not change the class. Py_SIZE of a dictionary is the number of its items.",
+      "tests": [
+        "tests/python/test_capi_type_dict.py::test_cpython_type_dict",
+        "tests/python/test_capi_type_dict.py::test_native_type_dict"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:6f22c6dfe2a5564c13de644bf0057ccac465fd6e703db6c2bef0f43c834f90b7",
+        "sources": [
+          {
+            "path": "pcc/driver/cli_bootstrap.py",
+            "sha256": "1e1543b8b8b78d51e285c55a561c3ac80346cdc266ffec403dcc3bb7e43bf682"
+          },
+          {
+            "path": "pcc/frontends/c/capi_surface.py",
+            "sha256": "a4e8e9227e78462e1327e016fba413c11a44d6b3cd4192de7b8fed4fff0dcf75"
+          },
+          {
+            "path": "pcc/include/python/Python.h",
+            "sha256": "d1d4b507a6895512a4884c2974f670b2ea2a829454415b403f132b578e520cfe"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_type_descriptor_runtime.py",
+            "sha256": "6bcf62b2f3f9fa3f74ed8a2cf0f4fd8aeebf851c34f346750a7fe7f0456464bc"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_type_runtime.py",
+            "sha256": "e60b4fa13c88158741d7a8cca6a2964f198e509b5ecb3c1ae9f2920ed2ad86dc"
           }
         ]
       },

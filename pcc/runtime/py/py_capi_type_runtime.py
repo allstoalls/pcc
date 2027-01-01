@@ -136,6 +136,7 @@ py_type_builtin = extern("py_type_builtin", (c_ptr,), c_ptr)
 py_subs_object_root = extern("py_subs_object_root", (), c_ptr)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 py_list_len = extern("py_list_len", (c_ptr,), c_int64)
+py_dict_len = extern("py_dict_len", (c_ptr,), c_int64)
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
 py_str_len = extern("py_str_len", (c_ptr,), c_int64)
 py_bytes_len = extern("py_bytes_len", (c_ptr,), c_int64)
@@ -1264,6 +1265,8 @@ def pcc_capi_size(o) -> int:
         return py_list_len(o)
     if tag == PY_TYPE_TUPLE:  # PY_TYPE_TUPLE
         return py_tuple_len(o)
+    if tag == PY_TYPE_DICT:  # CPython keeps the number of a dict's items in the place of a size.
+        return py_dict_len(o)
     if tag == PY_TYPE_STR:  # PY_TYPE_STR
         return py_str_len(o)
     if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY or tag == PY_TYPE_MEMORYVIEW:  # BYTES / BYTEARRAY / MEMORYVIEW
@@ -1283,6 +1286,9 @@ def pcc_capi_size(o) -> int:
     held = py_list_payload(o)
     if not ptr_is_null(held):
         return py_list_len(held)
+    held = py_dict_payload(o)
+    if not ptr_is_null(held):
+        return py_dict_len(held)
     return 0
 
 
@@ -1400,6 +1406,7 @@ py_bytearray_payload = extern("py_bytearray_payload", (c_ptr,), c_ptr)
 py_bytes_payload = extern("py_bytes_payload", (c_ptr,), c_ptr)
 py_complex_payload = extern("py_complex_payload", (c_ptr,), c_ptr)
 py_list_payload = extern("py_list_payload", (c_ptr,), c_ptr)
+py_dict_payload = extern("py_dict_payload", (c_ptr,), c_ptr)
 py_tuple_payload = extern("py_tuple_payload", (c_ptr,), c_ptr)
 py_complex_new = extern("py_complex_new", (c_double, c_double), c_ptr)
 PyFloat_AsDouble = extern("PyFloat_AsDouble", (c_ptr,), c_double)

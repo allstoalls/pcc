@@ -474,6 +474,7 @@ _DEFAULT_SYMBOLS = (
     CApiSymbol("PyObject_GenericSetDict", "object.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("Py_Version", "pylifecycle.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyType_GetFullyQualifiedName", "object.h", CApiPriority.RUNTIME_CORE, True),
+    CApiSymbol("PyType_GetDict", "object.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyType_GetName", "object.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyType_GetQualName", "object.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyType_GetModuleName", "object.h", CApiPriority.RUNTIME_CORE, True),

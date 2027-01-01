@@ -911,6 +911,7 @@ PyObject *PyType_GetName(PyTypeObject *type);
 PyObject *PyType_GetQualName(PyTypeObject *type);
 PyObject *PyType_GetModuleName(PyTypeObject *type);
 PyObject *PyType_GetFullyQualifiedName(PyTypeObject *type);
+PyObject *PyType_GetDict(PyTypeObject *type);
 PyObject *PyType_FromModuleAndSpec(
     PyObject *module,
     PyType_Spec *spec,
