@@ -550,8 +550,8 @@ What is not covered:
   numerals. What is proved about them stands in the next sections, apart from
   these rules.
 - That every reduction of a typed term ends is not proved. That some reduction
-  ends in a normal term is, in "Every typed term has a normal form" below.
-  `infer` still takes a bound on its steps and is not proved to decide typing.
+  ends in a normal term is, in "Every typed term has a normal form" below, and
+  "The core rules, decided" uses it in place of the bound that `infer` takes.
 - `kernel.py` and `machine.py` are compared with the proved checker by tests,
   not by a proof about their source. Two of the kernel's decisions are made by
   proved programs: that recursion ends, and that a branch can be left out.
@@ -688,8 +688,37 @@ to a derivation it returns the normal form. `tests/proof/test_normal.py` builds
 five universes, reads four normal forms off the proof, one of a function whose
 domain has a redex, and sees four wrong readings refused.
 
-What this does not give: that every order of reduction ends, a checker without a
-step bound, and any of the rules that the proved core leaves out.
+What this does not give: that every order of reduction ends, and any of the rules
+that the proved core leaves out.
+
+### The core rules, decided
+
+`pcc/proof/rules_decide.py` answers three questions with a proof either way, and
+without a bound on the work:
+
+- Whether two terms that halt have a common reduct (`alike_decided`): exactly
+  when their normal forms are the same term.
+- Whether one type that halts fits another (`fits_decided`): read off the shape
+  of the normal forms.
+- Which least type a term has, or that it has none (`decide`), and whether it has
+  a given type (`check`). Where `infer` answers `Nothing`, `decide` returns a
+  function from any typing of the term to a contradiction.
+
+`decide` asks for the normal form of each type it meets, so it takes a proof that
+typed terms halt. `rules_normal.py` has that proof for derivations that speak of
+at most `n` universes, and none covers all of them. The proof may therefore
+decline, and `decide` passes the reason on. With `in_universes(n, ...)` the reason
+is a typed term whose derivation speaks of more than `n` universes. Where nothing
+is declined the answers are decisions (`typing_decided`, `checking_decided`).
+
+`tests/proof/test_decide.py` states the claims again, sees four wrong decisions
+refused, and runs `decide` beside the kernel on every term of up to five symbols
+in three contexts and on 400 larger ones with redexes. With six universes nothing
+is declined, and both accept the same terms with the same types.
+
+What is not proved: a bound on the universes a derivation needs in terms of the
+term alone, which would turn the answer for `n` universes into a decision, and
+that the kernel's own checker in `kernel.py` is this program.
 
 ### Why recursion ends, proved and run
 
