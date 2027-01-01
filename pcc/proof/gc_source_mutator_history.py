@@ -6,14 +6,19 @@ private bound-method publication and saved-record hold reclassification;
 it does not assert that every production event is already covered.
 Method cases distinguish the actual managed and immediate targets.
 The source traces have to justify that classification.
-Borrowed-root removal is excluded: a boolean root set cannot distinguish
-several registered slots naming the same object.
+Cached borrowed scheduler registration and withdrawal are admitted only
+through the physical roster edits; a boolean bit alone does not identify
+which alias was removed. Other borrowed-root operations remain witnesses.
 """
 from __future__ import annotations
 from dataclasses import dataclass
-from pcc.proof.runtime import Nat,Bool,Data,Type
-from pcc.proof.prelude import Eq,And,Both,Unit
+from pcc.proof.runtime import Nat,Bool,Data,Type,Fn
+from pcc.proof.prelude import Eq,And,Both,Unit,List,Maybe
 from pcc.proof.collection import Ref,Member
+from pcc.proof.memory import Flags
+from pcc.proof.collector_runtime import Roots
+from pcc.proof.gc_scheduler_alias_history import CachedWithdrawal,after_withdrawal,cache_withdrawal_run
+from pcc.proof.gc_scheduler_alias_registration_history import CachedRegistration,cache_registration_run
 from pcc.proof.heap_safety import Heap,Sound,Run,Allocate,Acquire,Release,Root,Unroot,Hold,Unhold,Dispose,Give,Take,perform,run_good,Stop
 from pcc.proof.collector_counted_heap import longer,one
 from pcc.proof.gc_counted_root_moves import root_replaced,root_retaining_replace,root_transferred,root_transfer_replace
@@ -212,11 +217,40 @@ class NextStep[before:Heap,after:Heap](SourceHistory[before,after]):
     rest:SourceHistory[effect(before,event),after]
 
 
+@dataclass(frozen=True)
+class CachedBorrowRegistration[before:Heap,after:Heap](SourceHistory[before,after]):
+    v:Nat
+    roots:Roots
+    own:Fn[Nat,Flags]
+    new_roster:List[Maybe[Nat]]
+    actual:CachedRegistration[before,v,roots,own,new_roster]
+    rest:SourceHistory[perform(before,Root(v)),after]
+
+
+@dataclass(frozen=True)
+class CachedBorrowWithdrawal[before:Heap,after:Heap](SourceHistory[before,after]):
+    v:Nat
+    roots:Roots
+    own:Fn[Nat,Flags]
+    new_roster:List[Maybe[Nat]]
+    actual:CachedWithdrawal[before,v,roots,own,new_roster]
+    rest:SourceHistory[after_withdrawal(before,v,roots,own,new_roster),after]
+
+
 def source_run(before:Heap,after:Heap,history:SourceHistory[before,after])->Run[before,after]:
     match history:
         case NoSteps():return Stop()
         case NextStep(event,admitted,rest):
             return longer(before,effect(before,event),after,source_step_run(before,event,admitted),source_run(effect(before,event),after,rest))
+        case CachedBorrowRegistration(v,roots,own,new_roster,actual,rest):
+            middle=perform(before,Root(v))
+            return longer(before,middle,after,cache_registration_run(before,v,roots,own,new_roster,actual),
+                source_run(middle,after,rest))
+        case CachedBorrowWithdrawal(v,roots,own,new_roster,actual,rest):
+            middle=after_withdrawal(before,v,roots,own,new_roster)
+            return longer(before,middle,after,cache_withdrawal_run(before,v,roots,own,new_roster,actual),
+                source_run(middle,after,rest))
+
 
 
 def source_sound(before:Heap,after:Heap,history:SourceHistory[before,after],good:Sound[before])->Sound[after]:
