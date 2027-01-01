@@ -21,3 +21,30 @@ The theorem is conditional on the allocator's fresh/private-storage
 admission and the actual guarded publication. It does not equate
 a private temporary containing counted references with an unowned
 object, or claim a complete proof of all dictionary or set operations.
+
+## Shared and single-piece tables
+
+The current dictionary allocator (see `dict_tables_source.py`) publishes
+one allocation for the index array, generation and entries. The entries
+pointer is an interior address, not an allocation identity. The normalized
+GC footprint now represents each entry word as
+`At(backing, entries_at(capacity) + dictionary_offset(i))`, with the
+index allocation as the backing identity. The source layout theorem gives
+the bounds for both words of each entry; distinct ordinal addresses
+remain distinct after adding the common offset.
+
+An empty dictionary borrowing the shared table has no owned table words
+and does not acquire ownership of that static backing. Its tombstone
+still occupies two physical visitor positions. The actual stable-slot
+geometry and ordinal scan-cost theorem use these separate cases. This
+prevents treating all empty dictionaries as owners of one allocation,
+or treating the interior entries pointer as separately freeable.
+
+For stable completed scans, if N objects have S physical ordinal
+positions (including holes), at most N + S/128 slice calls are required,
+expressed as the integer inequality `128*calls <= S + 128*N`. This is
+a scan-work bound, not an elapsed pause bound: rescans, shape changes,
+extension callbacks, synchronization and disposal are separate.
+The current normalized dictionary/source-layout and cost certificate was
+independently rechecked. The newer dictionary runtime itself still needs
+a corresponding native validation before claiming end-to-end coverage.

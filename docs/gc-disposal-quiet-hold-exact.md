@@ -57,3 +57,14 @@ alive after the frame exits, and dropping the snapshot allows its
 collection. Ordinary compiled functions currently lack the locals
 mapping in `_frame_set_namespaces`; the test does not imply that this
 separate reflection feature has been implemented.
+
+The additional `after_marker_hold` theorem in
+`gc_marker_to_mixed_hold.py` connects the exact
+`recompute_reachability`, selected-array loop and flag/hold source call:
+each consumes the preceding physical output. The stopped observation and
+root-credit Sound result follow from the earlier mixed allocation and
+mutator history plus the selected memory, rather than a separately
+assumed selected-memory observation. Its complete source coverage,
+exact census/selected rows, and root/geometry witnesses still delimit
+the theorem. The later physical retirement and callback composition
+remain separate.

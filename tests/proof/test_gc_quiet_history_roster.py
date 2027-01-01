@@ -41,3 +41,11 @@ def test_independent_mixed_marker_path(tmp_path):
     ):
         result=subprocess.run([sys.executable,*command],capture_output=True,text=True,timeout=1200)
         assert result.returncode==0,(result.stdout,result.stderr)
+
+
+def test_independent_actual_marker_to_mixed_hold(tmp_path):
+    cert=tmp_path/"marker-to-mixed-hold.cert"
+    for command in (["-m","pcc.proof","export",str(cert),str(PROOF/"gc_marker_to_mixed_hold.py")],
+                    ["-m","pcc.proof.recheck",str(cert)]):
+        result=subprocess.run([sys.executable,*command],capture_output=True,text=True,timeout=1200)
+        assert result.returncode==0,(result.stdout,result.stderr)
