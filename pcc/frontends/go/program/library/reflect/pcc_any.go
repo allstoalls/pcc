@@ -8,6 +8,7 @@ import (
 	"internal/abi"
 	"internal/goarch"
 	"internal/goos"
+	"runtime"
 	"unsafe"
 )
 
@@ -210,6 +211,11 @@ func (s *anyshape) answer(parts int) {
 	}
 }
 
+// Parts travel as numbers. counted tells the heap of the pointers that a value has got that way, and hold keeps other
+// goroutines away while only the block has them.
+func counted(t *abi.Type, at unsafe.Pointer)
+func hold(more int32)
+
 func copypart(to, from unsafe.Pointer, size uintptr) {
 	switch size {
 	case 1:
@@ -236,18 +242,18 @@ func callany(t *funcType, code, context unsafe.Pointer, rows []unsafe.Pointer, r
 	if s.stack > 128*8 {
 		panic("reflect: pcc has no call with so many arguments as " + stringFor(&t.Type))
 	}
-	memory := make([]unsafe.Pointer, blockStack/8+words)
+	memory := make([]uintptr, blockStack/8+words)
 	block := unsafe.Pointer(&memory[0])
 	var out unsafe.Pointer
 	if s.memory {
-		kept := make([]unsafe.Pointer, s.size/8+1)
+		kept := make([]uintptr, s.size/8+1)
 		out = unsafe.Pointer(&kept[0])
-		*(*unsafe.Pointer)(unsafe.Add(block, s.out)) = out
+		*(*uintptr)(unsafe.Add(block, s.out)) = uintptr(out)
 	}
-	*(*unsafe.Pointer)(unsafe.Add(block, s.context)) = context
+	*(*uintptr)(unsafe.Add(block, s.context)) = uintptr(context)
 	for i, found := range s.given {
 		if _, registers := partsof(t.In(i)); !registers {
-			*(*unsafe.Pointer)(unsafe.Add(block, found[0].to)) = rows[i]
+			*(*uintptr)(unsafe.Add(block, found[0].to)) = uintptr(rows[i])
 			continue
 		}
 		for _, one := range found {
@@ -260,16 +266,22 @@ func callany(t *funcType, code, context unsafe.Pointer, rows []unsafe.Pointer, r
 		row += 3 * s.kind
 	}
 	callblock(*(*unsafe.Pointer)(unsafe.Add(callsofany, 8*row)), code, block)
+	hold(1)
 	for i, found := range s.results {
-		to := rows[len(s.given)+i]
+		to, one := rows[len(s.given)+i], t.Out(i)
 		if s.memory {
-			typedmemmove(t.Out(i), to, unsafe.Add(out, s.offsets[i]))
+			typedmemmove(one, to, unsafe.Add(out, s.offsets[i]))
+			typedmemclr(one, unsafe.Add(out, s.offsets[i]))
 			continue
 		}
-		for _, one := range found {
-			copypart(unsafe.Add(to, one.from), unsafe.Add(block, one.to), one.size)
+		typedmemclr(one, to)
+		for _, part := range found {
+			copypart(unsafe.Add(to, part.from), unsafe.Add(block, part.to), part.size)
 		}
+		counted(one, to)
 	}
+	hold(-1)
+	runtime.KeepAlive(context)
 }
 
 // anystub is the code for a function that MakeFunc makes.
@@ -306,6 +318,7 @@ func calledany(context, block, stack unsafe.Pointer) {
 		for _, part := range found {
 			copypart(unsafe.Add(rows[i], part.from), at(part.to), part.size)
 		}
+		counted(one, rows[i])
 	}
 	for i := range s.results {
 		rows[len(s.given)+i] = unsafe_New(t.Out(i))

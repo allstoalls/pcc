@@ -121,7 +121,7 @@ class Body(Operations):
             cell = self.new_memory(type)
             self.places[local] = "memory", cell
             if value is not None:
-                self.write(cell, type, value)
+                self.write(cell, type, value, True)
         elif scalars(type) is None:
             place = self.own_memory(t.size(type), max(t.layout(type)[1], 1))
             self.places[local] = "memory", place
@@ -513,7 +513,7 @@ class Body(Operations):
         if self.live:
             for local, slot in cells:
                 cell = self.new_memory(local.type)
-                self.write(cell, local.type, self.load(self.places[local], local.type))
+                self.write(cell, local.type, self.load(self.places[local], local.type), True)
                 self.emit("store ptr " + cell[1] + ", ptr " + slot[1])
                 self.places[local] = "memory", cell
             self.block(post)
@@ -702,7 +702,7 @@ class Body(Operations):
         self.order([x])
         iterator = self.value(x)
         target.places = {}
-        state = self.allocate(8, False)
+        state = self.new_memory(t.INT)
         body = self.literal_value(literal, [(target, t.POINTER, [state])])
         code = self.read_part(iterator[0], "ptr")
         self.call(code[1], shape(x.type.underlying.parameters, ()), [body], context=iterator[0])

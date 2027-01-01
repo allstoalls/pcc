@@ -6,6 +6,8 @@ nothing else runs between its two halves.
 """
 from __future__ import annotations
 
+from .values import scalars
+
 INTRINSICS = {}
 
 
@@ -38,7 +40,11 @@ def _compare_and_exchange(writer, values, type, call):
     address, (old,), (new,) = values[0][0], values[1], values[2]
     found = writer.read_part(address, old[0])
     same = writer.give("i1", "icmp eq " + old[0] + " " + found[1] + ", " + old[1])
-    writer.write_part(address, writer.choice(same, new, found))
+    chosen = writer.choice(same, new, found)
+    if new[0] == "ptr" and writer.counts(address, type.parameters[2]):
+        writer.write_pointer(address, chosen)
+    else:
+        writer.write_part(address, chosen)
     return [[same]]
 
 
@@ -188,11 +194,6 @@ def _same(writer, values, type, call):
     return [values[0]]
 
 
-@intrinsic("runtime.KeepAlive")
-def _keep_alive(writer, values, type, call):
-    return []
-
-
 @intrinsic("runtime.framepointer")
 def _frame(writer, values, type, call):
     return [[writer.library("ptr", "llvm.frameaddress.p0", ("i32", "0"))]]
@@ -303,6 +304,23 @@ def _stack_pointer(writer, values, type, call):
     return [[writer.give("i64", "ptrtoint ptr " + found[1] + " to i64")]]
 
 
+def _native(symbol):
+    """A function of the runtime that pcc's languages share, whose parameters are words."""
+    def write(writer, values, type, call):
+        found = writer.library(scalars(type.results[0])[0][0] if type.results else "void", symbol,
+                               *[part for value in values for part in value])
+        return [[found]] if type.results else []
+    return write
+
+
+for _name, _own in {"deferredalloc": "pcc_rt_deferred_alloc", "deferredowner": "pcc_rt_deferred_owner",
+                    "deferredcount": "pcc_rt_deferred_count", "deferredwatch": "pcc_rt_deferred_watch",
+                    "deferrednotice": "pcc_rt_deferred_on_notice", "deferredsettle": "pcc_rt_deferred_settle",
+                    "sharedthread": "pcc_current_thread_id", "sharedrest": "pcc_thread_blocking_enter",
+                    "sharedback": "pcc_thread_blocking_leave"}.items():
+    INTRINSICS["runtime." + _name] = _native(_own)
+
+
 def _table(name):
     def write(writer, values, type, call):
         return [[("ptr", writer.module.external(name))]]
@@ -311,7 +329,10 @@ def _table(name):
 
 for _name, _own in {"initialtable": "initial.go", "mainfunction": "main.go", "nametable": "names.go",
                     "typetable": "types.go", "codetable": "code.go", "linktable": "links.go", "itabtable": "tables.go",
-                    "rootlist": "roots.go", "functiontable": "functions.go"}.items():
+                    "functiontable": "functions.go", "deferredframes": "pcc_deferred_frames",
+                    "deferredframesend": "pcc_deferred_frames_end", "deferredbytes": "pcc_deferred_allocated",
+                    "deferredbytesfreed": "pcc_deferred_freed", "deferredobjects": "pcc_deferred_objects",
+                    "deferredobjectsfreed": "pcc_deferred_objects_freed"}.items():
     INTRINSICS["runtime." + _name] = _table(_own)
 
 

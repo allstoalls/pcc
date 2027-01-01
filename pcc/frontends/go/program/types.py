@@ -421,6 +421,15 @@ def symbol(type):
     return type._symbol
 
 
+def describes(type):
+    """Whether a value begins with the descriptor of a type, as those that `reflect` makes."""
+    while isinstance(type.underlying, Struct) and type.underlying.fields:
+        if type.named and symbol(type) == "internal/abi.Type":
+            return True
+        type = type.underlying.fields[0].type
+    return False
+
+
 # Layout (the sizes of Go on 64-bit machines)
 
 def layout(type):

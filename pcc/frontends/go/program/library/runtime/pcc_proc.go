@@ -35,6 +35,7 @@ const (
 	stackBytes = 4 << 20
 	mainBytes  = 256 << 20
 	guardBytes = 65536
+	stackRoom  = 1 << 41
 )
 
 var (
@@ -42,6 +43,8 @@ var (
 	preempt    uint32 // Set by the thread clock. Loops look at it.
 	ready0     *routine
 	readyLast  *routine
+	firstStack uintptr // All stacks lie in one room, so that an address tells whether it is in a frame.
+	stackSlots uint32  // Of stackBytes, that are in use in that room.
 	spareStack uintptr // Stacks of goroutines that ended, linked by their last word.
 	spare      *routine
 	turns      uint32
@@ -262,13 +265,25 @@ func goexit1() {
 	resume(next)
 }
 
+func stackstart() {
+	firstStack = (reserve(stackRoom+stackBytes) + stackBytes - 1) &^ (stackBytes - 1)
+	*deferredframes(), *deferredframesend() = firstStack, firstStack+stackRoom
+}
+
+// newstack gives a stack that no goroutine has had. The thread of the clock asks for one, too.
 func newstack(size uintptr) uintptr {
-	p, err := mmap(nil, size, _PROT_READ|_PROT_WRITE, _MAP_ANON|_MAP_PRIVATE|0x40, -1, 0)
-	if err != 0 {
-		throw("no memory for the stack of a goroutine")
+	count := uint32(size / stackBytes)
+	for {
+		used := stackSlots
+		if used+count > stackRoom/stackBytes {
+			throw("no memory for the stack of a goroutine")
+		}
+		if claim(&stackSlots, used, used+count) {
+			p := firstStack + uintptr(used)*stackBytes
+			protect(unsafe.Pointer(p), guardBytes)
+			return p
+		}
 	}
-	protect(p, guardBytes)
-	return uintptr(p)
 }
 
 func newproc(fn func()) {
@@ -292,7 +307,7 @@ func newroutine(fn func(), size uintptr) *routine {
 		spare = r.next
 		r.next = nil
 	} else {
-		r = new(routine)
+		r = (*routine)(persistentalloc(unsafe.Sizeof(routine{}), 16, nil))
 		allgs = append(allgs, &r.g)
 		atomicstoreallgs()
 	}
@@ -381,8 +396,14 @@ func callcode(code uintptr) {
 	(*(*func())(unsafe.Pointer(&fn)))()
 }
 
-// start is what the system's main calls.
+// start is what the system's main calls. It leaves the stack of the system at once.
 func start(c int32, v **byte) {
+	argc, argv = c, v
+	stackstart()
+	callonstack(newstack(stackBytes)+stackBytes-64, began)
+}
+
+func began() {
 	current = &firstG.g
 	current.m = &ownM
 	ownM.curg, ownM.g0 = current, current
@@ -393,8 +414,8 @@ func start(c int32, v **byte) {
 	allp = allOwn[:]
 	gomaxprocs = 1
 	ownP.sudogcache = ownP.sudogbuf[:0]
-	current.stack.lo, current.stack.hi = 0, uintptr(framepointer())+4096
-	argc, argv = c, v
+	current.stack.lo, current.stack.hi = firstStack, firstStack+stackBytes
+	writeBarrier.enabled = true // So the functions of the original tell what they move.
 	physPageSize = 16384
 	for i := range staticuint64s { // A table in assembly language in the original.
 		staticuint64s[i] = uint64(i)
@@ -409,11 +430,13 @@ func start(c int32, v **byte) {
 	itabsinit()
 	goargs()
 	goenvs()
+	checkstart()
 	parseRuntimeDebugVars(gogetenv("GODEBUG"))
 	setTraceback(gogetenv("GOTRACEBACK"))
 	traceback_env = traceback_cache
 	holderid = thisthread()
 	signalstart()
+	firstlane()
 	startclock()
 	r := newroutine(main, mainBytes)
 	pushready(r)

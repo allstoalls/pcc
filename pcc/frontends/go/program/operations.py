@@ -26,10 +26,6 @@ _ROW = 40  # Bytes of a constant array from which on a copy is cheaper than sing
 INDEX, SLICE_LENGTH, SLICE_CAPACITY, SLICE_LOW, FULL_LENGTH, FULL_CAPACITY, FULL_HIGH, FULL_LOW, CONVERT = range(9)
 
 
-def noscan(type):
-    return "i1", "false" if t.layout(type)[3] else "true"
-
-
 class At:
     """Stands for a node where only its position matters."""
     def __init__(self, pos):
@@ -151,12 +147,12 @@ class Operations(Writer):
         """Put the value of an expression into memory. `fresh` memory has nothing that the expression could read."""
         if scalars(e.type) is None and e not in self.ready:
             if fresh and e.op == "composite":
-                self.fill(e, address, False)
+                self.fill(e, address, address[1] not in self.own)
                 return
             if fresh and e.op == "call":
                 self.call_into(e, address)
                 return
-        self.write(address, e.type, self.value(e))
+        self.write(address, e.type, self.value(e), fresh and address[1] not in self.own)
 
     # Constants
 
@@ -237,20 +233,21 @@ class Operations(Writer):
         size, _, offsets = tuple_layout(types)
         if not captured:
             return [self.module.function_object(code)], offsets[1:]
-        found = self.allocate(size, any(t.layout(type)[3] for type, _ in captured))
+        found = self.allocate(*self.module.traced_tuple(types, size, offsets))
         self.emit("store ptr " + code + ", ptr " + found[1])
         for (type, value), offset in zip(captured, offsets[1:]):
-            self.write(self.add(found, offset), type, value)
+            self.write(self.add(found, offset), type, value, True)
         return [found], offsets[1:]
 
-    def allocate(self, size, pointers):
+    def allocate(self, traced, count):
+        """New memory with zeros for some elements of what `Module.traced` describes."""
         if self.quiet:
             raise GoError("internal error: this function can run while another thread has the program, and allocates",
                           None, self.pos)
-        return self.runtime("allocate", [("i64", str(size))], [("i1", "false" if pointers else "true")])[0][0]
+        return self.runtime("allocate", [traced], [("i64", str(count))])[0][0]
 
     def new_memory(self, type):
-        return self.allocate(t.size(type), t.layout(type)[3])
+        return self.allocate(*self.module.traced(type))
 
     def bound_method(self, e):
         """`x.Method` as a value."""
@@ -542,7 +539,7 @@ class Operations(Writer):
             if part is not None:
                 return self.element(self.bytes_table(), self.give("i64", "zext i8 " + part[1] + " to i64"), 1)
         found = self.new_memory(type)
-        self.write(found, type, value)
+        self.write(found, type, value, True)
         return found
 
     def zero_base(self):
@@ -983,14 +980,14 @@ class Operations(Writer):
             if self.static(image, 0, type, e):
                 if any(image.data) or image.pointers:
                     source = self.module.constant(("image", image.text()), lambda: image.text() + ", align 8")
-                    self.move(address, source, type)
+                    self.move(address, source, type, cleared)
                 elif not cleared:
-                    self.clear(address, size)
+                    self.clear(address, size, type)
                 return
         whole = len(fields) if fields is not None else under.length
         if not cleared and (len(e.x) < whole or fields is not None and sum(
                 t.size(f.type) for f in fields) < size):
-            self.clear(address, size)
+            self.clear(address, size, type)
             cleared = True
         for index, one in e.x:
             if fields is not None:
@@ -1002,7 +999,7 @@ class Operations(Writer):
             elif one.op == "nil" and cleared:
                 continue
             else:
-                self.write(target, one.type, self.value(one))
+                self.write(target, one.type, self.value(one), cleared)
 
     def slice_literal(self, e, under):
         count, size = e.y, t.size(under.element)
@@ -1219,8 +1216,9 @@ class Operations(Writer):
         sizes = [self.extended(one) for one in e.x]
         if isinstance(under, t.SliceType):
             length, capacity = sizes[0], sizes[-1]
-            size = ("i64", str(t.size(under.element)))
-            found = self.runtime("allocateslice", [size], [noscan(under.element)], [length], [capacity])[0][0]
+            traced, count = self.module.traced(under.element)
+            found = self.runtime("allocateslice", [traced], [("i64", str(count))], [("i64", str(t.size(under.element)))],
+                                 [length], [capacity])[0][0]
             return [found, length, capacity]
         size = sizes[0] if sizes else ("i64", "0")
         if isinstance(under, t.Map):
@@ -1279,8 +1277,9 @@ class Operations(Writer):
         more, done = self.label(), self.label()
         self.choose(self.give("i1", "icmp ugt i64 " + length[1] + ", " + start[2][1]), more, done)
         self.start(more)
-        found = self.runtime("grow", start[:1], [length], start[2:], [count], [("i64", str(t.size(element)))],
-                             [noscan(element)])[0]
+        traced, each = self.module.traced(element)
+        found = self.runtime("grow", start[:1], [length], start[2:], [count], [traced], [("i64", str(each))],
+                             [("i64", str(t.size(element)))])[0]
         self.emit("store ptr " + found[0][1] + ", ptr " + place[0])
         self.emit("store i64 " + found[2][1] + ", ptr " + place[1])
         self.jump(done)
@@ -1293,11 +1292,18 @@ class Operations(Writer):
         start = self.value(arguments[0])
         more = self.first(arguments[1], 2) if arguments[1].op != "nil" else [("ptr", "null"), ("i64", "0")]
         address, length, capacity = self.grown(start, more[1], element)
-        self.copy_bytes(self.element(address, start[1], size), more[0], more[1], size)
+        self.copy_elements(self.element(address, start[1], size), more[0], more[1], element)
         return [address, length, capacity]
 
-    def copy_bytes(self, target, source, count, size):
+    def copy_elements(self, target, source, count, element):
+        size = t.size(element)
         if not size:
+            return
+        if self.counts(target, element):
+            traced, each = self.module.traced(element)
+            if each != 1:
+                count = self.give("i64", "mul i64 " + count[1] + ", " + str(each))
+            self.library("void", "pcc_rt_deferred_move", traced, target, source, count)
             return
         length = count if size == 1 else self.give("i64", "mul i64 " + count[1] + ", " + str(size))
         self.library("void", "llvm.memmove.p0.p0.i64", target, source, length, ("i1", "false"))
@@ -1307,7 +1313,7 @@ class Operations(Writer):
         source, length = self.first(arguments[1], 2)
         less = self.give("i1", "icmp slt i64 " + room[1] + ", " + length[1])
         count = self.choice(less, room, length)
-        self.copy_bytes(target, source, count, t.size(arguments[0].type.underlying.element))
+        self.copy_elements(target, source, count, arguments[0].type.underlying.element)
         return [count]
 
     def clear_all(self, e, arguments):
@@ -1316,7 +1322,14 @@ class Operations(Writer):
             self.runtime("mapclear", [self.module.descriptor(x.type)], self.value(x))
             return []
         address, length = self.first(x, 2)
-        size = t.size(x.type.underlying.element)
+        element = x.type.underlying.element
+        size = t.size(element)
+        if self.counts(address, element):
+            traced, each = self.module.traced(element)
+            if each != 1:
+                length = self.give("i64", "mul i64 " + length[1] + ", " + str(each))
+            self.library("void", "pcc_rt_deferred_clear", traced, address, length)
+            return []
         length = self.give("i64", "mul i64 " + length[1] + ", " + str(size))
         self.library("void", "llvm.memset.p0.i64", address, ("i8", "0"), length, ("i1", "false"))
         return []

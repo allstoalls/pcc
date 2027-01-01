@@ -11,11 +11,16 @@ import (
 	"unsafe"
 )
 
-func allocate(size uintptr, noscan bool) unsafe.Pointer {
-	return newmemory(size, noscan, true)
+// The compiler says what it wants memory for with the descriptor of an element and the number of elements. An element of
+// a slice can be each of them together, as an array.
+func allocate(traced *descriptor, count uintptr) unsafe.Pointer {
+	if traced.size*count == 0 {
+		return unsafe.Pointer(&zerobase)
+	}
+	return newobjects(traced, count, true)
 }
 
-func allocateslice(size uintptr, noscan bool, length, capacity int) unsafe.Pointer {
+func allocateslice(traced *descriptor, each, size uintptr, length, capacity int) unsafe.Pointer {
 	bytes, overflow := math.MulUintptr(size, uintptr(capacity))
 	if overflow || bytes > maxAlloc || length < 0 || length > capacity {
 		bytes, overflow := math.MulUintptr(size, uintptr(length))
@@ -24,11 +29,14 @@ func allocateslice(size uintptr, noscan bool, length, capacity int) unsafe.Point
 		}
 		panicmakeslicecap()
 	}
-	return newmemory(bytes, noscan, true)
+	if bytes == 0 {
+		return unsafe.Pointer(&zerobase)
+	}
+	return newobjects(traced, each*uintptr(capacity), true)
 }
 
 // grow gives a slice with room for length elements, of which the last count are new. See growslice.
-func grow(old unsafe.Pointer, length, capacity, count int, size uintptr, noscan bool) slice {
+func grow(old unsafe.Pointer, length, capacity, count int, traced *descriptor, each, size uintptr) slice {
 	before := length - count
 	if length < 0 {
 		panic(errorString("growslice: len out of range"))
@@ -41,14 +49,18 @@ func grow(old unsafe.Pointer, length, capacity, count int, size uintptr, noscan 
 	if overflow || bytes > maxAlloc {
 		panic(errorString("growslice: len out of range"))
 	}
+	noscan := traced.words == 0
 	bytes = roundupsize(bytes, noscan)
 	wanted = int(bytes / size)
+	bytes = uintptr(wanted) * size
 	used := uintptr(before) * size
-	p := newmemory(bytes, noscan, !noscan)
-	memmove(p, old, used)
+	p := newobjects(traced, uintptr(wanted)*each, !noscan)
 	if noscan {
 		memclrNoHeapPointers(add(p, used), bytes-used)
+	} else {
+		deferredcount(traced, nil, old, 0, used)
 	}
+	memmove(p, old, used)
 	return slice{p, length, wanted}
 }
 

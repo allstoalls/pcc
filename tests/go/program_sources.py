@@ -34,8 +34,8 @@ UNAVAILABLE = (None if HOST_RUNS_TARGET else "needs macOS on arm64") or (
     None if ROOT else "needs the sources of Go's library, version " + builds.LIBRARY_VERSION)
 
 
-def compiled(tmp_path, files, jobs=4):
-    """The program of a module, compiled by pcc."""
+def compiled(tmp_path, files, runtime, jobs=4):
+    """The program of a module, compiled by pcc and linked with the archive `runtime`, which has the heap."""
     directory = tmp_path / "program"
     for name, text in {"go.mod": "module program\n\ngo 1.27\n", **files}.items():
         path = directory / name
@@ -43,7 +43,8 @@ def compiled(tmp_path, files, jobs=4):
         path.write_text(text, encoding="utf-8")
     (tmp_path / "work").mkdir(exist_ok=True)
     output = tmp_path / "compiled"
-    builds.build(str(directory), str(output), root=ROOT, work=str(tmp_path / "work"), jobs=jobs)
+    builds.build(str(directory), str(output), root=ROOT, work=str(tmp_path / "work"), jobs=jobs,
+                 runtime=str(runtime))
     return output
 
 
@@ -59,6 +60,6 @@ def reference(tmp_path, *flags):
     return tmp_path / "reference"
 
 
-def run(binary, seconds=60):
+def run(binary, seconds=60, **environment):
     return subprocess.run([str(binary)], cwd=binary.parent, capture_output=True, text=True, timeout=seconds,
-                          stdin=subprocess.DEVNULL)
+                          stdin=subprocess.DEVNULL, env={**os.environ, **environment})

@@ -81,12 +81,10 @@ def _outside(program, variable):
 
 def _definition(program, variable, image, prefix, module=None):
     module = module or Module(program, prefix)
-    size, align, _, inside = t.layout(variable.type)
+    size, align = t.layout(variable.type)[:2]
     name = mangled(variable.symbol())
     text = image.text() if image.data and size else "[%d x i8] zeroinitializer" % max(size, 1)
     module.define(name, "global " + text + ", align " + str(max(align, 16 if size >= 64 else 8)))
-    if inside:
-        module.roots.append((name, size))
     return module
 
 
@@ -100,8 +98,6 @@ def _static(program, function, variable, prefix):
     def owned(image, type):
         name = module.unique("own")
         module.define(name, "global " + image.text() + ", align 8")
-        if t.layout(type)[3]:
-            module.roots.append((name, t.size(type)))
         return "@" + name
 
     image = Image(t.size(type))

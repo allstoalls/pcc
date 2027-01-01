@@ -165,3 +165,25 @@ def plain_memory(type):
             at += t.size(field.type)
         return at == t.size(under)
     return False
+
+
+def pointers(type):
+    """A number whose bit n says whether word n of a value is a pointer that counts. The first word of an interface is
+    not one: what describes a type lives as long as the program."""
+    size, _, offsets, inside = t.layout(type)
+    under = type.underlying
+    if not inside:
+        return 0
+    if isinstance(under, t.Interface):
+        return 2
+    if isinstance(under, t.Array):
+        one, words, found = pointers(under.element), t.size(under.element) // 8, 0
+        for index in range(under.length):
+            found |= one << index * words
+        return found
+    if isinstance(under, t.Struct):
+        found = 0
+        for field, offset in zip(under.fields, offsets):
+            found |= pointers(field.type) << offset // 8
+        return found
+    return 1

@@ -1,73 +1,46 @@
-// The heap: spans of equal elements with the size classes of Go, and a collector that marks from the variables of the
-// program and the stacks, takes every word that points into an element for a pointer, and sweeps at once.
+// The heap. Its objects are those that all of pcc's languages share (pcc/runtime/py/py_deferred_counts.py): a pointer
+// in memory counts for the object that it points into, and one in a frame does not. So the heap is settled from time to
+// time: the stacks are read, and what neither memory nor a stack refers to goes. Cycles go when the shared collector
+// looks for them.
 
 package runtime
 
 import (
 	"internal/abi"
 	"internal/runtime/atomic"
-	"internal/runtime/gc"
-	"internal/runtime/sys"
 	"unsafe"
 )
 
 const (
-	blockShift  = 13
-	blockBytes  = 1 << blockShift
-	heapRoom    = 1 << 38
-	heapBlocks  = heapRoom >> blockShift
-	largest     = 32768
-	markWords   = 16
-	exactRuns   = 128
-	firstLimit  = 32 << 20
-	returnBytes = 1 << 20
+	objectHeader = 32
+	firstLimit   = 32 << 20
+	settleLeast  = 4 << 20
+	rangeRoom    = 1 << 24
 )
 
-type span struct {
-	start  uintptr
-	size   uintptr // Of an element; 0 for free blocks.
-	blocks uintptr
-	factor uint32 // To divide by the size.
-	count  uint32
-	base   uint32 // The first element of the 64 that free is about.
-	kind   uint8
-	noscan bool
-	dirty  bool // Its memory has been used before.
-	unused bool // The system has its memory back.
-	place  uintptr // Its number in spans.
-	free   uint64  // Elements nobody has, among 64.
-	next   *span
-	before *span
-	taken  [markWords]uint64
-	marks  [markWords]uint64
+// A descriptor says which words of an object are pointers. The compiler writes one for every type.
+type descriptor struct {
+	version, prefix, size, words uintptr
+	lasts                        uintptr // Not 0 for the descriptor of a type in Go: values do not count for it.
+	spare                        uintptr
+	mask                                     [1 << 20]uint64
 }
 
 var (
-	heapStart  uintptr
-	heapUsed   uintptr // Bytes of the room that spans have had.
-	owners     *[heapBlocks]*span
-	spans      *[heapBlocks]*span
-	spanCount  uintptr
-	spareSpans *span
-	emptySpan  span
-	filling    [2 * gc.NumSizeClasses]*span
-	partial    [2 * gc.NumSizeClasses]*span
-	runs       [exactRuns + 1]*span // Free blocks by their number; the last list has all longer ones.
-
-	systemNext, systemEnd uintptr // For what the collector itself needs.
+	systemNext, systemEnd uintptr // For what the runtime itself needs.
 	lasting               *lastingChunk
+	untraced              *descriptor // Of bytes.
 
-	allocated, allocatedBefore uintptr // Bytes since the last collection, and in all before it.
-	liveBytes, collectAt       uintptr
-	objectCount, freedCount    uint64
-	markStack                  *[heapRoom >> 4]uintptr
-	markTop                    uintptr
-	collecting, stopped        bool
-	collections                uint32
-	pauseTotal                 int64
-	pauses                     [256]uint64
-	ends                       [256]uint64
-	gcLimit                    int32 = 100
+	settledAt, settleRoom  uintptr // Bytes that had been given at the last time, and how many more may come.
+	collectAt, peakBytes   uintptr
+	pooledAt               uintptr
+	stackRanges            *[rangeRoom / 8]uintptr
+	collecting, stopped    bool
+	collections            uint32
+	pauseTotal             int64
+	pauses                 [256]uint64
+	ends                   [256]uint64
+	gcLimit                int32 = 100
 )
 
 type lastingChunk struct {
@@ -75,15 +48,19 @@ type lastingChunk struct {
 	used, end uintptr
 }
 
-func rootlist() *rootTable
-
-type rootTable struct {
-	count int
-	first [1 << 24]struct {
-		at   uintptr
-		size uintptr
-	}
-}
+// Functions and variables of the shared runtime. Written by the compiler.
+func deferredalloc(traced *descriptor, count, clean uintptr) uintptr
+func deferredowner(at uintptr) uintptr
+func deferredcount(traced *descriptor, target, source unsafe.Pointer, first, size uintptr)
+func deferredwatch(object unsafe.Pointer, watched uintptr)
+func deferrednotice(code uintptr)
+func deferredsettle(ranges unsafe.Pointer, pairs, cycles uintptr) uintptr
+func deferredframes() *uintptr
+func deferredframesend() *uintptr
+func deferredbytes() *uintptr
+func deferredbytesfreed() *uintptr
+func deferredobjects() *uint64
+func deferredobjectsfreed() *uint64
 
 func reserve(size uintptr) uintptr {
 	p, err := mmap(nil, size, _PROT_READ|_PROT_WRITE, _MAP_ANON|_MAP_PRIVATE|0x40, -1, 0)
@@ -94,33 +71,14 @@ func reserve(size uintptr) uintptr {
 }
 
 func heapstart() {
-	heapStart = (reserve(heapRoom+blockBytes) + blockBytes - 1) &^ (blockBytes - 1)
-	owners = (*[heapBlocks]*span)(unsafe.Pointer(reserve(heapBlocks * 8)))
-	spans = (*[heapBlocks]*span)(unsafe.Pointer(reserve(heapBlocks * 8)))
-	markStack = (*[heapRoom >> 4]uintptr)(unsafe.Pointer(reserve(heapRoom >> 1)))
-	for i := range filling {
-		filling[i] = &emptySpan
-	}
-	collectAt = firstLimit
+	untraced = (*descriptor)(persistentalloc(48, 8, nil))
+	untraced.version, untraced.prefix, untraced.size = 3, objectHeader, 1
+	stackRanges = (*[rangeRoom / 8]uintptr)(unsafe.Pointer(reserve(rangeRoom)))
+	settleRoom, collectAt = settleLeast, firstLimit
+	deferrednotice(abi.FuncPCABI0(noticed))
 }
 
-// system gives memory with zeros for as long as the program runs. The collector does not look into it.
-func system(size uintptr) uintptr {
-	size = (size + 15) &^ 15
-	if size > systemEnd-systemNext {
-		room := uintptr(1 << 20)
-		if size > room {
-			return reserve(size)
-		}
-		systemNext = reserve(room)
-		systemEnd = systemNext + room
-	}
-	p := systemNext
-	systemNext += size
-	return p
-}
-
-// persistentalloc gives memory for as long as the program runs, with pointers that count.
+// persistentalloc gives memory with zeros for as long as the program runs. The pointers in it count.
 func persistentalloc(size, align uintptr, sysStat *sysMemStat) unsafe.Pointer {
 	if align < 8 {
 		align = 8
@@ -144,413 +102,156 @@ func persistentalloc(size, align uintptr, sysStat *sysMemStat) unsafe.Pointer {
 	return unsafe.Pointer(at)
 }
 
-func newspan() *span {
-	s := spareSpans
-	if s != nil {
-		spareSpans = s.next
-		*s = emptySpan
-		return s
-	}
-	return (*span)(unsafe.Pointer(system(unsafe.Sizeof(span{}))))
-}
-
-// Free blocks
-
-func runIndex(blocks uintptr) uintptr {
-	if blocks > exactRuns {
-		return exactRuns
-	}
-	return blocks - 1
-}
-
-func takeRun(s *span) {
-	if s.before != nil {
-		s.before.next = s.next
-	} else {
-		runs[runIndex(s.blocks)] = s.next
-	}
-	if s.next != nil {
-		s.next.before = s.before
-	}
-	s.next, s.before = nil, nil
-}
-
-func putRun(s *span) {
-	s.size = 0
-	i := runIndex(s.blocks)
-	s.before, s.next = nil, runs[i]
-	if s.next != nil {
-		s.next.before = s
-	}
-	runs[i] = s
-	first := (s.start - heapStart) >> blockShift
-	owners[first] = s
-	owners[first+s.blocks-1] = s
-}
-
-func givenBlocks(blocks uintptr) *span {
-	for i := runIndex(blocks); i <= exactRuns; i++ {
-		var best *span
-		for s := runs[i]; s != nil; s = s.next {
-			if s.blocks >= blocks && (best == nil || s.blocks < best.blocks || s.blocks == best.blocks && s.start < best.start) {
-				best = s
-				if i < exactRuns || s.blocks == blocks {
-					break
-				}
-			}
-		}
-		if best == nil {
-			continue
-		}
-		takeRun(best)
-		if best.blocks > blocks {
-			rest := newspan()
-			rest.start = best.start + blocks<<blockShift
-			rest.blocks = best.blocks - blocks
-			rest.dirty, rest.unused = best.dirty, best.unused
-			best.blocks = blocks
-			putRun(rest)
-		}
-		return best
-	}
-	size := blocks << blockShift
-	if heapUsed+size > heapRoom {
-		throw("out of memory")
-	}
-	s := newspan()
-	s.start, s.blocks = heapStart+heapUsed, blocks
-	heapUsed += size
-	return s
-}
-
-func freeBlocks(s *span) {
-	s.dirty, s.unused = true, false
-	first := (s.start - heapStart) >> blockShift
-	if first > 0 {
-		b := owners[first-1]
-		if b != nil && b.size == 0 && b.start+b.blocks<<blockShift == s.start {
-			takeRun(b)
-			s.start = b.start
-			s.blocks += b.blocks
-			b.next = spareSpans
-			spareSpans = b
-		}
-	}
-	after := (s.start-heapStart)>>blockShift + s.blocks
-	if after<<blockShift < heapUsed {
-		b := owners[after]
-		if b != nil && b.size == 0 && b.start == s.start+s.blocks<<blockShift {
-			takeRun(b)
-			s.blocks += b.blocks
-			b.next = spareSpans
-			spareSpans = b
-		}
-	}
-	putRun(s)
-}
-
-func giveSpan(size uintptr, blocks uintptr, count uint32, kind uint8, noscan bool) *span {
-	s := givenBlocks(blocks)
-	s.size, s.count, s.kind, s.noscan = size, count, kind, noscan
-	s.base, s.free = 0, 0
-	s.next, s.before = nil, nil
-	for i := range s.taken {
-		s.taken[i], s.marks[i] = 0, 0
-	}
-	first := (s.start - heapStart) >> blockShift
-	for i := uintptr(0); i < blocks; i++ {
-		owners[first+i] = s
-	}
-	s.place = spanCount
-	spans[spanCount] = s
-	spanCount++
-	return s
-}
-
 // Allocation
 
-func newmemory(size uintptr, noscan, zero bool) unsafe.Pointer {
-	if size == 0 {
-		return unsafe.Pointer(&zerobase)
+func newobjects(traced *descriptor, count uintptr, zero bool) unsafe.Pointer {
+	if traced.lasts != 0 {
+		return persistentalloc(traced.size*count, 16, nil)
 	}
-	if allocated >= collectAt && !stopped {
-		collect()
+	if *deferredbytes()-settledAt >= settleRoom && !stopped {
+		settle(false)
 	}
-	if size > largest {
-		return largememory(size, noscan, zero)
+	clean := uintptr(0)
+	if zero {
+		clean = 1
 	}
-	var class uint8
-	if size <= 1024-8 {
-		class = gc.SizeToSizeClass8[(size+7)>>3]
-	} else {
-		class = gc.SizeToSizeClass128[(size-1024+127)>>7]
+	o := deferredalloc(traced, count, clean)
+	if o == 0 {
+		throw("out of memory")
 	}
-	kind := class << 1
-	if noscan {
-		kind |= 1
+	if checkEvery != 0 {
+		checknew(o)
 	}
-	s := filling[kind]
-	for s.free == 0 {
-		s = more(s, kind, noscan)
-	}
-	i := uintptr(s.base) + uintptr(sys.TrailingZeros64(s.free))
-	s.free &= s.free - 1
-	p := s.start + i*s.size
-	allocated += s.size
-	objectCount++
-	if s.dirty && (zero || !noscan) {
-		clearwords(p, s.size)
-	}
-	return unsafe.Pointer(p)
-}
-
-func clearwords(p, size uintptr) {
-	if size > 64 {
-		memclrNoHeapPointers(unsafe.Pointer(p), size)
-		return
-	}
-	for end := p + size; p < end; p += 8 {
-		*(*uintptr)(unsafe.Pointer(p)) = 0
-	}
-}
-
-// more finds other free elements of a kind.
-func more(s *span, kind uint8, noscan bool) *span {
-	for s.base+64 < s.count {
-		s.base += 64
-		if s.look() {
-			return s
-		}
-	}
-	s = partial[kind]
-	if s != nil {
-		partial[kind] = s.next
-		s.next = nil
-	} else {
-		class := kind >> 1
-		blocks := uintptr(gc.SizeClassToNPages[class])
-		size := uintptr(gc.SizeClassToSize[class])
-		s = giveSpan(size, blocks, uint32(blocks<<blockShift/size), kind, noscan)
-		s.factor = gc.SizeClassToDivMagic[class]
-	}
-	s.base = 0
-	filling[kind] = s
-	s.look()
-	return s
-}
-
-func (s *span) look() bool {
-	s.free = ^s.taken[s.base>>6]
-	if left := s.count - s.base; left < 64 {
-		s.free &= 1<<left - 1
-	}
-	return s.free != 0
-}
-
-func largememory(size uintptr, noscan, zero bool) unsafe.Pointer {
-	blocks := (size + blockBytes - 1) >> blockShift
-	s := giveSpan(blocks<<blockShift, blocks, 1, 0, noscan)
-	allocated += s.size
-	objectCount++
-	if s.dirty && (zero || !noscan) {
-		memclrNoHeapPointers(unsafe.Pointer(s.start), s.size)
-	}
-	return unsafe.Pointer(s.start)
+	return unsafe.Pointer(o + objectHeader)
 }
 
 func mallocgc(size uintptr, typ *_type, needzero bool) unsafe.Pointer {
-	return newmemory(size, typ == nil || typ.PtrBytes == 0, needzero)
+	if size == 0 {
+		return unsafe.Pointer(&zerobase)
+	}
+	if typ == nil || typ.PtrBytes == 0 {
+		return newobjects(untraced, size, needzero)
+	}
+	return newobjects(tracedOf(typ), (size+typ.Size_-1)/typ.Size_, true)
 }
 
-func roundupsize(size uintptr, noscan bool) uintptr {
-	if size <= 1024-8 {
-		return uintptr(gc.SizeClassToSize[gc.SizeToSizeClass8[(size+7)>>3]])
-	}
-	if size <= largest {
-		return uintptr(gc.SizeClassToSize[gc.SizeToSizeClass128[(size-1024+127)>>7]])
-	}
-	return (size + blockBytes - 1) &^ (blockBytes - 1)
+// A madeType is a type that the program made while it ran, with its descriptor.
+type madeType struct {
+	next   *madeType
+	typ    *_type
+	traced *descriptor
 }
 
-// owner gives the element that an address is in: its start and the span, or 0.
-func owner(at uintptr) (uintptr, *span) {
-	i := at - heapStart
-	if i >= heapUsed {
-		return 0, nil
+var madeTypes [256]*madeType
+
+// tracedOf gives the descriptor of a type with pointers. That of a type in the program ends with the mask at GCData.
+func tracedOf(typ *_type) *descriptor {
+	if typ.TFlag&abi.TFlagGCMaskOnDemand == 0 && deferredowner(uintptr(unsafe.Pointer(typ.GCData))) == 0 {
+		return (*descriptor)(unsafe.Pointer(uintptr(unsafe.Pointer(typ.GCData)) - 48))
 	}
-	s := owners[i>>blockShift]
-	if s == nil || s.size == 0 || at-s.start >= uintptr(s.count)*s.size {
-		return 0, nil
+	first := &madeTypes[uintptr(unsafe.Pointer(typ))>>6&255]
+	for t := *first; t != nil; t = t.next {
+		if t.typ == typ {
+			return t.traced
+		}
 	}
-	return at - (at-s.start)%s.size, s
+	words := typ.PtrBytes / 8
+	d := (*descriptor)(persistentalloc(48+(words+63)/64*8, 8, nil))
+	d.version, d.prefix, d.size, d.words = 3, objectHeader, typ.Size_, words
+	bits := uintptr(unsafe.Pointer(getGCMask(typ)))
+	for i := uintptr(0); i < words; i++ {
+		if *at8(bits + i>>3)>>(i&7)&1 != 0 {
+			d.mask[i>>6] |= 1 << (i & 63)
+		}
+	}
+	if begins := typ; begins.Kind() == abi.Struct { // reflect makes room for a type and what follows it this way.
+		for begins.Kind() == abi.Struct && begins != abi.TypeFor[abi.Type]() && len((*structtype)(unsafe.Pointer(begins)).Fields) != 0 {
+			begins = (*structtype)(unsafe.Pointer(begins)).Fields[0].Typ
+		}
+		if begins == abi.TypeFor[abi.Type]() {
+			d.lasts = 1
+		}
+	}
+	t := (*madeType)(persistentalloc(unsafe.Sizeof(madeType{}), 8, nil))
+	t.next, t.typ, t.traced = *first, typ, d
+	*first = t
+	return d
+}
+
+// owner gives the start of the object that an address is in, or 0.
+func owner(at uintptr) uintptr {
+	o := deferredowner(at)
+	if o == 0 {
+		return 0
+	}
+	return o + objectHeader
 }
 
 func sysAlloc(n uintptr, sysStat *sysMemStat, vmaName string) unsafe.Pointer { return unsafe.Pointer(reserve(n)) }
 func sysFree(v unsafe.Pointer, n uintptr, sysStat *sysMemStat)                { munmap(v, n) }
 
-// Collection
-
-func mark(at uintptr) {
-	i := at - heapStart
-	if i >= heapUsed {
-		return
-	}
-	s := owners[i>>blockShift]
-	if s == nil || s.size == 0 {
-		return
-	}
-	i = at - s.start
-	n := uintptr(0)
-	if s.count != 1 {
-		n = uintptr(uint64(i) * uint64(s.factor) >> 32)
-		if n >= uintptr(s.count) {
-			return
-		}
-	} else if i >= s.size {
-		return
-	}
-	bit := uint64(1) << (n & 63)
-	if s.marks[n>>6]&bit != 0 {
-		return
-	}
-	s.marks[n>>6] |= bit
-	if !s.noscan {
-		markStack[markTop] = s.start + n*s.size
-		markTop++
-	}
-}
-
-func markrange(from, to uintptr) {
-	low, used := heapStart, heapUsed
-	for ; from < to; from += 8 {
-		word := *(*uintptr)(unsafe.Pointer(from))
-		if word-low < used {
-			mark(word)
-		}
-	}
-}
-
-func drain() {
-	for markTop > 0 {
-		markTop--
-		at := markStack[markTop]
-		s := owners[(at-heapStart)>>blockShift]
-		markrange(at, at+s.size)
-	}
-}
-
-func marked(at uintptr) bool {
-	p, s := owner(at)
-	if p == 0 {
-		return true
-	}
-	n := (p - s.start) / s.size
-	return s.marks[n>>6]&(1<<(n&63)) != 0
-}
-
-func markroots() {
-	table := rootlist()
-	for i := 0; i < table.count; i++ {
-		r := &table.first[i]
-		markrange(r.at, r.at+r.size)
-		drain()
-	}
-	for c := lasting; c != nil; c = c.next {
-		markrange(uintptr(unsafe.Pointer(c)), c.used)
-		drain()
-	}
-	for _, gp := range allgs {
-		if gp != current && gp.stack.hi != 0 && readgstatus(gp) != _Gdead {
-			if r := routineOf(gp); r.started {
-				markrange(r.record.stack, gp.stack.hi)
-				drain()
-			}
-		}
-	}
-}
+// Settling
 
 var ownRecord record
 
-func collect() {
+func settle(cycles bool) {
 	// A function with a landing keeps the registers of its caller in its frame.
 	ownRecord.stack = lowstack()
 	if landed(&ownRecord) {
 		return
 	}
-	began := nanotime()
 	gp := current
 	gp.m.mallocing++
 	collecting = true
-	markroots()
-	markrange(ownRecord.stack, gp.stack.hi)
-	drain()
-	settlehooks()
-	sweepspans()
-	collecting = false
-	gp.m.mallocing--
-	now := nanotime()
-	pauses[collections&255], ends[collections&255] = uint64(now-began), uint64(now)
-	pauseTotal += now - began
-	collections++
-	collectAt = ^uintptr(0)
-	if gcLimit >= 0 {
-		collectAt = liveBytes / 100 * uintptr(gcLimit)
-		if least := uintptr(firstLimit) / 100 * uintptr(gcLimit); collectAt < least {
-			collectAt = least
+	pairs, bytes := uintptr(1), gp.stack.hi-ownRecord.stack
+	stackRanges[0], stackRanges[1] = ownRecord.stack, gp.stack.hi
+	for _, gp := range allgs {
+		if r := routineOf(gp); gp != current && r.started && readgstatus(gp) != _Gdead {
+			stackRanges[2*pairs], stackRanges[2*pairs+1] = r.record.stack, gp.stack.hi
+			bytes += gp.stack.hi - r.record.stack
+			pairs++
 		}
 	}
-	poolcleanup := poolcleanup
-	if poolcleanup != nil {
-		gp.m.locks++ // A collection can happen anywhere in the runtime, so the loops of sync must not give way.
+	if l := holder; l != nil {
+		from := uintptr(unsafe.Pointer(l))
+		stackRanges[2*pairs], stackRanges[2*pairs+1] = from, from+unsafe.Sizeof(lane{})&^7
+		pairs++
+	}
+	deferredsettle(unsafe.Pointer(stackRanges), pairs, 0)
+	if cycles || *deferredbytes()-*deferredbytesfreed() >= collectAt {
+		began := nanotime()
+		deferredsettle(unsafe.Pointer(stackRanges), pairs, 1)
+		watchagain()
+		now := nanotime()
+		pauses[collections&255], ends[collections&255] = uint64(now-began), uint64(now)
+		pauseTotal += now - began
+		collections++
+		collectAt = ^uintptr(0)
+		if gcLimit >= 0 {
+			collectAt = collectlimit(*deferredbytes() - *deferredbytesfreed())
+		}
+		cycles = true
+	}
+	given := *deferredbytes()
+	peakBytes = max(peakBytes, given-*deferredbytesfreed())
+	settledAt, settleRoom = given, max(settleLeast, 4*bytes)
+	collecting = false
+	gp.m.mallocing--
+	if poolcleanup := poolcleanup; poolcleanup != nil && (cycles || given-pooledAt >= firstLimit) {
+		pooledAt = given
+		gp.m.locks++ // The heap settles anywhere in the runtime, so the loops of sync must not give way.
 		poolcleanup()
 		gp.m.locks--
 	}
 	runqueued()
 }
 
-func sweepspans() {
-	allocatedBefore += allocated
-	allocated, liveBytes = 0, 0
-	for i := range filling {
-		filling[i], partial[i] = &emptySpan, nil
-	}
-	live := uint64(0)
-	for i := uintptr(0); i < spanCount; {
-		s := spans[i]
-		some, room := uint32(0), (s.count+63)>>6
-		for j := uint32(0); j < room; j++ {
-			some += uint32(sys.OnesCount64(s.marks[j]))
-			s.taken[j], s.marks[j] = s.marks[j], 0
-		}
-		if some == 0 {
-			spanCount--
-			last := spans[spanCount]
-			spans[i] = last
-			last.place = i
-			freeBlocks(s)
-			continue
-		}
-		live += uint64(some)
-		liveBytes += uintptr(some) * s.size
-		s.dirty = true
-		s.base, s.free = 0, 0
-		if some < s.count {
-			s.next = partial[s.kind]
-			partial[s.kind] = s
-		}
-		i++
-	}
-	freedCount = objectCount - live
-	for s := runs[exactRuns]; s != nil; s = s.next {
-		if !s.unused && s.blocks<<blockShift >= returnBytes {
-			madvise(unsafe.Pointer(s.start), s.blocks<<blockShift, _MADV_FREE)
-			s.unused = true
-		}
-	}
+func collectlimit(live uintptr) uintptr {
+	return live + max(live, firstLimit)/100*uintptr(gcLimit)
 }
 
-func GC()                     { collect() }
-func gcStart(trigger gcTrigger) { collect() }
+func GC()                     { settle(true) }
+func gcStart(trigger gcTrigger) { settle(true) }
 func gcenable()               {}
 
 func setGCPercent(in int32) (out int32) {
@@ -558,7 +259,7 @@ func setGCPercent(in int32) (out int32) {
 	gcLimit = in
 	collectAt = ^uintptr(0)
 	if in >= 0 {
-		collectAt = max(liveBytes, firstLimit) / 100 * uintptr(in)
+		collectAt = collectlimit(*deferredbytes() - *deferredbytesfreed())
 	}
 	return out
 }
@@ -569,7 +270,7 @@ func setMemoryLimit(in int64) (out int64) { return 1<<63 - 1 }
 
 //go:linkname setMemoryLimit runtime/debug.setMemoryLimit
 
-func runtime_debug_freeOSMemory() { collect() }
+func runtime_debug_freeOSMemory() { settle(true) }
 
 //go:linkname runtime_debug_freeOSMemory runtime/debug.freeOSMemory
 
@@ -593,19 +294,16 @@ func readGCStats(pauseNs *[]uint64) {
 
 func ReadMemStats(m *MemStats) {
 	*m = MemStats{}
-	m.Alloc = uint64(liveBytes + allocated)
-	m.TotalAlloc = uint64(allocatedBefore + allocated)
-	m.Sys = uint64(heapUsed)
-	m.Mallocs, m.Frees = objectCount, freedCount
+	given, freed := *deferredbytes(), *deferredbytesfreed()
+	peakBytes = max(peakBytes, given-freed)
+	m.Alloc = uint64(given - freed)
+	m.TotalAlloc = uint64(given)
+	m.Sys = uint64(peakBytes)
+	m.Mallocs, m.Frees = *deferredobjects(), *deferredobjectsfreed()
 	m.HeapAlloc, m.HeapSys, m.HeapInuse = m.Alloc, m.Sys, m.Alloc
-	for s := runs[exactRuns]; s != nil; s = s.next {
-		if s.unused {
-			m.HeapReleased += uint64(s.blocks << blockShift)
-		}
-	}
 	m.HeapIdle = m.HeapSys - m.HeapInuse
-	m.HeapObjects = objectCount - freedCount
-	m.NextGC = uint64(liveBytes + collectAt)
+	m.HeapObjects = m.Mallocs - m.Frees
+	m.NextGC = uint64(collectAt)
 	m.PauseTotalNs = uint64(pauseTotal)
 	m.NumGC = collections
 	m.EnableGC = true
@@ -615,7 +313,7 @@ func ReadMemStats(m *MemStats) {
 	}
 }
 
-func sync_runtime_registerPoolCleanup(f func()) { poolcleanup = f }
+func sync_runtime_registerPoolCleanup(f func())        { poolcleanup = f }
 func unique_runtime_registerUniqueMapCleanup(f func()) {}
 
 // What waits for the end of an object
@@ -626,22 +324,27 @@ const (
 	hookWeak
 )
 
+// A hook lies in memory that lasts. The address of its object is a number, so it does not count.
 type hook struct {
 	next   *hook
-	hidden uintptr // The address of the object, inverted.
+	after  *hook // In the list of those whose time has come.
+	object uintptr
 	kind   uint8
+	ended  bool
 	id     uint64
 	fn     func()
 	handle *atomic.Uintptr
 }
 
 var (
-	hooks      []*hook
-	hookCount  int
-	hookID     uint64
-	queued     []func()
+	hooks        []*hook
+	hookCount    int
+	hookID       uint64
+	spareHooks   *hook
+	endedFirst   *hook
+	endedLast    *hook
 	finalroutine *g
-	finalidle  bool
+	finalidle    bool
 )
 
 func hookPlace(object uintptr) int { return int(object >> 4 * 0x9E3779B97F4A7C15 >> 20 % uintptr(len(hooks))) }
@@ -653,20 +356,26 @@ func addhook(object uintptr, kind uint8, fn func()) *hook {
 		for _, h := range old {
 			for h != nil {
 				next := h.next
-				i := hookPlace(^h.hidden)
+				i := hookPlace(h.object)
 				h.next = hooks[i]
 				hooks[i] = h
 				h = next
 			}
 		}
 	}
+	h := spareHooks
+	if h != nil {
+		spareHooks = h.next
+	} else {
+		h = (*hook)(persistentalloc(unsafe.Sizeof(hook{}), 8, nil))
+	}
 	hookID++
-	h := new(hook)
-	h.hidden, h.kind, h.id, h.fn = ^object, kind, hookID, fn
+	h.object, h.kind, h.id, h.fn, h.after, h.ended = object, kind, hookID, fn, nil, false
 	i := hookPlace(object)
 	h.next = hooks[i]
 	hooks[i] = h
 	hookCount++
+	watch(object)
 	return h
 }
 
@@ -675,109 +384,97 @@ func findhook(object uintptr, kind uint8) *hook {
 		return nil
 	}
 	for h := hooks[hookPlace(object)]; h != nil; h = h.next {
-		if h.hidden == ^object && h.kind == kind {
+		if h.object == object && h.kind == kind {
 			return h
 		}
 	}
 	return nil
 }
 
-func drophook(object uintptr, kind uint8, id uint64) {
-	if len(hooks) == 0 {
-		return
-	}
-	for at := &hooks[hookPlace(object)]; *at != nil; at = &(*at).next {
-		if h := *at; h.hidden == ^object && h.kind == kind && (id == 0 || h.id == id) {
+// unhook takes a hook out of the table.
+func unhook(h *hook) {
+	for at := &hooks[hookPlace(h.object)]; *at != nil; at = &(*at).next {
+		if *at == h {
 			*at = h.next
+			h.next = nil
 			hookCount--
 			return
 		}
 	}
 }
 
-var (
-	endedFirst *hook
-	endedLast  *hook
-)
-
-// settlehooks runs between marking and sweeping. It allocates nothing.
-func settlehooks() {
-	// What an object with a finalizer points to lives until the finalizer has run.
-	for _, h := range hooks {
-		for ; h != nil; h = h.next {
-			if h.kind == hookFinalizer && !marked(^h.hidden) {
-				p, s := owner(^h.hidden)
-				if !s.noscan {
-					markrange(p, p+s.size)
-				}
-				drain()
-			}
-		}
-	}
-	for i := range hooks {
-		for h := hooks[i]; h != nil; h = h.next {
-			if h.kind == hookWeak && !marked(^h.hidden) {
-				h.handle.Store(0)
-			}
-		}
-	}
-	for i := range hooks {
-		for h := hooks[i]; h != nil; h = h.next {
-			if h.kind == hookFinalizer && !marked(^h.hidden) {
-				h.id = 0 // Its turn has come.
-			}
-		}
-	}
-	for i := range hooks {
-		at := &hooks[i]
-		for *at != nil {
-			h := *at
-			ended := h.kind == hookFinalizer && h.id == 0
-			if h.kind == hookWeak {
-				ended = h.handle.Load() == 0
-			} else if h.kind == hookCleanup {
-				ended = !marked(^h.hidden) && !finalized(h.hidden)
-			}
-			if !ended {
-				at = &h.next
-				continue
-			}
-			*at = h.next
-			h.next = nil
-			hookCount--
-			if h.kind == hookWeak {
-				continue
-			}
-			if endedLast == nil {
-				endedFirst = h
-			} else {
-				endedLast.next = h
-			}
-			endedLast = h
-		}
-	}
-	for h := endedFirst; h != nil; h = h.next {
-		mark(uintptr(unsafe.Pointer(h)))
-		if h.kind == hookFinalizer {
-			mark(^h.hidden)
-		}
-	}
-	drain()
+func sparehook(h *hook) {
+	h.fn, h.handle, h.after, h.object = nil, nil, nil, 0
+	h.next = spareHooks
+	spareHooks = h
 }
 
-// finalized tells whether the object gets one more round because its finalizer runs now.
-func finalized(hidden uintptr) bool {
-	for h := endedFirst; h != nil; h = h.next {
-		if h.hidden == hidden && h.kind == hookFinalizer {
-			return true
+func drophook(object uintptr, kind uint8, id uint64) {
+	if len(hooks) == 0 {
+		return
+	}
+	for h := hooks[hookPlace(object)]; h != nil; h = h.next {
+		if h.object == object && h.kind == kind && !h.ended && (id == 0 || h.id == id) {
+			unhook(h)
+			sparehook(h)
+			return
 		}
 	}
-	for h := hooks[hookPlace(^hidden)]; h != nil; h = h.next {
-		if h.hidden == hidden && h.kind == hookFinalizer && h.id == 0 {
-			return true
+}
+
+// watch asks the heap to tell noticed before the object goes. A variable of the program has no end.
+func watch(object uintptr) {
+	if owner(object) == object {
+		deferredwatch(unsafe.Pointer(object-objectHeader), 1)
+	}
+}
+
+func watchagain() {
+	for _, h := range hooks {
+		for ; h != nil; h = h.next {
+			watch(h.object)
 		}
 	}
-	return false
+}
+
+func queuehook(h *hook) {
+	h.ended, h.after = true, nil
+	if endedLast == nil {
+		endedFirst = h
+	} else {
+		endedLast.after = h
+	}
+	endedLast = h
+}
+
+// noticed hears of an object that has hooks and that nothing refers to. It keeps the object, with 1, until its finalizer
+// has run. The heap settles meanwhile, so nothing here allocates or writes a pointer to an object.
+func noticed(o uintptr) uintptr {
+	object := o + objectHeader
+	keep := uintptr(0)
+	for h := hooks[hookPlace(object)]; h != nil; h = h.next {
+		if h.object != object {
+			continue
+		}
+		if h.kind == hookWeak && !h.ended {
+			h.handle.Store(0)
+			queuehook(h)
+		} else if h.kind == hookFinalizer {
+			if !h.ended {
+				queuehook(h)
+			}
+			keep = 1
+		}
+	}
+	if keep != 0 {
+		return 1
+	}
+	for h := hooks[hookPlace(object)]; h != nil; h = h.next {
+		if h.object == object && h.kind == hookCleanup && !h.ended {
+			queuehook(h)
+		}
+	}
+	return 0
 }
 
 func runqueued() {
@@ -798,16 +495,27 @@ func runqueued() {
 func runhooks() {
 	for {
 		for endedFirst != nil {
-			h := endedFirst
-			endedFirst = h.next
-			if endedFirst == nil {
-				endedLast = nil
-			}
-			h.next = nil
-			h.fn()
+			runhook()
 		}
 		finalidle = true
 		gopark(nil, nil, waitReasonFinalizerWait, traceBlockSystemGoroutine, 1)
+	}
+}
+
+// runhook has a frame of its own, so that nothing of the object stays on the stack of a goroutine that waits.
+//
+//go:noinline
+func runhook() {
+	h := endedFirst
+	endedFirst = h.after
+	if endedFirst == nil {
+		endedLast = nil
+	}
+	unhook(h)
+	fn := h.fn
+	sparehook(h)
+	if fn != nil {
+		fn()
 	}
 }
 
@@ -822,12 +530,12 @@ func SetFinalizer(obj any, finalizer any) {
 	if e.data == nil {
 		throw("nil elem type!")
 	}
-	p, _ := owner(uintptr(e.data))
-	if p == 0 {
+	object := owner(uintptr(e.data))
+	if object == 0 {
 		return // A variable of the program.
 	}
 	f := efaceOf(&finalizer)
-	drophook(p, hookFinalizer, 0)
+	drophook(object, hookFinalizer, 0)
 	if f._type == nil {
 		return
 	}
@@ -838,7 +546,7 @@ func SetFinalizer(obj any, finalizer any) {
 	if ft.IsVariadic() || ft.InCount != 1 {
 		throw("runtime.SetFinalizer: cannot pass " + toRType(e._type).string() + " to finalizer " + toRType(f._type).string())
 	}
-	hidden := ^uintptr(e.data)
+	at := uintptr(e.data)
 	code := f.data
 	wanted := ft.InSlice()[0]
 	var fn func()
@@ -849,24 +557,24 @@ func SetFinalizer(obj any, finalizer any) {
 			if inter := (*interfacetype)(unsafe.Pointer(wanted)); len(inter.Methods) != 0 {
 				table = unsafe.Pointer(getitab(inter, typ, false))
 			}
-			(*(*func(a, b unsafe.Pointer))(unsafe.Pointer(&code)))(table, unsafe.Pointer(^hidden))
+			(*(*func(a, b unsafe.Pointer))(unsafe.Pointer(&code)))(table, unsafe.Pointer(at))
 		}
 	} else {
-		fn = func() { (*(*func(a unsafe.Pointer))(unsafe.Pointer(&code)))(unsafe.Pointer(^hidden)) }
+		fn = func() { (*(*func(a unsafe.Pointer))(unsafe.Pointer(&code)))(unsafe.Pointer(at)) }
 	}
-	addhook(p, hookFinalizer, fn)
+	addhook(object, hookFinalizer, fn)
 }
 
 func AddCleanup[T, S any](ptr *T, cleanup func(S), arg S) Cleanup {
 	if ptr == nil {
 		panic("runtime.AddCleanup: ptr is nil")
 	}
-	p, _ := owner(uintptr(unsafe.Pointer(ptr)))
-	if p == 0 {
+	object := owner(uintptr(unsafe.Pointer(ptr)))
+	if object == 0 {
 		return Cleanup{}
 	}
-	h := addhook(p, hookCleanup, func() { cleanup(arg) })
-	return Cleanup{h.id, p}
+	h := addhook(object, hookCleanup, func() { cleanup(arg) })
+	return Cleanup{h.id, object}
 }
 
 func (c Cleanup) Stop() {
@@ -879,18 +587,18 @@ func internal_weak_runtime_registerWeakPointer(p unsafe.Pointer) unsafe.Pointer 
 	if p == nil {
 		return nil
 	}
-	base, _ := owner(uintptr(p))
-	if base == 0 {
-		base = uintptr(p)
+	object := owner(uintptr(p))
+	if object == 0 {
+		object = uintptr(p)
 	}
-	for h := findhook(base, hookWeak); h != nil; h = h.next {
-		if h.kind == hookWeak && h.hidden == ^base && h.handle.Load() == ^uintptr(p) {
+	for h := findhook(object, hookWeak); h != nil; h = h.next {
+		if h.kind == hookWeak && h.object == object && h.handle.Load() == ^uintptr(p) {
 			return unsafe.Pointer(h.handle)
 		}
 	}
 	handle := new(atomic.Uintptr)
 	handle.Store(^uintptr(p))
-	addhook(base, hookWeak, nil).handle = handle
+	addhook(object, hookWeak, nil).handle = handle
 	return unsafe.Pointer(handle)
 }
 
@@ -898,9 +606,9 @@ func internal_weak_runtime_makeStrongFromWeak(u unsafe.Pointer) unsafe.Pointer {
 	if u == nil {
 		return nil
 	}
-	word := (*atomic.Uintptr)(u).Load()
-	if word == 0 {
+	hidden := (*atomic.Uintptr)(u).Load()
+	if hidden == 0 {
 		return nil
 	}
-	return unsafe.Pointer(^word)
+	return unsafe.Pointer(^hidden)
 }

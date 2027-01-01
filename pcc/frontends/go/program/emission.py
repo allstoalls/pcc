@@ -8,9 +8,11 @@ from __future__ import annotations
 from . import objects
 from . import types as t
 from .tokens import GoError
-from .values import direct, in_memory, mangled, scalars, shape, zero, zeros
+from .values import direct, in_memory, mangled, pointers, scalars, shape, zero, zeros
 
 _SHARED = 1024  # Bytes of zeros that all reading from missing values shares.
+MASK = 48  # Where the mask of pointers begins in what `traced` gives.
+_COUNTED_WORDS = 4  # A value with more pointers goes to memory by a call of the runtime.
 
 
 class Module:
@@ -28,7 +30,6 @@ class Module:
         self.called = {}  # (name, package, signature) of calls through interfaces.
         self.missing, self.literals = {}, {}
         self.reflected = {}  # Names of methods that go to `reflect`, or None for all.
-        self.roots = []  # (name, size) of variables with pointers.
         self.functions_of_go = []  # (name, symbol, path of the file, line)
         self.serial = 0
 
@@ -95,6 +96,36 @@ class Module:
         """The value of type `func` for a function that needs nothing from around it."""
         return self.constant(("function", name), lambda: "ptr " + name + ", align 8")
 
+    def traced(self, type, stripped=True):
+        """How the collector sees a type: (an address, a number). `py_deferred_counts.py` of the runtime says what is at
+        the address. A value is that many elements of it: one, or for an array its own, and for a type without pointers
+        its bytes."""
+        count = 1
+        while stripped and isinstance(type.underlying, t.Array) and type.underlying.length:
+            count *= type.underlying.length
+            type = type.underlying.element
+        size, _, _, inside = t.layout(type)
+        if not inside:
+            return self._traced(1, 0, 0), count * size
+        return self._traced(size, inside // 8, pointers(type), int(t.describes(type))), count
+
+    def traced_tuple(self, types, size, offsets):
+        mask = 0
+        for type, offset in zip(types, offsets):
+            mask |= pointers(type) << offset // 8
+        if not mask:
+            return self._traced(1, 0, 0), size
+        return self._traced(size, mask.bit_length(), mask), 1
+
+    def _traced(self, size, words, mask, lasts=0):
+        rows = [3, 32, size, words, lasts, 0]
+        while mask or len(rows) == 6:
+            rows.append(mask & (1 << 64) - 1)
+            mask >>= 64
+        rows = [str(one - (1 << 64) if one >> 63 else one) for one in rows]
+        return self.constant(("traced", *rows), lambda: "[%d x i64] [%s], align 8" % (
+            len(rows), ", ".join("i64 " + one for one in rows)))
+
     def zeros(self, size):
         size = (size + 63) // 64 * 64
         return self.constant(("zeros", size), lambda: "[" + str(size) + " x i8] zeroinitializer, align 16")
@@ -140,6 +171,8 @@ class Writer:
         self.live, self.reached = True, set()
         self.used, self.spare = [], []
         self.pos = 0
+        self.own = set()  # Addresses in memory of this function. The collector finds what it refers to.
+        self.quiet = False  # Whether this can run while another thread has the program.
 
     def emit(self, text):
         if self.live:
@@ -195,6 +228,7 @@ class Writer:
         self.serial += 1
         name = "%." + str(self.serial)
         self.entry.append("  " + name + " = alloca " + type + (", align " + str(align) if align else ""))
+        self.own.add(name)
         return "ptr", name
 
     def own_memory(self, size, align=8):
@@ -226,15 +260,22 @@ class Writer:
     def add(self, address, offset):
         if not offset:
             return address
-        return self.give("ptr", "getelementptr i8, ptr " + address[1] + ", i64 " + str(offset))
+        return self.near(address, self.give("ptr", "getelementptr i8, ptr " + address[1] + ", i64 " + str(offset)))
+
+    def near(self, address, found):
+        """An address in the same memory as another one."""
+        if address[1] in self.own:
+            self.own.add(found[1])
+        return found
 
     def element(self, address, index, size):
         if size in (1, 2, 4, 8):
-            return self.give("ptr", "getelementptr i%d, ptr %s, i64 %s" % (8 * size, address[1], index[1]))
+            return self.near(address, self.give("ptr", "getelementptr i%d, ptr %s, i64 %s" % (
+                8 * size, address[1], index[1])))
         if index[1].isdigit():
             return self.add(address, int(index[1]) * size)
         offset = self.give("i64", "mul i64 " + index[1] + ", " + str(size))
-        return self.give("ptr", "getelementptr i8, ptr " + address[1] + ", i64 " + offset[1])
+        return self.near(address, self.give("ptr", "getelementptr i8, ptr " + address[1] + ", i64 " + offset[1]))
 
     def read_part(self, address, type):
         found = self.give(in_memory(type), "load " + in_memory(type) + ", ptr " + address[1])
@@ -243,6 +284,20 @@ class Writer:
     def write_part(self, address, part):
         part = self.as_memory(part)
         self.emit("store " + part[0] + " " + part[1] + ", ptr " + address[1])
+
+    def counts(self, address, type):
+        """Whether pointers that are written to this address count: the mask of them for the type, or 0."""
+        if self.quiet or address[1] in self.own or not t.layout(type)[3]:
+            return 0
+        return pointers(type)
+
+    def write_pointer(self, address, part, fresh=False):
+        """Write a pointer to memory that outlives the function. `fresh` memory is new and has zeros there."""
+        if fresh and (part[1] == "null" or part[1][0] == "@"):
+            if part[1] != "null":
+                self.write_part(address, part)
+            return
+        self.library("void", "pcc_rt_deferred_store", address, part)
 
     def as_memory(self, part):
         if part[0] != "i1":
@@ -258,17 +313,37 @@ class Writer:
             return [address]
         return [self.read_part(self.add(address, offset), part) for part, offset in parts]
 
-    def write(self, address, type, value):
+    def write(self, address, type, value, fresh=False):
         parts = scalars(type)
         if parts is None:
-            self.move(address, value[0], type)
+            self.move(address, value[0], type, fresh)
             return
+        mask = self.counts(address, type)
         for (_, offset), part in zip(parts, value, strict=True):
-            self.write_part(self.add(address, offset), part)
+            if mask >> offset // 8 & 1:
+                self.write_pointer(self.add(address, offset), part, fresh)
+            else:
+                self.write_part(self.add(address, offset), part)
 
-    def move(self, target, source, type):
+    def move(self, target, source, type, fresh=False):
         size, align = t.layout(type)[:2]
         if target[1] == source[1] or not size:
+            return
+        mask = 0 if fresh and source[1].startswith("@c.") else self.counts(target, type)
+        if mask and (size > 64 or mask.bit_count() > _COUNTED_WORDS):
+            traced, count = self.module.traced(type)
+            self.library("void", "pcc_rt_deferred_move", traced, target, source, ("i64", str(count)))
+            return
+        if mask:
+            found = []
+            for at in range(0, size, 8):
+                part = "ptr" if mask >> at // 8 & 1 else "i64"
+                found.append((at, self.give(part, "load " + part + ", ptr " + self.add(source, at)[1])))
+            for at, part in found:
+                if part[0] == "ptr":
+                    self.write_pointer(self.add(target, at), part, fresh)
+                else:
+                    self.write_part(self.add(target, at), part)
             return
         if size <= 64 and align >= 4:
             found, at = [], 0
@@ -282,8 +357,13 @@ class Writer:
             return
         self.library("void", "llvm.memmove.p0.p0.i64", target, source, ("i64", str(size)), ("i1", "false"))
 
-    def clear(self, address, size):
+    def clear(self, address, size, type=None):
+        """Write zeros. The type is needed where the address is not in memory of the function."""
         if not size:
+            return
+        if type is not None and self.counts(address, type):
+            traced, count = self.module.traced(type)
+            self.library("void", "pcc_rt_deferred_clear", traced, address, ("i64", str(count)))
             return
         if size <= 64 and not size % 8:
             for at in range(0, size, 8):
@@ -389,6 +469,7 @@ class Writer:
         at, out, values = 0, None, []
         if shape.memory:
             out, at = ("ptr", "%a0"), 1
+            self.own.add("%a0")  # Of the function that calls.
         for type in shape.types:
             parts = scalars(type)
             if parts is None:

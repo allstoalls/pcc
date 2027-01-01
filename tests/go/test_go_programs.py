@@ -15,6 +15,7 @@ Each file in `programs` is one program:
 * blocking: system calls that wait while other goroutines go on;
 * order: what an expression reads before and after the calls in it;
 * callbacks: collections that happen while the functions of timers run;
+* memory: cycles, finalizers, cleanups, weak pointers, pools, what only a waiting goroutine or an interior pointer keeps;
 * traces: who called whom, with file and line, and a panic that ends the program.
 """
 import re
@@ -29,18 +30,30 @@ pytestmark = [pytest.mark.integration]
 needs_library = pytest.mark.pcc_gate(unavailable=sources.UNAVAILABLE)
 
 
-def both(tmp_path, name):
-    made = sources.compiled(tmp_path, {"main.go": (sources.PROGRAMS / (name + ".go")).read_text(encoding="utf-8")})
+def both(tmp_path, name, runtime):
+    files = {"main.go": (sources.PROGRAMS / (name + ".go")).read_text(encoding="utf-8")}
+    made = sources.compiled(tmp_path, files, runtime)
     return sources.run(made), sources.run(sources.reference(tmp_path))
 
 
 @needs_library
 @pytest.mark.parametrize("name", ("language", "goroutines", "formatting", "libraries", "network", "details", "methods", "places",
-                                  "profiles", "functypes", "blocking", "order", "callbacks"))
-def test_program_does_what_go_makes_of_it(tmp_path, name):
-    made, expected = both(tmp_path, name)
+                                  "profiles", "functypes", "blocking", "order", "callbacks", "memory"))
+def test_program_does_what_go_makes_of_it(tmp_path, pcc_runtime_archive, name):
+    made, expected = both(tmp_path, name, pcc_runtime_archive)
     assert (made.returncode, made.stdout, made.stderr) == (expected.returncode, expected.stdout, expected.stderr)
     assert expected.returncode == 0 and len(expected.stdout + expected.stderr) > 100
+
+
+@needs_library
+@pytest.mark.parametrize("name, every", (("memory", 2000), ("language", 200), ("functypes", 20)))
+def test_counts_are_the_pointers_in_memory(tmp_path, pcc_runtime_archive, name, every):
+    # With PCC_GO_CHECK=n the program compares, at each nth allocation, the count of every object with the pointers to
+    # it in all objects and variables, and ends with a message where they differ.
+    files = {"main.go": (sources.PROGRAMS / (name + ".go")).read_text(encoding="utf-8")}
+    program = sources.compiled(tmp_path, files, pcc_runtime_archive)
+    made, checked = sources.run(program), sources.run(program, 200, PCC_GO_CHECK=str(every))
+    assert (checked.returncode, checked.stdout, checked.stderr) == (0, made.stdout, made.stderr)
 
 
 SYSTEM = {
@@ -75,9 +88,9 @@ DATA	·libc_umask_trampoline_addr(SB)/8, $libc_umask_trampoline<>(SB)
 
 
 @needs_library
-def test_addresses_of_system_functions_in_variables(tmp_path):
+def test_addresses_of_system_functions_in_variables(tmp_path, pcc_runtime_archive):
     # golang.org/x/sys declares the functions of macOS this way.
-    made = sources.run(sources.compiled(tmp_path, SYSTEM))
+    made = sources.run(sources.compiled(tmp_path, SYSTEM, pcc_runtime_archive))
     assert (made.returncode, made.stderr) == (0, "23\n")
     expected = sources.run(sources.reference(tmp_path, "-ldflags=-checklinkname=0"))
     assert (expected.returncode, expected.stderr) == (0, "23\n")
@@ -120,8 +133,8 @@ func main() {
 
 
 @needs_library
-def test_files_of_a_directory_inside_the_program(tmp_path):
-    made = sources.run(sources.compiled(tmp_path, EMBEDDING))
+def test_files_of_a_directory_inside_the_program(tmp_path, pcc_runtime_archive):
+    made = sources.run(sources.compiled(tmp_path, EMBEDDING, pcc_runtime_archive))
     assert (made.returncode, made.stdout) == (0, "some text\n" * 3 + "1text<nil>onetwo")
     assert sources.run(sources.reference(tmp_path)).stdout == made.stdout
 
@@ -135,8 +148,8 @@ def _without_addresses(text):
 
 
 @needs_library
-def test_traces_name_the_same_functions_and_lines(tmp_path):
-    made, expected = both(tmp_path, "traces")
+def test_traces_name_the_same_functions_and_lines(tmp_path, pcc_runtime_archive):
+    made, expected = both(tmp_path, "traces", pcc_runtime_archive)
     assert made.returncode == expected.returncode == 2
     assert _without_addresses(made.stdout) == _without_addresses(expected.stdout)
     assert _without_addresses(made.stderr) == _without_addresses(expected.stderr)
@@ -151,7 +164,7 @@ def test_traces_name_the_same_functions_and_lines(tmp_path):
 ))
 def test_errors_name_their_place(tmp_path, text, message):
     with pytest.raises(GoError, match=re.escape(message)):
-        sources.compiled(tmp_path, {"main.go": text})
+        sources.compiled(tmp_path, {"main.go": text}, runtime=None)
 
 
 def test_another_version_of_the_library_is_refused(tmp_path):

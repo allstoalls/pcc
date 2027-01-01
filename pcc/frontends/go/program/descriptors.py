@@ -9,7 +9,7 @@ import zlib
 
 from . import lookup
 from . import types as t
-from .emission import Image, Writer, at_offset, byte_text
+from .emission import MASK, Image, Writer, at_offset, byte_text
 from .tokens import exported
 from .values import direct, mangled, plain_memory, scalars, shape
 
@@ -17,6 +17,7 @@ _KINDS = {name: number for number, name in enumerate(
     """invalid bool int int8 int16 int32 int64 uint uint8 uint16 uint32 uint64 uintptr float32 float64 complex64
     complex128 array chan func interface map pointer slice string struct unsafe.Pointer""".split())}
 _UNCOMMON, _NAMED, _PLAIN, _ON_DEMAND, _DIRECT = 1, 4, 8, 16, 32
+_DESCRIBED = 64  # The mask of pointers is in what `Module.traced` gives: see `descriptorof` of the runtime.
 _HEAD = 48
 _SIZES = {t.Array: 72, t.Chan: 64, t.Function: 56, t.Interface: 80, t.Map: 136, t.Pointer: 56, t.SliceType: 56,
           t.Struct: 80}
@@ -62,27 +63,6 @@ def children(type):
         if isinstance(under, t.Interface):
             found.append(under)
     return found
-
-
-def pointers(type):
-    """A number whose bit n says whether word n of a value has a pointer."""
-    size, _, offsets, inside = t.layout(type)
-    under = type.underlying
-    if not inside:
-        return 0
-    if isinstance(under, t.Interface):
-        return 3
-    if isinstance(under, t.Array):
-        one, words, found = pointers(under.element), t.size(under.element) // 8, 0
-        for index in range(under.length):
-            found |= one << index * words
-        return found
-    if isinstance(under, t.Struct):
-        found = 0
-        for field, offset in zip(under.fields, offsets):
-            found |= pointers(field.type) << offset // 8
-        return found
-    return 1
 
 
 def method_code(type, name, package):
@@ -170,9 +150,8 @@ class Tables:
                 module.define(name, "internal global i64 0, align 8")
                 image.pointers[32] = "@" + name
             else:
-                mask = pointers(type)
-                mask = mask.to_bytes((inside // 8 + 7) // 8, "little")
-                image.pointers[32] = module.string(mask + b"\0")[1]
+                flags |= _DESCRIBED
+                image.pointers[32] = at_offset(module.traced(type, False)[0][1], MASK)
         data[20] = flags | (_UNCOMMON if uncommon else 0)
         own = type.declaration.name if type.named else type.element.declaration.name if (
             isinstance(type, t.Pointer) and type.element.named) else ""

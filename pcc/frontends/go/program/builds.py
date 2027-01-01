@@ -75,7 +75,7 @@ def compile_items(items, path):
             errors.append((module.user, "internal error in " + module.user + ": " + repr(error)))
     answer = Answer(module)
     for symbol, piece in pieces.items():
-        answer.pieces[symbol] = Answer(piece), (piece.data, piece.functions, piece.declared, piece.defined, piece.roots)
+        answer.pieces[symbol] = Answer(piece), (piece.data, piece.functions, piece.declared, piece.defined)
     answer.errors = errors
     if not errors:
         text = module.text()
@@ -327,13 +327,12 @@ class Build:
                 raise GoError("no variable " + symbol)
         texts, tables = [], descriptors.Tables(self.program)
         tables.add(self.types)
-        module, roots = Module(self.program), []
-        for data, functions, declared, defined, own in self.data.values():
+        module = Module(self.program)
+        for data, functions, declared, defined in self.data.values():
             module.data += data
             module.functions += functions
             module.declared.update(declared)
             module.defined |= defined
-            roots += own
             if len(module.data) > 20000:
                 texts.append(module.text())
                 module = Module(self.program)
@@ -354,9 +353,6 @@ class Build:
         texts.append(module.text())
         module = Module(self.program)
         tables.lists(module, names)
-        module.define("roots.go", "constant { i64, [%d x { ptr, i64 }] } { i64 %d, [%d x { ptr, i64 }] [%s] }, align 8"
-                      % (len(roots), len(roots), len(roots), ", ".join(
-                          "{ ptr, i64 } { ptr " + module.external(name) + ", i64 %d }" % size for name, size in roots)))
         first = [module.external(initial(package)) for package in self.packages]
         tables.numbers(module, "initial.go", first)
         module.define("main.go", "constant ptr " + module.external(mangled(self.main.names["main"].instance().symbol()))
@@ -410,8 +406,9 @@ def library_version(root):
 
 
 def build(directory, output, *, triple="arm64-apple-darwin", root, stores=(), tags=(), go_mod=None, work, jobs=4,
-          report=None):
-    """Write the program of the package in `directory`."""
+          report=None, runtime=None):
+    """Write the program of the package in `directory`. `runtime` is the archive of the runtime that pcc's languages
+    share, which has the heap."""
     from pcc.backend.macho_exec import link_executable
 
     found = library_version(root)
@@ -428,7 +425,11 @@ def build(directory, output, *, triple="arm64-apple-darwin", root, stores=(), ta
     for path in paths:
         with open(path, "rb") as stream:
             found.append(stream.read())
-    image = link_executable(found, archives=[])
+    if runtime is None:
+        from pcc.driver.cli_program_link import runtime_archive
+        runtime = runtime_archive(triple)
+    with open(runtime, "rb") as stream:
+        image = link_executable(found, archives=[stream.read()])
     with open(output + ".new", "wb") as stream:
         stream.write(image)
     os.chmod(output + ".new", 0o755)

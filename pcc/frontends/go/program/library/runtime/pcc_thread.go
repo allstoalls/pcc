@@ -17,6 +17,7 @@ type lane struct {
 	turn    uint32 // Set when this thread shall run the program.
 	wake    [8]uintptr
 	signals stackt
+	resting uintptr // What the shared runtime gave the thread when it began to wait.
 }
 
 const signalBytes = 1 << 18
@@ -27,7 +28,7 @@ var (
 	outside    int32  // Goroutines in system calls that another thread left behind.
 	comebacks  *routine
 	spareLanes *lane
-	holder     *lane   // The lane of the thread that runs the program. The first thread has none until it needs one.
+	holder     *lane   // The lane of the thread that runs the program.
 	holderid   uintptr // The name of that thread.
 	laneLock   = [8]uintptr{0x32AAABA7}
 	nosignals  sigset
@@ -47,12 +48,25 @@ func thisthread() uintptr {
 	return callc(abi.FuncPCABI0(libc_pthread_self_trampoline), 0, 0, 0, 0, 0, 0)
 }
 
+// The shared runtime waits for every thread that it knows, unless the thread says that it rests.
+func sharedthread() uintptr
+func sharedrest(frame unsafe.Pointer) uintptr
+func sharedback(resting uintptr)
+
+// firstlane gives the thread that starts the program its lane.
+func firstlane() {
+	sharedthread()
+	holder = newlane()
+	holder.id = thisthread()
+}
+
 // A system call that can wait. Only its first and its last steps belong to the program when it takes long.
 func syscall_syscalln(fn uintptr, args ...uintptr) (r1, r2, err uintptr) {
 	gp := current
 	if gp.m.locks != 0 || gp.m.mallocing != 0 || collecting {
 		return syscall_rawsyscalln(fn, args...)
 	}
+	l := holder
 	r := routineOf(gp)
 	r.record.stack = lowstack()
 	if landed(&r.record) { // Another thread goes on here after the call.
@@ -63,8 +77,9 @@ func syscall_syscalln(fn uintptr, args ...uintptr) (r1, r2, err uintptr) {
 	if len(args) > 0 {
 		r.call ^= args[0] << 32
 	}
-	r.lane = holder
+	r.lane = l
 	gp.atomicstatus.Store(_Gsyscall)
+	l.resting = sharedrest(framepointer())
 	turn := holding + 1
 	given := r.call == r.slow
 	before := int64(0)
@@ -78,6 +93,7 @@ func syscall_syscalln(fn uintptr, args ...uintptr) (r1, r2, err uintptr) {
 	}
 	r1, r2, err = syscall_rawsyscalln(fn, args...)
 	if !given && claim(&holding, turn, turn+1) {
+		sharedback(l.resting)
 		gp.atomicstatus.Store(_Grunning)
 		return
 	}
@@ -92,22 +108,13 @@ func syscall_syscalln(fn uintptr, args ...uintptr) (r1, r2, err uintptr) {
 // leave gives the stack of a goroutine back with the goroutine: this thread goes on with its own memory.
 func leave(r *routine) {
 	l := r.lane
-	if l == nil {
-		l = newlane()
-		l.id = thisthread()
-	}
 	l.left = r
 	callonstack(l.routine.g.stack.hi, lanewait)
 }
 
 // newlane makes the memory of a thread. It runs also in the thread of the clock.
 func newlane() *lane {
-	p, err := mmap(nil, 2*stackBytes, _PROT_READ|_PROT_WRITE, _MAP_ANON|_MAP_PRIVATE|0x40, -1, 0)
-	if err != 0 {
-		throw("no memory for a thread")
-	}
-	low := (uintptr(p) + stackBytes - 1) &^ (stackBytes - 1)
-	protect(unsafe.Pointer(low), guardBytes)
+	low := newstack(stackBytes)
 	l := (*lane)(unsafe.Pointer(low + guardBytes))
 	l.wake[0] = 0x3CB0B1BB
 	l.signals.ss_size = signalBytes
@@ -183,6 +190,12 @@ func lanewait() {
 	}
 	l.turn = 0
 	unlocklanes()
+	if l.resting != 0 {
+		sharedback(l.resting)
+		l.resting = 0
+	} else {
+		sharedthread()
+	}
 	r := routineOf(current)
 	r.slow = r.call
 	outside++
