@@ -5,7 +5,7 @@ from pathlib import Path
 from pcc.proof.extract_root_transfer import normalized
 
 SOURCE=Path(__file__).resolve().parents[1]/"frontends/python/codegen/literal_lowering.py"
-DIGEST="bafdca1bef513d1009712720e5985fdfe9d1b3801e1aef7fffcb7fa9f1e75c0d"
+DIGEST="a20f8aaee5635b6a380d2f4b8e7f161cfc77299697a5a57c47795aa408c96074"
 
 def translate(path=SOURCE):
     tree=ast.parse(Path(path).read_text())
@@ -18,7 +18,7 @@ def translate(path=SOURCE):
     loops=[n for n in method.body if isinstance(n,ast.For)]
     expected=[stmt('result = builder.call(register, [builder.bitcast(gv, _CSTR)])'),
               stmt('failed = builder.or_(failed, builder.icmp_signed("<", result, ir.Constant(_I64, 0)))')]
-    if len(loops)!=4 or any([normalized(n) for n in loop.body]!=expected for loop in loops):
+    if len(loops)!=5 or any([normalized(n) for n in loop.body]!=expected for loop in loops):
         raise ValueError("missing per-literal admission result")
     expected_tail=ast.parse('''builder.cbranch(failed, failed_bb, registered_bb)
 builder.position_at_end(failed_bb)
@@ -36,7 +36,7 @@ builder.ret_void()
     start=[i for i,n in enumerate(method.body) if normalized(n)==normalized(expected_tail[0])]
     if len(start)!=1 or [normalized(n) for n in method.body[start[0]:start[0]+len(expected_tail)]]!=[normalized(n) for n in expected_tail]:
         raise ValueError("literal ready store must follow successful admission only")
-    return '''"""Generated admission fold for all four literal pools.
+    return '''"""Generated admission fold for all five literal pools.
 
 The Boolean list is the actual signed-negative registration result for
 each literal, in emitted order. The single ready store follows the zero-

@@ -22,6 +22,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_INT,
     PY_TYPE_NONE,
     PY_TYPE_STR,
+    PY_TYPE_TUPLE,
 )
 from pcc.unsafe import (
     define_global_i64_array,
@@ -110,7 +111,8 @@ def pcc_gc_static_literal_contains(obj) -> i64:
 
 @c_abi_export("pcc_gc_static_literal_record")
 def pcc_gc_static_literal_record(obj) -> None:
-    """Trusted compiler primitive for process-lifetime scalar image headers.
+    """Trusted compiler primitive for process-lifetime image headers: a scalar,
+    or a tuple of tagged ints, of such objects and of the substrate's own.
 
     Ordinary pointer registration must succeed first. IMMORTAL by itself is
     not this origin proof. Owned allocator storage is explicitly excluded;
@@ -123,7 +125,8 @@ def pcc_gc_static_literal_record(obj) -> None:
     if (load_i32(obj, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) == 0:
         return
     tag: i64 = load_i32(obj, PYOBJECTHEADER_TYPE_TAG_OFFSET)
-    if tag != PY_TYPE_STR and tag != PY_TYPE_BYTES and tag != PY_TYPE_INT and tag != PY_TYPE_FLOAT:
+    if (tag != PY_TYPE_STR and tag != PY_TYPE_BYTES and tag != PY_TYPE_INT and tag != PY_TYPE_FLOAT
+            and tag != PY_TYPE_TUPLE):
         return
     bits: i64 = ptr_to_int(obj)
     low_slot = global_addr("pcc_gc_static_literal_low")

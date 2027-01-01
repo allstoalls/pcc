@@ -15,7 +15,7 @@ PINS={
     ("freestanding_ascii_chars.py","ascii_image_char"):"ceb501351f069189386983f547361ea5500afe68a7f4aff4e6e3d12466c70759",
     ("py_capi_type_runtime.py","PyType_Ready"):"ec6094683bee740aa34d041144974cc4a8e9337f2e21c01b0db2b5fae2b0bd17",
     ("py_gc_backend.py","pcc_gc_pointer_register_static_literal"):"65e66fc241726848b4e1dabdf4ba8237d1be19c83bb317fe75bb2cf3a4b735f5",
-    ("freestanding_gc_root_operations.py","pcc_gc_static_literal_record"):"8aee57719f8fa70e356e771592455a787508ea3f9d068b4144b1068e0ad714d0",
+    ("freestanding_gc_root_operations.py","pcc_gc_static_literal_record"):"c6f496cdb008d43cfa35fe7000cd5ed57034764d234c9c5a1795921f085bac2b",
 }
 
 def translate(root=ROOT):

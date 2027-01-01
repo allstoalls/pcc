@@ -42,6 +42,7 @@ from pcc.frontends.python.py_ast import (
 )
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.call_resolution_lowering import _static_default_literal
+from pcc.frontends.python.codegen.constant_tuples import constant_tuple
 from pcc.frontends.python.codegen.class_body_scope import class_frame_follows
 from pcc.frontends.python.codegen.class_model_lowering import _class_type_like
 from pcc.frontends.python.codegen.name_lowering import check_class_bound
@@ -1511,13 +1512,14 @@ class CallObjectLoweringMixin:
                 )
             # An explicit machine lane retains its pre-existing lowering and
             # ownership boundary; it never enters the exact-int producer.
-        if (isinstance(expr, TupleExpr) and 1 <= len(expr.elems) <= 8
+        constant = constant_tuple(self, expr)
+        if (constant is None and isinstance(expr, TupleExpr) and 1 <= len(expr.elems) <= 8
                 and not getattr(self, "_generator_ctx_stack", ())):
             # Fixed synchronous literals share the call-argument retaining
             # protocol. The helper keeps splats on the streaming list path;
             # empty/wide tuples and suspension keep their existing lowering.
             return self._emit_slot_call_args_tuple(expr.elems, label, display=True)
-        if isinstance(expr, (TupleExpr, ListExpr)):
+        if constant is None and isinstance(expr, (TupleExpr, ListExpr)):
             return self._emit_slot_call_sequence(expr.elems, label, isinstance(expr, TupleExpr))
         if isinstance(expr, DictExpr):
             return self._emit_slot_call_dict(expr.pairs, expr.span, label)

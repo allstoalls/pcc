@@ -1746,6 +1746,11 @@ RUNTIME_GLOBALS: dict[str, ir.Type] = {
     "py_Ellipsis": _PYOBJ,
     "py_True": _PYOBJ,
     "py_False": _PYOBJ,
+    # The objects themselves, for data of the image that refers to them.
+    "py_none_storage": _I8,
+    "py_true_storage": _I8,
+    "py_false_storage": _I8,
+    "pcc_empty_tuple_storage": _I8,
     "py_func_code_class_cache": _PYOBJ,
     "pcc_builtin_function_cache": _PYOBJ,
     "pcc_thread_stop_requested": _I32,

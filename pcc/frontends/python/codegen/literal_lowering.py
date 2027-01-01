@@ -9,6 +9,7 @@ from pcc.ir.compat import ir
 from pcc.frontends.python.py_ast import BoolLit, BoolType, BytesLit, BytesType, Call, DictExpr, DictType, DynType, Expr, FloatLit, FloatType, FuncType, IntLit, IntType, ListExpr, ListType, Name, NoneLit, NoneType, StrLit, StrType, TupleExpr, TupleType, Type, UnaryOp
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.call_object_lowering import name_keeps_operand
+from pcc.frontends.python.codegen.constant_tuples import constant_tuple
 from pcc.frontends.python.codegen.cpy_call_lowering import _expr_cannot_raise
 from pcc.frontends.python.codegen.freestanding_abi_constants import PY_TYPE_DICT, PY_TYPE_LIST, PY_TYPE_TUPLE
 from pcc.frontends.python.codegen.operand_owner import PLAIN_OPERANDS
@@ -153,6 +154,9 @@ class LiteralLoweringMixin:
         # likewise; unregistered, every refcount operation on them fails the
         # provenance audit.
         for gv in self._int_obj_pool.values():
+            result = builder.call(register, [builder.bitcast(gv, _CSTR)])
+            failed = builder.or_(failed, builder.icmp_signed("<", result, ir.Constant(_I64, 0)))
+        for gv in self._tuple_obj_pool.values():
             result = builder.call(register, [builder.bitcast(gv, _CSTR)])
             failed = builder.or_(failed, builder.icmp_signed("<", result, ir.Constant(_I64, 0)))
         registered_bb = fn.append_basic_block("registered")
@@ -1277,7 +1281,7 @@ class LiteralLoweringMixin:
                 if key is None:
                     return False
                 words.append(key)
-                if not self._append_static_aggregate_words(value_expr, words, word_cache):
+                if not self._append_static_aggregate_item(value_expr, words, word_cache):
                     return False
             return True
         elems = expr.elems
@@ -1285,8 +1289,16 @@ class LiteralLoweringMixin:
             return False
         words.append(self._static_descriptor_word((len(elems) << 1) | 1, word_cache))
         for elem in elems:
-            if not self._append_static_aggregate_words(elem, words, word_cache):
+            if not self._append_static_aggregate_item(elem, words, word_cache):
                 return False
+        return True
+
+    def _append_static_aggregate_item(self, expr, words: list, word_cache) -> bool:
+        """One item of an aggregate; a constant tuple is there already."""
+        constant = constant_tuple(self, expr)
+        if constant is None:
+            return self._append_static_aggregate_words(expr, words, word_cache)
+        words.append(constant.bitcast(_CSTR))
         return True
 
     def _maybe_emit_static_aggregate(self, expr, label):
@@ -2322,6 +2334,9 @@ class LiteralLoweringMixin:
         return made
 
     def _emit_tuple_literal(self, expr: TupleExpr) -> ir.Value:
+        constant = constant_tuple(self, expr)
+        if constant is not None:
+            return constant
         # Internal call-argument tuples have no source span and are not part
         # of the generator's source-AST frame plan (e.g. a zero-argument f()).
         if self._generator_ctx_stack and expr.span is not None:

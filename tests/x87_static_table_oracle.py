@@ -27,7 +27,7 @@ def require_x87_static_tables(source, section, initialization):
     # Exact current IR grammar. Unknown forms fail closed rather than allowing
     # an unrelated constructor call to stand in for the actual table value.
     globals_ = {}
-    for match in re.finditer(r'^(@(?:\.py(?:str|bytes)\.obj\.|\.pcc\.static\.tuple\.|\.modvar\.)[\w.$]+) = ([^\n]*)$', section, re.M):
+    for match in re.finditer(r'^(@(?:\.py(?:str|bytes|tuple)\.obj\.|\.modvar\.)[\w.$]+) = ([^\n]*)$', section, re.M):
         assert match[1] not in globals_, 'duplicate global'
         globals_[match[1]] = match[2]
     literal_init = '_pcc_py_static_literals_' + _SUFFIX
@@ -49,25 +49,26 @@ def require_x87_static_tables(source, section, initialization):
         raw = bytes.fromhex(match[4].replace('\\', ''))
         assert len(raw) == int(match[1]) == int(match[3]) == int(match[2]) + 1
         assert raw[-1:] == b'\0', 'missing literal NUL'
+        registered(symbol)
+        return raw[:-1].decode('utf-8') if tag == 4 else raw[:-1]
+
+    def registered(symbol):
         # The normal owned program registers process-lifetime literal owners.
         # Do not accept an unregistered global or a call outside this init.
         calls = re.findall(r'\bcall i64 (?:\(ptr\) )?@pcc_gc_pointer_register_static_literal\(ptr '
                            + re.escape(symbol) + r'\)', registration)
         assert len(calls) == 1, 'literal registration missing/duplicate: ' + symbol
-        return raw[:-1].decode('utf-8') if tag == 4 else raw[:-1]
 
     def key_value(ref):
-        if ref.startswith('@'):
+        assert ref.startswith('@'), 'a key that is not in the image'
+        if not ref.startswith('@.pytuple.obj.'):
             return literal(ref, 4)
-        match = re.search(r'^  ' + re.escape(ref) + r' = call ptr (?:\(ptr, i64\) )?'
-                          r'@py_tuple_from_static_items\(ptr (' + _REF + r'), i64 2\)$', initialization, re.M)
-        assert match, 'unknown tuple key construction'
-        gep = re.search(r'^  ' + re.escape(match[1]) + r' = getelementptr inbounds \[2 x ptr\], ptr '
-                        r'(@[\w.$]+), i32 0, i32 0$', initialization, re.M)
-        assert gep, 'missing tuple key storage'
-        refs = re.fullmatch(r'internal constant \[2 x ptr\] \[ptr bitcast \(ptr (@[\w.$]+) to ptr\), '
-                            r'ptr bitcast \(ptr (@[\w.$]+) to ptr\)\]', globals_.get(gep[1], ''))
-        assert refs, 'invalid tuple key array'
+        refs = re.fullmatch(r'internal global \{ i64, i32, i32, i64, \[2 x ptr\] \} '
+                            r'\{ i64 ' + str(1 << 60) + r', i32 7, i32 1, i64 2, \[2 x ptr\] '
+                            r'\[ptr bitcast \(ptr (@[\w.$]+) to ptr\), ptr bitcast \(ptr (@[\w.$]+) to ptr\)\] \}',
+                            globals_.get(ref, ''))
+        assert refs, 'invalid tuple key object'
+        registered(ref)
         return (literal(refs[1], 4), literal(refs[2], 4))
 
     for table, wanted in expected.items():

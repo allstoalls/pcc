@@ -392,6 +392,7 @@ class GenerationLoweringMixin:
         setattr(self, "_str_pool", {})
         setattr(self, "_str_obj_pool", {})
         setattr(self, "_bytes_obj_pool", {})
+        setattr(self, "_tuple_obj_pool", {})
         setattr(self, "_static_literal_init_fn", None)
         setattr(self, "_attr_pool", {})
         setattr(self, "_cstr_pool", {})

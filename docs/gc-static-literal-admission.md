@@ -1,7 +1,7 @@
 # Static literal admission before module-ready publication
 
 The generated literal initializer registers the static string, bytes,
-float and untagged integer image objects. The prior initializer stored its
+float, untagged integer and constant tuple image objects. The prior initializer stored its
 done flag before these calls and ignored the signed registration results.
 In particular, an allocation failure in the managed-pointer index could
 return normally without all literal keys, and a second entrant could observe
@@ -18,7 +18,7 @@ duplicating membership. The guard does not make unloadable image storage
 immortal; its lifetime and unloading/lease protocol remain separate proof
 obligations.
 
-The proof extracts the actual generator's four result-folding loops,
+The proof extracts the actual generator's five result-folding loops,
 failure branch and ready-store ordering. It proves that any actual negative
 result prevents normal ready publication, and that a normal ready
 publication implies no rejected result. Emitted IR is checked for program

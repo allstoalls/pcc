@@ -1,4 +1,4 @@
-"""Generated admission fold for all four literal pools.
+"""Generated admission fold for all five literal pools.
 
 The Boolean list is the actual signed-negative registration result for
 each literal, in emitted order. The single ready store follows the zero-

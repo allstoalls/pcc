@@ -336,6 +336,8 @@ class Layer1InitMixin:
         self._str_obj_pool: dict[str, ir.GlobalVariable] = {}
         # Static immortal bytes objects for bytes literals.
         self._bytes_obj_pool: dict[bytes, ir.GlobalVariable] = {}
+        # Tuples of constants (constant_tuples.py), each after those in it.
+        self._tuple_obj_pool: dict = {}
         # Static immortal int objects for literals outside the tagged lane.
         self._int_obj_pool: dict = {}
         self._static_literal_init_fn = None
