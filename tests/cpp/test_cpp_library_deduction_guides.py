@@ -49,6 +49,13 @@ struct Scale {
   long operator()(int a, char b) const noexcept { return by * a + b; }
 };
 int containers() {
+  enum Flag { Normal, Other, Extra };
+  auto items = {std::pair{1, "Expected"}, std::pair{2, "Actual"}};
+  auto flags = std::vector{std::pair{"DEFAULT", Normal}, {"UNFITTED", Other}, {"UNSCALED", Extra}};
+  if (!is<std::initializer_list<std::pair<int, const char *>>>(items) ||
+      !is<std::vector<std::pair<const char *, Flag>>>(flags) ||
+      flags.size() != 3 || flags[1].first[0] != 'U' || flags[2].second != Extra)
+    return 0;
   int data[] = {4, 1, 3, 1};
   std::vector v(data, data + 4);
   std::vector copy(v);
