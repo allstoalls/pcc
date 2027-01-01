@@ -549,8 +549,9 @@ What is not covered:
 - These rules leave out inductive families, case trees, level parameters and
   numerals. What is proved about them stands in the next sections, apart from
   these rules.
-- That reduction of typed terms ends is not proved. Consistency is, without it,
-  in the next section.
+- That every reduction of a typed term ends is not proved. That some reduction
+  ends in a normal term is, in "Every typed term has a normal form" below.
+  `infer` still takes a bound on its steps and is not proved to decide typing.
 - `kernel.py` and `machine.py` are compared with the proved checker by tests,
   not by a proof about their source. Two of the kernel's decisions are made by
   proved programs: that recursion ends, and that a branch can be left out.
@@ -666,6 +667,29 @@ and `none_so_high` turns `n` of them into a proof for every derivation that
 speaks of at most `n` universes. Each derivation speaks of finitely many. A
 single proof for all of them at once is out of reach for any such system, because
 it would prove its own consistency. `tests/proof/test_consistent.py` builds five.
+
+### Every typed term has a normal form
+
+`pcc/proof/rules_normal.py` proves that a typed term and its type reduce to terms
+without a redex (`typed_halts`), in any valid context. A type is read as a set of
+terms that halt and that holds every term reducing to a variable applied to
+normal arguments. A function belongs to a function type when it halts and sends
+members of the domain to members of the result.
+
+The functions of these rules carry their domain, which plain lambda terms do not,
+and a proof for plain terms says nothing about a redex inside a written domain.
+Here the domain is a type, so it halts as a member of its universe, and the body
+halts because a variable is a member of every type (`lam_halts`, `halts_body`).
+
+The readings are built one universe at a time as in the section above (`ground`,
+`taller`), and `halts_so_high` turns `n` of them into a proof for every derivation
+and context that speak of at most `n` universes. The proof is a program: applied
+to a derivation it returns the normal form. `tests/proof/test_normal.py` builds
+five universes, reads four normal forms off the proof, one of a function whose
+domain has a redex, and sees four wrong readings refused.
+
+What this does not give: that every order of reduction ends, a checker without a
+step bound, and any of the rules that the proved core leaves out.
 
 ### Why recursion ends, proved and run
 
