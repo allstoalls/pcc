@@ -1,7 +1,7 @@
 """Audit the two elected linear scans in complete PCC self builds.
 
-Run from a checkout with the original study definitions and allocator. The reader does not run a compiler
-or import the source code in a receipt. A single cold observation per endpoint
+Run from a checkout with the original study definitions and allocator. The
+reader never runs a compiler or imports the code in a receipt. One cold run
 can quantify a difference but cannot establish a reproducible speed change.
 """
 
@@ -82,11 +82,59 @@ def _compare(first, tenth, seal):
                 first=first, tenth=tenth, changes=deltas)
 
 
-def compare(report, seal, first, tenth):
+def _module_hashes(objects, modules, source, kind):
+    """Keep raw identity. Compare a separate copy with the source prefix removed."""
+    prefix = (str(source) + "/").encode()
+    # PIDX contains escaped string literals. PCO contains decoded paths.
+    encoded = b"".join(b"\\\\%02X" % byte for byte in prefix)
+    raw, diagnostic = {}, {}
+    for name, row in modules.items():
+        index, _, pidx_size, pco_size = row
+        path = objects / f"module_{index}.direct.{kind}"
+        data = path.read_bytes()
+        expected = pidx_size if kind == "pidx" else pco_size
+        require(len(data) == expected > 0, "module size changed after indexing")
+        raw[name] = hashlib.sha256(data).hexdigest()
+        view = data.replace(prefix, b"<source>/").replace(encoded, b"<escaped-source>/")
+        diagnostic[name] = hashlib.sha256(view).hexdigest()
+    return raw, diagnostic
+
+
+def _module_changes(left, right):
+    raw, diagnostic = left
+    other_raw, other_diagnostic = right
+    require(raw.keys() == other_raw.keys() == diagnostic.keys() == other_diagnostic.keys(),
+            "native module sets differ")
+    changes = sorted(k for k in raw if diagnostic[k] != other_diagnostic[k])
+    return dict(modules=len(raw), raw_differences=sum(raw[k] != other_raw[k] for k in raw),
+                first=trials.digest(raw), tenth=trials.digest(other_raw),
+                differences_after_source_prefix=len(changes),
+                examples={k: [raw[k], other_raw[k]] for k in changes[:8]})
+
+
+def _native_modules(root, arm):
+    from scripts.research.index_bootstrap_workers import index
+
+    run = root.resolve() / f"pair-{arm['observation']['sample']}"
+    inventory = index(run)
+    require(inventory["revision"] == arm["inputs"]["revision"]
+            and inventory["named"] == arm["matching_ir_counts"], "unexpected worker inventory")
+    pid = Path(inventory["root"]).name.rsplit(".", 1)[-1]
+    objects = run / "images" / ("pcc2.pcc-pco." + pid)
+    return {kind: _module_hashes(objects, inventory["by_name"], run.parent / "source", kind)
+            for kind in ("pidx", "pco")}
+
+
+def compare(report, seal, first, tenth, *, compare_modules=False):
     require(first.resolve() != tenth.resolve(), "need independent directories")
     audit.audit(report, seal)
     study = _read(report, seal)
-    return _compare(_observation(first, study["first"]), _observation(tenth, study["tenth"]), seal)
+    result = _compare(_observation(first, study["first"]), _observation(tenth, study["tenth"]), seal)
+    if compare_modules:
+        left = _native_modules(first, result["first"])
+        right = _native_modules(tenth, result["tenth"])
+        result["native_modules"] = {k: _module_changes(left[k], right[k]) for k in left}
+    return result
 
 
 def main():
@@ -95,8 +143,11 @@ def main():
     parser.add_argument("--seal", required=True)
     parser.add_argument("--first", required=True, type=Path)
     parser.add_argument("--tenth", required=True, type=Path)
+    parser.add_argument("--compare-modules", action="store_true",
+                        help="also compare the retained Stage2 PIDX and PCO files")
     args = parser.parse_args()
-    result = compare(args.report, args.seal, args.first, args.tenth)
+    result = compare(args.report, args.seal, args.first, args.tenth,
+                     compare_modules=args.compare_modules)
     print(json.dumps(result, allow_nan=False, indent=2, sort_keys=True))
 
 

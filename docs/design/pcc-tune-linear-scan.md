@@ -90,7 +90,7 @@ with the recorded report and its SHA-256.
 
 ```sh
 uv run --frozen --python 3.15.3 python -m scripts.research.compare_scan_self_builds \
-  "$REPORT" --seal "$SEAL" --first "$FIRST" --tenth "$TENTH"
+  "$REPORT" --seal "$SEAL" --first "$FIRST" --tenth "$TENTH" --compare-modules
 ```
 
 The reader verifies the ten selections and both Stage1 to Stage2 pairs.
@@ -101,3 +101,9 @@ also records the runtime archive hashes and the eligibility of each
 observation. A positive change means the tenth value was larger. Use
 Stage2 wall time including execution checks to describe native self-build
 cost. Even two admitted single observations cannot establish a speedup.
+
+With retained Stage2 artifacts, `--compare-modules` also checks both
+worker inventories and hashes the raw PIDX and PCO files by module name.
+For diagnostics it compares separate copies with just the absolute source
+directory prefix replaced in plain and escaped string literals. The
+diagnostic never changes the inputs, image check or timing eligibility.

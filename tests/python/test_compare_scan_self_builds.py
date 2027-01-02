@@ -86,3 +86,40 @@ def test_cannot_substitute_a_measurement_after_review(tmp_path, monkeypatch):
 def test_reused_result_directory_is_rejected_before_reading_reports(tmp_path):
     with pytest.raises(ValueError, match="independent directories"):
         compare.compare(tmp_path / "unused", "", tmp_path, tmp_path / ".")
+
+
+@pytest.mark.parametrize("kind", ["pidx", "pco"])
+def test_program_paths_are_diagnostic_only_and_other_bytes_still_count(tmp_path, kind):
+    def hashes(arm):
+        root = tmp_path / arm
+        root.mkdir()
+        source = root / "source"
+        prefix = (str(source) + "/").encode()
+        if kind == "pidx":
+            prefix = b"".join(("\\\\%02X" % byte).encode() for byte in prefix)
+        modules = {}
+        for i, name in enumerate(["unchanged", "allocator", "unrelated"]):
+            data = prefix + b"module.py"
+            if name == "allocator":
+                data += arm.encode()
+            elif name == "unrelated":
+                data += str(source).encode() + b"-other/"
+            (root / f"module_{i}.direct.{kind}").write_bytes(data)
+            modules[name] = [i, "manifest", len(data), len(data)]
+        return compare._module_hashes(root, modules, source, kind)
+
+    first, tenth = hashes("01"), hashes("10")
+    result = compare._module_changes(first, tenth)
+    assert result["raw_differences"] == result["modules"] == 3
+    assert result["differences_after_source_prefix"] == 2
+    assert set(result["examples"]) == {"allocator", "unrelated"}
+    assert result["first"] != result["tenth"]
+    del tenth[0]["allocator"]
+    with pytest.raises(ValueError, match="module sets"):
+        compare._module_changes(first, tenth)
+
+
+def test_module_size_must_match_worker_inventory(tmp_path):
+    (tmp_path / "module_0.direct.pco").write_bytes(b"short")
+    with pytest.raises(ValueError, match="size changed"):
+        compare._module_hashes(tmp_path, {"x": [0, "m", 5, 6]}, tmp_path, "pco")
