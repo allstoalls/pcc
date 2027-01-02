@@ -1,0 +1,42 @@
+Point { x: 1, y: 2 } 7 true false true
+[ 'x', 'y' ] [ 'from' ] [ 'sum' ] [ 'constructor', 'sum' ] object 1 [Function: Point] { from: [Function (anonymous)] }
+in x
+in y
+in sum
+Self { value: 1 } Self { value: 2 } { kept: 2 } Number5 { kept: 3 } Many { all: [ 1, 2, 3, 4, 5 ] } Many { all: [ 6, 7 ] }
+TypeError: arrow is not a constructor TypeError: o.m is not a constructor TypeError: n is not a constructor
+Animal { name: 'Rex', tricks: [] } Rex speaks loudly true true animals true 4
+Cat { name: 'Tom!', lives: 9 } Tom! speaks softly true animals
+Plain { name: 'plain' } true
+true Cached { id: 'b' }
+{ shared: 4 } 8 1 true
+{ plain: 1, computed: [Getter], a: 3 } {
+  plain: { value: 1, writable: true, enumerable: true, configurable: true },
+  fixed: { value: 2, writable: false, enumerable: false, configurable: false },
+  computed: {
+    get: [Function: get],
+    set: undefined,
+    enumerable: true,
+    configurable: true
+  },
+  a: { value: 3, writable: true, enumerable: true, configurable: false },
+  b: { value: 4, writable: false, enumerable: false, configurable: true }
+} undefined
+TypeError: Cannot redefine property: fixed true TypeError: Cannot delete property 'fixed' of #<Object> TypeError: Cannot assign to read only property 'fixed' of object '#<Object>'
+{ computed: 'now plain', a: 3 } 1 true {
+  value: 'now plain',
+  writable: false,
+  enumerable: true,
+  configurable: true
+}
+TypeError: Getter must be a function: 1 TypeError: Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, #<Object> TypeError: Cannot define property c, object is not extensible
+{ value: 7, writable: true, enumerable: true, configurable: true } { value: 1, writable: true, enumerable: false, configurable: false } {
+  value: 'Point',
+  writable: false,
+  enumerable: false,
+  configurable: true
+} false { value: 'b', writable: false, enumerable: true, configurable: false }
+[ 1 ] []
+hello me true TypeError: Cyclic __proto__ value TypeError: Object prototype may only be an Object or null: 1
+handled by called called
+[ 'aa', 'bb' ] a--c 1

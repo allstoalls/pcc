@@ -78,7 +78,10 @@ A program does what the same text does as a module in Node.js 22, and `console.l
   `return`, `throw`, and `try` with `catch` and `finally`.
 - **Operators**: all of them, with the conversions of JavaScript, and `?.`, `??`, `in`, `instanceof`, `typeof`,
   `delete`, spread, destructuring and templates.
-- **Objects**: literals, computed names, accessors, methods with `super`, and the order of enumeration.
+- **Objects**: literals, computed names, accessors, methods with `super`, and the order of enumeration. The functions
+  of `Object` that read and change descriptors and prototypes work for objects, functions and classes.
+- **Functions as constructors**: `new`, `instanceof`, `prototype` and `constructor` of ordinary functions, and
+  classes that extend them. A constructor of a class without `extends` can return another object.
 - **Classes**: fields, methods, accessors, private names, static members and blocks, parameter properties,
   `extends`, `super`, and classes that extend `Error`.
 - **Generators**: functions, methods and expressions with `yield` and `yield*`, and the methods `next`, `return` and
@@ -135,7 +138,7 @@ the last reference goes. Objects that refer to each other in a cycle are left to
 | `global`, `builtin`, `builtin-method` | A name, a member or a method of the standard library that is not in `builtins.py` |
 | `enum-value` | A member of an enum whose value needs a computation |
 | `super`, `super-call` | Assignments to `super.x`; `super(...)` that is not a statement of its own in the constructor |
-| `constructor-result`, `class-assignment`, `static-name` | A constructor that returns a value, an assignment to the name of a class, a static method `name` |
+| `constructor-result`, `class-assignment`, `static-name` | A constructor of a class with `extends` that returns a value, an assignment to the name of a class, a static method `name` |
 | `prototype` | `__proto__` in a literal |
 | `parameter-scope`, `switch-scope`, `function-scope`, `delete` | Rare forms whose scope or effect differs from the plain ones |
 | `nesting-depth` | A program nested more deeply than the Python stack allows |
@@ -145,7 +148,7 @@ no `catch` sees them:
 
 - `number-format`: a fraction in another radix than 10.
 - `error-stack`: the `stack` of an error, also through `console.log` of the error.
-- `function-text`, `function-constructor`: the text of a function, and `new` with a function that is no class.
+- `function-text`, `function-constructor`: the text of a function, and `new` with the result of `bind`.
 - `letter-case`: the upper or lower case of a letter beyond ASCII. `console-width`: a table of unusual characters.
 - `console-object`, `console-format`, `json-cycle`, `json-replacer`, `json-reviver`, `iterator-return`,
   `sparse-array`, `prototype`, `computed-constructor`, `class-name`, `class-parent`, `builtin`,

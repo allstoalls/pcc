@@ -1,0 +1,5 @@
+Dog { name: 'Rex' } Cat { name: 'Tom' } Animal { name: 'any' } true Dog true Animal { name: 'other' }
+name
+constructor
+purrs
+[] [ 'constructor', 'purrs' ] [ 'constructor' ] true false

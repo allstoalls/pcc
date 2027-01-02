@@ -423,7 +423,7 @@ class Resolver(FunctionResolver):
         for target in self.targets:
             target.returns = True
         value = self.expression(node.children[0]) if node.children else None
-        if self.function.constructor and value is not None:
+        if self.function.constructor and value is not None and self.home.parent is not None:
             if not isinstance(value, tree.Constant) or value.value is not tree.UNDEFINED:
                 raise unsupported(node.position, "constructor-result", "a constructor that returns a value")
         return tree.Return(node.position, value)

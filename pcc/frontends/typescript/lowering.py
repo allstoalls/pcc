@@ -129,8 +129,11 @@ class ProgramTerms:
             ("function_name", Lambda(("id",), Switch(Var("id"), tuple(
                 (("int", number), text_of(name)) for (name, _, _), number in self.infos.items()), text_of("")))),
             ("function_kind", Lambda(("id",), Switch(Var("id"), tuple(
-                (("int", number), text_of(kind)) for (_, _, kind), number in self.infos.items() if kind),
-                text_of("Function")))),
+                (("int", number), text_of(kind)) for (_, _, kind), number in self.infos.items()
+                if kind not in ("", "constructor")), text_of("Function")))),
+            ("function_constructs", Lambda(("id",), Switch(Var("id"), tuple(
+                (("int", number), Int(1)) for (_, _, kind), number in self.infos.items() if kind == "constructor"),
+                Int(0)))),
             ("constructor_key", Special(KEY, self.keys["constructor"]) if "constructor" in self.keys else MISSING),
             ("private_name", Lambda(("id",), Switch(Var("id"), tuple(
                 (("int", number), text_of(name)) for number, name in self.privates.items()), text_of("")))),

@@ -54,11 +54,11 @@ function relative(value, count, missing) {
 }
 
 function array_slice(self, start, end) {
-  need_array(self)
-  const first = relative(start, self[1], 0)
-  const last = relative(end, self[1], self[1])
+  const list = array_like(self)
+  const first = relative(start, list[1], 0)
+  const last = relative(end, list[1], list[1])
   const found = new_list()
-  for (let i = first; i < last; i++) append(found, self[0][i])
+  for (let i = first; i < last; i++) append(found, list[0][i])
   return found
 }
 
@@ -92,8 +92,8 @@ function relative_count(value, limit) {
 }
 
 function array_concat(self, values) {
-  need_array(self)
-  const found = array_slice(self, 0, undefined)
+  const list = array_like(self)
+  const found = array_slice(list, 0, undefined)
   for (let i = 0; i < values.length; i++) {
     const value = values[i]
     if ($is(value, ARRAY)) for (let k = 0; k < value[1]; k++) append(found, value[0][k])
@@ -103,12 +103,12 @@ function array_concat(self, values) {
 }
 
 function array_join(self, separator) {
-  need_array(self)
+  const list = array_like(self)
   const between = separator === undefined ? "," : to_text(separator)
-  const parts = $new_array(self[1], "")
+  const parts = $new_array(list[1], "")
   let size = 0
   for (let i = 0; i < parts.length; i++) {
-    const value = element(self, i)
+    const value = element(list, i)
     if (value !== undefined && value !== null) {
       const text = to_text(value)
       parts[i] = text
@@ -150,15 +150,15 @@ function array_reverse(self) {
 }
 
 function array_index_of(self, value, start) {
-  need_array(self)
-  for (let i = relative(start, self[1], 0); i < self[1]; i++)
-    if (has_element(self, i)) if (strictly_equal(self[0][i], value)) return i
+  const list = array_like(self)
+  for (let i = relative(start, list[1], 0); i < list[1]; i++)
+    if (has_element(list, i)) if (strictly_equal(list[0][i], value)) return i
   return -1
 }
 
 function array_last_index_of(self, values) {
-  need_array(self)
-  const count = self[1]
+  const list = array_like(self)
+  const count = list[1]
   let i = count - 1
   if (values.length > 1) {
     const start = to_integer(values[1])
@@ -167,62 +167,62 @@ function array_last_index_of(self, values) {
     else if (start < i) i = start
   }
   while (i >= 0) {
-    if (has_element(self, i)) if (strictly_equal(self[0][i], argument(values, 0))) return i
+    if (has_element(list, i)) if (strictly_equal(list[0][i], argument(values, 0))) return i
     i = i - 1
   }
   return -1
 }
 
 function array_includes(self, value, start) {
-  need_array(self)
-  for (let i = relative(start, self[1], 0); i < self[1]; i++) if (same_value_zero(element(self, i), value)) return true
+  const list = array_like(self)
+  for (let i = relative(start, list[1], 0); i < list[1]; i++) if (same_value_zero(element(list, i), value)) return true
   return false
 }
 
 function array_for_each(self, f, receiver) {
-  need_array(self)
+  const list = array_like(self)
   need_function(f)
-  const count = self[1]
-  for (let i = 0; i < count; i++) if (has_element(self, i)) call3(f, receiver, self[0][i], i, self)
+  const count = list[1]
+  for (let i = 0; i < count; i++) if (has_element(list, i)) call3(f, receiver, list[0][i], i, self)
   return undefined
 }
 
 function array_map(self, f, receiver) {
-  need_array(self)
+  const list = array_like(self)
   need_function(f)
-  const count = self[1]
+  const count = list[1]
   const found = $new_array(count, HOLE)
-  for (let i = 0; i < count; i++) if (has_element(self, i)) found[i] = call3(f, receiver, self[0][i], i, self)
+  for (let i = 0; i < count; i++) if (has_element(list, i)) found[i] = call3(f, receiver, list[0][i], i, self)
   return array_of(found)
 }
 
 function array_filter(self, f, receiver) {
-  need_array(self)
+  const list = array_like(self)
   need_function(f)
-  const count = self[1]
+  const count = list[1]
   const found = new_list()
-  for (let i = 0; i < count; i++) if (has_element(self, i)) {
-    const value = self[0][i]
+  for (let i = 0; i < count; i++) if (has_element(list, i)) {
+    const value = list[0][i]
     if (truthy(call3(f, receiver, value, i, self))) append(found, value)
   }
   return found
 }
 
 function array_some(self, f, receiver) {
-  need_array(self)
+  const list = array_like(self)
   need_function(f)
-  const count = self[1]
-  for (let i = 0; i < count; i++) if (has_element(self, i))
-    if (truthy(call3(f, receiver, self[0][i], i, self))) return true
+  const count = list[1]
+  for (let i = 0; i < count; i++) if (has_element(list, i))
+    if (truthy(call3(f, receiver, list[0][i], i, self))) return true
   return false
 }
 
 function array_every(self, f, receiver) {
-  need_array(self)
+  const list = array_like(self)
   need_function(f)
-  const count = self[1]
-  for (let i = 0; i < count; i++) if (has_element(self, i))
-    if (!truthy(call3(f, receiver, self[0][i], i, self))) return false
+  const count = list[1]
+  for (let i = 0; i < count; i++) if (has_element(list, i))
+    if (!truthy(call3(f, receiver, list[0][i], i, self))) return false
   return true
 }
 
@@ -264,39 +264,39 @@ function array_find_last(self, f, receiver) {
 }
 
 function array_reduce(self, values) {
-  need_array(self)
+  const list = array_like(self)
   const f = argument(values, 0)
   need_function(f)
-  const count = self[1]
+  const count = list[1]
   let i = 0
   let found = argument(values, 1)
   if (values.length < 2) {
-    while (i < count) { if (has_element(self, i)) break; i = i + 1 }
+    while (i < count) { if (has_element(list, i)) break; i = i + 1 }
     if (i === count) type_error("Reduce of empty array with no initial value")
-    found = self[0][i]
+    found = list[0][i]
     i = i + 1
   }
   while (i < count) {
-    if (has_element(self, i)) found = call_packed(f, undefined, [found, self[0][i], i, self])
+    if (has_element(list, i)) found = call_packed(f, undefined, [found, list[0][i], i, self])
     i = i + 1
   }
   return found
 }
 
 function array_reduce_right(self, values) {
-  need_array(self)
+  const list = array_like(self)
   const f = argument(values, 0)
   need_function(f)
-  let i = self[1] - 1
+  let i = list[1] - 1
   let found = argument(values, 1)
   if (values.length < 2) {
-    while (i >= 0) { if (has_element(self, i)) break; i = i - 1 }
+    while (i >= 0) { if (has_element(list, i)) break; i = i - 1 }
     if (i < 0) type_error("Reduce of empty array with no initial value")
-    found = self[0][i]
+    found = list[0][i]
     i = i - 1
   }
   while (i >= 0) {
-    if (has_element(self, i)) found = call_packed(f, undefined, [found, self[0][i], i, self])
+    if (has_element(list, i)) found = call_packed(f, undefined, [found, list[0][i], i, self])
     i = i - 1
   }
   return found
@@ -311,10 +311,10 @@ function array_fill(self, value, start, end) {
 }
 
 function array_at(self, index) {
-  need_array(self)
+  const list = array_like(self)
   const found = to_integer(index)
   if ($is_float(found)) return undefined
-  return element(self, found < 0 ? found + self[1] : found)
+  return element(list, found < 0 ? found + list[1] : found)
 }
 
 function array_flat(self, depth) {

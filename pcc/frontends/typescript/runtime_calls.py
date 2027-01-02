@@ -119,43 +119,78 @@ function call_packed(f, self, values) {
 }
 
 function construct0(f) {
-  const self = new_object(f[4])
-  call0(f, self)
-  return self
+  const self = new_object(instance_prototype(f))
+  return constructed(call0(f, self), self)
 }
 
 function construct1(f, a) {
-  const self = new_object(f[4])
-  call1(f, self, a)
-  return self
+  const self = new_object(instance_prototype(f))
+  return constructed(call1(f, self, a), self)
 }
 
 function construct2(f, a, b) {
-  const self = new_object(f[4])
-  call2(f, self, a, b)
-  return self
+  const self = new_object(instance_prototype(f))
+  return constructed(call2(f, self, a, b), self)
 }
 
 function construct3(f, a, b, c) {
-  const self = new_object(f[4])
-  call3(f, self, a, b, c)
-  return self
+  const self = new_object(instance_prototype(f))
+  return constructed(call3(f, self, a, b, c), self)
 }
 
 function construct_packed(f, values) {
-  const self = new_object(f[4])
-  call_packed(f, self, values)
-  return self
+  const self = new_object(instance_prototype(f))
+  return constructed(call_packed(f, self, values), self)
+}
+
+function constructed(result, self) {
+  return is_object(result) ? result : self
+}
+
+function no_other_object(result) {
+  if (is_object(result)) unsupported("constructor-result: 'super' of a constructor that returns an object")
+  return undefined
+}
+
+function instance_prototype(f) {
+  const prototype = $is(f, CLASS) ? f[4] : function_prototype(f)
+  return $is(prototype, OBJECT) ? prototype : OBJECT_PROTOTYPE
+}
+
+function constructs(f) {
+  // Whether `new` works with a function that is no class.
+  if (f[1] === PACKED && f[3] !== undefined) if (own_entry(f[3], NAME) !== MISSING)
+    unsupported("function-constructor: 'new' with the result of 'bind'")
+  return function_constructs(f[2] / 256)
+}
+
+function function_prototype(f) {
+  // The property `prototype` of a function, which is made when the program first asks for it.
+  const key = $key("prototype")
+  if (f[3] !== undefined) {
+    const entry = own_entry(f[3], key)
+    if (entry !== MISSING) return property_get_plain(entry, f)
+  }
+  if (!function_constructs(f[2] / 256)) return undefined
+  const prototype = new_object(OBJECT_PROTOTYPE)
+  insert(prototype, NAME, $make(PROPERTY, f[2], undefined, 1))
+  if (constructor_key !== MISSING) insert(prototype, constructor_key, $make(PROPERTY, f, undefined, 1))
+  insert(properties_of(f), key, $make(PROPERTY, prototype, undefined, 9))
+  return prototype
 }
 
 function not_constructor(value, name) {
-  if ($is(value, FUNCTION)) unsupported("function-constructor: 'new' with a function that is no class")
   type_error(concat(name, " is not a constructor"))
 }
 
 function check_parent(value) {
   if ($is(value, CLASS)) return value
-  if ($is(value, FUNCTION) || value === null) unsupported("class-parent: a parent that is no class")
+  if ($is(value, FUNCTION)) if (constructs(value)) {
+    const prototype = function_prototype(value)
+    if ($is(prototype, OBJECT) || prototype === null) return value
+    type_error(concat("Class extends value does not have valid prototype property ", to_text(prototype)))
+  }
+  if (value === null) unsupported("class-parent: a parent that is no class")
   type_error(join4("Class extends value ", $is(value, OBJECT) ? outline(value) : to_text(value),
     " is not a constructor or null", ""))
 }
@@ -173,25 +208,31 @@ function brief(value) {
 }
 
 function instance_of(value, f) {
-  if (!$is(f, CLASS)) {
-    if ($is(f, FUNCTION)) {
-      if (!is_object(value)) return 0
-      unsupported("function-constructor: 'instanceof' with a function that is no class")
-    }
+  let prototype = undefined
+  if ($is(f, CLASS)) prototype = f[4]
+  else if ($is(f, FUNCTION)) {
+    if (!is_object(value)) return 0
+    if (f[3] !== undefined) if (own_entry(f[3], NAME) !== MISSING) return instance_of(value, own_entry(f[3], NAME))
+    prototype = function_prototype(f)
+    if (!$is(prototype, OBJECT)) type_error(join4("Function has non-object prototype '", to_text(prototype),
+      "' in instanceof check", ""))
+  } else {
     type_error(is_object(f) ? "Right-hand side of 'instanceof' is not callable" :
       "Right-hand side of 'instanceof' is not an object")
   }
-  if (!$is(value, OBJECT)) return 0
-  let holder = value[0]
+  let holder = undefined
+  if ($is(value, OBJECT)) holder = value[0]
+  else if ($is(value, FUNCTION)) if (value[3] !== undefined) holder = value[3][0]
   while ($is(holder, OBJECT)) {
-    if ($identical(holder, f[4])) return 1
+    if ($identical(holder, prototype)) return 1
     holder = holder[0]
   }
   return 0
 }
 
 function super_get(parent, key, self) {
-  return object_get(parent[4], key, self)
+  const prototype = $is(parent, CLASS) ? parent[4] : function_prototype(parent)
+  return prototype === null ? undefined : object_get(prototype, key, self)
 }
 
 function super_static(parent, key, self) {

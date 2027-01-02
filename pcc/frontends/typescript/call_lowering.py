@@ -1,5 +1,5 @@
 """Calls, chains with `?.` and the standard library as terms of the functional layer."""
-from pcc.ir.functional import Call, Global, Int, Special, Switch
+from pcc.ir.functional import Call, Global, If, Int, Special, Switch
 
 from . import builtins, tree
 from .blocks import CLASS, FUNCTION, NOTHING, PACKED, REGISTERS, SYMBOL, UNDEFINED, Value, number_of, text_of
@@ -137,7 +137,8 @@ class CallLowering(ExpressionLowering):
         callee = self.atom(self.expression(node.callee))
         call = self.passed("construct", (callee.term,), node.arguments)
         failure = self.runtime("not_constructor", callee.term, text_of(self.describe(node.callee)))
-        return self.let(Switch(callee.term, ((("tag", CLASS), call),), failure))
+        function = If(self.runtime("constructs", callee.term), call, failure)
+        return self.let(Switch(callee.term, ((("tag", CLASS), call), (("tag", FUNCTION), function)), failure))
 
     # The standard library.
 

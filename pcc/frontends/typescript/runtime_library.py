@@ -176,7 +176,7 @@ function visit_own(value, kind) {
   while (i < object[2]) {
     const key = object[1][i * 2]
     const entry = object[1][i * 2 + 1]
-    if (key === NAME && kind === 3) append(found, "constructor")
+    if (key === NAME && kind === 3 && tag === OBJECT) append(found, "constructor")
     const linked = key === constructor_key && own_entry(object, NAME) !== MISSING
     if ($special_kind(key) < SYMBOL && (kind === 3 ? !linked : enumerable(object, entry)))
       append(found, visited(key, kind === 0 || kind === 3 ? undefined : property_get_plain(entry, value), kind))
@@ -289,16 +289,19 @@ function object_is_extensible(self, value) {
 }
 
 function object_create(self, prototype, properties) {
-  if (properties !== undefined) unsupported("builtin: Object.create with properties")
   if (prototype !== null && !$is(prototype, OBJECT)) {
     if (is_object(prototype)) unsupported("builtin: Object.create with this kind of prototype")
     type_error(concat("Object prototype may only be an Object or null: ", to_text(prototype)))
   }
-  return new_object(prototype)
+  const found = new_object(prototype)
+  if (properties !== undefined) object_define_properties(undefined, found, properties)
+  return found
 }
 
 function object_get_prototype_of(self, value) {
   if ($is(value, OBJECT)) if (value[0] !== OBJECT_PROTOTYPE) return value[0]
+  if ($is(value, CLASS)) if (value[5] !== undefined) return value[5]
+  if ($is(value, FUNCTION)) if (value[3] !== undefined) if (value[3][0] !== null) return value[3][0]
   unsupported("builtin: the prototype objects of the standard library")
 }
 
@@ -313,28 +316,170 @@ function object_has_own(self, value, key) {
 
 function object_define_property(self, target, name, descriptor) {
   if (!is_object(target)) type_error("Object.defineProperty called on non-object")
-  if (!is_object(descriptor)) type_error(concat("Property description must be an object: ", to_text(descriptor)))
-  const key = to_key(name)
-  let holder = target
-  if (!$is(target, OBJECT)) {
-    if (!is_function_object(target) || key === $key("length") || key === $key("prototype"))
-      unsupported("builtin: Object.defineProperty of this kind of object")
-    holder = properties_of(target)
+  define_described(target, to_key(name), descriptor)
+  return target
+}
+
+function object_define_properties(self, target, descriptors) {
+  if (!is_object(target)) type_error("Object.defineProperties called on non-object")
+  need_object(descriptors)
+  const names = own_keys(descriptors)
+  for (let i = 0; i < names[1]; i++) {
+    const key = names[0][i]
+    if (shows(descriptors, key)) define_described(target, key, get(descriptors, key))
   }
-  if (own_entry(holder, key) !== MISSING) unsupported("builtin: Object.defineProperty of an existing property")
-  if (holder[4] & 2) type_error("Cannot define property, object is not extensible")
-  const getter = get(descriptor, $key("get"))
-  const setter = get(descriptor, $key("set"))
-  let flags = truthy(get(descriptor, $key("enumerable"))) ? 0 : 1
-  if (getter !== undefined || setter !== undefined) {
-    if ($is(target, CLASS)) if (key === $key("name")) rename_class(target, undefined)
-    insert(holder, key, $make(PROPERTY, getter, setter, flags | 2))
+  return target
+}
+
+function own_keys(value) {
+  // All names and symbols of the own properties, as keys.
+  const names = visit_own(value, 3)
+  for (let i = 0; i < names[1]; i++) names[0][i] = key_of_text(names[0][i])
+  const others = $is(value, OBJECT) ? value : $is(value, ARRAY) ? value[2]
+    : is_function_object(value) ? value[3] : undefined
+  if (others !== undefined) for (let i = 0; i < others[2]; i++)
+    if ($special_kind(others[1][i * 2]) === SYMBOL) append(names, others[1][i * 2])
+  return names
+}
+
+function holder_of(target, key) {
+  // The object that has or would have an own property.
+  if ($is(target, OBJECT)) return target
+  if ($is(target, ARRAY) && !$is_integer(key) && key !== $key("length")) {
+    if (target[2] === undefined) target[2] = new_object(null)
+    return target[2]
+  }
+  if (!is_function_object(target) || key === $key("length") || $is(target, CLASS) && key === $key("prototype"))
+    unsupported("builtin: Object.defineProperty of this kind of object")
+  if (key === $key("prototype")) function_prototype(target)
+  return properties_of(target)
+}
+
+function entry_flags(holder, entry) {
+  const shared = holder[4] & 4 ? 12 : 0
+  return shared | ($is(entry, PROPERTY) ? entry[2] : holder[4] & 1)
+}
+
+function describes(descriptor, key) {
+  return has_property(descriptor, key)
+}
+
+function described_flag(descriptor, key, flag, old) {
+  return describes(descriptor, key) ? truthy(get(descriptor, key)) ? 0 : flag : old & flag
+}
+
+function described_function(descriptor, key, old, what) {
+  if (!describes(descriptor, key)) return old
+  const value = get(descriptor, key)
+  if (value !== undefined && !$is(value, FUNCTION)) type_error(concat(what, to_text(value)))
+  return value
+}
+
+function define_described(target, key, descriptor) {
+  // ValidateAndApplyPropertyDescriptor.
+  if (!is_object(descriptor)) type_error(concat("Property description must be an object: ", to_text(descriptor)))
+  const holder = holder_of(target, key)
+  const entry = own_entry(holder, key)
+  const old = entry === MISSING ? 13 : entry_flags(holder, entry)
+  const accessor = describes(descriptor, $key("get")) || describes(descriptor, $key("set"))
+  const plain = describes(descriptor, $key("value")) || describes(descriptor, $key("writable"))
+  if (accessor && plain)
+    type_error(concat("Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, ",
+      outline(descriptor)))
+  const kind = accessor ? 2 : plain ? 0 : old & 2
+  const same = entry !== MISSING && kind === (old & 2)
+  let flags = kind | described_flag(descriptor, $key("enumerable"), 1, old)
+  flags = flags | described_flag(descriptor, $key("configurable"), 8, old)
+  if (kind === 0) flags = flags | described_flag(descriptor, $key("writable"), 4, same ? old : 4)
+  const before = !same ? undefined : $is(entry, PROPERTY) ? entry[0] : entry
+  const second = same && kind === 2 ? entry[1] : undefined
+  const value = kind === 2 ? described_function(descriptor, $key("get"), before, "Getter must be a function: ")
+    : describes(descriptor, $key("value")) ? get(descriptor, $key("value")) : before
+  const setter = kind === 2 ? described_function(descriptor, $key("set"), second, "Setter must be a function: ")
+    : undefined
+  if (entry !== MISSING && old & 8) {
+    const fixed = kind === 2 || (old & 4) !== 0
+    if (!same || (flags & 9) !== (old & 9) || (old & 4) !== 0 && (flags & 4) === 0 ||
+        fixed && (!same_value(value, before) || !same_value(setter, second)))
+      type_error(concat("Cannot redefine property: ", key_name(key)))
+  }
+  if (entry === MISSING && holder[4] & 2)
+    type_error(join4("Cannot define property ", key_name(key), ", object is not extensible", ""))
+  if ($is(target, CLASS)) if (key === $key("name")) rename_class(target, kind === 2 ? undefined : value)
+  const made = flags === (holder[4] & 1) ? value : $make(PROPERTY, value, setter, flags)
+  if (entry === MISSING) insert(holder, key, made)
+  else holder[1][find(holder[1], holder[2] * 2, key)] = made
+  return undefined
+}
+
+function object_own_descriptor(self, value, name) {
+  need_object(value)
+  return own_descriptor(value, to_key(name))
+}
+
+function object_own_descriptors(self, value) {
+  const found = new_object(OBJECT_PROTOTYPE)
+  const names = own_keys(value)
+  for (let i = 0; i < names[1]; i++) define(found, names[0][i], own_descriptor(value, names[0][i]))
+  return found
+}
+
+function own_descriptor(value, key) {
+  let entry = own_property(value, key)
+  if (entry === MISSING) return undefined
+  let flags = 0
+  const others = $is(value, OBJECT) ? value : $is(value, ARRAY) ? value[2]
+    : is_function_object(value) ? value[3] : undefined
+  const own = others === undefined ? MISSING : own_entry(others, key)
+  if (own !== MISSING) {
+    entry = own
+    flags = entry_flags(others, entry)
+  } else if ($is(value, ARRAY)) {
+    flags = (value[3] & 4 ? 12 : 0) | (key === $key("length") ? 9 : 0)
+  } else if ($is_text(value)) {
+    flags = key === $key("length") ? 13 : 12
+    entry = get(value, key)
+  } else {
+    flags = key === $key("prototype") ? 13 : 5
+    entry = get(value, key)
+  }
+  const found = new_object(OBJECT_PROTOTYPE)
+  if (flags & 2) {
+    define(found, $key("get"), entry[0])
+    define(found, $key("set"), entry[1])
+  } else {
+    define(found, $key("value"), $is(entry, PROPERTY) ? entry[0] : entry)
+    define(found, $key("writable"), flags & 4 ? false : true)
+  }
+  define(found, $key("enumerable"), flags & 1 ? false : true)
+  define(found, $key("configurable"), flags & 8 ? false : true)
+  return found
+}
+
+function object_set_prototype_of(self, target, prototype) {
+  if (target === undefined || target === null) type_error("Object.setPrototypeOf called on null or undefined")
+  if (prototype !== null && !is_object(prototype))
+    type_error(concat("Object prototype may only be an Object or null: ", to_text(prototype)))
+  if (!is_object(target)) return target
+  if ($is(target, CLASS)) {
+    if (!is_function_object(prototype)) unsupported("builtin: Object.setPrototypeOf of a class to this value")
+    target[5] = prototype
     return target
   }
-  if (!truthy(get(descriptor, $key("writable")))) flags = flags | 4
-  const value = get(descriptor, $key("value"))
-  if ($is(target, CLASS)) if (key === $key("name")) rename_class(target, value)
-  insert(holder, key, $make(PROPERTY, value, undefined, flags))
+  const own = $is(target, OBJECT)
+  if (!own && !$is(target, FUNCTION)) unsupported("builtin: Object.setPrototypeOf of this kind of object")
+  if (prototype !== null && !$is(prototype, OBJECT) && (own || !is_function_object(prototype)))
+    unsupported("builtin: Object.setPrototypeOf to this kind of object")
+  if (own && target[4] & 2 && !$identical(target[0], prototype))
+    type_error(concat(outline(target), " is not extensible"))
+  let holder = prototype
+  while (is_object(holder)) {
+    if ($identical(holder, target)) type_error("Cyclic __proto__ value")
+    holder = $is(holder, OBJECT) ? holder[0] : $is(holder, CLASS) ? holder[5]
+      : holder[3] === undefined ? undefined : holder[3][0]
+  }
+  if (own) target[0] = prototype
+  else properties_of(target)[0] = prototype
   return target
 }
 
@@ -345,11 +490,17 @@ function object_has_own_property(self, key) {
 }
 
 function object_property_is_enumerable(self, key) {
-  const name = to_key(key)
-  const entry = own_property(self, name)
-  if (entry === MISSING) return false
-  if ($is(self, OBJECT)) return enumerable(self, entry) ? true : false
-  return $is_integer(name) ? true : false
+  return shows(self, to_key(key)) ? true : false
+}
+
+function shows(value, key) {
+  // Whether a value has an own property with this key that is enumerable.
+  const entry = own_property(value, key)
+  if (entry === MISSING) return 0
+  const others = $is(value, OBJECT) ? value : $is(value, ARRAY) ? value[2]
+    : is_function_object(value) ? value[3] : undefined
+  const own = others === undefined ? MISSING : own_entry(others, key)
+  return own === MISSING ? $is_integer(key) : enumerable(others, own)
 }
 
 function object_is_prototype_of(self, value) {
@@ -425,6 +576,7 @@ function function_bind(self, values) {
   const length = self[2] % 256 - first.length
   const others = new_object(null)
   define_hidden(others, $key("name"), concat("bound ", function_name(self[2] / 256)))
+  define_hidden(others, NAME, self)
   return $make(FUNCTION, code, PACKED, length < 0 ? 0 : length, others)
 }
 

@@ -181,7 +181,14 @@ function constructor_name(value) {
   let holder = value
   let found = undefined
   while ($is(holder, OBJECT)) {
-    if (constructor_key !== MISSING) check_constructor(holder)
+    if (constructor_key !== MISSING) {
+      const made = own_constructor(holder)
+      if (made !== undefined) {
+        if (found === undefined && name_shown(made).length > 0) found = name_shown(made)
+        holder = holder[0]
+        continue
+      }
+    }
     const info = own_entry(holder, NAME)
     if (found === undefined && !$identical(holder, value) && info !== MISSING)
       if (name_of_class(info).length > 0) found = name_of_class(info)
@@ -193,10 +200,13 @@ function constructor_name(value) {
   return "[Object: null prototype]"
 }
 
-function check_constructor(holder) {
+function own_constructor(holder) {
+  // The function that an object names as its constructor, unless it is the class that made it.
   const entry = own_entry(holder, constructor_key)
   if (entry === MISSING) return undefined
   if ($is(entry, PROPERTY)) if ($is(entry[0], CLASS)) if ($identical(entry[0][4], holder)) return undefined
+  const value = $is(entry, PROPERTY) ? entry[0] : entry
+  if ($is(value, FUNCTION) && !($is(entry, PROPERTY) && entry[2] & 2)) return value
   unsupported("console-object: console.log of an object with its own property 'constructor'")
 }
 

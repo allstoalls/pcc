@@ -15,7 +15,10 @@ that occurs in the program, or a text. The value is a PROPERTY if it is an
 accessor or differs from its object in being enumerable or writable.
 
 Flags of an OBJECT or ARRAY: 1, its plain properties are not enumerable; 2, it takes no new ones; 4, it is
-frozen; 8, an arguments object. Flags of a PROPERTY: 1, not enumerable; 2, an accessor; 4, read-only.
+frozen; 8, an arguments object. Flags of a PROPERTY: 1, not enumerable; 2, an accessor; 4, read-only; 8, not
+configurable.
+
+The object with the properties of a function holds the prototype that the program gave the function, if it did.
 """
 
 SOURCE = r'''
@@ -26,7 +29,7 @@ function new_object(prototype) {
 function new_prototype(parent, info) {
   // Its first entry has a name that no program can mention, and tells the name of the class. The property
   // `constructor`, with which a class refers to itself, exists only in a program that mentions it.
-  const above = $is(parent, CLASS) ? parent[4] : parent
+  const above = $is(parent, CLASS) ? parent[4] : $is(parent, FUNCTION) ? function_prototype(parent) : parent
   if (constructor_key === MISSING) return $make(OBJECT, above, [NAME, info, undefined, undefined], 1, 0, 1)
   return $make(OBJECT, above, [NAME, info, constructor_key, $make(PROPERTY, undefined, undefined, 1)], 2, 0, 1)
 }
@@ -50,6 +53,7 @@ function rename_class(c, name) {
 
 function name_of_class(info) {
   if ($is_integer(info)) return function_name(info / 256)
+  if ($is(info, PROPERTY)) return name_of_class(info[0])
   if (!$is_text(info)) unsupported("class-name: showing a class whose name is no string")
   return info
 }
@@ -209,7 +213,14 @@ function function_get(value, key, self) {
     }
     if (key === $key("name")) return function_name(holder[2] / 256)
     if (key === $key("length")) return holder[2] % 256
-    if (!$is(holder, CLASS)) return function_member(key)
+    if (!$is(holder, CLASS)) {
+      if (key === $key("prototype")) if (function_constructs(holder[2] / 256)) return function_prototype(holder)
+      const above = others === undefined ? null : others[0]
+      if (above === null) return function_member(key)
+      if ($is(above, OBJECT)) return object_get(above, key, self)
+      holder = above
+      continue
+    }
     if (key === $key("prototype")) return holder[4]
     if (holder[5] === undefined) return function_member(key)
     holder = holder[5]
@@ -415,6 +426,10 @@ function properties_of(value) {
 
 function function_set(value, key, element) {
   if (key === $key("name") || key === $key("length")) read_only(key, value)
+  if (key === $key("prototype")) {
+    if ($is(value, CLASS)) read_only(key, value)
+    function_prototype(value)
+  }
   let holder = value
   while ($is(holder, CLASS)) {
     const others = holder[3]
@@ -525,6 +540,7 @@ function delete_own(object, key) {
   const at = find(slots, object[2] * 2, key)
   if (at < 0) return 1
   if (object[4] & 4) not_deletable(key, object)
+  if ($is(object[1][at], PROPERTY)) if (object[1][at][2] & 8) not_deletable(key, object)
   const end = object[2] * 2 - 2
   for (let i = at - 1; i < end; i++) slots[i] = slots[i + 2]
   slots[end] = undefined
@@ -549,7 +565,7 @@ function own_property(value, key) {
   }
   if (tag === FUNCTION || tag === CLASS) {
     if (key === $key("name") || key === $key("length")) return 1
-    if (tag === CLASS && key === $key("prototype")) return 1
+    if (key === $key("prototype")) return tag === CLASS || function_prototype(value) !== undefined ? 1 : MISSING
     return value[3] === undefined ? MISSING : own_entry(value[3], key)
   }
   if (value === undefined || value === null) type_error("Cannot convert undefined or null to object")

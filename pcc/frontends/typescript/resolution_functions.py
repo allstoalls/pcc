@@ -85,7 +85,8 @@ class FunctionResolver(ExpressionResolver):
             raise unsupported(node.position, "async", "an async generator")
         function = Function(node.position, name if isinstance(name, str) else "", arrow=arrow,
                             constructor=constructor, parent=self.function, generator=node.value == "generator",
-                            waits=waits)
+                            waits=waits, constructs=node.value != "generator" and not waits and node.kind in (
+                                "function_declaration", "function_expression"))
         self.suspends = self.suspends or function.generator
         self.promises = self.promises or waits
         parameters = next(child for child in node.children if child.kind == "parameters")

@@ -108,7 +108,8 @@ class ClassLowering(FrameLowering):
             this, arguments = self.fresh("this"), self.fresh("arguments")
             saved = self.block, self.this
             self.block, self.this = type(self.block)(), Value(Var(this))
-            self.do(self.runtime("call_packed", parent.term, Var(this), Var(arguments)))
+            result = self.let(self.runtime("call_packed", parent.term, Var(this), Var(arguments)))
+            self.do(self.runtime("no_other_object", result.term))
             initialize()
             body = self.block.close(UNDEFINED)
             self.block, self.this = saved
@@ -120,7 +121,8 @@ class ClassLowering(FrameLowering):
 
     def lower_supercall(self, node):
         initialize = self.initialize
-        self.do(self.passed("call", (self.home[0].term, self.this.term), node.arguments))
+        result = self.let(self.passed("call", (self.home[0].term, self.this.term), node.arguments))
+        self.do(self.runtime("no_other_object", result.term))
         initialize()
         return NOTHING
 

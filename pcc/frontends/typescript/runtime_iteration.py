@@ -18,6 +18,18 @@ function new_list() {
   return $make(ARRAY, $new_array(4, HOLE), 0, undefined, 0)
 }
 
+function array_like(value) {
+  // The elements of an array, or those that a method of Array.prototype sees in another value.
+  if ($is(value, ARRAY)) return value
+  if (value === undefined || value === null) type_error("Cannot convert undefined or null to object")
+  const found = new_list()
+  const length = to_integer(get(value, $key("length")))
+  const count = $is_integer(length) ? length : 0
+  for (let i = 0; i < count; i++) append(found, own_property(value, i) === MISSING && get(value, i) === undefined
+    ? HOLE : get(value, i))
+  return found
+}
+
 function need_array(value) {
   if (value === undefined || value === null) type_error("Cannot convert undefined or null to object")
   if (!$is(value, ARRAY)) unsupported("builtin-receiver: a method of Array.prototype on a value that is no array")

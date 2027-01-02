@@ -121,6 +121,7 @@ class Function(Expression):
     arguments: object = None  # The implicit binding, only for functions that use it.
     generator: bool = False
     waits: bool = False  # It is async.
+    constructs: bool = False  # `new` works with it: a declaration or expression with `function`.
 
     @property
     def expected(self):
