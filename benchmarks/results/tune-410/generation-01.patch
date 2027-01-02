@@ -1,0 +1,121 @@
+--- a/pcc/backend/self_backend_aarch64_darwin_regalloc.py
++++ b/pcc/backend/self_backend_aarch64_darwin_regalloc.py
+@@ -1587,77 +1587,55 @@
+     active: list[tuple[int, int, int]] = []
+     free_caller = list(_REGISTER_POOL)
+     free_callee = list(callee_pool)
+-    for start, end, value_id, needs_callee_saved in intervals:
+-        still_active: list[tuple[int, int, int]] = []
+-        for active_end, active_id, register_index in active:
+-            # Uses are materialized before the current definition is
+-            # committed, so an interval ending at this instruction can
+-            # safely donate its register to the new result.
+-            if active_end <= start:
+-                if register_index == 0:
+-                    # x0 belongs to argument 0 only; it is never pooled.
+-                    continue
+-                if register_index >= _CALLEE_SAVED_POOL[0]:
+-                    free_callee.append(register_index)
+-                else:
+-                    free_caller.append(register_index)
++    assigned = 0
++    for start, end, value_id, saved in intervals:
++        keep = []
++        for item in active:
++            if item[0] <= start:
++                reg = item[2]
++                if reg >= _CALLEE_SAVED_POOL[0]:
++                    free_callee.append(reg)
++                elif reg != 0:
++                    free_caller.append(reg)
+             else:
+-                still_active.append((active_end, active_id, register_index))
+-        active = still_active
++                keep.append(item)
++        active = keep
+         free_caller.sort()
+         free_callee.sort()
+-
+-        register_index = -1
+-        fixed = fixed_registers.get(value_id, -1)
+-        x0_taken = False
+-        for active_item in active:
+-            if active_item[2] == 0:
+-                x0_taken = True
+-        if fixed == 0 and not needs_callee_saved and not x0_taken:
+-            register_index = 0
+-        elif fixed > 0 and not needs_callee_saved and fixed in free_caller:
+-            free_caller.remove(fixed)
+-            register_index = fixed
+-        elif not needs_callee_saved and free_caller:
+-            register_index = free_caller.pop(0)
++        hint = fixed_registers.get(value_id, -1)
++        taken = False
++        for item in active:
++            if item[2] == 0:
++                taken = True
++        if hint == 0 and not saved and not taken:
++            reg = 0
++        elif hint > 0 and not saved and hint in free_caller:
++            free_caller.remove(hint)
++            reg = hint
++        elif not saved and free_caller:
++            reg = free_caller.pop(0)
+         elif free_callee:
+-            register_index = free_callee.pop(0)
++            reg = free_callee.pop(0)
+         else:
+-            spill_index = -1
++            victim = -1
++            longest = end
+             index = 0
+             while index < len(active):
+-                if (
+-                    active[index][2] != 0
+-                    and (
+-                        not needs_callee_saved
+-                        or active[index][2] >= _CALLEE_SAVED_POOL[0]
+-                    )
+-                ) and (
+-                    spill_index < 0 or active[index][0] > active[spill_index][0]
+-                ):
+-                    spill_index = index
++                item = active[index]
++                if item[0] > longest and item[2] != 0 and (not saved or item[2] >= _CALLEE_SAVED_POOL[0]):
++                    victim = index
++                    longest = item[0]
+                 index += 1
+-            if spill_index >= 0 and active[spill_index][0] > end:
+-                # As in ``_linear_scan_assign``: the displaced value takes the
+-                # stack-slot path for its definition and every use.
+-                spill_end, spill_id, spill_register = active.pop(spill_index)
+-                kernel.clear_value_register(spill_id)
+-                register_index = spill_register
+-        if register_index < 0:
+-            continue
+-        kernel.set_value_register(value_id, register_index)
+-        active.append((end, value_id, register_index))
+-
+-    used = [False] * len(_CALLEE_SAVED_POOL)
+-    for _start, _end, value_id, _needs in intervals:
+-        register_index = kernel.value_register(value_id)
+-        if register_index is not None and register_index >= _CALLEE_SAVED_POOL[0]:
+-            used[register_index - _CALLEE_SAVED_POOL[0]] = True
+-    return [
+-        _CALLEE_SAVED_POOL[index]
+-        for index in range(len(_CALLEE_SAVED_POOL))
+-        if used[index]
+-    ]
++            if victim < 0:
++                continue
++            displaced = active.pop(victim)
++            kernel.clear_value_register(displaced[1])
++            reg = displaced[2]
++        kernel.set_value_register(value_id, reg)
++        active.append((end, value_id, reg))
++        if reg >= _CALLEE_SAVED_POOL[0]:
++            assigned |= 1 << reg
++    return [reg for reg in _CALLEE_SAVED_POOL if assigned & (1 << reg)]
+
+
+ def _is_noop_word_cast(kernel, cast_record: CompilerInt4) -> bool:

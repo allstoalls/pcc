@@ -12,9 +12,167 @@
     "pcc/backend/self_backend_aarch64_darwin_regalloc.py"
   ],
   "commits": [
-    "846f692dbd54e6ff0acc7b36c04f1fbbecb2248f"
+    "846f692dbd54e6ff0acc7b36c04f1fbbecb2248f",
+    "602d24d9e05f69531559586f87320f61e862bc07"
   ],
-  "attempts": [],
+  "attempts": [
+    {
+      "date": "2027-01-02",
+      "base": "e52e798053d4a5a5ddaf90c2ee6b4aace94def52",
+      "trial": "602d24d9e05f69531559586f87320f61e862bc07",
+      "workload": "Round 1 on pcc.backend.self_backend_aarch64_darwin_memory",
+      "metric": "linear scan process CPU ns",
+      "before": 12009000,
+      "after": 8208000,
+      "verdict": "gain",
+      "evidence": "benchmarks/results/tune-410/report.json",
+      "note": "5/5 wins, 3.715% control noise. Against the retained parent. Promoted."
+    },
+    {
+      "date": "2027-01-02",
+      "base": "e52e798053d4a5a5ddaf90c2ee6b4aace94def52",
+      "trial": "602d24d9e05f69531559586f87320f61e862bc07",
+      "workload": "Round 2 on pcc.frontends.python.codegen.call_expression_lowering",
+      "metric": "linear scan process CPU ns",
+      "before": 14588000,
+      "after": 12216000,
+      "verdict": "inconclusive",
+      "evidence": "benchmarks/results/tune-410/report.json",
+      "note": "5/5 wins, 31.967% control noise. Against the retained parent. Kept parent."
+    },
+    {
+      "date": "2027-01-02",
+      "base": "e52e798053d4a5a5ddaf90c2ee6b4aace94def52",
+      "trial": "602d24d9e05f69531559586f87320f61e862bc07",
+      "workload": "Round 3 on pcc.frontends.python.codegen.exception_lowering",
+      "metric": "linear scan process CPU ns",
+      "before": 10706000,
+      "after": 8245000,
+      "verdict": "gain",
+      "evidence": "benchmarks/results/tune-410/report.json",
+      "note": "5/5 wins, 14.233% control noise. Against the retained parent. Promoted."
+    },
+    {
+      "date": "2027-01-02",
+      "base": "e52e798053d4a5a5ddaf90c2ee6b4aace94def52",
+      "trial": "602d24d9e05f69531559586f87320f61e862bc07",
+      "workload": "Round 4 on pcc.frontends.python.codegen.control_flow_lowering",
+      "metric": "linear scan process CPU ns",
+      "before": 3391000,
+      "after": 3050000,
+      "verdict": "gain",
+      "evidence": "benchmarks/results/tune-410/report.json",
+      "note": "5/5 wins, 0.767% control noise. Against the retained parent. Promoted."
+    },
+    {
+      "date": "2027-01-02",
+      "base": "e52e798053d4a5a5ddaf90c2ee6b4aace94def52",
+      "trial": "602d24d9e05f69531559586f87320f61e862bc07",
+      "workload": "Round 5 on pcc.frontends.python.codegen.class_gen",
+      "metric": "linear scan process CPU ns",
+      "before": 32376000,
+      "after": 31156000,
+      "verdict": "gain",
+      "evidence": "benchmarks/results/tune-410/report.json",
+      "note": "5/5 wins, 1.905% control noise. Against the retained parent. Promoted."
+    },
+    {
+      "date": "2027-01-02",
+      "base": "e52e798053d4a5a5ddaf90c2ee6b4aace94def52",
+      "trial": "602d24d9e05f69531559586f87320f61e862bc07",
+      "workload": "Round 6 on pcc.frontends.python.codegen.attr_store_lowering",
+      "metric": "linear scan process CPU ns",
+      "before": 1820000,
+      "after": 2004000,
+      "verdict": "loss",
+      "evidence": "benchmarks/results/tune-410/report.json",
+      "note": "0/5 wins, 0.604% control noise. Against the retained parent. Kept parent."
+    },
+    {
+      "date": "2027-01-02",
+      "base": "e52e798053d4a5a5ddaf90c2ee6b4aace94def52",
+      "trial": "602d24d9e05f69531559586f87320f61e862bc07",
+      "workload": "Round 7 on pcc.frontends.python.codegen.assignment_store_lowering",
+      "metric": "linear scan process CPU ns",
+      "before": 1936000,
+      "after": 2135000,
+      "verdict": "loss",
+      "evidence": "benchmarks/results/tune-410/report.json",
+      "note": "0/5 wins, 2.180% control noise. Against the retained parent. Kept parent."
+    },
+    {
+      "date": "2027-01-02",
+      "base": "e52e798053d4a5a5ddaf90c2ee6b4aace94def52",
+      "trial": "602d24d9e05f69531559586f87320f61e862bc07",
+      "workload": "Round 8 on pcc.backend.self_backend_aarch64_darwin_calls",
+      "metric": "linear scan process CPU ns",
+      "before": 15445000,
+      "after": 19510000,
+      "verdict": "loss",
+      "evidence": "benchmarks/results/tune-410/report.json",
+      "note": "0/5 wins, 2.497% control noise. Against the retained parent. Kept parent."
+    },
+    {
+      "date": "2027-01-02",
+      "base": "e52e798053d4a5a5ddaf90c2ee6b4aace94def52",
+      "trial": "602d24d9e05f69531559586f87320f61e862bc07",
+      "workload": "Round 9 on pcc.backend.self_backend_aarch64_darwin_materialize",
+      "metric": "linear scan process CPU ns",
+      "before": 4783000,
+      "after": 6007000,
+      "verdict": "loss",
+      "evidence": "benchmarks/results/tune-410/report.json",
+      "note": "0/5 wins, 4.274% control noise. Against the retained parent. Kept parent."
+    },
+    {
+      "date": "2027-01-02",
+      "base": "e52e798053d4a5a5ddaf90c2ee6b4aace94def52",
+      "trial": "602d24d9e05f69531559586f87320f61e862bc07",
+      "workload": "Round 10 on pcc.frontends.python.codegen.attr_load_lowering",
+      "metric": "linear scan process CPU ns",
+      "before": 5494000,
+      "after": 5980000,
+      "verdict": "loss",
+      "evidence": "benchmarks/results/tune-410/report.json",
+      "note": "0/5 wins, 1.456% control noise. Against the retained parent. Kept parent."
+    },
+    {
+      "date": "2027-01-02",
+      "base": "e52e798053d4a5a5ddaf90c2ee6b4aace94def52",
+      "trial": "602d24d9e05f69531559586f87320f61e862bc07",
+      "workload": "Held-out 16 self-compiler modules",
+      "metric": "linear scan process CPU ns",
+      "before": 132673000,
+      "after": 86381000,
+      "verdict": "gain",
+      "evidence": "benchmarks/results/tune-410/report.json",
+      "note": "5/5 wins, 2.273% control noise. Generation 10 vs 1 on the host backend."
+    },
+    {
+      "date": "2027-01-02",
+      "base": "e52e798053d4a5a5ddaf90c2ee6b4aace94def52",
+      "trial": "602d24d9e05f69531559586f87320f61e862bc07",
+      "workload": "Held-out 16 self-compiler modules",
+      "metric": "PIDX to packed object process CPU ns",
+      "before": 34242417000,
+      "after": 38072121000,
+      "verdict": "inconclusive",
+      "evidence": "benchmarks/results/tune-410/report.json",
+      "note": "2/5 wins, 9.220% control noise. Generation 10 vs 1 on the host backend."
+    },
+    {
+      "date": "2027-01-02",
+      "base": "e52e798053d4a5a5ddaf90c2ee6b4aace94def52",
+      "trial": "602d24d9e05f69531559586f87320f61e862bc07",
+      "workload": "Held-out 16 self-compiler modules",
+      "metric": "PIDX to packed object elapsed ns",
+      "before": 34335320624,
+      "after": 38606444123,
+      "verdict": "ineligible",
+      "evidence": "benchmarks/results/tune-410/report.json",
+      "note": "2/5 wins, 9.646% control noise. Bounded host observations without idle admission. Not a whole-stage timing."
+    }
+  ],
   "status": "open",
-  "next": "Run ten sealed tournaments on distinct compiler modules, compare the two retained endpoints and qualify whole-stage performance separately."
+  "next": "Require independent whole-stage qualification on the exact generated bodies before changing compiler defaults. Profile the rest of the backend to quantify the remaining opportunity."
 }
