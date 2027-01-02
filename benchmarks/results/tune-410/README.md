@@ -2,10 +2,78 @@
 
 The [protocol](../../../docs/design/pcc-tune-linear-scan.md) and source generator were frozen
 at `602d24d9e05f69531559586f87320f61e862bc07` before the first comparison.
-The experiment uses CPython 3.15.3 as the host pcc0 on macOS arm64. It measures
-work inside the Darwin self backend. No elapsed whole-compiler result follows
-from this study. The [receipt](report.json) includes each rejected program,
-the checked object hashes, raw paired observations and the load windows.
+Generation 10 used 34.89% less allocator CPU on held-out modules. The
+[native self builds](#native-self-builds) both reproduced their compiler
+images. Elapsed time fell by 266.494 seconds in one observation per endpoint.
+Host load excluded both observations from timing qualification. The default
+allocator stays unchanged.
+
+The [selection record](report.json) includes each rejected program, checked
+object hashes, raw paired observations and load windows. The host pcc0 used
+CPython 3.15.3 on macOS arm64.
+
+## Native self builds
+
+The [self-build results](self-builds.json) cover a cold pcc0 to pcc1 build
+and a cold pcc1 to pcc2 build for each elected algorithm. The two local
+revisions apply the [generated patches](#the-generated-implementations) to
+`602d24d9e0` and both include the deferred export fix `9a0321e4df`. Every
+other frozen file matched. The self backend used six workers, disabled IR
+passes and program caches, and the same threaded, atomic runtime archive.
+The table excludes runtime construction. Stage times include execution checks
+where indicated.
+
+| Measurement | G1 (`9b4030e003`) | G10 (`78627d8e69`) | Change |
+| --- | ---: | ---: | ---: |
+| Stage1 including checks | 672.557 s | 694.756 s | +3.30% |
+| Stage2 including checks | 893.896 s | 627.402 s | −29.81% |
+| Stage2 compilation only | 865.601 s | 596.247 s | −31.12% |
+| Stage2 compilation CPU | 2,949.209 s | 2,430.835 s | −17.58% |
+| Stage2 peak compiler tree RSS | 3,852.48 MiB | 3,882.36 MiB | +0.78% |
+| Stage2 background CPU | 64.97% | 31.27% | Both above 20% |
+
+Generation 10 also failed the 180-second quiet preflight. Other phases
+moved substantially, including cumulative frontend generation from 967.89 s
+to 630.29 s. Those worker clocks overlap. Neither the 500-second target
+nor a repeatable native speedup was established. An idle, alternating trial
+with an unchanged control is still needed for a performance decision.
+
+Each pair passed execution checks and produced byte-identical pcc1 and
+pcc2 images within that generation. All four arm64 executables linked only
+libSystem. All 1,407 modules matched in instruction
+and block counts with zero text fallback. Across generations 1,158 PIDX
+files and 1,158 PCO files differed in raw bytes. Replacing only the two
+absolute source prefixes in diagnostic copies left one different module
+in both formats, `pcc.backend.self_backend_aarch64_darwin_regalloc`.
+The [reader](../../../scripts/research/compare_scan_self_builds.py) checks
+the unmodified images before this diagnostic. Stage3 was outside this test.
+
+The initial generation 1 run failed image parity. Its deferred native
+link omitted the C API export roots for imports discovered through the
+standard library's `_imp`. Relinking all 1,407 retained objects with verified
+exports reproduced the first image exactly. Both endpoints then ran from
+scratch with the same fix. The failed run does not enter the table.
+
+## Ordinary Python programs
+
+The [program records](programs.json) contain five measured instruction
+counts per program after warmup. Host pcc0 compiled all eight scenarios
+with each endpoint. All answers matched CPython 3.15.3. Within each program
+the linked Mach-O instruction sections matched across generations. Seven
+counts stayed within noise. The `objects` count was unresolved. Four
+separate native deferred-link checks passed per pcc1.
+
+The historical instruction check flagged `floats` (+243.83% for G10),
+`typed_loop` (+18.99%) and `closure_heavy` (+7.38%). Both endpoints flagged
+the same three. No historical baseline was reset. For attribution, the
+compiler rejected the later archive at the pre-study revision due to its
+compiler fingerprint. The comparison therefore stops before linking for
+that revision. For each source path we used `compile_python` with the self
+backend and `emit_llvm_only=True`, then `emit_owned_object` for
+`arm64-apple-darwin`. All eight objects matched across pre-study
+`e52e798053`, G1 and G10. The three flagged objects also matched the
+earlier reference `6f6ee4d66f`. These checks isolate the allocator change.
+They leave the historical runtime cost differences unresolved.
 
 ## Generation 10 against generation 1
 
@@ -29,9 +97,7 @@ only about 0.14% of backend CPU even if the entire saving carries over.
 
 The backend comparison is inconclusive. Generation 10 won only two pairs. Background
 CPU peaked at 91.81%, exceeding the 20% load limit. The observed increase in the
-median does not establish a regression or a speedup. The production allocator remains
-unchanged. A whole Stage1 and Stage2 comparison requires independent authorization,
-matching runtime archives and a suitable host window.
+median does not establish a regression or a speedup.
 
 Sixty distinct alternatives were evaluated in addition to the original. The 36 modules
 contributed 685,242 intervals. Every blind and endpoint comparison preserved the
@@ -63,7 +129,8 @@ result is binding even if the challenger wins on the blind module.
 
 These are patches against the study commit. They replace the actual allocator
 function. Apply each patch in its own checkout. Neither file is loaded by ordinary
-compilation. Timed trials installed the generated function in memory.
+compilation. The module trials installed the generated function in memory.
+The native self builds compiled the patched source.
 
 - [Generation 1](generation-01.patch) uses saved=track.
 - [Generation 10](generation-10.patch) uses active=ordered, fixed=until, free=mask, order=natural, saved=track.

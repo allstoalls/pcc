@@ -1,0 +1,556 @@
+{
+  "baseline_revision": "6f6ee4d66f473430178155014a952a9ac1a6c14d",
+  "baseline_sha256": "44d4566d84e2ca78b0859f7e11bf502a73368d9525710da412a2f22bac76fe9e",
+  "endpoints": {
+    "closure_heavy": {
+      "change_pct": 0.01935984827645676,
+      "floor_pct": 1.0,
+      "verdict": "same"
+    },
+    "dict_heavy": {
+      "change_pct": 0.017150597727177974,
+      "floor_pct": 1.0,
+      "verdict": "same"
+    },
+    "floats": {
+      "change_pct": 0.03687759354109588,
+      "floor_pct": 1.0,
+      "verdict": "same"
+    },
+    "function_calls": {
+      "change_pct": 0.0041935368106482684,
+      "floor_pct": 1.0,
+      "verdict": "same"
+    },
+    "objects": {
+      "change_pct": -0.7945734413277172,
+      "floor_pct": 22.070569048679594,
+      "verdict": "unresolved"
+    },
+    "startup": {
+      "change_pct": -0.09758690959000837,
+      "floor_pct": 2.793439298401819,
+      "verdict": "same"
+    },
+    "strings": {
+      "change_pct": -0.16221687527111506,
+      "floor_pct": 1.0,
+      "verdict": "same"
+    },
+    "typed_loop": {
+      "change_pct": 0.020228579297665306,
+      "floor_pct": 1.0,
+      "verdict": "same"
+    }
+  },
+  "first": {
+    "code_sha256": {
+      "closure_heavy": "b4d9a074dbc76beeed780259e17ffcd160e605527a9262c540b46e14f5b80e33",
+      "dict_heavy": "b6382f9dbcfc963efaf1281848a0f39ad70581dc4029dbc895b96a6e29a55d80",
+      "floats": "3f530c32b985f3a9a5db09af2042008d38b90f8c8e90755caddfc025ebf3732b",
+      "function_calls": "c116f148458bacd8c12af2f024bda6e5912cec10df11cc956000101d9011e266",
+      "objects": "3c72693eb55dc34cd4992c4e9b5943f82d104ef792e05b8e30bcc749d606a53b",
+      "startup": "dfe15937297649b7f642079d9a5bbcb2d8cddc50a91ebe00a638c5559e7cd819",
+      "strings": "394656b869ffa137564d3bf8a864125a1ae0ca19b45d3e231558a6b2f99faf09",
+      "typed_loop": "087393b8ef275e567989dbd2483791bdaa0f0be963c4371fbdf6ba1054d852b0"
+    },
+    "history": {
+      "closure_heavy": {
+        "change_pct": 7.361341723682657,
+        "floor_pct": 1.0,
+        "verdict": "regression"
+      },
+      "dict_heavy": {
+        "change_pct": -3.864482179179596,
+        "floor_pct": 1.0,
+        "verdict": "gain"
+      },
+      "floats": {
+        "change_pct": 243.70095984434735,
+        "floor_pct": 1.0,
+        "verdict": "regression"
+      },
+      "function_calls": {
+        "change_pct": -29.521993157270153,
+        "floor_pct": 1.0,
+        "verdict": "gain"
+      },
+      "objects": {
+        "change_pct": -4.766633601932934,
+        "floor_pct": 19.833563403532338,
+        "verdict": "unresolved"
+      },
+      "startup": {
+        "change_pct": -0.2968077260807833,
+        "floor_pct": 11.874011379792627,
+        "verdict": "unresolved"
+      },
+      "strings": {
+        "change_pct": -3.6095279766760746,
+        "floor_pct": 1.2504706103314427,
+        "verdict": "gain"
+      },
+      "typed_loop": {
+        "change_pct": 18.96964214766792,
+        "floor_pct": 1.0,
+        "verdict": "regression"
+      }
+    },
+    "measurement": {
+      "host": [
+        "darwin",
+        "27.2.0",
+        "arm64"
+      ],
+      "programs": {
+        "closure_heavy": {
+          "cpython_instructions": 19905590536,
+          "image": "45e5685f9e29454d822dec5422aa908e2e085339c41c34d6e8c5f5816b5f3f70",
+          "instructions": [
+            13642819152,
+            13643775371,
+            13641647077,
+            13641987077,
+            13641910018
+          ],
+          "program": "6f28024cbd147a2d620dbcc18b98c773232e045523760707ee4be9ef87984ef4"
+        },
+        "dict_heavy": {
+          "cpython_instructions": 16229034005,
+          "image": "c10ae1fb3fcb0a52d9adf4859152f0fef1a2caac8add9cb133d9a194011fbbba",
+          "instructions": [
+            11292828276,
+            11293292189,
+            11292602705,
+            11292615166,
+            11292401135
+          ],
+          "program": "76a843b9c93d0afac37793203cafc894f7d3a37ea491f98273c88ecae1326a57"
+        },
+        "floats": {
+          "cpython_instructions": 20561192125,
+          "image": "258826b5f941be7f9aa38321c641a1b096cfb30d899a768c2b7c4769426e1006",
+          "instructions": [
+            7093488888,
+            7094464457,
+            7093023684,
+            7093230781,
+            7094511095
+          ],
+          "program": "ac7bf73e7664ad5d0d75a8a1b151ebb55b86923a37e57edb85a558ceaeed2353"
+        },
+        "function_calls": {
+          "cpython_instructions": 12823249772,
+          "image": "35907b0131818806b683a30996458fa2f5bb5709fca1a0c58cc693e371ac9abd",
+          "instructions": [
+            4959623330,
+            4959697759,
+            4959281648,
+            4960075714,
+            4959655999
+          ],
+          "program": "3a1c40fe5871dfd30a85927b5073243e485d51e23855119de3aa7ceb172d0f4d"
+        },
+        "objects": {
+          "cpython_instructions": 19181756150,
+          "image": "f95daed46592f1c28f4e69dbc3ac148f15f84f4b7ab4026999ee5bf143586dc2",
+          "instructions": [
+            35519588930,
+            35552730593,
+            33593402385,
+            33974978416,
+            34059107431
+          ],
+          "program": "cea5e20aeb902b10065488796f17c69841c28fea8e404bf6bc168d44751fd729"
+        },
+        "startup": {
+          "cpython_instructions": 98805689,
+          "image": "508fefa1949925418b595fbfae00926fe583289bbd1af27237f957ee4ef265dc",
+          "instructions": [
+            31697048,
+            31805002,
+            31821891,
+            31981268,
+            32006652
+          ],
+          "program": "0ea632de799c650df871b45bae9057c2b8ad74839f5add94e7b691ae6853b8d3"
+        },
+        "strings": {
+          "cpython_instructions": 8199566580,
+          "image": "0f7b55e97a7348ef18c3832a633b25864cb3e668ad8bad6e09748f112a786aa7",
+          "instructions": [
+            7988036726,
+            7987814448,
+            7984501075,
+            7995274446,
+            7978071549
+          ],
+          "program": "ed7988ed98a7939271c602f88f2286e43608778fae729eecd97f283b4141a08a"
+        },
+        "typed_loop": {
+          "cpython_instructions": 27620422485,
+          "image": "f96e39a6cbe43354c093f781f705cbc56ae37f531228ebef5b43d391e6000a05",
+          "instructions": [
+            7173709222,
+            7172828684,
+            7172995091,
+            7173995747,
+            7172706618
+          ],
+          "program": "cfe21f660461d900b882ea687008814b954a69a1276f9f15ea659b9504522e24"
+        }
+      },
+      "python": "3.15.3",
+      "revision": "9b4030e00303e18e25afeedaeb83de3c411fe74f",
+      "runtime": "0ebad4797810bcc218f7d5661ecf7daa269ca64c1e126c1258a458bfc757a533",
+      "schema": "pcc.instruction_report.v1"
+    }
+  },
+  "object_comparison": {
+    "before": {
+      "programs": {
+        "closure_heavy": {
+          "ir": "1a0e6bebd38274cf2c523165a911a9ea473e610556743bb9e71e2bc76f7e5988",
+          "obj": "2c9210fdd38f506d51ab99ceec4f3aa1a57d8a5e2625800ea30f41977afca960",
+          "program": "6f28024cbd147a2d620dbcc18b98c773232e045523760707ee4be9ef87984ef4"
+        },
+        "dict_heavy": {
+          "ir": "d3c6b3b5c966f15f8e05b6b98a23e982732316dd0f7149061b34692d49962ede",
+          "obj": "e3fb776124449bed8ee267c6119fe6fbe2193fe8a8279de80b29a1c6ee861c3c",
+          "program": "76a843b9c93d0afac37793203cafc894f7d3a37ea491f98273c88ecae1326a57"
+        },
+        "floats": {
+          "ir": "12599c2c8a9c63739575aa798fba50d757f0c087716dd59271445ff56e5e0c8f",
+          "obj": "fa6a9f2cec68a1947e7aa72d6c4190d613d5bcdc9b5a16e2253d54209bf0a522",
+          "program": "ac7bf73e7664ad5d0d75a8a1b151ebb55b86923a37e57edb85a558ceaeed2353"
+        },
+        "function_calls": {
+          "ir": "49fe7f06db99b03f2b6eceb2d037bc8118ff0aefccff64196ea4476227f89438",
+          "obj": "6c29b2715464fef380f5a840f6d776050225d109f332b335c1fc69a0c224813d",
+          "program": "3a1c40fe5871dfd30a85927b5073243e485d51e23855119de3aa7ceb172d0f4d"
+        },
+        "objects": {
+          "ir": "e3cf18f273ee12487776c31769044b8c7aee10b59082a086cd595b1898d83e17",
+          "obj": "268cdf04d75d2eb703bd28c90480c3255fcd91373e4fcaba2057d7094bd865d8",
+          "program": "cea5e20aeb902b10065488796f17c69841c28fea8e404bf6bc168d44751fd729"
+        },
+        "startup": {
+          "ir": "801579ee672fd062df199707d74b3719315a5b7900b04cf2ada1342b6268ee3f",
+          "obj": "40f8a2660c8ce37d78dc49a6419b488ef6337a878ebf1632c0d4bb75cb720c56",
+          "program": "0ea632de799c650df871b45bae9057c2b8ad74839f5add94e7b691ae6853b8d3"
+        },
+        "strings": {
+          "ir": "ccffcc3e72a9f4113c3165b3b75915a50bbc809be1782eba30c8bb6efbff328b",
+          "obj": "f9664fb43ca3d9510aca04e3a07e0bb8bda95baf5774148b2400ff3165f04e62",
+          "program": "ed7988ed98a7939271c602f88f2286e43608778fae729eecd97f283b4141a08a"
+        },
+        "typed_loop": {
+          "ir": "275d7e939a28cc2099a960f5939de6ea669573c951e1eb2af3b476b811062956",
+          "obj": "a15ca345ab3f61bfd0f4c485ee48e10225c1e6cac62f9e3e86df6948be4725a4",
+          "program": "cfe21f660461d900b882ea687008814b954a69a1276f9f15ea659b9504522e24"
+        }
+      },
+      "revision": "e52e798053d4a5a5ddaf90c2ee6b4aace94def52"
+    },
+    "g1": {
+      "programs": {
+        "closure_heavy": {
+          "ir": "1a0e6bebd38274cf2c523165a911a9ea473e610556743bb9e71e2bc76f7e5988",
+          "obj": "2c9210fdd38f506d51ab99ceec4f3aa1a57d8a5e2625800ea30f41977afca960",
+          "program": "6f28024cbd147a2d620dbcc18b98c773232e045523760707ee4be9ef87984ef4"
+        },
+        "dict_heavy": {
+          "ir": "d3c6b3b5c966f15f8e05b6b98a23e982732316dd0f7149061b34692d49962ede",
+          "obj": "e3fb776124449bed8ee267c6119fe6fbe2193fe8a8279de80b29a1c6ee861c3c",
+          "program": "76a843b9c93d0afac37793203cafc894f7d3a37ea491f98273c88ecae1326a57"
+        },
+        "floats": {
+          "ir": "12599c2c8a9c63739575aa798fba50d757f0c087716dd59271445ff56e5e0c8f",
+          "obj": "fa6a9f2cec68a1947e7aa72d6c4190d613d5bcdc9b5a16e2253d54209bf0a522",
+          "program": "ac7bf73e7664ad5d0d75a8a1b151ebb55b86923a37e57edb85a558ceaeed2353"
+        },
+        "function_calls": {
+          "ir": "49fe7f06db99b03f2b6eceb2d037bc8118ff0aefccff64196ea4476227f89438",
+          "obj": "6c29b2715464fef380f5a840f6d776050225d109f332b335c1fc69a0c224813d",
+          "program": "3a1c40fe5871dfd30a85927b5073243e485d51e23855119de3aa7ceb172d0f4d"
+        },
+        "objects": {
+          "ir": "e3cf18f273ee12487776c31769044b8c7aee10b59082a086cd595b1898d83e17",
+          "obj": "268cdf04d75d2eb703bd28c90480c3255fcd91373e4fcaba2057d7094bd865d8",
+          "program": "cea5e20aeb902b10065488796f17c69841c28fea8e404bf6bc168d44751fd729"
+        },
+        "startup": {
+          "ir": "801579ee672fd062df199707d74b3719315a5b7900b04cf2ada1342b6268ee3f",
+          "obj": "40f8a2660c8ce37d78dc49a6419b488ef6337a878ebf1632c0d4bb75cb720c56",
+          "program": "0ea632de799c650df871b45bae9057c2b8ad74839f5add94e7b691ae6853b8d3"
+        },
+        "strings": {
+          "ir": "ccffcc3e72a9f4113c3165b3b75915a50bbc809be1782eba30c8bb6efbff328b",
+          "obj": "f9664fb43ca3d9510aca04e3a07e0bb8bda95baf5774148b2400ff3165f04e62",
+          "program": "ed7988ed98a7939271c602f88f2286e43608778fae729eecd97f283b4141a08a"
+        },
+        "typed_loop": {
+          "ir": "275d7e939a28cc2099a960f5939de6ea669573c951e1eb2af3b476b811062956",
+          "obj": "a15ca345ab3f61bfd0f4c485ee48e10225c1e6cac62f9e3e86df6948be4725a4",
+          "program": "cfe21f660461d900b882ea687008814b954a69a1276f9f15ea659b9504522e24"
+        }
+      },
+      "revision": "9b4030e00303e18e25afeedaeb83de3c411fe74f"
+    },
+    "g10": {
+      "programs": {
+        "closure_heavy": {
+          "ir": "1a0e6bebd38274cf2c523165a911a9ea473e610556743bb9e71e2bc76f7e5988",
+          "obj": "2c9210fdd38f506d51ab99ceec4f3aa1a57d8a5e2625800ea30f41977afca960",
+          "program": "6f28024cbd147a2d620dbcc18b98c773232e045523760707ee4be9ef87984ef4"
+        },
+        "dict_heavy": {
+          "ir": "d3c6b3b5c966f15f8e05b6b98a23e982732316dd0f7149061b34692d49962ede",
+          "obj": "e3fb776124449bed8ee267c6119fe6fbe2193fe8a8279de80b29a1c6ee861c3c",
+          "program": "76a843b9c93d0afac37793203cafc894f7d3a37ea491f98273c88ecae1326a57"
+        },
+        "floats": {
+          "ir": "12599c2c8a9c63739575aa798fba50d757f0c087716dd59271445ff56e5e0c8f",
+          "obj": "fa6a9f2cec68a1947e7aa72d6c4190d613d5bcdc9b5a16e2253d54209bf0a522",
+          "program": "ac7bf73e7664ad5d0d75a8a1b151ebb55b86923a37e57edb85a558ceaeed2353"
+        },
+        "function_calls": {
+          "ir": "49fe7f06db99b03f2b6eceb2d037bc8118ff0aefccff64196ea4476227f89438",
+          "obj": "6c29b2715464fef380f5a840f6d776050225d109f332b335c1fc69a0c224813d",
+          "program": "3a1c40fe5871dfd30a85927b5073243e485d51e23855119de3aa7ceb172d0f4d"
+        },
+        "objects": {
+          "ir": "e3cf18f273ee12487776c31769044b8c7aee10b59082a086cd595b1898d83e17",
+          "obj": "268cdf04d75d2eb703bd28c90480c3255fcd91373e4fcaba2057d7094bd865d8",
+          "program": "cea5e20aeb902b10065488796f17c69841c28fea8e404bf6bc168d44751fd729"
+        },
+        "startup": {
+          "ir": "801579ee672fd062df199707d74b3719315a5b7900b04cf2ada1342b6268ee3f",
+          "obj": "40f8a2660c8ce37d78dc49a6419b488ef6337a878ebf1632c0d4bb75cb720c56",
+          "program": "0ea632de799c650df871b45bae9057c2b8ad74839f5add94e7b691ae6853b8d3"
+        },
+        "strings": {
+          "ir": "ccffcc3e72a9f4113c3165b3b75915a50bbc809be1782eba30c8bb6efbff328b",
+          "obj": "f9664fb43ca3d9510aca04e3a07e0bb8bda95baf5774148b2400ff3165f04e62",
+          "program": "ed7988ed98a7939271c602f88f2286e43608778fae729eecd97f283b4141a08a"
+        },
+        "typed_loop": {
+          "ir": "275d7e939a28cc2099a960f5939de6ea669573c951e1eb2af3b476b811062956",
+          "obj": "a15ca345ab3f61bfd0f4c485ee48e10225c1e6cac62f9e3e86df6948be4725a4",
+          "program": "cfe21f660461d900b882ea687008814b954a69a1276f9f15ea659b9504522e24"
+        }
+      },
+      "revision": "78627d8e69b513db03b3cd1c30c8ef252e5d23c3"
+    },
+    "old": {
+      "programs": {
+        "closure_heavy": {
+          "ir": "a0f9ddb358930d21f092ae8e9b2dd5566927cfce7c11f55ea30e2f878e77dad0",
+          "obj": "2c9210fdd38f506d51ab99ceec4f3aa1a57d8a5e2625800ea30f41977afca960",
+          "program": "6f28024cbd147a2d620dbcc18b98c773232e045523760707ee4be9ef87984ef4"
+        },
+        "dict_heavy": {
+          "ir": "9764cddbdc49630773e80098fd05f3ccbb6db0560731d2ce9dd87510538025ff",
+          "obj": "e3fb776124449bed8ee267c6119fe6fbe2193fe8a8279de80b29a1c6ee861c3c",
+          "program": "76a843b9c93d0afac37793203cafc894f7d3a37ea491f98273c88ecae1326a57"
+        },
+        "floats": {
+          "ir": "dcc64f03542b37d32a8889c4dce5f157fe2a454edddb10d711f061fc547cfdaf",
+          "obj": "fa6a9f2cec68a1947e7aa72d6c4190d613d5bcdc9b5a16e2253d54209bf0a522",
+          "program": "ac7bf73e7664ad5d0d75a8a1b151ebb55b86923a37e57edb85a558ceaeed2353"
+        },
+        "function_calls": {
+          "ir": "ba6497c1e94da75cc098939bc3abfd1ca19d858e3e4fc63cacc107831edfae32",
+          "obj": "6c29b2715464fef380f5a840f6d776050225d109f332b335c1fc69a0c224813d",
+          "program": "3a1c40fe5871dfd30a85927b5073243e485d51e23855119de3aa7ceb172d0f4d"
+        },
+        "objects": {
+          "ir": "8e1872c90029271b7188756d0764473cbda5931be8b46d88415675cc407d75f8",
+          "obj": "2e265dc2bd3e648583d7ba21b94f511bcffa0614ec293d12f10446164bbc9523",
+          "program": "cea5e20aeb902b10065488796f17c69841c28fea8e404bf6bc168d44751fd729"
+        },
+        "startup": {
+          "ir": "0121aae79dc6f465d18f842d41eef7179b80d2424d9192e99837e7c85fb4fe06",
+          "obj": "40f8a2660c8ce37d78dc49a6419b488ef6337a878ebf1632c0d4bb75cb720c56",
+          "program": "0ea632de799c650df871b45bae9057c2b8ad74839f5add94e7b691ae6853b8d3"
+        },
+        "strings": {
+          "ir": "54e1697288abafc916a2b0ac9c057892258c658ffbb15c526769671b7f36e773",
+          "obj": "f9664fb43ca3d9510aca04e3a07e0bb8bda95baf5774148b2400ff3165f04e62",
+          "program": "ed7988ed98a7939271c602f88f2286e43608778fae729eecd97f283b4141a08a"
+        },
+        "typed_loop": {
+          "ir": "cbb2e2a520e2ae0fd193585e2c28edd90a33def53397f13cfd9cd24dfcf930a7",
+          "obj": "a15ca345ab3f61bfd0f4c485ee48e10225c1e6cac62f9e3e86df6948be4725a4",
+          "program": "cfe21f660461d900b882ea687008814b954a69a1276f9f15ea659b9504522e24"
+        }
+      },
+      "revision": "6f6ee4d66f473430178155014a952a9ac1a6c14d"
+    }
+  },
+  "object_inputs": "Same program path. Host self backend IR, followed by emit_owned_object for arm64-apple-darwin. No link.",
+  "schema": "pcc.tune.scan.programs.v1",
+  "tenth": {
+    "code_sha256": {
+      "closure_heavy": "b4d9a074dbc76beeed780259e17ffcd160e605527a9262c540b46e14f5b80e33",
+      "dict_heavy": "b6382f9dbcfc963efaf1281848a0f39ad70581dc4029dbc895b96a6e29a55d80",
+      "floats": "3f530c32b985f3a9a5db09af2042008d38b90f8c8e90755caddfc025ebf3732b",
+      "function_calls": "c116f148458bacd8c12af2f024bda6e5912cec10df11cc956000101d9011e266",
+      "objects": "3c72693eb55dc34cd4992c4e9b5943f82d104ef792e05b8e30bcc749d606a53b",
+      "startup": "dfe15937297649b7f642079d9a5bbcb2d8cddc50a91ebe00a638c5559e7cd819",
+      "strings": "394656b869ffa137564d3bf8a864125a1ae0ca19b45d3e231558a6b2f99faf09",
+      "typed_loop": "087393b8ef275e567989dbd2483791bdaa0f0be963c4371fbdf6ba1054d852b0"
+    },
+    "history": {
+      "closure_heavy": {
+        "change_pct": 7.382126716547921,
+        "floor_pct": 1.0,
+        "verdict": "regression"
+      },
+      "dict_heavy": {
+        "change_pct": -3.8479943632451885,
+        "floor_pct": 1.0,
+        "verdict": "gain"
+      },
+      "floats": {
+        "change_pct": 243.82770848731562,
+        "floor_pct": 1.0,
+        "verdict": "regression"
+      },
+      "function_calls": {
+        "change_pct": -29.51903763610978,
+        "floor_pct": 1.0,
+        "verdict": "gain"
+      },
+      "objects": {
+        "change_pct": -5.523332638614287,
+        "floor_pct": 18.89321577485175,
+        "verdict": "unresolved"
+      },
+      "startup": {
+        "change_pct": -0.3941049901834859,
+        "floor_pct": 10.775739780184017,
+        "verdict": "unresolved"
+      },
+      "strings": {
+        "change_pct": -3.7658895884513877,
+        "floor_pct": 1.218959047947295,
+        "verdict": "gain"
+      },
+      "typed_loop": {
+        "change_pct": 18.9937080160699,
+        "floor_pct": 1.0,
+        "verdict": "regression"
+      }
+    },
+    "measurement": {
+      "host": [
+        "darwin",
+        "27.2.0",
+        "arm64"
+      ],
+      "programs": {
+        "closure_heavy": {
+          "cpython_instructions": 19908781525,
+          "image": "1a4df9b884f2930438155db1802d5d9adcf05b12d73f07c20189611585efbd47",
+          "instructions": [
+            13645510030,
+            13644628145,
+            13644512398,
+            13645434193,
+            13641484008
+          ],
+          "program": "6f28024cbd147a2d620dbcc18b98c773232e045523760707ee4be9ef87984ef4"
+        },
+        "dict_heavy": {
+          "cpython_instructions": 16140539631,
+          "image": "cd5f1d4892309c42a0887314c61df4c6e54b42f4baff307130343576f5b7278b",
+          "instructions": [
+            11297304146,
+            11293281301,
+            11292730957,
+            11297975299,
+            11294551917
+          ],
+          "program": "76a843b9c93d0afac37793203cafc894f7d3a37ea491f98273c88ecae1326a57"
+        },
+        "floats": {
+          "cpython_instructions": 20566116341,
+          "image": "d0c12335bd524f76fe10bf811f70827bef2256d9de18f27da2a723ede556f2e7",
+          "instructions": [
+            7098191437,
+            7096104796,
+            7094269222,
+            7098983093,
+            7094476687
+          ],
+          "program": "ac7bf73e7664ad5d0d75a8a1b151ebb55b86923a37e57edb85a558ceaeed2353"
+        },
+        "function_calls": {
+          "cpython_instructions": 12826340971,
+          "image": "91bc1462569cb6c1b54d6568683a09b95cf727e8ed0e18b174e7fcb6a0a4881d",
+          "instructions": [
+            4959422216,
+            4959349988,
+            4959863984,
+            4959955816,
+            4961586569
+          ],
+          "program": "3a1c40fe5871dfd30a85927b5073243e485d51e23855119de3aa7ceb172d0f4d"
+        },
+        "objects": {
+          "cpython_instructions": 19179546310,
+          "image": "b5b3087ef01dfb210b35b28f47394553787191015cb3e7141a156b20a211fa4a",
+          "instructions": [
+            33739909110,
+            35458921223,
+            33674025915,
+            33788482809,
+            33963031220
+          ],
+          "program": "cea5e20aeb902b10065488796f17c69841c28fea8e404bf6bc168d44751fd729"
+        },
+        "startup": {
+          "cpython_instructions": 98817339,
+          "image": "3e81f4d0a8e76c5250e2ba7f6dbee181ca7decae7e9b50cad14f4c401a066dab",
+          "instructions": [
+            31841692,
+            31763505,
+            31706965,
+            31811688,
+            31790837
+          ],
+          "program": "0ea632de799c650df871b45bae9057c2b8ad74839f5add94e7b691ae6853b8d3"
+        },
+        "strings": {
+          "cpython_instructions": 8193981646,
+          "image": "95153a0a9253a4d60183d4d27b9e4fffceefba9027db4f4b1b859fde1daaa8de",
+          "instructions": [
+            7974640289,
+            7974121253,
+            7974856865,
+            7990039743,
+            7982406685
+          ],
+          "program": "ed7988ed98a7939271c602f88f2286e43608778fae729eecd97f283b4141a08a"
+        },
+        "typed_loop": {
+          "cpython_instructions": 27783450692,
+          "image": "86a5685fe4bdda0448da46f0b61c654eec8e34185b151855fccda75db466cd7b",
+          "instructions": [
+            7174704133,
+            7175352926,
+            7173559359,
+            7174446086,
+            7173074777
+          ],
+          "program": "cfe21f660461d900b882ea687008814b954a69a1276f9f15ea659b9504522e24"
+        }
+      },
+      "python": "3.15.3",
+      "revision": "78627d8e69b513db03b3cd1c30c8ef252e5d23c3",
+      "runtime": "0ebad4797810bcc218f7d5661ecf7daa269ca64c1e126c1258a458bfc757a533",
+      "schema": "pcc.instruction_report.v1"
+    }
+  }
+}

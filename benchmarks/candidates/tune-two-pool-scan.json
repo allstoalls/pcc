@@ -13,7 +13,10 @@
   ],
   "commits": [
     "846f692dbd54e6ff0acc7b36c04f1fbbecb2248f",
-    "602d24d9e05f69531559586f87320f61e862bc07"
+    "602d24d9e05f69531559586f87320f61e862bc07",
+    "9a0321e4df833b0375aa26be91183dbd054672a0",
+    "7e910bb890d522e83b718c8ee7425b984ca3a4c4",
+    "d7a659b7ccbba9620d3e415badcce183b7084463"
   ],
   "attempts": [
     {
@@ -171,8 +174,32 @@
       "verdict": "ineligible",
       "evidence": "benchmarks/results/tune-410/report.json",
       "note": "2/5 wins, 9.646% control noise. Bounded host observations without idle admission. Not a whole-stage timing."
+    },
+    {
+      "date": "2027-01-02",
+      "base": "9b4030e00303e18e25afeedaeb83de3c411fe74f",
+      "trial": "78627d8e69b513db03b3cd1c30c8ef252e5d23c3",
+      "workload": "Stage2 native PCC self build on Darwin arm64, 1407 modules",
+      "metric": "elapsed ms including execution checks",
+      "before": 893896,
+      "after": 627402,
+      "verdict": "ineligible",
+      "evidence": "benchmarks/results/tune-410/self-builds.json",
+      "note": "One observation per local patched revision. Both pairs reproduced their compiler images with no fallback. Background CPU was 64.97% and 31.27% in Stage2. No speed verdict."
+    },
+    {
+      "date": "2027-01-02",
+      "base": "9b4030e00303e18e25afeedaeb83de3c411fe74f",
+      "trial": "78627d8e69b513db03b3cd1c30c8ef252e5d23c3",
+      "workload": "Stage2 native PCC self build on Darwin arm64, 1407 modules",
+      "metric": "compilation CPU ms",
+      "before": 2949209,
+      "after": 2430835,
+      "verdict": "ineligible",
+      "evidence": "benchmarks/results/tune-410/self-builds.json",
+      "note": "One observation per local patched revision. Both pairs reproduced their compiler images with no fallback. Background CPU was 64.97% and 31.27% in Stage2. No speed verdict."
     }
   ],
   "status": "open",
-  "next": "Require independent whole-stage qualification on the exact generated bodies before changing compiler defaults. Profile the rest of the backend to quantify the remaining opportunity."
+  "next": "Keep the production allocator. Compare the same frozen endpoints with a control on an idle host before considering promotion. The full native runs on a busy host do not establish the effect of the scan."
 }
