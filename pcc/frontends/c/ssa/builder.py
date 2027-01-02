@@ -1963,12 +1963,19 @@ class SSABuilder:
                 f"{self._state.function_name}: unsupported anonymous union type"
             )
         if isinstance(node, c_ast.Enum):
-            if node.name:
-                return f"enum {node.name}"
-            return "int"
+            return self._enum_integer_type_name(node)
         raise SSAConstructionError(
             f"{self._state.function_name}: unsupported declaration type {type(node).__name__}"
         )
+
+    def _enum_integer_type_name(self, node: c_ast.Enum) -> str:
+        """The integer type that the enumeration is compatible with, as the code generator gives it."""
+        definition = node if node.values is not None else self._enum_types.get(node.name)
+        values = [] if definition is None else [
+            self._enum_values.get(enumerator.name) for enumerator in definition.values.enumerators]
+        if not values or None in values:
+            raise SSAConstructionError(f"{self._state.function_name}: enumeration without known values")
+        return "int" if min(values) < 0 or "msvc" in str(self.target_triple) else "unsigned int"
 
     def _function_return_type_name(self, node: c_ast.Node) -> str:
         if isinstance(node, c_ast.Decl):
@@ -3089,9 +3096,6 @@ class SSABuilder:
         if type_name.startswith("union "):
             name = type_name.split(" ", 1)[1]
             return c_ast.TypeDecl(None, [], self._union_types.get(name, c_ast.Union(name, None)), None)
-        if type_name.startswith("enum "):
-            name = type_name.split(" ", 1)[1]
-            return c_ast.TypeDecl(None, [], self._enum_types.get(name, c_ast.Enum(name, None)), None)
         return c_ast.TypeDecl(None, [], c_ast.IdentifierType(type_name.split()), None)
 
     def _is_aggregate_value_type(self, resolved_decl: c_ast.Node) -> bool:
@@ -3740,7 +3744,7 @@ class SSABuilder:
             if isinstance(inner, c_ast.Union):
                 return self._union_type_size(inner)
             if isinstance(inner, c_ast.Enum):
-                return 4
+                return self._builtin_type_size(self._enum_integer_type_name(inner).split(), self.target_triple)
         if isinstance(resolved, c_ast.PtrDecl):
             return pointer_scalar_layout().size
         if isinstance(resolved, c_ast.ArrayDecl):
@@ -3750,7 +3754,7 @@ class SSABuilder:
         if isinstance(resolved, c_ast.Union):
             return self._union_type_size(resolved)
         if isinstance(resolved, c_ast.Enum):
-            return 4
+            return self._builtin_type_size(self._enum_integer_type_name(resolved).split(), self.target_triple)
         raise SSAConstructionError(
             f"{self._state.function_name}: unsupported unary op 'sizeof'"
         )
@@ -3766,7 +3770,7 @@ class SSABuilder:
             if isinstance(inner, c_ast.Union):
                 return self._union_type_align(inner)
             if isinstance(inner, c_ast.Enum):
-                return 4
+                return self._builtin_type_align(self._enum_integer_type_name(inner).split(), self.target_triple)
         if isinstance(resolved, c_ast.PtrDecl):
             return pointer_scalar_layout().alignment
         if isinstance(resolved, c_ast.ArrayDecl):
@@ -3776,7 +3780,7 @@ class SSABuilder:
         if isinstance(resolved, c_ast.Union):
             return self._union_type_align(resolved)
         if isinstance(resolved, c_ast.Enum):
-            return 4
+            return self._builtin_type_align(self._enum_integer_type_name(resolved).split(), self.target_triple)
         raise SSAConstructionError(
             f"{self._state.function_name}: unsupported unary op 'sizeof'"
         )
@@ -3998,6 +4002,8 @@ class SSABuilder:
                 if isinstance(inner, c_ast.IdentifierType):
                     current = " ".join(inner.names)
                     continue
+                if isinstance(inner, c_ast.Enum):
+                    current = self._enum_integer_type_name(inner)
             break
         return self._normalize_int_type_name(current)
 

@@ -83,8 +83,6 @@ class CSSALoweringMixin:
                 return self.module.context.get_identified_type(
                     self._aggregate_type_name("union", tag_name)
                 )
-            if resolved_text.startswith("enum "):
-                return int32_t
             resolved_names = resolved_text.split()
         else:
             resolved_names = resolved

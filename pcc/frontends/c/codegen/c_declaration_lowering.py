@@ -556,11 +556,10 @@ class CDeclarationLoweringMixin:
                     if isinstance(type_str, ir.Type):
                         type_str = "int"  # fallback for alloca name
                 else:
-                    if isinstance(node.type.type, c_ast.Enum):
-                        self.codegen_Enum(node.type.type)
-                    type_str = "int"
-                    is_unsigned = False
+                    type_str = (self._enum_integer_names(node.type.type)
+                                if isinstance(node.type.type, c_ast.Enum) else "int")
                     ir_type = self._resolve_ast_type(node.type)
+                    is_unsigned = self._is_unsigned_scalar_decl_type(node.type)
                 volatile_local = self._pending_volatile_local == node.name
                 if self._is_floating_ir_type(ir_type):
                     init = 0.0
@@ -825,8 +824,7 @@ class CDeclarationLoweringMixin:
                         resolved_pointee_type = self.codegen_Union(sub_next_type.type)
                         type_str = "union"
                     elif isinstance(sub_next_type.type, c_ast.Enum):
-                        self.codegen_Enum(sub_next_type.type)
-                        resolved_pointee_type = int32_t
+                        resolved_pointee_type = self._resolve_ast_type(sub_next_type.type)
                         type_str = "int"
                     else:
                         type_str = sub_next_type.type.names

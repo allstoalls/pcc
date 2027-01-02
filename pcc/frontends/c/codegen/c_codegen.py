@@ -3517,47 +3517,11 @@ class CCodeGenerator(
         if not isinstance(node_type, c_ast.TypeDecl):
             return False
         inner = node_type.type
+        if isinstance(inner, c_ast.Enum):
+            return self._is_unsigned_type_names(self._enum_integer_names(inner))
         if not isinstance(inner, c_ast.IdentifierType):
             return False
         return self._is_unsigned_type_names(inner.names)
-
-    def _enum_value_range(self, enum_node):
-        values = getattr(enum_node, "values", None)
-        if values is None and getattr(enum_node, "name", None):
-            return self.env.get(self._enum_tag_key(enum_node.name))
-        if values is None:
-            return None
-        enumerators = getattr(values, "enumerators", None) or []
-        if not enumerators:
-            return None
-
-        current = 0
-        min_value = None
-        max_value = None
-        for enumerator in enumerators:
-            if enumerator.value is not None:
-                current = int(self._eval_const_numeric(enumerator.value))
-            if min_value is None or current < min_value:
-                min_value = current
-            if max_value is None or current > max_value:
-                max_value = current
-            current += 1
-        return min_value, max_value
-
-    def _bitfield_decl_is_unsigned(self, node_type, bit_width):
-        if self._is_unsigned_scalar_decl_type(node_type):
-            return True
-        if not isinstance(node_type, c_ast.TypeDecl):
-            return False
-        inner = node_type.type
-        if isinstance(inner, c_ast.IdentifierType) and len(inner.names) == 1:
-            named = self._lookup_typedef_ast_type(inner.names[0])
-            return named is not None and self._bitfield_decl_is_unsigned(named, bit_width)
-        if not isinstance(inner, c_ast.Enum):
-            return False
-        # GCC and Clang give an enumeration without negative values the type unsigned int.
-        enum_range = self._enum_value_range(inner)
-        return enum_range is not None and enum_range[0] >= 0
 
     def _has_unsigned_scalar_pointee(self, node_type):
         """Whether pointers and arrays at any depth lead to an unsigned scalar."""
@@ -3649,8 +3613,7 @@ class CCodeGenerator(
         elif isinstance(node_type, c_ast.Union):
             return self.codegen_Union(node_type)
         elif isinstance(node_type, c_ast.Enum):
-            self.codegen_Enum(node_type)
-            return int32_t
+            return self._get_ir_type(self._enum_integer_names(node_type))
         if isinstance(node_type, c_ast.PtrDecl):
             inner = node_type.type
             if isinstance(inner, c_ast.FuncDecl):
@@ -3671,8 +3634,7 @@ class CCodeGenerator(
             elif isinstance(node_type.type, c_ast.Union):
                 return self.codegen_Union(node_type.type)
             elif isinstance(node_type.type, c_ast.Enum):
-                self.codegen_Enum(node_type.type)
-                return int32_t
+                return self._resolve_ast_type(node_type.type)
             return int64_t
         elif isinstance(node_type, c_ast.ArrayDecl):
             return voidptr_t
@@ -4378,7 +4340,7 @@ class CCodeGenerator(
             storage_ir_type=ir.IntType(window * 8),
             bit_offset=bit_offset,
             bit_width=bit_width,
-            is_unsigned=self._bitfield_decl_is_unsigned(decl.type, bit_width),
+            is_unsigned=self._is_unsigned_scalar_decl_type(decl.type),
             storage_span=span if span != window else 0,
             storage_align=1,
         )
@@ -4539,9 +4501,7 @@ class CCodeGenerator(
                     storage_ir_type=storage_ir_type,
                     bit_offset=current_bit - unit_start,
                     bit_width=bit_width,
-                    is_unsigned=self._bitfield_decl_is_unsigned(
-                        decl.type, bit_width
-                    ),
+                    is_unsigned=self._is_unsigned_scalar_decl_type(decl.type),
                 )
                 if decl.name is not None:
                     field_layouts[decl.name] = layout
@@ -5262,6 +5222,8 @@ class CCodeGenerator(
     @staticmethod
     def _canonical_identifier_names(names):
         canonical = list(names)
+        if canonical in (["unsigned"], ["signed"]):
+            canonical.append("int")
         if "signed" in canonical and "char" not in canonical:
             canonical = [name for name in canonical if name != "signed"]
         if "int" in canonical and any(name in canonical for name in ("short", "long")):
@@ -5319,7 +5281,8 @@ class CCodeGenerator(
             if isinstance(inner, c_ast.Union):
                 return ("union", effective_quals, inner.name or f"anon:{id(inner)}")
             if isinstance(inner, c_ast.Enum):
-                return ("enum", effective_quals, inner.name or f"anon:{id(inner)}")
+                return ("enum", effective_quals, inner.name or f"anon:{id(inner)}",
+                        self._canonical_identifier_names(self._enum_integer_names(inner)))
             return self._generic_type_key_from_type(
                 inner,
                 inherited_quals=effective_quals,
@@ -5432,7 +5395,17 @@ class CCodeGenerator(
     def _generic_is_base_key(key):
         return isinstance(key, tuple) and len(key) == 3 and key[0] == "base"
 
+    @classmethod
+    def _enum_as_integer_key(cls, key):
+        """The same type with each enumeration replaced by the integer type it is compatible with."""
+        if not isinstance(key, tuple):
+            return key
+        if key[:1] == ("enum",):
+            return ("base", key[1], key[3])
+        return tuple(cls._enum_as_integer_key(part) for part in key)
+
     def _generic_integer_promotion_key(self, key):
+        key = self._enum_as_integer_key(key)
         if not self._generic_is_base_key(key):
             return key
         _kind, quals, names = key
@@ -5698,9 +5671,10 @@ class CCodeGenerator(
                 return self._generic_type_key_from_type(
                     self._make_identifier_type(["int"])
                 )
-            if node.op in ("+", "-", "~", "p++", "p--", "++", "--"):
-                expr_key = self._generic_expr_type_key(node.expr)
-                return self._generic_integer_promotion_key(expr_key)
+            if node.op in ("+", "-", "~"):
+                return self._generic_integer_promotion_key(self._generic_expr_type_key(node.expr))
+            if node.op in ("p++", "p--", "++", "--"):
+                return self._generic_expr_type_key(node.expr)
             if node.op == "sizeof":
                 return self._generic_type_key_from_type(
                     self._make_identifier_type(["unsigned", "long"])
@@ -5728,6 +5702,7 @@ class CCodeGenerator(
                 return true_key
             if true_key is None or false_key is None:
                 return None
+            true_key, false_key = self._enum_as_integer_key(true_key), self._enum_as_integer_key(false_key)
             if self._generic_is_base_key(true_key) and self._generic_is_base_key(false_key):
                 return self._generic_usual_arithmetic_conversion_key(
                     true_key, false_key
@@ -5777,16 +5752,12 @@ class CCodeGenerator(
         """Normalize C-compatible fixed type shapes without losing pointee qualifiers."""
         if not isinstance(key, tuple) or not key:
             raise CodegenError("unsupported GNU type compatibility operand")
+        key = self._enum_as_integer_key(key)
         kind = key[0]
         if kind in ("base", "struct", "union"):
             quals = () if top_level else tuple(sorted(set(key[1])))
             value = key[2]
             if kind == "base":
-                # An omitted int in signed/unsigned is not a distinct type.
-                if value == ():
-                    value = ("int",)
-                elif value == ("unsigned",):
-                    value = ("int", "unsigned")
                 if value not in {
                     ("void",), ("_Bool",), ("char",), ("char", "signed"), ("char", "unsigned"),
                     ("short",), ("short", "unsigned"), ("int",), ("int", "unsigned"),
@@ -5888,7 +5859,7 @@ class CCodeGenerator(
         controlling_key = self._generic_expr_type_key(node.expr)
         if controlling_key is None:
             raise CodegenError('unsupported _Generic controlling expression type inference')
-        default_expr = None
+        default_expr = compatible = None
         for assoc in node.associations or []:
             if assoc.type is None:
                 default_expr = assoc.expr
@@ -5896,7 +5867,10 @@ class CCodeGenerator(
             assoc_key = self._generic_type_key_from_type(assoc.type)
             if assoc_key == controlling_key:
                 return assoc.expr
-        return default_expr
+            if compatible is None and (self._enum_as_integer_key(assoc_key) == controlling_key
+                                       or assoc_key == self._enum_as_integer_key(controlling_key)):
+                compatible = assoc.expr
+        return default_expr if compatible is None else compatible
 
     def codegen_Typename(self, node):
         # Used inside sizeof(type) — not directly code-generated
@@ -6108,7 +6082,7 @@ class CCodeGenerator(
 
         The other arm is not evaluated, and only its type is read (C17 6.5.15p5)."""
         try:
-            key = self._generic_expr_type_key(other)
+            key = self._enum_as_integer_key(self._generic_expr_type_key(other))
         except (CodegenError, SemanticError):
             return value
         if not self._generic_is_base_key(key) or "void" in key[2] or "_Complex" in key[2]:
@@ -8852,7 +8826,7 @@ class CCodeGenerator(
                 decl_type=node.decls[index].type, is_bitfield=True, bit_width=width,
                 storage_ir_type=self._bitfield_storage_ir_type(node.decls[index]),
                 storage_align=1 if union_packed else 0,
-                is_unsigned=self._bitfield_decl_is_unsigned(node.decls[index].type, width))
+                is_unsigned=self._is_unsigned_scalar_decl_type(node.decls[index].type))
             for index, width in bitfield_widths.items()}
         if exact_bitfields:
             for index, width in bitfield_widths.items():
@@ -9357,29 +9331,67 @@ class CCodeGenerator(
         return None, None
 
     def codegen_Enum(self, node):
-        # Define each enumerator as a constant in the environment
-        enum_range = None
-        if node.values:
-            current_val = 0
-            min_value = None
-            max_value = None
-            for enumerator in node.values.enumerators:
-                if enumerator.value:
-                    current_val = self._eval_const_numeric(enumerator.value)
-                enum_constant = ir.Constant(int32_t, current_val)
-                self.define(enumerator.name, (int32_t, enum_constant))
-                # Declaration identity is separate from an unrelated outer
-                # object of the same name or an SSA-bound const object.
-                self.env['__pcc_enum_constant_' + enumerator.name] = enum_constant
-                if min_value is None or current_val < min_value:
-                    min_value = current_val
-                if max_value is None or current_val > max_value:
-                    max_value = current_val
-                current_val += 1
-            enum_range = (min_value, max_value)
-        if getattr(node, "name", None) and enum_range is not None:
-            self.env[self._enum_tag_key(node.name)] = enum_range
+        self._enum_integer_names(node)
         return None, None
+
+    def _enum_integer_names(self, node):
+        """Define the enumerators that an enum specifier lists, and return the integer type it is compatible with.
+
+        GCC and Clang take the first of these that holds every value: unsigned
+        int and unsigned long without negative values, int and long with them.
+        The enumerators are of type int if int holds them all, and of the type
+        of the enumeration if not (C23 6.7.3.3p12).
+        """
+        key = self._enum_tag_key(node.name) if node.name else None
+        if node.values is None:
+            return self.env.get(key, ["int"])
+        values = {}
+        following = self._eval_const_numeric(c_ast.Constant("int", "0"))
+        for enumerator in node.values.enumerators:
+            value = self._eval_const_numeric(enumerator.value) if enumerator.value else following
+            values[enumerator.name] = value
+            # A later value of the list may read this one.
+            self._define_enumerator(enumerator.name, value, ["int"] if self._fits_int(value, value) else ["long", "long"])
+            following = self._following_value(value)
+        low, high = min(values.values()), max(values.values())
+        names = self._integer_names_for(low, high)
+        if not self._fits_int(low, high):
+            for name, value in values.items():
+                self._define_enumerator(name, value, names)
+        if key:
+            self.env[key] = names
+        return names
+
+    # The signatures say int for pcc1: an enumerator may need all 64 bits of an unsigned long.
+    @staticmethod
+    def _following_value(value: int) -> int:
+        return value + 1
+
+    @staticmethod
+    def _fits_int(low: int, high: int) -> bool:
+        return -(1 << 31) <= low and high < 1 << 31
+
+    def _integer_names_for(self, low: int, high: int) -> list:
+        triple = str(self.module.triple)
+        if "msvc" in triple or low < 0 and self._fits_int(low, high):
+            return ["int"]
+        if 0 <= low and high < 1 << 32:
+            return ["unsigned", "int"]
+        names = ["long"] if low < 0 else ["unsigned", "long"]
+        if builtin_scalar_layout(names, triple).size == 4:
+            names.append("long")
+        return names
+
+    def _define_enumerator(self, name, value, type_names):
+        ir_type = self._get_ir_type(type_names)
+        constant = ir.Constant(ir_type, value)
+        if self._is_unsigned_type_names(type_names):
+            self._tag_unsigned(constant)
+        self.define(name, (ir_type, constant))
+        # Declaration identity is separate from an unrelated outer
+        # object of the same name or an SSA-bound const object.
+        self.env["__pcc_enum_constant_" + name] = constant
+        self._record_decl_ast_type(name, self._make_identifier_type(type_names))
 
     def _validate_integer_constant_operands(self, node, *, evaluated=True):
         """Check ICE operands even where short circuiting suppresses evaluation.
@@ -9885,8 +9897,7 @@ class CCodeGenerator(
                     self.define(f"__typedef_{node.name}", union_type)
             elif isinstance(node.type.type, c_ast.Enum):
                 # typedef enum { A, B, C } MyEnum;
-                self.codegen_Enum(node.type.type)
-                self.define(f"__typedef_{node.name}", int32_t)
+                self.define(f"__typedef_{node.name}", self._enum_integer_names(node.type.type))
         elif isinstance(node.type, c_ast.ArrayDecl):
             self.define(f"__typedef_{node.name}", self._build_array_ir_type(node.type))
         elif isinstance(node.type, c_ast.PtrDecl):

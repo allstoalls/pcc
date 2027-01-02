@@ -148,7 +148,7 @@ class CUnevaluatedTypeMixin:
             key = self._enum_tag_key(node.name)
             if key not in self.env:
                 raise CodegenError('unresolved enum in unevaluated query')
-            return ir.IntType(32)
+            return self._get_ir_type(self.env[key])
         raise CodegenError('unsupported unevaluated declaration type: ' + type(node).__name__)
 
     def _query_bound_is_constant(self, node):
