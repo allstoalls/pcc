@@ -147,6 +147,10 @@ missing from this page, or when an entry here no longer exists.
   replacement).
 - `scripts/release_stats/`: release statistics and charts.
 - `scripts/research/`: research experiments with their READMEs.
+- `scripts/tune_evolution/`: PCC Tune's offline, proof-checked evolution of
+  optimization policies (`scripts/pcc_tune.py evolve`).
+- `scripts/tune_scan/`: PCC Tune's study of the register allocator that
+  native compiler emission uses (`scripts/pcc_tune.py scan-registers`).
 
 ## `projects/`
 
