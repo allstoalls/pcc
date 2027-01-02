@@ -874,8 +874,9 @@ class CInitializerLoweringMixin:
         """The constant of a union or byte-backed record that has these bytes.
 
         An address that fills a pointer-wide integer of the IR type is a
-        ``ptrtoint`` there. Any other address has no place in the type, so that
-        the constant gets a struct type of its own with the same layout.
+        ``ptrtoint`` there. Any other address and the bytes of a floating member
+        have no place in the type, so that the constant gets a struct type of
+        its own with the same layout.
         """
         values = []
         offset = 0
@@ -892,7 +893,8 @@ class CInitializerLoweringMixin:
                 else:
                     values.append(self._bytes_to_int_constant(piece, member_type))
                 continue
-            if any(isinstance(byte, _AddressByte) for byte in piece):
+            if (any(isinstance(byte, _AddressByte) for byte in piece)
+                    or not isinstance(member_type, ir.ArrayType) or member_type.element != int8_t):
                 return self._address_image(raw)
             values.append(ir.Constant(member_type, piece))
         return ir.Constant(ir_type, values)

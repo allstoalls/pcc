@@ -139,6 +139,55 @@ def ir_body_align(ir_type):
     return ir_type_align(ir_type)
 
 
+def _scalars(ir_type, offset):
+    """The scalars of an IR type with the offsets a backend gives them."""
+    if isinstance(ir_type, ir.ArrayType):
+        for index in range(ir_type.count):
+            yield from _scalars(ir_type.element, offset + index * ir_type_size(ir_type.element))
+    elif is_struct_ir_type(ir_type) or is_complex_ir_type(ir_type):
+        for element in ir_type.elements or ():
+            alignment = ir_body_align(element)
+            offset = (offset + alignment - 1) // alignment * alignment
+            yield from _scalars(element, offset)
+            offset += ir_type_size(element)
+    else:
+        yield offset, ir_type
+
+
+def floating_union_body(members, size, alignment, by_eightbytes):
+    """The IR members that make a backend pass a union in floating registers, or None.
+
+    A call passes a union by the types of all its members. Where they are one
+    floating type, each ABI passes the union as an array of it. The x86-64 SysV
+    ABI decides for every eightbyte instead (``by_eightbytes``): one that no
+    integer or pointer reaches goes in a vector register. Anything else is
+    passed as integers or in memory, as a body of integers is.
+    """
+    if not 0 < size <= 32:  # At most the four doubles of a homogeneous aggregate.
+        return None
+    scalars = [scalar for member in members for scalar in _scalars(member, 0)]
+    floating = [(offset, ir_type) for offset, ir_type in scalars
+                if isinstance(ir_type, (ir.FloatType, ir.DoubleType, ir.X86FP80Type))]
+    if not floating:
+        return None
+    first = floating[0][1]
+    if len(floating) == len(scalars) and all(ir_type == first for _, ir_type in floating):
+        count, rest = divmod(size, ir_type_size(first))
+        if rest == 0 and alignment == ir_type_align(first):
+            return [first] if count == 1 else [ir.ArrayType(first, count)]
+    if not by_eightbytes or size > 16 or alignment < 4 or any(
+            isinstance(ir_type, ir.X86FP80Type) for _, ir_type in floating):
+        return None
+    integers = {(offset + byte) // 8 for offset, ir_type in scalars if (offset, ir_type) not in floating
+                for byte in range(ir_type_size(ir_type))}
+    vectors = {offset // 8 for offset, _ in floating} - integers
+    if not vectors:
+        return None
+    width, number, integer = (8, ir.DoubleType(), ir.IntType(64)) if alignment >= 8 else (
+        4, ir.FloatType(), ir.IntType(32))
+    return [number if offset // 8 in vectors else integer for offset in range(0, size, width)]
+
+
 def ir_type_size(ir_type):
     custom_size = getattr(ir_type, "custom_size", None)
     if custom_size is not None:

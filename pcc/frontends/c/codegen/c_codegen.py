@@ -36,6 +36,7 @@ from pcc.frontends.c.codegen.c_layout import (
     BitFieldRef,
     complex_element_type,
     floating_ir_width,
+    floating_union_body,
     StructFieldLayout,
     StructStorageSegment,
     ir_body_align,
@@ -8764,7 +8765,14 @@ class CCodeGenerator(
             # Body bytes equal the rounded C size so array strides agree.
             max_size = self._align_up(max_size, max_align)
         pad_size = max_size - align_size
-        if pad_size > 0:
+        triple = str(self.module.triple)
+        floating_body = floating_union_body(
+            [member for member, decl in zip(member_types_by_index, node.decls)
+             if decl.bitsize is None or decl.name is not None],
+            self._align_up(max_size, max_align), max_align, "x86_64" in triple and "windows" not in triple)
+        if floating_body is not None:
+            union_body = floating_body
+        elif pad_size > 0:
             union_body = [align_type, ir.ArrayType(int8_t, pad_size)]
         else:
             union_body = [align_type]
