@@ -2021,7 +2021,13 @@ class CCodeGenerator(
     def generate_code(self, node):
         # A member, an initializer and a layout ask each enclosed record in turn.
         with nested_frames(16):
-            return self._generate_unit(node)
+            try:
+                return self._generate_unit(node)
+            except (SemanticError, CodegenError) as error:
+                message = str(error)
+                if self._last_coord is None or message.startswith(f"{self._last_coord.file}:"):
+                    raise
+                raise type(error)(f"{self._last_coord}: {message}") from error
 
     def _generate_unit(self, node):
         self._init_debug_info()
@@ -2126,9 +2132,14 @@ class CCodeGenerator(
                 self.builder.position_at_end(current_block)
         return ret
 
+    # Where the node is that code was generated for last: the place of an error.
+    _last_coord = None
+
     def codegen(self, node):
         if node is None:
             return None, None
+        if node.coord is not None:
+            self._last_coord = node.coord
         fn = c_ast.methods_by_node_name(type(self), "codegen_", _GENERATORS).get(type(node).__name__)
         if fn is None:
             return None, None

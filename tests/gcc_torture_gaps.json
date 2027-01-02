@@ -72,7 +72,7 @@
   },
   {
     "gap": "a function defined inside a function",
-    "message": "before 'LBRACE' ('{')",
+    "message": "syntax error before '{'",
     "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
     "cases": [
       "20000822-1.c",
@@ -100,7 +100,7 @@
   },
   {
     "gap": "a range of case labels",
-    "message": "before 'ELLIPSIS' ('...')",
+    "message": "syntax error before '...'",
     "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
     "cases": [
       "pr34154.c"
@@ -124,7 +124,7 @@
   },
   {
     "gap": "a structure member whose length is not constant",
-    "message": "before 'LBRACKET' ('[')",
+    "message": "syntax error before '['",
     "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
     "cases": [
       "pr41935.c"
@@ -140,7 +140,7 @@
   },
   {
     "gap": "an integer constant spelled with a type",
-    "message": "before 'INT_CONST_DEC' ('1')",
+    "message": "syntax error before '1'",
     "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
     "cases": [
       "int-compare.c"
@@ -167,7 +167,7 @@
   },
   {
     "gap": "complex integer types",
-    "message": "before 'ID' ('i')",
+    "message": "syntax error before 'i'",
     "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
     "cases": [
       "20041124-1.c",
@@ -208,7 +208,7 @@
   },
   {
     "gap": "decimal floating types",
-    "message": "before 'ID' ('d64')",
+    "message": "syntax error before 'd64'",
     "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
     "cases": [
       "pr80692.c"
@@ -234,7 +234,7 @@
   },
   {
     "gap": "labels declared with __label__",
-    "message": "before 'ID' ('l')",
+    "message": "syntax error before 'l'",
     "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
     "cases": [
       "920415-1.c"
@@ -242,7 +242,7 @@
   },
   {
     "gap": "labels declared with __label__",
-    "message": "before 'ID' ('l1')",
+    "message": "syntax error before 'l1'",
     "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
     "cases": [
       "920428-2.c",
@@ -251,7 +251,7 @@
   },
   {
     "gap": "labels declared with __label__",
-    "message": "before 'ID' ('lab1')",
+    "message": "syntax error before 'lab1'",
     "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
     "cases": [
       "920721-4.c"
@@ -259,7 +259,7 @@
   },
   {
     "gap": "labels declared with __label__",
-    "message": "before 'ID' ('lbl1')",
+    "message": "syntax error before 'lbl1'",
     "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
     "cases": [
       "980526-1.c"
@@ -267,7 +267,7 @@
   },
   {
     "gap": "labels declared with __label__",
-    "message": "before 'ID' ('mylabel')",
+    "message": "syntax error before 'mylabel'",
     "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
     "cases": [
       "930406-1.c"
@@ -275,7 +275,7 @@
   },
   {
     "gap": "labels declared with __label__",
-    "message": "before 'ID' ('nonlocal')",
+    "message": "syntax error before 'nonlocal'",
     "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
     "cases": [
       "nestfunc-6.c"
@@ -283,7 +283,7 @@
   },
   {
     "gap": "labels declared with __label__",
-    "message": "before 'ID' ('nonlocal_lab')",
+    "message": "syntax error before 'nonlocal_lab'",
     "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
     "cases": [
       "pr51447.c"
@@ -291,7 +291,7 @@
   },
   {
     "gap": "labels declared with __label__",
-    "message": "before 'ID' ('xlab')",
+    "message": "syntax error before 'xlab'",
     "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
     "cases": [
       "920501-7.c",
@@ -560,7 +560,7 @@
   },
   {
     "gap": "typeof of an expression with run-time size",
-    "message": "before 'TYPEOF' ('typeof')",
+    "message": "syntax error before 'typeof'",
     "platforms": ["darwin-arm64", "linux-arm64", "linux-x86_64", "windows-x86_64"],
     "cases": [
       "20020412-1.c",

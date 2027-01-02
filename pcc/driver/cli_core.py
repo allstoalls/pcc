@@ -1455,8 +1455,7 @@ def execute_cli(
                         cache_dir=cache_dir,
                     )
             else:
-                from pcc.frontends.cpp.driver import is_cpp_path
-                if os.path.isfile(path) and is_cpp_path(path):
+                if os.path.isfile(path):
                     ret = pcc.evaluate_translation_units(
                         [TranslationUnit(name=os.path.basename(path),
                                          path=os.path.abspath(path), source=source)],

@@ -38,11 +38,11 @@ class CParserActions(PLYParser):
       - ``_last_yielded_token``: most-recent token from the
         lexer (replaces PLY's ``_get_yacc_lookahead_token``
         which probed the yacc runtime directly)
-      - ``filename``: source file for diagnostics
+      - ``_place``: the file and line of a line of the text
     """
 
-    def __init__(self, filename: str = "<input>") -> None:
-        self.filename = filename
+    def __init__(self, place) -> None:
+        self._place = place
         self._scope_stack = [{}]
         self._last_yielded_token = None
 
@@ -57,11 +57,10 @@ class CParserActions(PLYParser):
 
     def _coord(self, lineno, column=None):
         """Build a Coord from lineno/column. Overrides the
-        PLYParser version which reads ``self.clex.filename``;
-        the native driver stores filename directly."""
-        return Coord(
-            file=self.filename, line=lineno, column=column,
-        )
+        PLYParser version which reads ``self.clex.filename``:
+        the native lexer knows where a line comes from."""
+        filename, line = self._place(lineno)
+        return Coord(file=filename, line=line, column=column)
 
     def _push_scope(self):
         self._scope_stack.append(dict())

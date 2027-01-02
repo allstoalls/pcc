@@ -81,12 +81,11 @@ class CParseDriver:
         # CParserActions' MRO on first parse.
         self._action_cache: dict[str, Any] | None = None
 
-    def _build_action_table(self, actions: CParserActions) -> dict:
-        """Collect all ``p_*`` methods from the actions instance.
+    def _build_action_table(self, cls: type) -> dict:
+        """Collect all ``p_*`` methods from the class of the actions.
         Returns a dict keyed by action name (matching the third
         element of ``c_parsetab.PRODUCTIONS``)."""
         table: dict = {}
-        cls = type(actions)
         for base in cls.__mro__:
             for name, fn in base.__dict__.items():
                 if name.startswith("p_") and callable(fn):
@@ -99,9 +98,8 @@ class CParseDriver:
         lex runtime on the default path."""
         from pcc.frontends.c.parse.c_lex import CLexer  # native, PLY-free
 
-        actions = CParserActions(filename=filename)
         if self._action_cache is None:
-            self._action_cache = self._build_action_table(actions)
+            self._action_cache = self._build_action_table(CParserActions)
         action_table = self._action_cache
 
         # Build the lexer with callbacks that update the actions state.
@@ -118,7 +116,7 @@ class CParseDriver:
             return False
 
         def _lex_error(msg, line, column) -> None:
-            raise ParseError(f"{filename}:{line}:{column}: {msg}")
+            actions._parse_error(msg, actions._coord(line, column))
 
         lexer = CLexer(
             error_func=_lex_error,
@@ -126,8 +124,11 @@ class CParseDriver:
             on_rbrace_func=_on_rbrace,
             type_lookup_func=_type_lookup,
         )
+        lexer.filename = filename
+        lexer.keeps_markers = True
         lexer.build(optimize=False)
         lexer.input(src)
+        actions = CParserActions(lexer.place)
 
         # Run the shift/reduce state machine.
         return self._run(lexer, actions, action_table)
@@ -141,6 +142,7 @@ class CParseDriver:
         action_rows = _tab.ACTION
         goto_rows = _tab.GOTO
         productions = _tab.PRODUCTIONS
+        tok = None
         next_token = lexer.token
         empty_row: dict = {}
         # The action view never escapes a reduction. Each parse owns its
@@ -163,7 +165,7 @@ class CParseDriver:
             act = action_rows.get(state, empty_row).get(lookahead.type)
             if act is None:
                 # Try to recover via PLY's "error" token — minimal: raise.
-                self._syntax_error(lookahead, state, actions)
+                self._syntax_error(tok, lexer, actions)
                 return None
 
             if act == 0:
@@ -215,14 +217,12 @@ class CParseDriver:
                 )
             state_stack.append(next_state)
 
-    def _syntax_error(
-        self, tok: _Symbol, state: int, actions: CParserActions,
-    ) -> None:
-        """Mirror PLY's p_error call-site — invoke actions' error
-        reporter and raise ``ParseError``."""
-        coord = actions._coord(tok.lineno)
-        msg = f"before {tok.type!r} ({tok.value!r})"
-        raise ParseError(f"{coord}: {msg}")
+    def _syntax_error(self, tok: Any, lexer: Any, actions: CParserActions) -> None:
+        """Raise ``ParseError`` for a token that cannot stand here, None at the end."""
+        if tok is None:
+            actions._parse_error("syntax error at the end of the file", actions._coord(lexer.lineno))
+        column = lexer.find_tok_column(tok)
+        actions._parse_error(f"syntax error before {tok.value!r}", actions._coord(tok.lineno, column))
 
 
 def parse(src: str, filename: str = "<input>") -> Any:

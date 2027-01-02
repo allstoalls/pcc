@@ -894,8 +894,11 @@ def _rewrite_missing_clang_test_headers(source):
 
 
 def _preprocess_translation_unit_source(
-    source, base_dir, use_system_cpp, include_dirs=None, cpp_args=None, target_triple=None, dependencies=None
+    source, base_dir, use_system_cpp, include_dirs=None, cpp_args=None, target_triple=None, dependencies=None,
+    source_name=None,
 ):
+    """The text that the parser reads. With ``source_name`` line markers say
+    where its lines come from, and ``__FILE__`` of the main file is that name."""
     codestr = _rewrite_embed_directives(
         _rewrite_missing_clang_test_headers(_strip_ignored_clang_pragmas(source))
     )
@@ -917,6 +920,7 @@ def _preprocess_translation_unit_source(
             include_dirs=include_dirs,
             cpp_args=list(_OWNED_C_EXTENSION_COMPAT_DEFINES) + list(cpp_args or []),
             target_triple=target_triple, dependencies=dependencies,
+            line_markers=source_name is not None, source_name=source_name,
         )
     return _normalize_preprocessed_source(codestr, target_triple, strip_asm=bool(use_system_cpp))
 
@@ -946,7 +950,7 @@ def _compile_preprocessed_translation_unit_artifact(
             volatile = volatile_functions(ast)
     else:
         from pcc.frontends.c.parse import make_c_parser
-        ast = make_c_parser().parse(codestr)
+        ast = make_c_parser().parse(codestr, unit_name)
         # Decide every GNU attribute before AST passes may drop unused nodes.
         from pcc.frontends.c.codegen.c_gnu_attributes import check_translation_unit
         complex_functions = check_translation_unit(ast, selected_target)
@@ -1118,7 +1122,7 @@ def _compile_translation_unit_artifact_job(
             use_system_cpp,
             include_dirs=include_dirs,
             cpp_args=cpp_args,
-            target_triple=target_triple, dependencies=dependencies,
+            target_triple=target_triple, dependencies=dependencies, source_name=unit.name,
         )
 
     # SEC-P1-UBSAN: when opt-in trapping is active the emitted IR differs from

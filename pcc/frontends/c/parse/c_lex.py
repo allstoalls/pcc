@@ -14,6 +14,7 @@ Consumed by ``pcc.frontends.c.parse.c_parse_driver``. No PLY import.
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
 from typing import Callable, Optional
 
 from pcc.frontends.c.parse.pragma_pack import MARKER, PackStack
@@ -151,6 +152,12 @@ class CLexer:
 
         self.filename = ""
         self.last_token: Optional[Token] = None
+        # Off: a line marker changes ``filename`` and ``lineno``. On: ``lineno``
+        # counts the lines of the text, and ``place`` finds the file and the
+        # line in it that the markers give one.
+        self.keeps_markers = False
+        self._marked_lines: list[int] = []
+        self._marked_places: list[tuple] = []
 
         # Active input state
         self.pack = PackStack()
@@ -175,6 +182,8 @@ class CLexer:
         self._src = text
         self._pos = 0
         self.lineno = 1
+        self._marked_lines = []
+        self._marked_places = []
         self._line_starts = [0]
         # Pre-compute line start offsets so find_tok_column is O(log n).
         for i, ch in enumerate(text):
@@ -185,6 +194,14 @@ class CLexer:
         tok = self._scan()
         self.last_token = tok
         return tok
+
+    def place(self, lineno: int) -> tuple:
+        """The file and the line in it that a line of the text comes from."""
+        index = bisect_right(self._marked_lines, lineno) - 1
+        if index < 0:
+            return self.filename, lineno
+        filename, line = self._marked_places[index]
+        return filename, line + lineno - self._marked_lines[index]
 
     def find_tok_column(self, token: Token) -> int:
         """Return the column of ``token`` within its line (1-based)."""
@@ -555,6 +572,7 @@ class CLexer:
             while k < len(src) and src[k].isdigit():
                 k += 1
             lineno = int(src[num_start:k])
+            fname = None
             # Optional filename (quoted)
             while k < len(src) and src[k] in " \t":
                 k += 1
@@ -566,13 +584,21 @@ class CLexer:
                 fname = src[fname_start:k]
                 if k < len(src):
                     k += 1  # closing quote
-                self.filename = fname
             # Consume rest of line
             while k < len(src) and src[k] != "\n":
                 k += 1
             if k < len(src):
                 k += 1  # consume newline
             self._pos = k
+            if self.keeps_markers:
+                if fname is None:
+                    fname = self._marked_places[-1][0] if self._marked_places else self.filename
+                self.lineno += 1
+                self._marked_lines.append(self.lineno)
+                self._marked_places.append((fname, lineno))
+                return None
+            if fname is not None:
+                self.filename = fname
             self.lineno = lineno
             return None
         if src.startswith("pragma", rest_start):
