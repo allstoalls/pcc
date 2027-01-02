@@ -800,11 +800,10 @@ def build_closed_world_context(
                                 stmt_name, _py_ast_field_value(target, "ident", ""),
                             )
                             body_ann = _export_annotation_or_none(body_stmt)
-                            if class_is_dataclass and body_ann is None:
-                                # Dataclasses only turn annotated class-body
-                                # assignments into instance fields. Preserve
-                                # unannotated constants as class attributes in
-                                # the exported constructor/schema too.
+                            if body_ann is None:
+                                # Both dataclasses and valueclasses use declared
+                                # fields. Class metadata such as __annotations__
+                                # must never extend an imported instance layout.
                                 continue
                             marker = dataclass_marker(body_stmt) if class_is_dataclass else ""
                             if marker == "KW_ONLY":

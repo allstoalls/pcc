@@ -5612,6 +5612,8 @@ def _valueclass_init_copies_fields(ctx: _InferCtx, stmt: ClassDef, init: FuncDef
 
 def _validate_valueclass_shape(ctx: _InferCtx, stmt: ClassDef) -> None:
     """Reject source shapes the current boxed V0 valueclass subset cannot honor."""
+    from pcc.frontends.python.class_annotations import ANNOTATE_FUNCTION, CONDITIONAL
+
     for base in stmt.bases:
         if not (isinstance(base, Name) and _name_ident(base) == "object"):
             _raise_frontend_error(
@@ -5637,8 +5639,9 @@ def _validate_valueclass_shape(ctx: _InferCtx, stmt: ClassDef) -> None:
                 target_ident = _name_ident(target)
                 if target_ident is None:
                     continue
-                if target_ident == "__static_attributes__":
-                    # Class metadata the frontend adds for ``self.x = ...``.
+                if target_ident in ("__static_attributes__", "__annotations__", ANNOTATE_FUNCTION, CONDITIONAL):
+                    # Class namespace entries added by lifting. Only declared
+                    # instance fields contribute to the value payload.
                     continue
                 if target_ident == "__dict__" or target_ident == "__weakref__":
                     _raise_frontend_error(
