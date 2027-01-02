@@ -148,6 +148,42 @@ def test_a_push_is_stopped_by_what_it_makes_stale_and_by_nothing_else(clone, tmp
     assert done.returncode == 0 and "stale on the remote before" in said and "extract_sub.translate" in said
 
 
+def test_a_push_runs_what_its_own_commits_reach(clone, tmp_path):
+    runs = Path(os.environ["RUNS"])
+
+    def ran():
+        names = sorted(runs.read_text().split()) if runs.exists() else []
+        runs.unlink(missing_ok=True)
+        return names
+
+    _compare(clone, "--install")
+    push = ("push", "-q", "origin", "HEAD:main")
+    assert _git(clone, *push).returncode == 0 and ran() == ["add", "listing", "sub"]
+    # Somebody else changes a source and its translation, and the folder that is listed.
+    subprocess.run(["git", "clone", "-q", "-b", "main", str(tmp_path / "remote"), str(tmp_path / "else")], check=True)
+    other = tmp_path / "else"
+    (other / "pcc/runtime/add.py").write_text("def plus(): pass\n")
+    (other / "pcc/proof/add_source.py").write_text("# plus\n")
+    (other / "pcc/runtime/mul.py").write_text("def mul(): pass\n")
+    _commit(other, "theirs")
+    assert _git(other, *push).returncode == 0
+    (clone / "note").write_text("x")
+    _commit(clone, "mine")
+    done = _git(clone, *push)
+    assert done.returncode != 0 and "Fetch and integrate" in done.stdout + done.stderr and ran() == []
+    assert _git(clone, "pull", "-q", "--rebase", "origin", "main").returncode == 0
+    assert _git(clone, *push).returncode == 0 and ran() == []
+    # A push that reaches one of them runs it, and a translation edited by hand is compared too.
+    (clone / "pcc/proof/add_source.py").write_text("# by hand\n")
+    _commit(clone, "by hand")
+    done = _git(clone, *push)
+    assert done.returncode != 0 and "add_source.py: no translator" in done.stdout + done.stderr and "add" in ran()
+    (clone / "pcc/proof/add_source.py").write_text("# plus\n")
+    (clone / "pcc/runtime/sub.py").write_text("def sub(): return 1\n")
+    _commit(clone, "right again")
+    assert _git(clone, *push).returncode == 0 and ran() == ["sub"]
+
+
 def test_install_leaves_another_hook_alone(clone):
     hook = clone / ".git/hooks/pre-push"
     hook.parent.mkdir(exist_ok=True)

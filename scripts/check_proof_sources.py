@@ -10,10 +10,11 @@ that refuse the source or give another text than the one checked in.
     python scripts/check_proof_sources.py              # this working tree
     python scripts/check_proof_sources.py --install    # before every push
 
-The hook compares the commit that is pushed and not the working tree. It stops
-a push that makes a translation stale. What was stale on the remote before is
-named and does not stop it. Translators whose inputs are as they were at the
-last comparison do not run again.
+The hook compares the commit that is pushed and not the working tree, and runs
+the translators that the pushed commits reach. It stops a push that makes a
+translation stale. What was stale on the remote before is named and does not
+stop it. Translators whose inputs are as they were at the last comparison do
+not run again.
 
 The digests in the translators are of Python's own syntax trees, so this needs
 the exact version in `.python-version`.
@@ -113,30 +114,42 @@ def _run(task: tuple) -> tuple:
     return name, {"inputs": inputs, "gives": gives, "errors": errors}
 
 
-def _as_before(root: Path, record: dict, known: dict) -> bool:
-    for path, digest in record["inputs"].items():
+def _moved(root: Path, record: dict, known: dict) -> set:
+    """The inputs that are not as they were when the translator ran."""
+    for path in record["inputs"]:
         if path not in known:
             known[path] = _content(root, path, not path.endswith("/"))
-        if known[path] != digest:
-            return False
-    return True
+    return {path for path, digest in record["inputs"].items() if known[path] != digest}
 
 
-def compare(root: Path, jobs: int, records: dict) -> tuple:
-    """Each stale translation with its reason, and a record of each translator for the next time."""
+def compare(root: Path, jobs: int, records: dict, touched=None) -> tuple:
+    """Each stale translation with its reason, and a record of each translator for the next time.
+
+    With `touched`, the files and folders that a push changes, a translator that
+    it does not reach is left out. Which files a translator reads is known from
+    its last run, and holds as long as the code that it runs is the same.
+    """
     root = root.resolve()
     proof = root / PROOF
     known: dict = {}
     names = sorted(path.stem for path in proof.glob("extract*.py"))
-    kept = {name: records[name] for name in names if name in records and _as_before(root, records[name], known)}
-    tasks = [(str(root), name) for name in names if name not in kept]
+    kept, others = {}, {}
+    for name in names:
+        if name in records:
+            moved = _moved(root, records[name], known)
+            if not moved:
+                kept[name] = records[name]
+            elif touched is not None and not any(path.startswith(PROOF) for path in moved) and touched.isdisjoint(
+                    [*records[name]["inputs"], *records[name]["files"]]):
+                others[name] = records[name]
+    tasks = [(str(root), name) for name in names if name not in kept and name not in others]
     if tasks:
         print("Comparing " + str(len(tasks)) + " translators with their sources", flush=True)
         with multiprocessing.get_context("fork").Pool(jobs, maxtasksperchild=1) as pool:
             kept.update(pool.imap_unordered(_run, tasks))
     checked_in = {_digest(path.read_text(encoding="utf-8").strip().encode()): path.name for path in proof.glob("*.py")}
     stale, written = {}, set()
-    for name in names:
+    for name in sorted(kept):
         for entry, error in kept[name]["errors"].items():
             stale[name + ("." + entry if entry else "")] = error
         for entry, digest in kept[name]["gives"].items():
@@ -144,10 +157,24 @@ def compare(root: Path, jobs: int, records: dict) -> tuple:
                 written.add(checked_in[digest])
             elif digest:
                 stale[name + "." + entry] = "gives a text that no file in " + PROOF + " has"
+        kept[name]["files"] = [PROOF + "/" + checked_in[one] for one in kept[name]["gives"].values() if one in checked_in]
     for path in sorted(proof.glob("*_source.py")):
-        if path.name not in written and path.name not in BY_HAND:
+        if path.name not in written and path.name not in BY_HAND and (
+                touched is None or PROOF + "/" + path.name in touched):
             stale[path.name] = "no translator gives this text"
-    return stale, {name: record for name, record in kept.items() if not record["errors"]}
+    return stale, {name: record for name, record in {**kept, **others}.items() if not record["errors"]}
+
+
+def _touched(old: str, commit: str) -> set:
+    """The files that differ between two commits, and the folders with a file more or less."""
+    touched = set()
+    for row in _git("diff", "--name-status", "--no-renames", old, commit).splitlines():
+        status, path = row.split("\t")
+        touched.add(path)
+        while status != "M" and "/" in path:
+            path = path.rpartition("/")[0]
+            touched.add(path + "/")
+    return touched
 
 
 def _git(*arguments: str) -> str:
@@ -203,29 +230,34 @@ def _show(stale: dict) -> None:
 def before_push(lines: list, jobs: int) -> int:
     """The pre-push hook: git gives `local-ref commit remote-ref remote-commit` for each ref."""
     records = _read_records()
-    stopped = False
+    stopped = told = False
     for line in lines:
         _local, commit, _remote, old = line.split()
         if commit == NONE or not _has(commit, PROOF):
             continue
+        if old != NONE and not _has(old, ""):
+            print("The remote has commits that this clone does not know. Fetch and integrate them first.")
+            stopped = True
+            continue
+        touched = None if old == NONE else _touched(old, commit)
         with _laid_out(commit) as root:
-            stale, records = compare(root, jobs, records)
+            stale, records = compare(root, jobs, records, touched)
         _save_records(records)
         if not stale:
             continue
         before = {}
         if old != NONE and _has(old, PROOF):
             with _laid_out(old) as root:
-                before, _ = compare(root, jobs, records)
+                before, _ = compare(root, jobs, records, touched)
         new = {name: reason for name, reason in stale.items() if name not in before}
         if before:
             print("These proofs were stale on the remote before this push:")
             _show({name: reason for name, reason in stale.items() if name in before})
         if new:
-            stopped = True
+            stopped = told = True
             print("This push leaves proofs about code that is gone:")
             _show(new)
-    if stopped:
+    if told:
         print(
             "Read what changed in the source and whether the theorem still holds for it. Then correct the\n"
             "source, or renew the translation and check its proof: python -m pcc.proof check FILE"
