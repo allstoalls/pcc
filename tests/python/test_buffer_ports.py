@@ -1,29 +1,78 @@
 """Compare PCC's actual library classes with CPython using host buffer objects."""
 import array
+import gc
 import io
 import operator
 import types
+import weakref
 
 import pytest
 
 from tests.host_stdlib_ports import _execute
 
 
-def ports():
+def ports(exporters=None):
     # Model just the native export counter. The runtime's lock and counter
     # transitions have their own checks in test_bytearray_container_lock.
     held = set()
+
+    def member_view(owner, storage):
+        assert owner._pin.obj is storage
+        if exporters is not None:
+            # The host puts a private _buffer_wrapper in view.obj for a
+            # Python __buffer__ method. PCC projects the owner's exporter.
+            exporters.append(owner.__pcc_exporter__)
+        return memoryview(owner._pin)
+
     bindings = {
         "py_obj_index": operator.index,
         "py_file_unsupported_class": lambda: io.UnsupportedOperation,
         "py_file_publish_class": lambda *args: 0,
         "py_file_publish_no_fileno": lambda *args: 0,
         "pcc_bytearray_exports": lambda buf: int(id(buf) in held),
+        # Host memoryview owns the Python exporter through PEP 688.
+        "py_bytearray_member_view": member_view,
     }
     extern = types.SimpleNamespace(c_int64=int, c_obj=object, c_void=None, c_rawptr=int,
                                    extern=lambda name, args, result: bindings.get(name))
     visible = {"pcc.extern": extern, "_pcc_type_alias": types}
     return _execute("_io", visible).BytesIO, _execute("array", visible).array, held
+
+
+def test_derived_views_keep_the_stream_until_the_last_release():
+    stream, _, _ = ports()
+    for factory in (stream, io.BytesIO):
+        file = factory(b"abcdef")
+        ref = weakref.ref(file)
+        first = file.getbuffer()
+        child = first[1:].toreadonly()
+        other = file.getbuffer().cast("H")
+        assert child.obj is first.obj and other.obj is not first.obj
+        first.release()
+        del file
+        gc.collect()
+        assert ref() is not None and child.tobytes() == b"bcdef"
+        other.release()
+        assert ref() is not None
+        child.release()
+        gc.collect()
+        assert ref() is None
+
+
+def test_saved_exporter_can_be_used_again_after_a_resize():
+    exporters = []
+    stream, _, _ = ports(exporters)
+    for factory in (stream, io.BytesIO):
+        file = factory(b"abc")
+        with file.getbuffer() as view:
+            exporter = exporters.pop() if factory is stream else view.obj
+        file.seek(0, 2)
+        file.write(b"def")
+        with memoryview(exporter) as fresh:
+            assert fresh.tobytes() == b"abcdef"
+            fresh[1] = 120
+        assert file.getvalue() == b"axcdef"
+        file.close()
 
 
 def test_exported_bytesio_reads_and_errors_match_cpython():

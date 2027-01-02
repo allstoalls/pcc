@@ -64,6 +64,7 @@ However, please consider using encoding="utf-8" for new APIs."""
 _has_index = extern("py_obj_has_index", (c_obj,), c_int64)
 _as_index = extern("py_obj_index", (c_obj,), c_obj)
 _bytearray_exports = extern("pcc_bytearray_exports", (c_obj,), c_int64)
+_member_view = extern("py_bytearray_member_view", (c_obj, c_obj), c_obj)
 _MOST = (1 << 63) - 1
 _LEAST = -_MOST - 1
 
@@ -2366,6 +2367,42 @@ Returns the new absolute position."""
         _set_attributes(self, state[3], "fourth")
 
 
+class _BytesIOBuffer:
+    """A saved view.obj keeps the stream, but does not itself prevent resizing."""
+
+    __slots__ = ("_stream",)
+
+    def __init__(self, stream):
+        self._stream = stream
+
+    def __buffer__(self, flags, /):
+        stream = self._stream
+        stream._check()
+        storage = stream._buf
+        return _member_view(_BytesIOExport(self, storage), storage)
+
+
+class _BytesIOExport:
+    """One pin shared by casts, slices and readonly views of this request."""
+
+    __slots__ = ("_exporter", "_pin")
+
+    def __init__(self, exporter, storage):
+        self._exporter = exporter
+        self._pin = memoryview(storage)
+
+    def __del__(self):
+        # Dropping the exporter may immediately finalize the stream. Return
+        # its resize permission while we still own the exporter.
+        pin = getattr(self, "_pin", None)
+        if pin is not None:
+            pin.release()
+
+    @property
+    def __pcc_exporter__(self):
+        return self._exporter
+
+
 class BytesIO(_BufferedIOBase):
     """Buffered I/O implementation using an in-memory bytes buffer."""
 
@@ -2429,14 +2466,8 @@ BytesIO objects are not connected to a TTY-like device."""
 
     def close(self):
         """Disable all I/O operations."""
-        try:
-            self._check_exports()
-            del self._buf[:]
-        except BufferError:
-            # In CPython the view of getbuffer() holds the object. Here it
-            # holds the bytes alone and can outlive the object.
-            if not getattr(self, "_finalizing", False):
-                raise
+        self._check_exports()
+        del self._buf[:]
         self._closed = True
 
     def getvalue(self):
@@ -2447,7 +2478,7 @@ BytesIO objects are not connected to a TTY-like device."""
     def getbuffer(self):
         """Get a read-write view over the contents of the BytesIO object."""
         self._check()
-        return memoryview(self._buf)
+        return memoryview(_BytesIOBuffer(self))
 
     def write(self, b, /):
         """Write bytes to file.
