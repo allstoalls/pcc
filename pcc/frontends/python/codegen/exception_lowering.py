@@ -247,43 +247,61 @@ def _tb_caret_anchors(segment: str):
     return None
 
 
-def _tb_show_carets(start_offset: int, end_offset: int, all_lines: list, anchors) -> bool:
-    """CPython's StackSummary._should_show_carets."""
+# The last text ``_tb_statement_call`` read, and its answer.
+_TB_LAST_STATEMENT: list = ["", None]
+
+
+def _tb_statement_call(text: str):
+    """What ``text`` holds, as far as the marks need it: None when pcc's parser
+    cannot read it, ``()`` without a statement, else the lines and columns
+    ``(start_line, col, end_line, end_col)`` of the call its first statement
+    returns or binds to a name, -1 when there is none.
+
+    Every instruction of a statement asks about the same text. The last answer
+    is kept: a statement with many calls is read once, not once for each."""
     from pcc.frontends.python import py_parse
 
+    if _TB_LAST_STATEMENT[0] == text:
+        return _TB_LAST_STATEMENT[1]
+    body = _tb_parse_body(text)
+    answer = None
+    if body is not None:
+        answer = ()
+        if body:
+            statement = body[0]
+            value = None
+            if isinstance(statement, py_parse._Return):
+                if isinstance(statement.value, py_parse._Call) and isinstance(statement.value.func, py_parse._Name):
+                    value = statement.value
+            elif (
+                isinstance(statement, py_parse._Assign)
+                and statement.annotation is None
+                and statement.has_value
+                and isinstance(statement.value, py_parse._Call)
+                and isinstance(statement.target, py_parse._Name)
+            ):
+                value = statement.value
+            answer = (-1, -1, -1, -1)
+            if value is not None:
+                answer = (value.start_line, value.col, value.end_line, value.end_col)
+    _TB_LAST_STATEMENT[0] = text
+    _TB_LAST_STATEMENT[1] = answer
+    return answer
+
+
+def _tb_show_carets(start_offset: int, end_offset: int, all_lines: list, anchors) -> bool:
+    """CPython's StackSummary._should_show_carets."""
     # The only nonempty statements that suppress a mark have a call at
     # exactly this range after a return or assignment. ASCII columns are
     # byte offsets, so unrelated spans on that line need no second parse.
     first = all_lines[0]
-    body = None
     if (len(all_lines) != 1 or not first.isascii() or not first
             or first[0].isspace() or first.startswith("#") or "\\" in first
             or ("(" in first[start_offset:end_offset]
                 and ("=" in first[:start_offset] or first.startswith("return")))):
-        body = _tb_parse_body("\n".join(all_lines))
-    if body is not None:
-        if not body:
-            return False
-        statement = body[0]
-        value = None
-        if isinstance(statement, py_parse._Return):
-            if isinstance(statement.value, py_parse._Call) and isinstance(statement.value.func, py_parse._Name):
-                value = statement.value
-        elif (
-            isinstance(statement, py_parse._Assign)
-            and statement.annotation is None
-            and statement.has_value
-            and isinstance(statement.value, py_parse._Call)
-            and isinstance(statement.target, py_parse._Name)
-        ):
-            value = statement.value
-        if (
-            value is not None
-            and value.col >= 0
-            and value.start_line == 1
-            and value.end_line == len(all_lines)
-            and value.col == start_offset
-            and value.end_col == end_offset
+        call = _tb_statement_call("\n".join(all_lines))
+        if call is not None and (
+            not call or start_offset >= 0 and call == (1, start_offset, len(all_lines), end_offset)
         ):
             return False
     if anchors is not None:

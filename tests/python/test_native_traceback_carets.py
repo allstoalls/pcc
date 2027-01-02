@@ -109,6 +109,22 @@ def test_simple_attribute_spans_need_no_parser(monkeypatch, size):
         assert carets == 9 | ((len(source) - 13) << 32)
 
 
+def test_a_statement_with_many_calls_is_read_once(monkeypatch):
+    from pcc.frontends.python.codegen import exception_lowering as lowering
+
+    read = []
+    parse = lowering._tb_parse_body
+    monkeypatch.setattr(lowering, "_tb_parse_body", lambda text: read.append(text) or parse(text))
+    calls = [f"call_{i}()" for i in range(50)]
+    source = "return (" + ", ".join(calls) + ")"
+    for call in calls:
+        column = source.index(call)
+        text, carets = traceback_frame_display([source], 1, column, 1, column + len(call))
+        assert text == source
+        assert carets == column | ((len(call) - 2) << 16) | (2 << 32)
+    assert read.count(source) == 1
+
+
 @pytest.mark.parametrize("line", [
     "return f(a)", "return obj.f(a)", "name = f(a)", "name: int = f(a)",
     "return (f(a))", "return f(a) + d[a]", "return f(a) ** 2",
