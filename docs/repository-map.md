@@ -151,6 +151,9 @@ missing from this page, or when an entry here no longer exists.
   optimization policies (`scripts/pcc_tune.py evolve`).
 - `scripts/tune_scan/`: PCC Tune's study of the register allocator that
   native compiler emission uses (`scripts/pcc_tune.py scan-registers`).
+- `scripts/tune_stages/`: PCC Tune's survey of a self build: the phases
+  where native Stage2 loses to Stage1 under CPython, and what the worker
+  processes spend outside them (`scripts/pcc_tune.py stages`).
 
 ## `projects/`
 

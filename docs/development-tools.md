@@ -111,6 +111,7 @@ qualified:
 | `python -m scripts.pcc_tune evolve` | [Learn a checked factor order](design/pcc-tune-evolution.md) and judge it on independently generated Python inputs. |
 | `python -m scripts.pcc_tune evolve generations` | [Run and reconstruct ten independent generations](design/pcc-tune-generations.md) and compare the first and tenth incumbents. |
 | `python -m scripts.pcc_tune scan-registers` | [Evolve executable linear scans](design/pcc-tune-linear-scan.md) and check the actual self-backend object files. |
+| `python -m scripts.pcc_tune stages` | [Rank the phases of a self build](#rank-the-phases-of-a-self-build) where native Stage2 loses to Stage1 under CPython, and measure what the worker processes spend outside them. |
 | `python -m benchmarks.bench_pcc_tune_policy` | [Profile the compiler cost](design/pcc-tune-evolution.md#compiler-overhead) of producing the same measured executables. |
 | `scripts/pcc_optimization_calibration.py` | [Check an emit cost estimate](#check-an-emit-cost-estimate) against held-out modules using existing fixed-input replay receipts. |
 | `scripts/pcc_optimization_schedule.py` | [Model a Stage2 priority order](#model-a-stage2-priority-order) and check it against a separate chain without launching workers. |
@@ -192,6 +193,14 @@ under other limits than the defaults records them in `limits.json` and in
 review refuses to mix observations taken under different limits, and such a
 pair does not continue a series measured under the defaults.
 
+The 4 GiB of a 16 GiB host do not carry a whole pair at 1,452 modules.
+Stage1 compiles, and its link is then refused: the budget model of the host
+linker asks for 5.74 GB before it reads the symbols and the cap leaves it
+3.76 GB. The default cap admits that link. The smallest cap that does has
+not been measured: name a larger one with `--tree-cap-gib` on a host that
+can reclaim it, and read the first stage of a refused run
+[alone](#rank-the-phases-of-a-self-build).
+
 Read `pair-1/pair.json` with the phase profiles and the two compile guards
 under `pair-1/images`. Wall time includes the execution barrier, CPU and
 per-stage tree peaks cover compilation, and the outer peak covers both
@@ -221,6 +230,31 @@ but excludes them from the median paired difference and all three counts.
 pairs where both times meet 500 seconds. `peak_not_higher` compares the
 compile tree peaks. `all_three` requires the same pair to meet all three
 targets. A series on one revision cannot attribute a gain to a change.
+
+### Rank the phases of a self build
+
+```sh
+uv run --frozen python -m scripts.pcc_tune stages "$PAIR"
+uv run --frozen python -m scripts.pcc_tune stages --log "$PAIR/pair-1/images/stage1.compile-process/target.stderr"
+```
+
+The first form reviews the pair and compares every timed phase of each
+module between the stages. A phase where the native compiler takes longer
+than CPython comes first, by the time it loses. The others follow by their
+distance from the best ratio of the same build. Each
+[candidate record](../benchmarks/candidates) that names a phase as
+`stage2.<phase>` appears beside it, and a measured one halves its weight.
+Below the phases it lists the receipts inside them, such as each peephole
+pass, over the modules that both stages timed. These overlap their parents.
+
+Both forms say what the worker processes spent outside every timed phase:
+the time between the admission events of a worker less its phases. Where
+one process compiles one module, the tenth percentile is the floor that
+each process pays to start and end. The second form reads one stage without
+a partner, for a first stage whose second did not run. What a stopped
+worker reported before the coordinator started its module again is left
+out, and its time still counts as time the workers ran. Worker times
+overlap, so no row is a share of elapsed time and none decides a trial.
 
 ### Select frontend workers for a profile
 
