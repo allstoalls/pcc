@@ -66,7 +66,10 @@ def lifted_providers():
 
 
 def _normalized_signature(signature):
-    return tuple({**arg, "default": _export_default_to_wire(arg["default"])}
+    """Without the cell of a default: only the program that compiles the
+    provider has it, and the static table serves one that does not."""
+    return tuple({**{key: value for key, value in arg.items() if key != "default_cell"},
+                  "default": _export_default_to_wire(arg["default"])}
                  for arg in signature)
 
 

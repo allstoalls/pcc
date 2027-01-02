@@ -260,7 +260,7 @@ def test_shared_call_method_registry_matches_live_signatures():
         assert actual == expected, name
 
 
-# The tuple default keeps target() with the signature binder, whose slot-call
+# A callable that is a parameter takes the signature binder, whose slot-call
 # operand path owns the conditional branch result.
 CONDITIONAL_PROGRAM = """events = []
 def choose(flag):
@@ -275,15 +275,15 @@ def right(value):
 def target(value, tag=('binder',)):
     events.append('body')
     return value
-def probe(flag, first, second):
-    return target(value=left(first) if choose(flag) else right(second))
+def probe(call, flag, first, second):
+    return call(value=left(first) if choose(flag) else right(second))
 def main():
     first = [1]
     second = [2]
-    assert probe(True, first, second) is first
+    assert probe(target, True, first, second) is first
     assert events == ['condition', 'left', 'body']
     events.clear()
-    assert probe(False, first, second) is second
+    assert probe(target, False, first, second) is second
     assert events == ['condition', 'right', 'body']
     print('CONDITIONAL_BINDING_OK')
 main()
@@ -317,11 +317,10 @@ class Adapter:
 """)
     body = _function(text, "user_binding_Adapter_read")
     # The ordinary call serves a self that is no Adapter. A conditional
-    # argument is not lowered twice, and only the str default binds directly
-    # as the def's own pooled object: the others have no direct call beside it.
+    # argument is not lowered twice, so that one has no direct call beside it.
+    # The str default is the def's own pooled object, the tuple in its cell.
     assert len(re.findall(r"\bcall [^\n]*@py_obj_call_keywords_borrowed_roots\(", body)) == 1
-    if server_name != "''":
-        direct_calls = 0
+    assert ("@pcc_default_" in body) == (direct_calls == 1 and server_name != "''")
     assert len(re.findall(r"\bcall [^\n]*@user_binding_Adapter__result\(", body)) == direct_calls
     moves = len(re.findall(r"%call.slot.if.move[^\n]*= call [^\n]*@pcc_gc_root_move\(", body))
     assert moves == (2 if "if" in count else 0)

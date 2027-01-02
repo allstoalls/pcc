@@ -33,6 +33,7 @@ class _Resolver(CallResolutionLoweringMixin, CallArgLoweringMixin):
         name = "test"
 
     module = _Module()
+    _default_cells: dict = {}
 
 
 class _NoSlowResolver(_Resolver):

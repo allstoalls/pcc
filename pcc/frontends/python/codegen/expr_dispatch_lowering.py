@@ -35,6 +35,7 @@ from pcc.frontends.python.codegen.layer1_support import _as_native_float
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.closure_cell_lowering import emit_closure_cell_expr
 from pcc.frontends.python.codegen.name_lowering import check_class_bound
+from pcc.frontends.python.codegen.default_cells import default_cell_of, emit_default_cell_load
 from pcc.frontends.python.codegen.str_default_cells import (
     emit_str_default_cell_load,
     str_default_cell_ref,
@@ -738,6 +739,8 @@ class ExprDispatchLoweringMixin:
                 return emit_str_default_cell_load(
                     self, str_default_cell[0], str_default_cell[1],
                 )
+            if default_cell_of(expr) is not None:
+                return emit_default_cell_load(self, expr)
             native_default_func = _expr_native_default_func_ref(expr)
             if native_default_func is not None:
                 return self._emit_native_default_func_ref(

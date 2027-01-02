@@ -1410,6 +1410,7 @@ def _runtime_signatures_part_30():
     "py_func_redefine": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_func_copy_signature_defaults_slots": (_I64, [_PTR, _PTR], False),
     "py_func_copy_default_slots": (_I64, [_PTR, _I64, _PTR], False),
+    "py_func_factory_product": (_PTR, [_PTR], False),
     "py_func_release_default_snapshot": (_VOID, [_PYOBJ], False),
     "py_class_getattr": (_PYOBJ, [_PYOBJ, _CSTR], False),
     "py_class_read_namespace_slots": (_I64, [_PTR, _CSTR, _PTR], False),

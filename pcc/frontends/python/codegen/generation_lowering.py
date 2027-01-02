@@ -33,6 +33,7 @@ from pcc.frontends.python.codegen.vthread_effect_analysis import (
 from pcc.frontends.python.codegen.vthread_effect_analysis import _lexical_scope_nodes
 from pcc.frontends.python.codegen.module_global_lowering import _predeclare_owned_builtin_import_globals
 from pcc.frontends.python.codegen.module_unbound_reads import possibly_unbound_globals
+from pcc.frontends.python.codegen.default_cells import declare_default_cells, define_default_cells
 from pcc.frontends.python.codegen.str_default_cells import emit_module_str_default_cells
 from pcc.frontends.python.pipeline_import_policy import native_builtin_import_from_owns
 
@@ -798,6 +799,7 @@ class GenerationLoweringMixin:
                 declared_module_func_ids.add(id(stmt))
                 self._prescan_function_module_globals(stmt)
                 self._declare_user_function(stmt)
+                declare_default_cells(self, "", stmt)
                 # Closure conversion appends synthetic ``__nested_*``
                 # declarations to the module body so their native bodies can
                 # be emitted.  They were never source-level module statements:
@@ -1259,6 +1261,7 @@ class GenerationLoweringMixin:
         # Other modules load omitted str defaults from these cells; they may
         # pool literals, so define them before the pool is finalized.
         emit_module_str_default_cells(self)
+        define_default_cells(self)
         # The static str literal pool is complete only now as well.
         self._finalize_static_literal_init()
         _frontend_phase_timing(self, phase_timing, "finalize", phase_started)

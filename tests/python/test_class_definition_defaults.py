@@ -376,7 +376,10 @@ def test_class_defaults_ir_captures_factories_only_in_definition_order(tmp_path,
     # slots ABI above; no separate kwargs merge call remains.
     assert not re.findall(r"call ptr[^\n]*@py_call_merge_kwargs_for_call\(", probe)
     assert "@pcc_gc_root_copy(" in probe
-    assert "@py_obj_call_method(" in probe
+    # sample.method() is a direct call: the def statement kept the object that
+    # mark(2) made in a cell of the module.
+    assert re.search(r"load ptr, ptr @pcc_default_class_defaults\.Sample\.method\.value\n", probe)
+    assert re.search(r"call ptr[^\n]*@user_class_defaults_Sample_method\(", probe)
 
 
 def test_prepared_namespace_reuses_method_signatures(tmp_path, monkeypatch):
@@ -427,15 +430,14 @@ def captured(builder: Builder):
     # The annotated receiver is checked before its class's body is called.
     assert direct.count("@user_direct_defaults_Builder_opaque(") == 1
     assert direct.count("@py_obj_method_has_native_entry(") == 1
-    # An omitted definition default comes from the live callable's captured
-    # signature (loaded method or rooted bound-callable invoke), never from a
-    # direct call that would re-evaluate ``object()`` at the call site.
+    # A call that omits the argument never evaluates ``object()`` again: the
+    # direct call reads the cell of the definition, the other one the live
+    # callable's signature.
     captured = _body(text, "user_direct_defaults_captured")
-    assert "@user_direct_defaults_Builder_opaque" not in captured
-    assert "@py_obj_load_method" in captured or re.search(
-        r"%Builder\.opaque\.bound\.invoke[^ ]* = call i64 \(ptr, ptr, ptr, ptr\) @py_obj_call_slots\(",
-        captured,
-    )
+    assert captured.count("@user_direct_defaults_Builder_opaque(") == 1
+    assert len(re.findall(r"load ptr, ptr @pcc_default_direct_defaults\.Builder\.opaque\.value\n", captured)) == 1
+    assert "@py_obj_load_method" in captured or "@py_load_method_roots(" in captured
+    assert not re.search(r"@py_(?:object|instance)_new\(", captured)
 
 
 @pytest.mark.parametrize("source_text", [PROGRAM, PREPARED], ids=["plain", "prepared"])

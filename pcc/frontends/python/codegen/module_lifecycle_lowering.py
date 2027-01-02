@@ -508,6 +508,7 @@ class ModuleLifecycleLoweringMixin:
         self._active_handler_excs = []
         self._emit_owned_stdlib_module_bindings()
         self._emit_stmts(tuple(body))
+        self._module_body_ends = not self._builder_block_is_terminated()
 
         if not self._builder_block_is_terminated():
             # Make initialized sibling-module globals and classes visible to
@@ -853,6 +854,7 @@ class ModuleLifecycleLoweringMixin:
         else:
             self._emit_owned_stdlib_module_bindings()
         self._emit_stmts(tuple(user_body))
+        self._module_body_ends = not self._builder_block_is_terminated()
 
         if not self._builder_block_is_terminated():
             if self.emit_cpy_main_exitcode:

@@ -73,6 +73,7 @@ from pcc.frontends.python.codegen.generator_lowering import (
 )
 from pcc.frontends.python.codegen.hoist_boxing import closure_boxed_parameters
 from pcc.frontends.python.codegen.literal_lowering import emit_static_aggregate_descriptor
+from pcc.frontends.python.codegen.default_cells import default_cell_of, emit_default_cell_store, omitted_default
 from pcc.frontends.python.codegen.str_default_cells import str_default_cell_ref
 from pcc.frontends.python.codegen.exact_int_lowering import (
     allocate_forced_exact_int_locals,
@@ -3040,6 +3041,7 @@ class UserFunctionLoweringMixin:
                             (default_root,), tuple_cleanup,
                         )
                         self._cpy_operand_cleanup_block = self._try_err_block
+                        emit_default_cell_store(self, ast_arg.default, self.builder.load(default_root))
                     else:
                         default_obj = self._emit_native_func_default_object(default_expr)
                         default_is_owned = self._value_is_owned_object(default_obj) or self._container_store_temp_needs_release(
@@ -3047,6 +3049,7 @@ class UserFunctionLoweringMixin:
                             default_expr.ty,
                             self._expr_looks_cpython(default_expr),
                         )
+                        emit_default_cell_store(self, ast_arg.default, default_obj)
                 else:
                     is_factory = False
                     default_obj = self._emit_none_literal()
@@ -3926,7 +3929,7 @@ class UserFunctionLoweringMixin:
         def _safe_default_expr(expr: Expr | None) -> bool:
             if expr is None:
                 return True
-            if str_default_cell_ref(expr) is not None:
+            if str_default_cell_ref(expr) is not None or default_cell_of(expr) is not None:
                 return True
             return isinstance(
                 expr,
@@ -3976,7 +3979,7 @@ class UserFunctionLoweringMixin:
             if formal.kind in ("*args", "**kwargs"):
                 continue
             if formal.has_default:
-                if not _safe_default_expr(formal.default):
+                if not _safe_default_expr(omitted_default(self, formal)):
                     return True
                 continue
             return True

@@ -10,6 +10,8 @@ from pcc.frontends.python.py_ast import (
     DictExpr,
     DictType,
     DynType,
+    FloatLit,
+    FloatType,
     Expr,
     IntLit,
     IntType,
@@ -27,6 +29,7 @@ from pcc.frontends.python.py_ast import (
     UnaryOp,
     ValueArrayType,
 )
+from pcc.frontends.python.codegen.default_cells import default_cell_of, omitted_default
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.str_default_cells import (
     funcdef_defined_here,
@@ -89,6 +92,15 @@ def _static_default_literal(expr, local_strings: bool = False) -> bool:
     return _TAGGED_INT_MIN <= value <= _TAGGED_INT_MAX
 
 
+def _default_binds_directly(host, formal, local_strings: bool) -> bool:
+    """Whether a direct call can pass the very object that ``formal`` binds
+    where its argument is omitted."""
+    return (_static_default_literal(formal.default, local_strings)
+            # A float parameter takes a number, not an object.
+            or isinstance(formal.annotation, FloatType) and isinstance(formal.default, FloatLit)
+            or default_cell_of(omitted_default(host, formal)) is not None)
+
+
 def defaults_stay(host) -> bool:
     """Whether this module gives no function other ``__defaults__`` or
     ``__kwdefaults__``. Another module that does so is not seen."""
@@ -97,14 +109,14 @@ def defaults_stay(host) -> bool:
 
 
 def _statically_bindable_call(
-    args, kwargs, formals, skip_self, local_strings: bool = False, fixed_defaults: bool = True,
+    host, args, kwargs, formals, skip_self, local_strings: bool = False, fixed_defaults: bool = True,
 ) -> bool:
     """True when a keyword/default call binds exactly as the runtime binder.
 
     Each keyword names a distinct formal that accepts a keyword, keywords
     appear in formal order (so direct formal-order evaluation keeps Python's
     left-to-right argument order), and every unbound formal has a default
-    that ``_static_default_literal`` accepts and that stays (``defaults_stay``).
+    that ``_default_binds_directly`` accepts and that stays (``defaults_stay``).
     Anything else, including calls that raise TypeError, stays with the
     published callable's binder.
     """
@@ -141,7 +153,7 @@ def _statically_bindable_call(
             continue
         if not formal.has_default or formal.default is None or not fixed_defaults:
             return False
-        if not _static_default_literal(formal.default, local_strings):
+        if not _default_binds_directly(host, formal, local_strings):
             return False
     return True
 
@@ -181,7 +193,7 @@ class CallResolutionLoweringMixin:
         if fd.return_ty is not None and self._is_valueclass_payload_type(fd.return_ty):
             return False
         return _statically_bindable_call(
-            expr.args, expr.kwargs, fd.args, True, funcdef_defined_here(self, fd), defaults_stay(self),
+            self, expr.args, expr.kwargs, fd.args, True, funcdef_defined_here(self, fd), defaults_stay(self),
         )
 
     def _super_call_needs_runtime_binding(self, args, kwargs, fd, skip_self) -> bool:
@@ -224,7 +236,7 @@ class CallResolutionLoweringMixin:
                     count += 1
             kwargs = kwargs[:count]
         return not _statically_bindable_call(
-            args, kwargs, formals, skip_self, funcdef_defined_here(self, fd), defaults_stay(self),
+            self, args, kwargs, formals, skip_self, funcdef_defined_here(self, fd), defaults_stay(self),
         )
 
     def _ordinary_call_needs_runtime_binding(self, expr, fd, skip_self=False, require_object_result=False):
@@ -258,7 +270,7 @@ class CallResolutionLoweringMixin:
         if self._split_starstar_kwargs_unpack(expr.args) is not None:
             return True
         return not _statically_bindable_call(
-            expr.args, expr.kwargs, fd.args, skip_self, funcdef_defined_here(self, fd), defaults_stay(self),
+            self, expr.args, expr.kwargs, fd.args, skip_self, funcdef_defined_here(self, fd), defaults_stay(self),
         )
 
     def _call_resolution_span_or_none(self, node):
@@ -879,6 +891,6 @@ class CallResolutionLoweringMixin:
                         ty=NoneType(name="None"),
                     )
                 else:
-                    resolved[i] = formal.default
+                    resolved[i] = omitted_default(self, formal)
             i += 1
         return resolved

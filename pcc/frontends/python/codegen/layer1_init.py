@@ -14,6 +14,7 @@ from pcc.frontends.python.codegen.class_gen import ClassLowering
 from pcc.frontends.python.codegen.builtin_exceptions import module_bound_builtin_names
 from pcc.frontends.python.codegen.core_helpers import builtin_function_names, recursion_counted_names
 from pcc.frontends.python.codegen.debug_info_lowering import debug_source_path
+from pcc.frontends.python.codegen.default_cells import functions_with_cells
 from pcc.frontends.python.codegen.layer1_support import _default_native_module_exports
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime
 
@@ -366,6 +367,14 @@ class Layer1InitMixin:
         # construction site (single source, multi-module, frontend workers)
         # agrees with type inference without pipeline plumbing.
         self._runtime_port_module: bool = _module_declares_runtime_port(module)
+        # The functions of the source whose def statement runs once, and the
+        # cells of their defaults: id(default) -> (symbol, default).
+        self._functions_with_cells: dict = functions_with_cells(module.body)
+        self._default_cells: dict = {}
+        self._read_default_cells: set[str] = set()
+        self._filled_default_cells: set[str] = set()
+        # Whether the last statement of the module is reached.
+        self._module_body_ends: bool = False
         # This module's FuncDef nodes and their ids (str_default_cells).
         self._local_funcdef_nodes: Optional[list] = None
         self._local_funcdef_ids: set[int] = set()

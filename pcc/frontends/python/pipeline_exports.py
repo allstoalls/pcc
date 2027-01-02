@@ -14,6 +14,7 @@ from pcc.frontends.python import pipeline_ir_text as _pipeline_ir_text
 from pcc.frontends.python.codegen.class_override_index import (
     LIBRARY_CLASS, annotate_descendant_class_facts, open_library_classes,
 )
+from pcc.frontends.python.codegen.default_cells import default_cell_symbol, has_machine_form
 from pcc.frontends.python.export_meta import encode_type
 from pcc.frontends.python.raw_pointer_types import resolve_raw_pointer_annotation
 from pcc.frontends.python.pipeline_modes import PyPipelineError
@@ -1905,8 +1906,16 @@ def _export_module_defines_str_default_cells(ast_body) -> bool:
     return True
 
 
+def export_default_cell(functions, owning_module, class_name, function_name, parameter, default, annotation):
+    """The cell where a direct call of another module finds an omitted
+    default (codegen.default_cells), or None."""
+    if default is None or has_machine_form(annotation):
+        return None
+    return default_cell_symbol(functions, owning_module, class_name, function_name, parameter, default)
+
+
 def _export_call_sig(args, owning_module=None, top_level_func_names=(), raw_pointer_names=(),
-                     str_default_cells=False, exact_machine_int=False):
+                     str_default_cells=False, exact_machine_int=False, functions=None, class_name="", function_name=""):
     from pcc.frontends.python.py_ast import StrLit as _StrLit
 
     sig = []
@@ -1939,6 +1948,10 @@ def _export_call_sig(args, owning_module=None, top_level_func_names=(), raw_poin
         if str_default_cells and owning_module and _closed_world_is_node(default, _StrLit):
             # The defining module's cell holds this default's own object.
             item["default_str_cell"] = str(owning_module)
+        if functions is not None:
+            cell = export_default_cell(functions, owning_module, class_name, function_name, item["name"], default, ann)
+            if cell is not None:
+                item["default_cell"] = cell
         sig.append(item)
     return tuple(sig)
 
@@ -2181,7 +2194,7 @@ def _native_export_arg_to_wire(arg):
             out[key] = default_wire
         else:
             out[key] = _native_export_to_wire(value)
-    if not default_safe and not arg.get("default_native_global") and not arg.get("default_native_func"):
+    if not default_safe and not (arg.get("default_native_global") or arg.get("default_native_func") or arg.get("default_cell")):
         out["has_default"] = False
     return out
 

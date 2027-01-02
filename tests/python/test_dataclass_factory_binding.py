@@ -539,7 +539,11 @@ def test_runtime_field_is_not_exported_as_a_dataclass_factory(tmp_path, monkeypa
     assert "strict.nolib.stub" not in _body(text, "user_ordinary_main")
     ordinary_calls = _body(text, "user_ordinary_main")
     assert re.search(r"call ptr[^\n]*@user_dataclasses_field\(", ordinary_calls) is None
-    _assert_owned_dynamic_calls(text, "user_ordinary_main", expected_count=2)
+    # Both calls take the one Field that the def statement made, and ask no
+    # factory for a value.
+    assert ordinary_calls.count("load ptr, ptr @pcc_default_ordinary..ordinary.value\n") == 2
+    assert "@py_func_factory_product(" not in ordinary_calls
+    _assert_owned_dynamic_calls(text, "user_ordinary_main", expected_count=0)
     for module_text in re.split(r"^; ---- module: [^\n]* ----\n", text, flags=re.M)[1:]:
         assert emit_owned_object(module_text, _OBJECT_TARGET)[:4] == b"\xcf\xfa\xed\xfe"
 
@@ -680,7 +684,7 @@ def test_factory_binder_runtime_reaches_owned_emitter(tmp_path):
     target = "arm64-apple-darwin23.6.0"
     _compile_runtime_module("py_func", str(runtime / "py" / "py_func.py"), str(output), target)
     text = output.read_text()
-    product = _body(text, "user_py_func__factory_product")
+    product = _body(text, "py_func_factory_product")
     assert "@py_obj_call_deferred" in product
     assert "@py_gen_run_may_park_sync" not in product
     assert "strict.nolib.stub" not in product
@@ -804,7 +808,9 @@ main()
     compile_python_multi([str(app), str(model)], str(output), module_names=["app", "model"], entry_module="app", emit_llvm_only=True, backend="self", ir_scaffold_mode="on", target_triple=_OBJECT_TARGET)
     text = output.read_text()
     caller = _body(text, "user_app_main")
-    _assert_owned_dynamic_calls(text, "user_app_main", expected_count=7)
+    # Local() asks the factory in the cell of its class statement. A call of an
+    # imported name also has the way through the class object.
+    _assert_owned_dynamic_calls(text, "user_app_main", expected_count=5)
     assert "@user_model_make(" not in caller
     assert "strict.nolib.stub" not in caller
     for module_text in re.split(r"^; ---- module: [^\n]* ----\n", text, flags=re.M)[1:]:

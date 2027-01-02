@@ -3406,6 +3406,7 @@ def _vector_plain_defaults(frame, captures, given: int, arity: int) -> int:
     return 1
 
 
+@c_abi_export("py_func_factory_product")
 def _factory_product(factory):
     """What a dataclass factory makes: NEW, or NULL with an exception. The
     caller owns the factory."""

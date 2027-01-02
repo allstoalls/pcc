@@ -227,21 +227,18 @@ def test_exact_keyword_calls_lower_to_direct_calls(tmp_path, monkeypatch):
         ("in_order", "pair"),
         ("scalar_omitted", "scalar_defaults"),
         ("keyword_only", "kwonly"),
-        # The module's pooled literal is the def's own default object; the
-        # native run checks ``str_omitted() is str_default.__defaults__[0]``.
+        # The module's pooled literal is the def's own default object, and its
+        # cell has the tuple; the native run checks both with ``is``.
         ("str_omitted", "str_default"),
+        ("tuple_omitted", "tuple_default"),
     ):
         lowered = _body(text, "user_kwbind_" + probe)
         assert re.search(r"call [^\n]*@user_kwbind_" + callee + r"\(", lowered), probe
         assert not re.search(r"@py_obj_call_(?:slots|value_roots|keywords_borrowed_roots)\(", lowered), probe
-    # Neither entry makes a tuple; keywords go as the slots of their values and names.
-    for probe, callee, entry in (
-        ("reordered", "pair", "py_obj_call_keywords_borrowed_roots"),
-        ("tuple_omitted", "tuple_default", "py_obj_call_value_roots"),
-    ):
-        lowered = _body(text, "user_kwbind_" + probe)
-        assert "@" + entry + "(" in lowered, probe
-        assert not re.search(r"call [^\n]*@user_kwbind_" + callee + r"\(", lowered), probe
+    # The entry makes no tuple; keywords go as the slots of their values and names.
+    lowered = _body(text, "user_kwbind_reordered")
+    assert "@py_obj_call_keywords_borrowed_roots(" in lowered
+    assert not re.search(r"call [^\n]*@user_kwbind_pair\(", lowered)
 
 
 @pytest.mark.integration

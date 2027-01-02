@@ -12,6 +12,7 @@ import sys
 from typing import Optional
 
 from pcc.frontends.python.symbol_names import set_program_modules
+from pcc.frontends.python.codegen.default_cells import functions_with_cells, is_factory
 from pcc.frontends.python.codegen.class_override_index import (
     CLASS_ATTRIBUTE_NAMES,
     annotate_descendant_class_facts,
@@ -53,7 +54,7 @@ from pcc.frontends.python.pipeline_exports import (
     joins_classes_at_run_time,
 )
 from pcc.frontends.python.pipeline_dependency_closure import _native_stdlib_root_for_path
-from pcc.frontends.python.pipeline_exports import _export_func_has_python_int_signature, _export_void_managed_parameter_abi
+from pcc.frontends.python.pipeline_exports import export_default_cell, _export_func_has_python_int_signature, _export_void_managed_parameter_abi
 from pcc.frontends.python.pipeline_import_policy import dataclasses_field_binding_names
 from pcc.frontends.python.pipeline_closed_world import (
     imported_class_base_name,
@@ -320,6 +321,8 @@ def build_closed_world_context(
             reassignment_fields = class_reassignment_fields(ast_body)
         raw_pointer_names = raw_pointer_annotation_names(ast_mod)
         str_default_cells = _export_module_defines_str_default_cells(ast_body)
+        # Only such a module has cells for its other defaults too.
+        functions = functions_with_cells(ast_body) if str_default_cells else None
         manual_pointer_abi = source_declares_freestanding_module(source) or source_declares_runtime_port_module(source)
         raw_pointer_source = manual_pointer_abi or "pcc.extern" in source or "pcc.unsafe" in source
         if raw_pointer_source:
@@ -431,6 +434,8 @@ def build_closed_world_context(
                         raw_pointer_names,
                         str_default_cells,
                         exact_machine_int=True,
+                        functions=functions,
+                        function_name=stmt_name,
                     ),
                     "is_async": bool(_py_ast_field_value(stmt, "is_async", False)),
                     "has_return_annotation": bool(_py_ast_field_value(stmt, "has_return_annotation", False)),
@@ -1011,6 +1016,9 @@ def build_closed_world_context(
                             raw_pointer_names,
                             str_default_cells,
                             exact_machine_int=True,
+                            functions=functions,
+                            class_name=stmt_name,
+                            function_name=body_stmt_name,
                         ),
                         "is_async": bool(
                             _py_ast_field_value(body_stmt, "is_async", False)
@@ -1115,6 +1123,12 @@ def build_closed_world_context(
                             "owning_module": mod_name, "name": stmt_name,
                             "attrs": (field["name"],),
                         }
+                    if functions is not None:
+                        default_cell = export_default_cell(
+                            functions, mod_name, stmt_name, "__init__", field["name"], init_sig[-1]["default"], field_ann)
+                        if default_cell is not None:
+                            init_sig[-1]["default_cell"] = default_cell
+                            init_sig[-1]["default_cell_is_factory"] = is_factory(init_sig[-1]["default"])
                     init_factory = _export_default_factory_name(field["default"])
                     if init_factory is not None:
                         init_sig[-1]["default_factory"] = init_factory

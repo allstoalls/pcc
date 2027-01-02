@@ -7,6 +7,7 @@ from typing import Optional
 from pcc.frontends.python.export_meta import decode_type
 from pcc.frontends.python.py_ast import Arg, Attr, Call, DynType, FuncDef, Name, NoneType, SourceSpan, StrLit, StrType
 from pcc.frontends.python.codegen.errors import L1CodegenError
+from pcc.frontends.python.codegen.default_cells import default_cell_expr
 from pcc.frontends.python.codegen.str_default_cells import str_default_cell_expr
 
 _NATIVE_DEFAULT_FUNC_SENTINEL = "__pcc_native_default_func_ref__"
@@ -14,6 +15,8 @@ _NATIVE_DEFAULT_GLOBAL_SENTINEL = "__pcc_native_default_global_ref__"
 
 
 def _extern_default_expr(arg: dict, span: SourceSpan):
+    if arg.get("default_cell"):
+        return default_cell_expr(str(arg["default_cell"]), span, bool(arg.get("default_cell_is_factory")))
     ref = arg.get("default_native_func")
     if isinstance(ref, dict):
         owning_module = ref.get("owning_module")

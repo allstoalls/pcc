@@ -593,7 +593,7 @@ class MethodCallLoweringMixin:
             return None
         if self.class_lowering.has_definition_defaults(info, method_name) and (
             not _statically_bindable_call(
-                expr.args, expr.kwargs, ast_fd.args, True, fixed_defaults=defaults_stay(self))
+                self, expr.args, expr.kwargs, ast_fd.args, True, fixed_defaults=defaults_stay(self))
         ):
             return None
         if (id(ast_fd) in getattr(self, "_vthread_may_park_method_ids", set())
@@ -655,7 +655,7 @@ class MethodCallLoweringMixin:
         if self.class_lowering.has_definition_defaults(info, method_name) and (
             ast_fd is None
             or not _statically_bindable_call(
-                arg_exprs, kwargs, ast_fd.args, True, fixed_defaults=defaults_stay(self))
+                self, arg_exprs, kwargs, ast_fd.args, True, fixed_defaults=defaults_stay(self))
         ):
             value = self.class_lowering.emit_definition_default_method_call(
                 method_fn, self_val, info, method_name, arg_exprs, kwargs

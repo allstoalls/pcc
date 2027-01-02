@@ -103,6 +103,14 @@ from pcc.frontends.python.codegen.class_override_index import (
 )
 from pcc.frontends.python.codegen.ownership_lowering import note_owned_cell, bind_captured_parameter, prepare_rebound_object_parameters
 from pcc.frontends.python.codegen.local_bound_lowering import prepare_local_boundness
+from pcc.frontends.python.codegen.default_cells import (
+    declare_default_cells,
+    default_cell_expr,
+    default_cell_of,
+    is_factory,
+    omitted_default,
+    reads_factory_cell,
+)
 from pcc.frontends.python.codegen.str_default_cells import str_default_cell_expr
 from pcc.frontends.python.py_ast import (
     Arg,
@@ -340,6 +348,8 @@ def _classgen_factory_capture_statement(statement):
 
 
 def _classgen_extern_default_expr(arg: dict, span: SourceSpan):
+    if arg.get("default_cell"):
+        return default_cell_expr(str(arg["default_cell"]), span, bool(arg.get("default_cell_is_factory")))
     ref = arg.get("default_native_func")
     if isinstance(ref, dict):
         owning_module = ref.get("owning_module")
@@ -4080,19 +4090,16 @@ class ClassLowering:
                     continue
                 default_index, a = base_arguments[base_field]
                 default = a.default
-                if (
-                    _is_ast_node(default, Call)
-                    and _is_ast_node(default.func, Name)
-                    and default.func.ident == _DATACLASS_FACTORY_DEFAULT_SENTINEL
-                    and default.span.file == "<pcc-dataclass-factory>"
-                ):
-                    span = default.span
+                if is_factory(default) or reads_factory_cell(default):
+                    span = SourceSpan("<pcc-dataclass-factory>", 0, 0, 0, 0)
                     factory = Call(
                         span, DynType("dyn"),
                         Name(span, DynType("dyn"), "__pcc_dataclass_inherited_factory__"),
                         (Name(cd.span, DynType("dyn"), base_expr.ident), IntLit(span, IntType("int"), default_index)), (),
                     )
-                    default = Call(span, DynType("dyn"), default.func, (factory,), ())
+                    default = Call(
+                        span, DynType("dyn"), Name(span, DynType("dyn"), _DATACLASS_FACTORY_DEFAULT_SENTINEL), (factory,), (),
+                    )
                 elif a.has_default:
                     # Inherit the object already captured by the base
                     # declaration, not its class-local default expression.
@@ -4820,6 +4827,7 @@ class ClassLowering:
     def _declare_method(self, cd: ClassDef, fd: FuncDef, info: ClassInfo) -> None:
         """Declare one method function. Body is emitted separately."""
         fd = self._resolve_preceding_class_literal_defaults(fd, info)
+        declare_default_cells(self.parent, cd.name, fd)
         kind = "instance"
         for dec in fd.decorators:
             dname = _simple_decorator_name(dec)
@@ -7715,9 +7723,9 @@ class ClassLowering:
         for arg in method_def.args:
             if _is_ast_node(arg.default, UnaryOp) and arg.default.op in ("-", "+", "~") and _is_ast_node(arg.default.operand, (IntLit, FloatLit, BoolLit)):
                 continue
-            if arg.has_default and arg.default is not None and not _is_ast_node(
-                arg.default, (IntLit, FloatLit, StrLit, BoolLit, NoneLit)
-            ):
+            if (arg.has_default and arg.default is not None and not _is_ast_node(
+                    arg.default, (IntLit, FloatLit, StrLit, BoolLit, NoneLit))
+                    and default_cell_of(omitted_default(self.parent, arg)) is None):
                 return True
         return False
 
@@ -9853,7 +9861,8 @@ class ClassLowering:
                         + " and has no default"
                     )
                 arg_start_index = IRBuilder_current_instruction_count(builder)
-                v = _classgen_emit_arg_expr(parent, arg.default, arg.annotation)
+                default_expr = omitted_default(parent, arg)
+                v = _classgen_emit_arg_expr(parent, default_expr, arg.annotation)
                 expected_ir_ty = None
                 param_index = j + 1
                 if param_index < len(init_param_types):
@@ -9863,7 +9872,6 @@ class ClassLowering:
                         init_fn_args,
                         param_index,
                     )
-                default_expr = arg.default
                 if _classgen_value_is_null(v):
                     recovered_v = None
                     default_ident = (
@@ -9920,15 +9928,15 @@ class ClassLowering:
                         v_ir_ty
                     ):
                         v = marshal.marshal_to_object(
-                            builder, parent.module, runtime, v, arg.default.ty
+                            builder, parent.module, runtime, v, default_expr.ty
                         )
                 elif arg.annotation is not None:
                     v_ir_ty = _classgen_value_type_or_none(v)
                     if not _classgen_ir_types_match(v_ir_ty, expected_ir_ty):
-                        v = parent._coerce(v, arg.default.ty, arg.annotation)
+                        v = parent._coerce(v, default_expr.ty, arg.annotation)
                 else:
                     v = marshal.marshal_to_object(
-                        builder, parent.module, runtime, v, arg.default.ty
+                        builder, parent.module, runtime, v, default_expr.ty
                     )
                 init_args.append(v)
                 if expected_ir_ty is None:
