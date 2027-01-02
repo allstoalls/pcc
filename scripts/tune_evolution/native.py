@@ -13,7 +13,7 @@ from pcc.ir import ir
 from pcc.ir.structured.cpu import emit_expression
 from scripts import paired_verdict
 from scripts import pcc_optimization_plan as plan
-from scripts import pcc_optimization_trials as trials
+from scripts import pcc_optimization_trials as trials, worthwhile
 from scripts.pcc_optimization_opportunities import require
 from .corpus import MASK, VECTORS
 from .engine import FEATURES, plan as factor, score
@@ -192,8 +192,11 @@ def verdict(samples, pairs, policy=paired_verdict.POLICY):
                       (row["counts"] for row in rows[1:])]
             comparisons[key][base] = trials._score(values, "n", policy)
     # Count improvements alone never qualify wall time or update the compiler.
-    passed = all(comparisons[f"{label}-16"][base]["verdict"] == "gain"
-                 for label in ("training", "holdout") for base in ("stock", "fixed"))
+    minimum = worthwhile.COUNT_PCT if policy != paired_verdict.WORST_PAIR else 0
+    largest = [comparisons[f"{label}-16"][base]
+               for label in ("training", "holdout") for base in ("stock", "fixed")]
+    passed = all(score["verdict"] == "gain" and worthwhile.reaches(score["base"], score["trial"], minimum)
+                 for score in largest)
     passed = passed and not any(v["verdict"] == "loss"
                                 for checks in comparisons.values() for v in checks.values())
     return dict(instruction_transfer=passed, comparisons=comparisons)

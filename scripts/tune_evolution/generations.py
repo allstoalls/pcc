@@ -14,7 +14,7 @@ from benchmarks import bench_pcc_user as user
 from scripts import pcc_expression_trials as timing
 from scripts import pcc_optimization_feedback as feedback
 from scripts import pcc_optimization_plan as plan
-from scripts import pcc_optimization_trials as trials
+from scripts import pcc_optimization_trials as trials, worthwhile
 from scripts.pcc_optimization_opportunities import require
 from . import campaign, corpus, duel, engine, learn
 
@@ -50,7 +50,8 @@ def manifest(excluded):
                 endpoint=FINAL, prior_programs=len(excluded),
                 prior_digest=trials.digest([(x.shape, x.polynomial) for x in excluded]),
                 pairs=duel.PAIRS, iterations=duel.ITERATIONS, scales=duel.SCALES,
-                cpu_limit_pct=duel.CPU_PERCENT, rss_limit_pct=duel.RSS_PERCENT)
+                cpu_limit_pct=duel.CPU_PERCENT, rss_limit_pct=duel.RSS_PERCENT,
+                minimum_gain_pct=worthwhile.COUNT_PCT)
 
 
 def _draw(folder, count, excluded, *, blind, seed):
@@ -60,6 +61,21 @@ def _draw(folder, count, excluded, *, blind, seed):
             "generated identities changed")
     excluded.extend(ids)
     return cases
+
+
+def _headroom(records, observations):
+    """Percent of the parent's cost that the best known plan of every program would save.
+
+    A ranking chooses for all programs at once. None of those tried can save
+    more than taking the cheapest result found for each program separately.
+    """
+    parent, *others = ({row["name"]: row["cost"] for row in record["evidence"]["rows"]} for record in records)
+    best = dict(parent)
+    for costs in others:
+        best = {name: min(cost, costs[name]) for name, cost in best.items()}
+    for program in observations:
+        best[program["name"]] = min(best[program["name"]], *(price for _, _, price in program["options"]))
+    return 100 * (1 - sum(best.values()) / sum(parent.values()))
 
 
 def _fit(folder, training, parent):
@@ -77,6 +93,7 @@ def _fit(folder, training, parent):
     data = dict(trials=len(records) - 1, proposal=index, base=records[0]["cost"],
                 trial=trial["cost"], replay_sha256=trials.sha(folder / "search.json"),
                 forks=len(history["learning"][0]["observations"]),
+                headroom_pct=_headroom(records, history["learning"][0]["observations"]),
                 reused=sum(t["evidence"]["reused"] for t in records),
                 opportunities=len(training) * (len(records) - 1))
     return challenger, data
@@ -112,6 +129,8 @@ def _match(folder, number, base, excluded, chain, previous, *, last=None):
         campaign.save(folder / "training-seed.json", dict(seed=training_seed, parent=chain))
         tasks = _draw(folder / "training", BATCH, excluded, blind=False, seed=training_seed)
         challenger, evidence = _fit(folder, tasks, base)
+        if evidence["headroom_pct"] < worthwhile.COUNT_PCT:
+            return dict(number=number, decision="stopped", search=evidence), None
 
     # Both policies, input identities and the entire search are immutable
     # before either drawing a blind seed or opening a saved one for replay.
@@ -180,6 +199,12 @@ def run(folder, *, replay=None, seal=None):
         with trials.performance_lock():
             row, parent = _match(folder / f"generation-{i:02d}", i, parent, excluded, chain,
                                  previous)
+        if parent is None:
+            campaign.save(folder / "stopped.json", dict(config=config, rounds=records, stopped=row,
+                                                        reason="ceiling_below_minimum"))
+            print(f"The best known plan of every program saves {row['search']['headroom_pct']:.2f}%, less than "
+                  f"{worthwhile.COUNT_PCT}%. Generation {i} opened no blind input.", flush=True)
+            return None
         if i == 1:
             first = parent
         chain = trials.digest(row)

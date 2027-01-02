@@ -16,7 +16,8 @@ import sys
 
 from benchmarks import bench_pcc_user as user
 from benchmarks.python import feature_costs as costs, feature_resume
-from scripts import paired_verdict, pcc_optimization_trials as trials, perf_host_load as host
+from scripts import paired_verdict, pcc_candidates, pcc_optimization_trials as trials, perf_host_load as host
+from scripts import worthwhile
 from scripts.file_lock import performance_lock_path, try_exclusive_file_lock
 
 ARMS = trials.ARMS
@@ -179,7 +180,8 @@ def _execution_pairs(plan, out, names, timeout, wait_limit, saved=None):
 
 
 def compare(roots, out, group, *, native=False, pairs=5, size=64, batches=128, timeout=420, features=(),
-            time_builds=False, target=None, wait_limit=1800, resume=None, queue=None, rechecks=None):
+            time_builds=False, target=None, wait_limit=1800, resume=None, queue=None, rechecks=None,
+            idea=None):
     expected = feature_resume.check_queue(queue, resume)
     if resume and time_builds:
         raise ValueError("build measurements require new compiles")
@@ -192,6 +194,9 @@ def compare(roots, out, group, *, native=False, pairs=5, size=64, batches=128, t
     names = selected_names(group, features)
     if (target is not None and target not in names) or wait_limit <= 0:
         raise ValueError("need a selected target and a positive admission limit")
+    # Only a trial with a target can accept a change. Before the builds and the
+    # wait for a quiet host, its record has to show that enough can be saved.
+    ceiling = pcc_candidates.admit(idea, worthwhile.OPERATION_PCT) if target else None
     out.mkdir()
     program = costs.prepare(group, out / "src")
     archives = {arm: root / "runtime/libpy_runtime_pcc_py.a" for arm, root in roots.items()}
@@ -239,7 +244,7 @@ def compare(roots, out, group, *, native=False, pairs=5, size=64, batches=128, t
                 driver="pcc1" if native else "pcc0", inputs=inputs, builds=builds,
                 commands=commands, size=size, batches=batches, pairs=pairs, features=list(features),
                 target=target, wait_limit=min(wait_limit, trials.MAX_WAIT_SECONDS),
-                rechecks=rechecks, verdict_policy=paired_verdict.POLICY)
+                rechecks=rechecks, verdict_policy=paired_verdict.POLICY, ceiling=ceiling)
     if saved:
         images = feature_resume.reuse(resume, saved, plan, out, tools)
         plan["resumed_from"] = saved["evidence_sha256"]
@@ -273,6 +278,7 @@ def main():
     parser.add_argument("--group", choices=costs.groups(), required=True)
     parser.add_argument("--feature", action="append", default=[], help="measure just this case of the group, repeatable")
     parser.add_argument("--target", help="judge win feasibility on this selected feature at the largest size")
+    parser.add_argument("--idea", help="candidate record of the target, with the ceiling of what it can save")
     parser.add_argument("--wait-limit", type=int, default=1800, help="quiet admission budget in seconds, at most 1800")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--resume", type=Path, help="continue a load-stopped execution in a new --out directory")
@@ -298,7 +304,8 @@ def main():
         if not alone:
             raise SystemExit("another feature trial of this queue is running")
         report = compare(roots, args.out.resolve(), args.group, native=args.native, **options,
-                         time_builds=args.time_builds, target=args.target, wait_limit=args.wait_limit,
+                         time_builds=args.time_builds, target=args.target, idea=args.idea,
+                         wait_limit=args.wait_limit,
                          resume=args.resume.resolve(strict=True) if args.resume else None, queue=queue)
     if report["schema"] == trials.STOPPED:
         if report["result"]["reason"] in feature_resume.LOAD_STOPS:

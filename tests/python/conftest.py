@@ -142,3 +142,14 @@ def compiler_program_compiler(python_program_compiler, tmp_path, monkeypatch):
             python_program_compiler(str(program), str(output), **options)
 
     return compile_program
+
+
+@pytest.fixture
+def priced_idea(monkeypatch):
+    """Let a trial start without a candidate record. Use it where the measurement is tested.
+
+    test_pcc_candidates.py tests what the record has to show first.
+    """
+    from scripts import pcc_candidates
+
+    monkeypatch.setattr(pcc_candidates, "admit", lambda idea, *minimum: dict(idea=idea, limit_pct=20))

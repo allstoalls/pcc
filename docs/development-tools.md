@@ -90,7 +90,7 @@ qualified:
 | `python -m benchmarks.python.feature_report` | [Show execution and compilation separately](../benchmarks/python/README.md#execution-report) from one or more disjoint ordinary group reports with identical inputs. |
 | `python -m benchmarks.python.self_hosted` | [Compare programs or feature groups](../benchmarks/python/README.md#use-the-compiler-from-a-measured-self-build) with CPython and both drivers from one frozen self build. Run under the shared performance lock and process-tree guard. |
 | `python -m benchmarks.python.feature_trials` | [Paired feature trials](../benchmarks/python/README.md#paired-feature-trials) use the same application source, a second base build and CPython checks at all three sizes. Run under the process-tree guard with `--no-performance-lock`. |
-| `benchmarks/bench_pcc_user.py` | On Darwin, run `python -m benchmarks.bench_pcc_user --pcc1 FILE --source-root DIR --archive FILE --out DIR PROGRAM.py ...` inside the shared process-tree guard. Checks output and linkage, then reports CPython, script invocation, pcc0/pcc1 compilation, the first launch of each new image and repeat launches of one image. Keep first and repeat times separate. For a paired cache-hit trial, call `compare_cached(script, builds, out)` in that module under the guard with `--no-performance-lock`. It takes the lock for each group and waits for a quiet host without it. Map `base`, `control` and `trial` to `(compiler, sealed_root, archive)` paths. Use a second, byte-identical base build for the control. For two already compiled programs, `compare_programs(python, runs, out, dependencies=images)` rotates both applications and CPython after a warmup. Map `pcc0` and `pcc1` to their (script, executable) paths and supply the loaded extension files for identity checks. For a runtime change, call `compare_runtime(python, runs, out, dependencies=images)` in the same way. Supply `base`, `control` and `trial` triples of (script, executable, runtime archive). Rebuild the control archive independently from the sealed base source. For compiler scheduling, call `compare_compilers(script, compilers, root, archive, reference, out, factor=...)` with a read-only application directory, three independent compiler binaries, a common sealed source and runtime, and a pcc0 reference image. Its trial runner acquires the shared lock per triple and monitors each compilation, leaving default worker selection in effect. Only the sampled peak across the compiler and its children can veto a faster build on memory grounds. The largest individual process stays in the report. Each run must match the reference image and the CPython output. |
+| `benchmarks/bench_pcc_user.py` | On Darwin, run `python -m benchmarks.bench_pcc_user --pcc1 FILE --source-root DIR --archive FILE --out DIR PROGRAM.py ...` inside the shared process-tree guard. Checks output and linkage, then reports CPython, script invocation, pcc0/pcc1 compilation, the first launch of each new image and repeat launches of one image. Keep first and repeat times separate. For a paired cache-hit trial, call `compare_cached(script, builds, out)` in that module under the guard with `--no-performance-lock`. It takes the lock for each group and waits for a quiet host without it. Map `base`, `control` and `trial` to `(compiler, sealed_root, archive)` paths. Use a second, byte-identical base build for the control. For two already compiled programs, `compare_programs(python, runs, out, dependencies=images)` rotates both applications and CPython after a warmup. Map `pcc0` and `pcc1` to their (script, executable) paths and supply the loaded extension files for identity checks. For a runtime change, call `compare_runtime(python, runs, out, dependencies=images)` in the same way. Supply `base`, `control` and `trial` triples of (script, executable, runtime archive). Rebuild the control archive independently from the sealed base source. For compiler scheduling, call `compare_compilers(script, compilers, root, archive, reference, out, factor=..., idea=...)` with a read-only application directory, three independent compiler binaries, a common sealed source and runtime, and a pcc0 reference image. Its trial runner acquires the shared lock per triple and monitors each compilation, leaving default worker selection in effect. Only the sampled peak across the compiler and its children can veto a faster build on memory grounds. The largest individual process stays in the report. Each run must match the reference image and the CPython output. |
 | `scripts/run_pcc_stage_ab.py` | Run adjacent alternating source-frozen Stage1 or Stage1+Stage2 pairs under one performance lock. Each arm gets an initially empty writable private pycache; receipts treat user+sys as timed-tree CPU, wall as a paired observation, and coordinator hardware counters as diagnostic only. |
 | `scripts/run_pcc_stage2_from_receipt.py` | Run one source-frozen Stage2 from an existing successful Stage1 receipt without rebuilding A/B arms. It verifies the pcc1/runtime/source identities, reuses the Stage A/B process-tree sampler and linkage checks, holds the performance lock, and writes a terminal single-arm receipt. |
 | `scripts/run_pcc_compile_ab.py` | Darwin receipt-bound pcc1 compile A/B runner for an **optimization slice**: private compiler/input/runtime snapshots, a common frozen baseline host-helper control, balanced unmeasured warmups, alternating matched inputs, process-group watchdogs, `/usr/bin/time -lp` CPU/RSS/instruction counters, byte/output/linkage checks, and an incremental JSON manifest. Use it instead of hand-running candidate/control pairs. `ACCEPT` exits 0; a valid measured `DENY` exits 2. Its result does **not** prove host→pcc1 versus pcc1→pcc2 bootstrap parity, or fixed point. |
@@ -542,6 +542,19 @@ attempt leaves its files in place. The next attempt uses a fresh directory.
   `sampled_edits` matches edited function names to observed frames.
   The paths suggest checks. Confirm causality with a separate paired trial.
 
+Before you change anything, turn the sampled share of the function or family
+you want to change into a ceiling for its [candidate record](#record-a-performance-idea).
+
+```sh
+uv run --frozen python -m scripts.pcc_tune ceiling "$CAMPAIGN/$REVISION" --feature "$FEATURE" \
+    --owner "mapping" --removable 60 --evidence "$LINK"
+```
+
+It prints the `ceiling` block and returns 2 when even the whole saving stays
+below the 10% that a feature trial asks for. A trial with `--target` needs
+`--idea` with the name of that record and refuses one whose ceiling is missing
+or too low, before it builds anything.
+
 For a paired test set `PCC_PERF_HOME` outside the checkout. Run the first
 two commands at the baseline commit, then the third at the candidate commit
 after its checks. Omit `--archive` to build a runtime in the sealed source.
@@ -564,7 +577,7 @@ arms="$PCC_PERF_HOME/arms"
 # Under the process-tree guard with --no-performance-lock
 uv run --frozen python -m benchmarks.python.feature_trials \
     --base "$arms/base" --control "$arms/control" --trial "$arms/trial" \
-    --out "$RUN" --group "$GROUP" --feature "$FEATURE" --target "$FEATURE" --pairs 5
+    --out "$RUN" --group "$GROUP" --feature "$FEATURE" --target "$FEATURE" --idea "$IDEA" --pairs 5
 uv run --frozen python -m scripts.pcc_tune verify "$RUN/report.json" --target "$FEATURE"
 ```
 
@@ -620,6 +633,7 @@ source packets in `docs/research/unapplied-candidates`. Start a new file from
 | --- | --- |
 | `hypothesis` | What costs time now and why the change removes it |
 | `mechanism` | Every open idea names its `metric`, expected `direction` (`increase` or `decrease`) and smallest discriminating `probe`. |
+| `ceiling` | The most the idea can save on its `workload`: the `share_pct` its code costs now, the `removable_pct` of that and the `evidence`. Experiments need it. An open idea below 3% has to be combined or closed. |
 | `issue`, `paths`, `commits` | The owning issue, the files that change and full commit ids. Local commits are fine while the idea is open. |
 | `attempts` | One row per measured quantity. Every quantity is a cost, so `after` below `before` is better. `evidence` is a link or a repository path. |
 | `verdict` | `gain`, `loss` or `inconclusive`. Use `ineligible` when the host was too busy or a check failed. |
@@ -661,7 +675,9 @@ parallelism. Claim a speedup only from paired trials.
 ## Compare and replay performance trials
 
 Use trusted binaries. Each trial tests one named change against a base
-and a separate unchanged control. The driver writes the plan before it
+and a separate unchanged control. `--idea` names its
+[candidate record](#record-a-performance-idea), which has to show a ceiling of
+at least 3% first. The driver writes the plan before it
 runs any arm. Programs, inputs and compiler paths come from the live
 command. Saved JSON supplies no commands. Use a fresh output directory.
 
@@ -700,7 +716,7 @@ run_guarded_trial() {
         scripts/pcc_optimization_trials.py "$@" --output "$out/study"
 }
 run_guarded_trial "$PCC_PERF_HOME/shared" handler --workers 4 --rounds 1500 \
-    --base base --trial trial --control control --factor "Reuse dictionary entries"
+    --base base --trial trial --control control --factor "Reuse dictionary entries" --idea "$IDEA"
 ```
 
 The outer watchdog bounds time and tree RSS. The trial driver acquires the
@@ -722,7 +738,7 @@ For a Darwin arm64 frontend change, use
 under the outer guard with `--no-performance-lock`. Supply a mapping of
 `base`, `control` and `trial` to native compiler paths, the sealed source
 root, runtime archive, retained base `pcc2.pcc-codegen-plan`, a fresh
-output directory and a named `factor`. One invocation stops after preparing
+output directory, a named `factor` and the `idea` it belongs to. One invocation stops after preparing
 the deferred plan. Each arm must match every lifted tree, the export bytes,
 the replacement mapping and all ordered task assignments. The measurements
 exclude code generation and linking. Qualify emitted programs separately.
@@ -751,7 +767,7 @@ two compilers. A successful cold pair can supply them as pcc1 and pcc2.
 ```sh
 uv run --frozen python -m scripts.research.compare_codegen_routes \
     --compiler "$BASE/pcc1" --control "$BASE/pcc2" --trial "$NEW/pcc1" \
-    --stage-receipt "$RECEIPT" --factor "$CHANGE" --output "$OUT" "$@"
+    --stage-receipt "$RECEIPT" --factor "$CHANGE" --idea "$IDEA" --output "$OUT" "$@"
 ```
 
 Pass the manifests as positional arguments. Each serial replay must
@@ -844,7 +860,7 @@ Stop on any mismatch. Timed trials check the same hashes again.
 ```sh
 run_guarded_trial "$OUT/backend" emit --inputs "$INPUTS" --workers 6 \
     --base "$OLD/pcc1" --control "$OLD/pcc2" --trial "$NEW/pcc1" \
-    --factor "Reuse instruction classifications within each fragment"
+    --factor "Reuse instruction classifications within each fragment" --idea "$IDEA"
 ```
 
 The first clean emit group warms caches. The remaining accepted manifests

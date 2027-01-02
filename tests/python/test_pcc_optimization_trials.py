@@ -9,6 +9,9 @@ import pytest
 from scripts import pcc_optimization_trials as trials
 
 
+pytestmark = pytest.mark.usefixtures("priced_idea")
+
+
 def _stream(tmp_path, monkeypatch, rates, *, busy=(), probe=None, timeout=14400, quiet=None):
     """Run a predeclared stream. Access past its end fails the test."""
     monkeypatch.setattr(trials, "try_exclusive_file_lock", lambda _: contextlib.nullcontext(True))
@@ -32,6 +35,16 @@ def _stream(tmp_path, monkeypatch, rates, *, busy=(), probe=None, timeout=14400,
         with pytest.raises(ValueError, match="schema"):
             trials.audit(report)
     return report
+
+
+def test_no_trial_starts_on_an_idea_that_cannot_pay(tmp_path, monkeypatch):
+    def refuse(idea):
+        raise ValueError(f"{idea} can save at most 0.14%")
+
+    monkeypatch.setattr(trials.pcc_candidates, "admit", refuse)
+    with pytest.raises(ValueError, match="at most 0.14%"):
+        _stream(tmp_path, monkeypatch, [], quiet=lambda _: pytest.fail("waited"))
+    assert not (tmp_path / "trial").exists()
 
 
 def test_mechanism_precedes_all_quiet_waits_and_cannot_elect(tmp_path, monkeypatch, capsys):

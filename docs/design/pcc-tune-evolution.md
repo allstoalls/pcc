@@ -54,7 +54,9 @@ unseen application domains.
    against both controls on both cohorts, above the worst control noise,
    at least four of five pairs, and no resolved losses at any scale. Report
    other gains separately if this fails. The result is an instruction
-   count, without a claim about elapsed time.
+   count, without a claim about elapsed time. A run started after
+   January 2, 2027 also needs every one of these gains to reach
+   [1%](../performance-workflow.md#decide-whether-an-idea-is-worth-an-experiment).
 
 ### Second experiment, after the first transfer failure
 

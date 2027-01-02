@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if __package__ in (None, ""):
     sys.path.insert(0, str(ROOT))
 
-from scripts import paired_verdict, pcc_perf as perf, perf_host_load as host
+from scripts import paired_verdict, pcc_candidates, pcc_perf as perf, perf_host_load as host
 from scripts.file_lock import exclusive_file_lock, performance_lock_path, try_exclusive_file_lock
 from scripts.pcc_optimization_opportunities import duration, require
 
@@ -308,8 +308,8 @@ def choose(reports):
         trial = digest(plan["arms"]["trial"])
         require(factor not in choices and trial not in seen, "duplicate alternative")
         seen.add(trial)
-        # Only trial identity, hypothesis and changed source paths can vary.
-        shared = {k: v for k, v in plan.items() if k not in ("factor", "arms", "changed_files")}
+        # Only trial identity, hypothesis, its ceiling and changed source paths can vary.
+        shared = {k: v for k, v in plan.items() if k not in ("factor", "ceiling", "arms", "changed_files")}
         shared["arms"] = {k: v for k, v in plan["arms"].items() if k != "trial"}
         if reference is None:
             reference = canonical(shared)
@@ -438,11 +438,13 @@ def run(args, identity, measure, *, on_accepted=None, probe=None):
     require(args.pairs >= 5 and args.rounds > 0 and args.timeout > 0 and args.factor.strip(),
             "need a named factor, positive work and time, and at least five pairs")
     inputs = identity()
+    # The search for an arithmetic rule prices its proposals itself.
+    ceiling = None if args.case == "expression" else pcc_candidates.admit(getattr(args, "idea", None))
     plan = dict(case=args.case, factor=args.factor, pairs=args.pairs, rounds=args.rounds,
                 workers=args.workers, metrics=list(METRICS[args.case]), python=sys.version,
                 platform=platform.platform(), cpus=os.cpu_count(),
                 driver=[sha(__file__), sha(perf.__file__), sha(host.__file__), sha(paired_verdict.__file__)],
-                verdict_policy=paired_verdict.POLICY, **inputs)
+                verdict_policy=paired_verdict.POLICY, ceiling=ceiling, **inputs)
     if args.case in COMPILATIONS:
         plan["memory_policy"] = COMPILER_MEMORY_POLICY
     prior = None
@@ -537,6 +539,7 @@ def common(parser):
     for arm in ARMS:
         parser.add_argument("--" + arm, required=True)
     parser.add_argument("--factor", required=True, help="one hypothesis to test")
+    parser.add_argument("--idea", required=True, help="its candidate record, with the ceiling of what it can save")
     parser.add_argument("--pairs", type=int, default=5)
     parser.add_argument("--timeout", type=int, default=1800, help="admission deadline in seconds")
     parser.add_argument("--output", type=Path, required=True)

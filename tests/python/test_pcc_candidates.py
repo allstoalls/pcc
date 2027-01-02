@@ -5,12 +5,15 @@ import subprocess
 
 import pytest
 
-from scripts import pcc_candidates as candidates
+from scripts import pcc_candidates as candidates, worthwhile
 
 ATTEMPT = dict(date="2026-12-29", base="a" * 40, trial="b" * 40, workload="objects", metric="wall seconds",
                before=2.0, after=1.5, verdict="gain", evidence="https://example.org/run")
 ADOPTED = dict(schema=candidates.SCHEMA, hypothesis="Do less work", issue=1, paths=["pcc/runtime/py/x.py"],
                commits=["b" * 40], status="adopted", attempts=[ATTEMPT])
+OPEN = dict(ADOPTED, status="open", attempts=[], next="Time it on a quiet host",
+            mechanism=dict(metric="calls", direction="decrease", probe="one call"))
+CEILING = dict(workload="objects", share_pct=40, removable_pct=50, evidence="https://example.org/profile")
 
 
 def test_every_committed_record_is_valid():
@@ -54,6 +57,49 @@ def test_an_attempt_cannot_claim_more_than_it_measured(change, message):
 def test_each_state_needs_its_own_explanation(status, extra):
     with pytest.raises(ValueError, match="needs exactly"):
         candidates.validate(dict(ADOPTED, status=status, **extra))
+
+
+def test_an_experiment_starts_only_when_enough_can_be_saved():
+    records = {"priced": dict(OPEN, ceiling=CEILING), "unpriced": OPEN, "landed": dict(ADOPTED, ceiling=CEILING),
+               "closed": dict(ADOPTED, status="rejected", reason="No gain", reopen_when="Calls get hot",
+                              ceiling=CEILING)}
+    for record in records.values():
+        candidates.validate(record)
+    for name in ("priced", "landed"):
+        assert candidates.admit(name, 20, records=records) == dict(CEILING, idea=name, limit_pct=20)
+    for name, minimum, message in (("priced", 21, "at most 20.00% and this experiment asks for 21%"),
+                                   ("unpriced", 3, "has no ceiling"), ("closed", 3, "Calls get hot"),
+                                   ("unknown", 3, "no candidate record"), (None, 3, "--idea")):
+        with pytest.raises(ValueError, match=message):
+            candidates.admit(name, minimum, records=records)
+    assert "at most 20.00% of objects" in candidates.describe("priced", records["priced"])
+    assert "no ceiling yet" in candidates.describe("unpriced", OPEN)
+
+
+def test_an_idea_that_cannot_show_up_in_its_workload_is_closed_with_a_condition():
+    """tune-410 spent ten rounds on a scan with this share of the backend CPU."""
+    scan = dict(CEILING, share_pct=.39, removable_pct=35)
+    with pytest.raises(ValueError, match="at most 0.14%.*Combine it"):
+        candidates.validate(dict(OPEN, ceiling=scan))
+    fields = dict(reason="Too small", reopen_when="The scan costs 3% of the backend")
+    closed = {k: v for k, v in OPEN.items() if k != "next"} | fields | dict(status="rejected", ceiling=scan)
+    assert candidates.validate(closed)
+
+
+@pytest.mark.parametrize("change", [dict(share_pct=0), dict(share_pct=101), dict(removable_pct=True),
+                                    dict(share_pct=float("nan")), dict(evidence="docs/no-such-file.md"),
+                                    dict(workload=" "), dict(guess=1)])
+def test_a_ceiling_is_a_measured_share(change):
+    with pytest.raises(ValueError):
+        candidates.validate(dict(OPEN, ceiling=dict(CEILING, **change)))
+
+
+def test_the_smallest_gains_follow_what_each_measurement_can_show():
+    from scripts import pcc_instruction_ratchet as ratchet
+
+    assert worthwhile.COUNT_PCT == ratchet.FLOOR_PCT < worthwhile.PROGRAM_PCT < worthwhile.OPERATION_PCT
+    assert worthwhile.reaches(100, 90, 10) and not worthwhile.reaches(100000, 90001, 10)
+    assert not worthwhile.reaches(4523543509, 4521151767, worthwhile.COUNT_PCT)  # the tune-409 endpoint
 
 
 def test_find_by_words_path_and_state(tmp_path):

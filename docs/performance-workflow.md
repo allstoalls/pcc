@@ -49,6 +49,27 @@ about every second harmless change shows a loss somewhere. A suspected loss
 blocks the change until [fresh pairs](development-tools.md#find-and-revisit-python-bottlenecks)
 have looked at it again.
 
+## Decide whether an idea is worth an experiment
+
+Before you write the change, estimate the most it can save. That ceiling is
+the share of the workload that the changed code costs, times the part of that
+cost the change removes. Put both into the [candidate record](development-tools.md#record-a-performance-idea)
+with a link to the profile. No controlled trial starts without them.
+
+| What is measured | Smallest gain that counts | Used by |
+| --- | ---: | --- |
+| Time of one operation or one algorithm alone | 10% | Python feature trials, the register scan study |
+| Time of a whole program, worker or build | 3% | Every other controlled trial, as the ceiling its idea needs |
+| Retired instructions of whole programs | 1% | Policy evolution, the [instruction check](development-tools.md#check-ordinary-programs-for-a-slowdown) |
+
+[One table](../scripts/worthwhile.py) holds these numbers. A count of instructions
+resolves a change of a few hundredths of a percent, and enough pairs resolve almost
+anything. A resolved gain below its line is recorded and not adopted.
+An idea whose ceiling lies below the line is combined with related work, or closed
+with the condition that would make it larger. The evolving experiments measure
+their own ceiling first and stop before the first round, or before the first blind
+input, when it is too low.
+
 ## Decide whether to measure
 
 - Start with the smallest case that can contradict the proposed mechanism.
@@ -113,8 +134,8 @@ Agents change from one session to the next. The repository has to remember for t
 - Use sealed arms under `PCC_PERF_HOME`. Require CPython parity for every primitive. Start with `prim` to
   localize time, allocations and scalability. For commands and output interpretation see
   [pcc_perf.py](../scripts/pcc_perf.py).
-- Estimate the gain on the target workload (owner share × removable fraction) before implementing. Skip
-  candidates below host noise (typically 3%), combine related changes or stop when the profile is flat.
+- Estimate the [ceiling](#decide-whether-an-idea-is-worth-an-experiment) on the target workload before
+  implementing. Skip candidates below 3%, combine related changes or stop when the profile is flat.
   Microbenchmark uncertain mechanisms first.
 - Compare sealed same-input arms with at least five alternating pairs and an unchanged control
   (`--control-arm`, a second base build). Report medians, pair wins and control noise. Claim a gain or loss

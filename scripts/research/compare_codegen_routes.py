@@ -110,7 +110,7 @@ def totals(runs):
              ("peak_footprint_bytes", max))}
 
 
-def compare_compilers(compilers, receipt, manifests, output, *, factor, pairs=5, replay=None, timeout=2400):
+def compare_compilers(compilers, receipt, manifests, output, *, factor, idea, pairs=5, replay=None, timeout=2400):
     """Hold AST, exports, module assignment and both expected artifacts fixed.
 
     The outer sampler enforces a bound on the tree. The trial driver owns
@@ -181,7 +181,7 @@ def compare_compilers(compilers, receipt, manifests, output, *, factor, pairs=5,
             raise ValueError("inputs changed during worker replay")
         return frozen
 
-    args = argparse.Namespace(case="codegen", workers=1, factor=factor, rounds=1, pairs=pairs,
+    args = argparse.Namespace(case="codegen", workers=1, factor=factor, idea=idea, rounds=1, pairs=pairs,
                               timeout=timeout, output=output / "study", replay=replay)
     return trials.run(args, sealed, batch)
 
@@ -227,16 +227,17 @@ def main():
     parser.add_argument("--control", type=Path)
     parser.add_argument("--trial", type=Path)
     parser.add_argument("--factor")
+    parser.add_argument("--idea", help="candidate record with the ceiling of what the change can save")
     parser.add_argument("--replay", type=Path)
     parser.add_argument("manifests", nargs="+", type=Path)
     args = parser.parse_args()
-    if args.control or args.trial or args.factor or args.replay:
-        if not (args.control and args.trial and args.factor):
-            parser.error("compiler comparison needs --control, --trial and --factor")
+    if args.control or args.trial or args.factor or args.idea or args.replay:
+        if not (args.control and args.trial and args.factor and args.idea):
+            parser.error("compiler comparison needs --control, --trial, --factor and --idea")
         report = compare_compilers(
             dict(base=args.compiler.resolve(), control=args.control.resolve(), trial=args.trial.resolve()),
             args.stage_receipt.resolve(), [p.resolve() for p in args.manifests], args.output.resolve(),
-            factor=args.factor, pairs=args.pairs, replay=args.replay,
+            factor=args.factor, idea=args.idea, pairs=args.pairs, replay=args.replay,
         )
         print(json.dumps(report["result"]))
         return

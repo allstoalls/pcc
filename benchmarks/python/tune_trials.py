@@ -7,9 +7,9 @@ import math
 import re
 
 from benchmarks.python import feature_costs as costs, feature_trials as runner
-from scripts import paired_verdict, pcc_optimization_trials as trials
+from scripts import paired_verdict, pcc_optimization_trials as trials, worthwhile
 
-DEFAULT_IMPROVEMENT_PCT = 10
+DEFAULT_IMPROVEMENT_PCT = worthwhile.OPERATION_PCT
 
 
 def _require(value, message):
@@ -136,11 +136,8 @@ def verdict(report, target, threshold=DEFAULT_IMPROVEMENT_PCT, recheck=None):
     row = selected[0]
     primary = row["comparison"]
     losses, cleared = confirmed_losses(report, results, recheck)
-    # Compare the medians directly. For example, 100 * (1 - 90 / 100)
-    # falls just below 10 even though the elapsed time fell by exactly 10%.
-    saved = primary["base"] - primary["trial"]
-    meets_target = 100 * saved >= threshold * primary["base"]
-    passed = not losses and primary["verdict"] == "gain" and meets_target
+    passed = (not losses and primary["verdict"] == "gain"
+              and worthwhile.reaches(primary["base"], primary["trial"], threshold))
     return dict(passed=passed, losses=losses, cleared_losses=cleared, maximum_background_percent=peak,
                 threshold=threshold, primary=primary, time=row["ns_per_iteration"])
 

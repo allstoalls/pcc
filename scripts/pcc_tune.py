@@ -15,7 +15,7 @@ from statistics import median
 import sys
 
 from benchmarks.python import feature_costs as costs, feature_report, tune_survey, tune_trials
-from scripts import pcc_candidates as candidates, pcc_optimization_trials as trials
+from scripts import pcc_candidates as candidates, pcc_optimization_trials as trials, worthwhile
 from scripts.file_lock import performance_lock_path
 
 SCHEMA = "pcc.tune.survey.v1"
@@ -323,6 +323,24 @@ def show(now):
         print(item["owner"], item["operations"], f'{item["ceiling_ns"]:.1f} ns ceiling')
 
 
+def ceiling(args):
+    """Turn a sampled share into the ceiling that a candidate record needs."""
+    data = _read(args.directory)
+    found = [owner for view in data["shared"].values() for owner in view
+             if owner["owner"] == args.owner and args.feature in owner["contributors"]]
+    if not found:
+        raise ValueError(f"no sample of {args.owner} under {args.feature}")
+    share = round(100 * found[0]["contributors"][args.feature]["share"], 2)
+    limit = worthwhile.ceiling(share, args.removable)
+    size = data["identity"]["settings"]["size"] * 16
+    print(json.dumps(dict(workload=f"{args.feature}, n={size}, pcc0 self, {data['identity']['platform']}",
+                          share_pct=share, removable_pct=args.removable, evidence=args.evidence), indent=1))
+    print(f"{args.owner} can save at most {limit:.2f}% of {args.feature}. "
+          f"A trial asks for {worthwhile.OPERATION_PCT}%.", file=sys.stderr)
+    if limit < worthwhile.OPERATION_PCT:
+        raise SystemExit(2)
+
+
 def advance(args):
     """Advance only after the new survey has passed all checks."""
     directory = args.campaign.resolve()
@@ -400,6 +418,13 @@ def main(argv=None):
     review = commands.add_parser("review")
     review.add_argument("directory", type=Path)
     review.set_defaults(action=lambda args: show(_read(args.directory)))
+    limit = commands.add_parser("ceiling", help="what an idea can save, for its candidate record")
+    limit.add_argument("directory", type=Path, help="a survey with a sample of the feature")
+    limit.add_argument("--feature", required=True)
+    limit.add_argument("--owner", required=True, help="family or symbol as the survey lists it")
+    limit.add_argument("--removable", type=float, default=100, help="percent of the owner that the idea removes")
+    limit.add_argument("--evidence", required=True, help="link or repository path of the sample")
+    limit.set_defaults(action=ceiling)
     arm = commands.add_parser("freeze", help="seal HEAD for a feature trial under PCC_PERF_HOME")
     arm.add_argument("name")
     source = arm.add_mutually_exclusive_group()

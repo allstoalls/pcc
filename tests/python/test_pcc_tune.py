@@ -140,6 +140,24 @@ def test_each_sample_has_one_owner_per_view():
         tune.shared_costs(data, {"core.first": {"bad": -3}})
 
 
+def test_a_sampled_share_becomes_the_ceiling_of_a_record(monkeypatch, capsys):
+    from scripts import pcc_candidates
+
+    data = panel()
+    data["identity"]["settings"] = dict(size=64)
+    data["shared"] = tune.shared_costs(data["measurements"], {"core.second": {"loop;py_dict_get": 45, "loop;other": 5}})
+    monkeypatch.setattr(tune, "_read", lambda _: data)
+    args = ["ceiling", "survey", "--feature", "core.second", "--evidence", "https://example.org/sample"]
+    tune.main([*args, "--owner", "py_dict_get", "--removable", "50"])
+    record = json.loads(capsys.readouterr().out)
+    assert pcc_candidates._ceiling(record) == 45 and record["workload"].startswith("core.second, n=1024")
+    with pytest.raises(SystemExit) as small:
+        tune.main([*args, "--owner", "mapping", "--removable", "11"])
+    assert small.value.code == 2 and "at most 9.90%" in capsys.readouterr().err
+    with pytest.raises(ValueError, match="no sample"):
+        tune.main([*args, "--owner", "py_str_find"])
+
+
 def test_offline_review_detects_a_changed_report(tmp_path, monkeypatch):
     report = survey()
     monkeypatch.setattr(tune.costs, "groups", lambda: REGISTRY)

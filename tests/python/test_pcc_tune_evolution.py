@@ -181,6 +181,11 @@ def test_independent_controls_and_small_size_veto():
     samples = {f"{label}-{n}": deepcopy(rows) for label in ("training", "holdout")
                for n in native.SCALES}
     assert native.verdict(samples, 5)["instruction_transfer"]
+    small = deepcopy(samples)
+    for row in small["holdout-16"]:
+        row["counts"] = {arm: 991 if arm == "learned" else 1000 for arm in native.ARMS}
+    assert not native.verdict(small, 5)["instruction_transfer"]
+    assert native.verdict(small, 5, None)["instruction_transfer"]  # sealed before there was a minimum
     for row in samples["holdout-1"]:
         row["counts"]["fixed"] = row["counts"]["fixed_control"] = 75
     assert not native.verdict(samples, 5)["instruction_transfer"]

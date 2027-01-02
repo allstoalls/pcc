@@ -256,6 +256,7 @@ def test_runtime_pairs_require_independent_builds_and_equal_work(tmp_path, monke
     assert (out / "plan.json").is_file() and (out / "report.json").is_file()
 
 
+@pytest.mark.usefixtures("priced_idea")
 @pytest.mark.parametrize("fault", [
     "", "image", "execution", "control", "samefile", "mutable", "new_input", "failed", "tree_limit",
 ])
@@ -339,7 +340,7 @@ def test_ordinary_compile_trials_keep_work_and_inputs_identical(tmp_path, monkey
         with pytest.raises((ValueError, RuntimeError)) if fault else nullcontext():
             report = user.compare_compilers(
                 script, compilers, root, archive, reference, out,
-                factor="workers", arguments=("-V",), timeout=30, rss_limit=100000,
+                factor="workers", idea="workers", arguments=("-V",), timeout=30, rss_limit=100000,
             )
     finally:
         source.chmod(0o755)

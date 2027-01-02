@@ -75,6 +75,7 @@ def test_original_sidecar_requires_its_own_index_and_no_libpython(tmp_path):
             routes.inputs(module["manifest"])
 
 
+@pytest.mark.usefixtures("priced_idea")
 def test_compiler_trials_check_both_phases_and_reject_a_changed_control(tmp_path, monkeypatch):
     module = frozen(tmp_path)
     source = tmp_path / "logic.py"
@@ -112,7 +113,8 @@ def test_compiler_trials_check_both_phases_and_reject_a_changed_control(tmp_path
                     pco=hashes[str(item["pco"])], pidx=hashes[str(item["pidx"])])
 
     monkeypatch.setattr(routes, "measure", measure)
-    report = routes.compare_compilers(compilers, receipt, [manifest], tmp_path / "out", factor="read")
+    report = routes.compare_compilers(compilers, receipt, [manifest], tmp_path / "out", factor="read",
+                                      idea="reads")
     assert len(calls) == 3 * (1 + 5)
     assert routes.trials.audit(report)["selected"] == "trial"
     for field in ("pidx", "pco", "phases"):
@@ -122,4 +124,5 @@ def test_compiler_trials_check_both_phases_and_reject_a_changed_control(tmp_path
             routes.trials.evaluate(report["plan"], invalid)
     compilers["control"].write_text("changed")
     with pytest.raises(ValueError, match="matching control"):
-        routes.compare_compilers(compilers, receipt, [manifest], tmp_path / "other", factor="read")
+        routes.compare_compilers(compilers, receipt, [manifest], tmp_path / "other", factor="read",
+                                 idea="reads")

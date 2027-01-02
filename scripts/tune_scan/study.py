@@ -10,9 +10,8 @@ from pathlib import Path
 import platform
 from statistics import median
 import sys
-import time
 
-from scripts import pcc_optimization_trials as trials
+from scripts import pcc_optimization_trials as trials, worthwhile
 from scripts.pcc_optimization_opportunities import require
 from . import algorithms, check, workload
 from .algorithms import Scan, materialize, source
@@ -96,13 +95,25 @@ def summarize(samples, metric):
     return trials._score([s["rows"] for s in samples[1:]], metric)
 
 
-def verdict(train, samples, emissions):
+def scan_share(entries):
+    """Percent of the backend CPU that removing the whole scan would save."""
+    scan = backend = 0
+    for entry in entries:
+        _, metrics, jobs = workload.emit(entry, algorithms.ORIGINAL, capture=True)
+        scan += workload.replay_batch(algorithms.ORIGINAL, jobs)
+        backend += metrics["cpu_ns"]
+    return dict(scan_cpu_ns=scan, backend_cpu_ns=backend, percent=100 * scan / backend)
+
+
+def verdict(train, samples, emissions, minimum=worthwhile.OPERATION_PCT):
     score = summarize(samples, "scan_cpu_ns")
     reasons = []
     if not train["training_gain"]:
         reasons.append("training")
     if score["verdict"] != "gain":
         reasons.append("blind scan")
+    elif not worthwhile.reaches(score["base"], score["trial"], minimum):
+        reasons.append("gain below minimum")
     # This single complete backend observation is a conservative veto only.
     if emissions["trial"]["cpu_ns"] * 100 > 110 * max(
             emissions[k]["cpu_ns"] for k in ("base", "control")):
@@ -221,9 +232,18 @@ def run(context, out):
     plan = dict(schema=SCHEMA, inputs=identity, reference=trials.digest(algorithms.SOURCE),
                 versions=versions(),
                 roles=[[j[0] for j in cohort] for cohort in (train, blind, held)],
-                width=WIDTH, rounds=ROUNDS, pairs=PAIRS)
+                width=WIDTH, rounds=ROUNDS, pairs=PAIRS, minimum_gain_pct=worthwhile.OPERATION_PCT,
+                minimum_share_pct=worthwhile.PROGRAM_PCT)
     out.mkdir()
     trials._save(out / "plan.json", plan)
+    # Price the whole scan on the training modules before evolving any of it.
+    with trials.performance_lock():
+        share = scan_share(train)
+    if share["percent"] < worthwhile.PROGRAM_PCT:
+        trials._save(out / "stopped.json", dict(plan=plan, share=share, reason="ceiling_below_minimum"))
+        print(f"The scan costs {share['percent']:.2f}% of the backend CPU. Removing all of it saves less than "
+              f"{worthwhile.PROGRAM_PCT}%, so no round was run.", flush=True)
+        return
     edge_cases = check.references(check.edges())
     parent = Scan()
     seen = {parent}
@@ -243,7 +263,7 @@ def run(context, out):
     measurements = group_measurements(held, first, parent, summary["reference"], out)
     require(workload.inputs(context)[1] == identity and plan["versions"] == versions(),
             "compiler inputs changed during study")
-    report = dict(plan=plan, history=results, endpoint=summary, backend=measurements,
+    report = dict(plan=plan, share=share, history=results, endpoint=summary, backend=measurements,
                   first=asdict(first), tenth=asdict(parent), chain=chain)
     from .audit import check_receipt
     check_receipt(report, trials.digest(report))

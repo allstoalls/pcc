@@ -53,6 +53,7 @@ def test_staging_preserves_the_original_and_charges_both_phases(tmp_path, monkey
     assert captured and original == manifest.read_bytes()
 
 
+@pytest.mark.usefixtures("priced_idea")
 @pytest.mark.parametrize("retained", [False, True])
 def test_frozen_control_routing_and_rejection_of_changed_evidence(tmp_path, monkeypatch, retained):
     module = frozen(tmp_path)

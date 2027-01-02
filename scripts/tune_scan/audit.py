@@ -6,9 +6,15 @@ from dataclasses import asdict
 import json
 from statistics import median
 
-from scripts import pcc_optimization_trials as trials
+from scripts import pcc_optimization_trials as trials, worthwhile
 from scripts.pcc_optimization_opportunities import require
 from . import algorithms, study
+
+
+# The implementation that made benchmarks/results/tune-410. It asked for no
+# smallest gain and did not price the scan first. The programs it generated,
+# its roles and its scores are still recomputed here.
+WITHOUT_MINIMUM = "070765699f2d0f376b9f693c60fd0b2d70516306ac41c9e6af2dd033fa78a28c"
 
 
 def check_receipt(report, seal):
@@ -17,7 +23,13 @@ def check_receipt(report, seal):
     require(plan["schema"] == study.SCHEMA and plan["rounds"] == study.ROUNDS
             and plan["pairs"] == study.PAIRS and plan["width"] == study.WIDTH
             and plan["reference"] == trials.digest(algorithms.SOURCE), "wrong study")
-    require(plan["versions"] == study.versions(), "study implementation changed")
+    minimum = 0 if trials.digest(plan["versions"]) == WITHOUT_MINIMUM else worthwhile.OPERATION_PCT
+    if minimum:
+        require(plan["versions"] == study.versions(), "study implementation changed")
+        share = report["share"]
+        require(plan["minimum_gain_pct"] == minimum and plan["minimum_share_pct"] == worthwhile.PROGRAM_PCT
+                and share["percent"] == 100 * share["scan_cpu_ns"] / share["backend_cpu_ns"]
+                and share["percent"] >= worthwhile.PROGRAM_PCT, "the study was not worth starting")
     modules = dict(plan["inputs"]["modules"])
     deck = [(name, None, sha) for name, sha in modules.items()]
     roles = [[e[0] for e in group] for group in study.split(deck)]
@@ -46,7 +58,7 @@ def check_receipt(report, seal):
         index = min(range(1, len(prices)), key=lambda i: prices[i])
         require(train["proposed"] == index and row["challenger"] == asdict(candidates[index])
                 and train["training_gain"] == (prices[index] < prices[0]), "proposal changed")
-        decision = study.verdict(train, row["samples"], row["emissions"])
+        decision = study.verdict(train, row["samples"], row["emissions"], minimum)
         if decision["promote"]:
             parent = candidates[index]
         require(row["decision"] == decision and row["retained"] == asdict(parent),

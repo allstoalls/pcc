@@ -58,6 +58,20 @@ chosen after inspecting the results.
    early stops and replay. Report the 10% Python feature threshold
    separately. Never infer elapsed gains from instruction counts.
 
+## Smallest gain
+
+The recorded run accepted any resolved saving. Its endpoint passed with 0.0529%
+fewer instructions. A campaign started after January 2, 2027 promotes a
+challenger, and passes an endpoint, only when the 16n count falls by at least
+[1%](../performance-workflow.md#decide-whether-an-idea-is-worth-an-experiment).
+Of its four promotions only the first reaches that.
+
+Each round also records `headroom_pct`, what the cheapest known plan of every
+training program would save together. No ranking among those tried can save more.
+Below 1% the campaign writes `stopped.json` and opens no blind input. Recomputed
+for the recorded run the headroom lies between 2.33% and 3.44%, so this would not
+have stopped it. The missing part is a ranking that finds more of those savings.
+
 ## Execution
 
 Use the pinned CPython 3.15.3 and the recorded source revision. Run under

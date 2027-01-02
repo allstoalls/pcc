@@ -10,6 +10,9 @@ from scripts import pcc_optimization_trials as trials
 from scripts.research import screen_codegen_trials as reader
 
 
+pytestmark = pytest.mark.usefixtures("priced_idea")
+
+
 def experiment(tmp_path, monkeypatch, *, case="pool", times=(80, 80, 80, 90),
                rss=(5,) * 4, tree=(9,) * 4):
     monkeypatch.setattr(trials, "_quiet", lambda _: [0, 0, 0])

@@ -61,6 +61,15 @@ compiler settings and installed binaries stay unchanged.
   A busy observation cannot qualify elapsed speed. Deploying a winner
   requires a distinct review and qualification on the native compiler.
 
+A study started after January 2, 2027 prices the scan first. It adds up the scan
+and the backend CPU on the ten training modules and runs no round when the
+whole scan costs less than 3%. It writes the two sums to `stopped.json`. A
+promotion also needs a blind gain of at least
+[10%](../performance-workflow.md#decide-whether-an-idea-is-worth-an-experiment).
+The recorded study had neither rule. Its scan cost 0.24% to 0.61% of the
+backend CPU on the blind module of each round, so today it would stop before
+the first one. Audit still checks its receipt by the rules it ran with.
+
 Use CPython 3.15.3, Darwin arm64 and the coordinator's process-tree guard
 with `--no-performance-lock`. The study takes the shared lock itself.
 Use an unused output directory.

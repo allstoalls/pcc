@@ -114,7 +114,8 @@ def _measure(compiler, source, runtime, directory, sources, rss_limit, timeout):
                 objects=outputs), load
 
 
-def compare(compilers, source, runtime, baseline_plan, out, *, factor, pairs=5, timeout=600, rss_limit=16 << 30):
+def compare(compilers, source, runtime, baseline_plan, out, *, factor, idea, pairs=5, timeout=600,
+            rss_limit=16 << 30):
     """Measure isolated plan generation, excluding deferred workers and linking."""
     require(sys.platform == "darwin" and set(compilers) == set(trials.ARMS), "expected three Darwin arms")
     require(all(p.is_absolute() for p in (*compilers.values(), source, runtime, baseline_plan, out))
@@ -137,7 +138,7 @@ def compare(compilers, source, runtime, baseline_plan, out, *, factor, pairs=5, 
                     observer=[trials.sha(p) for p in (__file__, capture.__file__, sampler.__file__, deferred.__file__)],
                     objects=products(baseline_plan, compilers["base"], runtime, source, sources))
 
-    args = argparse.Namespace(case="frontend", workers="auto", factor=factor, rounds=1, pairs=pairs,
+    args = argparse.Namespace(case="frontend", workers="auto", factor=factor, idea=idea, rounds=1, pairs=pairs,
                               timeout=timeout * 3 * (pairs + 2), output=out, replay=None)
     return trials.run(args, identity, lambda arm, path: _measure(
         compilers[arm], source, runtime, path, sources, rss_limit, timeout,

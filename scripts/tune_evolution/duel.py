@@ -8,7 +8,7 @@ from statistics import median
 from benchmarks import bench_pcc_tune_policy as compiler
 from benchmarks import bench_pcc_user as user
 from scripts import pcc_optimization_plan as plan
-from scripts import pcc_optimization_trials as trials
+from scripts import pcc_optimization_trials as trials, worthwhile
 from scripts.pcc_optimization_opportunities import require
 from . import campaign, corpus, native
 
@@ -113,8 +113,11 @@ def decide(cost_delta, images, profiles, summary):
         failed.append("same_images")
     if cost_delta >= 0:
         failed.append("no_loop_gain")
-    if summary[LARGEST]["instructions"]["verdict"] != "gain":
+    count = summary[LARGEST]["instructions"]
+    if count["verdict"] != "gain":
         failed.append("no_resolved_count_gain")
+    elif not worthwhile.reaches(count["base"], count["trial"], worthwhile.COUNT_PCT):
+        failed.append("count_gain_below_minimum")
     if any(s["instructions"]["verdict"] == "loss" for s in summary.values()):
         failed.append("count_regression")
     if any(images["trial"][k]["text_bytes"] > images["base"][k]["text_bytes"] for k in SCALES):

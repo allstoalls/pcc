@@ -22,6 +22,11 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+if __package__ in (None, ""):
+    sys.path.insert(0, str(ROOT))
+
+from scripts import worthwhile
+
 RECORDS = ROOT / "benchmarks" / "candidates"
 PACKETS = ROOT / "docs" / "research" / "unapplied-candidates"
 SCHEMA = "pcc.improvement_candidate.v1"
@@ -32,6 +37,7 @@ STATES = {
     "rejected": {"reason", "reopen_when"},
 }
 COMMON = {"schema", "hypothesis", "issue", "paths", "commits", "status", "attempts"}
+CEILING = {"workload", "share_pct", "removable_pct", "evidence"}
 ATTEMPT = {"date", "base", "trial", "workload", "metric", "before", "after", "verdict", "evidence"}
 # An ineligible measurement stays visible and can never support a decision.
 VERDICTS = ("gain", "loss", "inconclusive", "ineligible")
@@ -52,6 +58,19 @@ def _commit(value):
     require(isinstance(value, str) and re.fullmatch(r"[0-9a-f]{40}", value), f"not a full commit id: {value}")
 
 
+def _evidence(row):
+    require(_text(row, "evidence").startswith("https://") or (ROOT / row["evidence"]).exists(),
+            f"evidence not found: {row['evidence']}")
+
+
+def _ceiling(row):
+    """The estimate that decides whether an idea is worth an experiment."""
+    require(isinstance(row, dict) and row.keys() == CEILING, f"a ceiling needs exactly {sorted(CEILING)}")
+    _text(row, "workload")
+    _evidence(row)
+    return worthwhile.ceiling(row["share_pct"], row["removable_pct"])
+
+
 def _attempt(row):
     require(isinstance(row, dict) and ATTEMPT <= row.keys() <= ATTEMPT | {"note"},
             f"an attempt needs {sorted(ATTEMPT)} and an optional note")
@@ -60,8 +79,7 @@ def _attempt(row):
     _commit(row["trial"])
     for key in ("workload", "metric", *(["note"] if "note" in row else [])):
         _text(row, key)
-    require(_text(row, "evidence").startswith("https://") or (ROOT / row["evidence"]).exists(),
-            f"evidence not found: {row['evidence']}")
+    _evidence(row)
     before, after = row["before"], row["after"]
     require(all(type(v) in (int, float) and math.isfinite(v) and v > 0 for v in (before, after)),
             "before and after must be positive costs")
@@ -78,6 +96,12 @@ def validate(record):
     expected = COMMON | STATES[state]
     if "mechanism" in record or state == "open":
         expected = expected | {"mechanism"}
+    if "ceiling" in record:
+        expected = expected | {"ceiling"}
+        limit = _ceiling(record["ceiling"])
+        require(state != "open" or limit >= worthwhile.PROGRAM_PCT,
+                f"at most {limit:.2f}% of the workload can be saved and {worthwhile.PROGRAM_PCT}% is the least "
+                "that counts. Combine it with related work, or close it and name what would make it larger")
     require(record.keys() == expected, f"{state} needs exactly {sorted(expected)}")
     if "mechanism" in record:
         mechanism = record["mechanism"]
@@ -114,6 +138,20 @@ def load(directory=RECORDS):
     return records
 
 
+def admit(slug, minimum=worthwhile.PROGRAM_PCT, records=None):
+    """Return the ceiling that lets an experiment start, or say what is missing."""
+    require(slug, "name the candidate record of this experiment with --idea")
+    records = load() if records is None else records
+    require(slug in records, f"no candidate record {slug} in {RECORDS.relative_to(ROOT)}")
+    record = records[slug]
+    require(record["status"] != "rejected", f"{slug} stays closed until: {record.get('reopen_when')}")
+    require("ceiling" in record, f"{slug} has no ceiling. Profile the workload and record what share of it "
+                                 "the changed code costs, before spending an experiment on it")
+    limit = _ceiling(record["ceiling"])
+    require(limit >= minimum, f"{slug} can save at most {limit:.2f}% and this experiment asks for {minimum}%")
+    return dict(record["ceiling"], idea=slug, limit_pct=limit)
+
+
 def find(records, words, *, path=None, status=None):
     """Every word has to occur. A path also matches the directory that contains it."""
     for name, record in records.items():
@@ -138,6 +176,12 @@ def describe(name, record):
     if "mechanism" in record:
         m = record["mechanism"]
         lines.append(f"  {m['direction']} {m['metric']} on {m['probe']}")
+    if "ceiling" in record:
+        c = record["ceiling"]
+        lines.append(f"  saves at most {_ceiling(c):.2f}% of {c['workload']}: "
+                     f"{c['share_pct']:g}% is its share and {c['removable_pct']:g}% of that can go")
+    elif record["status"] == "open":
+        lines.append("  no ceiling yet: measure its share of the workload before an experiment")
     for row in record["attempts"]:
         change = 100 * (row["after"] / row["before"] - 1)
         lines.append(f"  {row['date']} {row['workload']}: {row['metric']} {row['before']:g} -> {row['after']:g} "
@@ -173,6 +217,9 @@ def main(argv=None):
             check_landed(records)
             counts = ", ".join(f"{sum(r['status'] == s for r in records.values())} {s}" for s in STATES)
             print(f"{len(records)} candidates: {counts}")
+            unknown = [name for name, r in records.items() if r["status"] == "open" and "ceiling" not in r]
+            if unknown:
+                print("no ceiling yet, no experiment can start:", *unknown)
             return 0
     except ValueError as error:
         print(error, file=sys.stderr)

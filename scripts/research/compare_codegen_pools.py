@@ -19,6 +19,7 @@ from scripts.research import compare_codegen_routes as routes
 from scripts.research.compare_bootstrap_workers import read_workers
 
 ROOT = Path(__file__).resolve().parents[2]
+IDEA = "packed-native-worker"
 
 
 def _launch(compiler, out, width):
@@ -151,7 +152,7 @@ def compare(compiler, control, receipt, manifests, out, *, trial=None, width=6, 
     expected = None
     probe_modules = []
     if trial is not None:
-        expected = pcc_candidates.load()["packed-native-worker"]["mechanism"]
+        expected = pcc_candidates.load()[IDEA]["mechanism"]
         require(expected["metric"] == "unused_worker_ms", "worker probe metric changed")
         paths = probe_manifests or (manifests if len(manifests) == 4 else ())
         require(all(path.is_absolute() for path in paths), "need absolute probe manifests")
@@ -228,7 +229,7 @@ def compare(compiler, control, receipt, manifests, out, *, trial=None, width=6, 
         return dict(_worker_probe(rows), modules=names)
 
     factor = "native packing with retained index" if retain else "native direct packed output"
-    args = argparse.Namespace(case="pool", workers=width, factor=factor,
+    args = argparse.Namespace(case="pool", workers=width, factor=factor, idea=IDEA,
                               rounds=1, pairs=pairs, timeout=timeout, output=out / "study", replay=replay)
     return trials.run(args, checked, measure, probe=probe if expected else None)
 

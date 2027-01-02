@@ -200,6 +200,13 @@
       "note": "One observation per local patched revision. Both pairs reproduced their compiler images with no fallback. Background CPU was 64.97% and 31.27% in Stage2. No speed verdict."
     }
   ],
-  "status": "open",
-  "next": "Keep the production allocator. Compare the same frozen endpoints with a control on an idle host before considering promotion. The full native runs on a busy host do not establish the effect of the scan."
+  "ceiling": {
+    "workload": "PIDX to packed object of 16 held-out compiler modules, host pcc0, Darwin arm64",
+    "share_pct": 0.39,
+    "removable_pct": 34.89,
+    "evidence": "benchmarks/results/tune-410/README.md"
+  },
+  "status": "rejected",
+  "reason": "The scan is 0.39% of the backend CPU. The best of sixty programs saves 0.14% of it, which no build can show. The production allocator stays.",
+  "reopen_when": "The scan costs at least 3% of the backend CPU on compiler modules, or a different allocation shortens the emitted code."
 }

@@ -170,7 +170,9 @@ at launch and the report records the requested names. A focused run only
 qualifies the selected cases. Omit the option to measure the whole group.
 
 When one feature is the objective and the others are controls, name it
-with `--target`. Tune checks each complete pair against the warmup answers
+with `--target` and give its [candidate record](../../docs/development-tools.md#record-a-performance-idea)
+with `--idea`. The record has to show that the change can save at least 10%
+of this operation. Tune checks each complete pair against the warmup answers
 and uses the largest size for the remaining win count. A clear adverse
 trend at a smaller size also returns the target for diagnosis. Without
 a target it waits until every selected feature has a stop reason. The

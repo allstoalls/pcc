@@ -524,7 +524,7 @@ def _compile_application(compiler, script, root, archive, directory, timeout, rs
                 peak_processes=tree["peak_process_count"]), load, binary
 
 
-def compare_compilers(script, compilers, root, archive, reference, out, *, factor,
+def compare_compilers(script, compilers, root, archive, reference, out, *, factor, idea,
                       arguments=(), libraries=None, pairs=5, timeout=1800, rss_limit=15 << 30):
     """Compare ordinary pcc1 builds of a sealed application to a checked pcc0 image.
 
@@ -597,7 +597,7 @@ def compare_compilers(script, compilers, root, archive, reference, out, *, facto
         metrics.update(objects={"application": trials.sha(binary)}, answer=trials.digest(expected))
         return metrics, load
 
-    args = argparse.Namespace(case="application", workers="auto", factor=factor, rounds=1,
+    args = argparse.Namespace(case="application", workers="auto", factor=factor, idea=idea, rounds=1,
                               pairs=pairs, timeout=timeout * 3 * (pairs + 2), output=out, replay=None)
     return trials.run(args, identity, measure_one)
 

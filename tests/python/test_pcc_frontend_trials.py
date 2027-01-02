@@ -101,6 +101,7 @@ def test_distinct_directories_must_agree_on_real_handoffs(prepared, file):
         )
 
 
+@pytest.mark.usefixtures("priced_idea")
 def test_frontend_comparison_measures_triples_and_vetoes_memory_growth(tmp_path, prepared, monkeypatch):
     args = argparse.Namespace(case="frontend", workers="auto", pairs=5, factor="precompute readers",
                               rounds=1, output=tmp_path / "trial", replay=None, timeout=90)

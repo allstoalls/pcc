@@ -459,6 +459,10 @@ def test_resume_feature_queue_after_load_stop(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="program bytes"):
         runner.compare(roots, tmp_path / "bad", resume=first, **options)
     image.write_bytes(b"new")
+    # A change can only be accepted on its target, and that needs a priced idea.
+    with pytest.raises(ValueError, match="--idea"):
+        runner.compare(roots, tmp_path / "target", target=names[0], resume=first, **options)
+    assert not (tmp_path / "target").exists()
     report = runner.compare(roots, tmp_path / "again", resume=first, **options)
     assert not queue.exists()
     assert report["resumed_from"] == stopped["evidence_sha256"]

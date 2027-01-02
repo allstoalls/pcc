@@ -38,7 +38,9 @@ schedule are all possible ways to address it.
    the workload missed, find a test or application that exercises it and
    confirm it actually ran. Record any remaining coverage gap.
 4. Check the ledger by keyword and source path, including reopening
-   conditions. Select one change and repeat the original workload.
+   conditions. Select one change and record the most it can save, the
+   [ceiling](../performance-workflow.md#decide-whether-an-idea-is-worth-an-experiment)
+   without which no controlled trial starts. Repeat the original workload.
 
 | Target | Run and inspect | What decides the outcome |
 | --- | --- | --- |
