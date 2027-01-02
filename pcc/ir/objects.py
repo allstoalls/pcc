@@ -47,6 +47,8 @@ COUNT, DESCRIPTOR, ELEMENTS, FIRST = 0, 2, 3, 4
 VERSION = 2
 PREFIX, STRIDE, START, SLOTS, ELEMENT_SLOTS, TAG, OWN = range(1, 8)
 POOLED = 16  # The most fixed words of an object that is kept.
+READS = frozenset(("icmp", "and", "or", "xor", "add", "sub", "mul", "shl", "lshr", "ashr", "zext", "sext", "trunc",
+                   "ptrtoint", "inttoptr", "bitcast", "getelementptr", "load"))  # These end no object.
 CONSTANT = 35 | 1 << 32  # A header: the type of these objects, and the flag of an object that never ends.
 
 
@@ -178,7 +180,8 @@ class CountedObjects(ManagedRuntime):
             b.ret_void()
             b.position_at_end(constant)
             b.ret_void()
-        builder.call(self.helper("retain", ir.VoidType(), [I64], emit), [value])
+        if not isinstance(value, ir.Constant):
+            builder.call(self.helper("retain", ir.VoidType(), [I64], emit), [value])
 
     def copy(self, builder, value):
         """A second owned value."""
@@ -199,7 +202,28 @@ class CountedObjects(ManagedRuntime):
             b.ret_tail_call(self.end(), [value])
             b.position_at_end(constant)
             b.ret_void()
-        builder.call(self.helper("release", ir.VoidType(), [I64], emit), [value])
+        if not isinstance(value, ir.Constant) and not self.take_back(builder.block, value):
+            builder.call(self.helper("release", ir.VoidType(), [I64], emit), [value])
+
+    def take_back(self, block, value):
+        """Remove the `retain` of a value that the block has only read since. Gives whether there was one.
+
+        Another count kept the value alive before, and nothing that could end it stands in between.
+        """
+        retain = f"@{self.prefix}retain(i64 "
+        harmless = retain, f"@{self.prefix}has_tag("
+        records = block._instrs
+        for index in range(len(records) - 1, max(-1, len(records) - 25), -1):
+            name, text = records[index].opname, records[index].text
+            if name == "call":
+                if f"{retain}{value})" in text:
+                    del records[index], block._text_lines[index]
+                    return True
+                if not any(item in text for item in harmless):
+                    return False
+            elif name not in READS:
+                return False
+        return False
 
     def end(self):
         """End an object with its last count, and all that ends with it.

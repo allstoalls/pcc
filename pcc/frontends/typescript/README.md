@@ -193,7 +193,7 @@ no `catch` sees them:
 - `time-zone`: the name of the local time zone in the text of a date, unless it is UTC.
 - `function-text`, `function-constructor`: the text of a function, and `new` with the result of `bind`.
 - `letter-case`: the upper or lower case of a letter beyond ASCII, also for the flag `i`. `console-width`: a table of unusual characters.
-- `console-object`, `console-format`, `json-cycle`, `json-replacer`, `json-reviver`, `iterator-return`,
+- `console-object`, `console-format`, `json-reviver`, `iterator-return`,
   `sparse-array`, `prototype`, `computed-constructor`, `class-name`, `class-parent`, `builtin`,
   `builtin-method`, `builtin-property`, `builtin-receiver`: values and methods that the runtime does not know.
 

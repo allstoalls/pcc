@@ -1,4 +1,5 @@
 """Programs written directly in the terms of the functional middle layer."""
+import re
 import struct
 
 import pytest
@@ -211,6 +212,39 @@ def test_texts_arrays_and_mutation(tmp_path):
         "_", p("set_text_byte", text(), I(0), I(97)), Let("_", p("copy_text", text(), I(1), Text(b"QR"), I(0), I(2)), Let(
             "_", p("write", text()), show(p("add", p("length", V("a")), p("text_byte", text(), I(2)))))))))
     check(tmp_path, "aQR85\n", (None, body))
+
+
+def test_what_is_only_read_is_not_counted(tmp_path):
+    """A search through an array reads each element and its tag and changes no count."""
+    search = ("search", L(("array", "wanted", "i"), If(
+        p("equal", V("i"), p("length", V("array"))), I(-1),
+        If(p("identical", p("field_at", V("array"), V("i")), V("wanted")), V("i"),
+           If(p("is_text", p("field_at", V("array"), V("i"))), I(-2),
+              Call(Global("search"), (V("array"), V("wanted"), p("add", V("i"), I(1)))))))))
+    # Each element is released with the array, and the results are the same as with all counts.
+    body = Let("x", Make(1, (I(7),)), Let("a", p("new_array", I(4), Make(1, (I(8),))), Let(
+        "_", p("assign_field", V("a"), I(2), V("x")), Let(
+            "_", show(Call(Global("search"), (V("a"), V("x"), I(0)))), Let(
+                "_", show(Call(Global("search"), (V("a"), I(5), I(0)))), Let(
+                    "_", p("assign_field", V("a"), I(1), Text(b"t")),
+                    show(Call(Global("search"), (V("a"), V("x"), I(0))))))))))
+    check(tmp_path, "2\n-1\n-2\n", search, (None, body))
+    module = str(compile_program(Program((search, (None, body))), HOST))
+    start = re.search(r"define internal i64 @__pcc_ml_f_search[^\n]*", module).start()
+    code = module[start:module.index("\n}", start)]
+    assert "@__pcc_ml_retain(" not in code
+    # The array and the wanted value end on the three ways out. The index is an integer, which needs no end.
+    assert code.count("@__pcc_ml_release(") == 6
+
+
+def test_a_word_among_the_elements_of_an_array(tmp_path):
+    def found(value, end=8, step=2):
+        return show(p("find_word", V("a"), I(end), I(step), value))
+    body = Let("x", Make(1, (I(7),)), Let("a", p("new_array", I(8), I(0)), in_order(
+        p("assign_field", V("a"), I(6), V("x")), p("assign_field", V("a"), I(3), I(9)),
+        found(V("x")), found(V("x"), 6), found(I(9)), found(I(9), 8, 1), found(I(0)), found(V("x"), 0),
+        found(Make(1, (I(7),))))))
+    check(tmp_path, "6\n-1\n-1\n3\n0\n-1\n-1\n", (None, body))
 
 
 def in_order(*steps):

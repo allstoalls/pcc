@@ -61,8 +61,8 @@ function name_of_class(info) {
 function find(slots, end, key) {
   // The place of the value of a key, or -1.
   if ($is_text(key)) return find_text(slots, end, key)
-  for (let i = 0; i < end; i = i + 2) if (slots[i] === key) return i + 1
-  return -1
+  const at = $find_word(slots, end, 2, key)
+  return at < 0 ? -1 : at + 1
 }
 
 function find_text(slots, end, key) {
@@ -265,8 +265,13 @@ function function_get(value, key, self) {
 }
 
 function absent_member(key, missing, holder) {
-  // A name that is no member. It is undefined only if JavaScript has no such member either.
-  const name = key_name(key)
+  // A name that is no member and that the program does not spell out. It is undefined only if JavaScript has no
+  // such member either.
+  if (!$is_text(key)) return undefined
+  return absent_text(key, missing, holder)
+}
+
+function absent_text(name, missing, holder) {
   const size = name.length
   const last = missing.length - size - 2
   for (let i = 0; i < last; i = i + 2) {

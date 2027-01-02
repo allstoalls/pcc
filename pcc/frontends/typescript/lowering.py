@@ -271,6 +271,11 @@ class ProgramTerms:
                     path = self.library_function(builtins.ITERATION[kind])
                     cases.append((("special", SYMBOL, 0), Global(path)))
             # The other names that JavaScript defines here must not look undefined.
+            known = {key for key, _ in cases}
+            for member in sorted(set(builtins.STANDARD_MEMBERS[kind]) - set(members)):
+                if member in self.keys and ("special", KEY, self.keys[member]) not in known:
+                    cases.append((("special", KEY, self.keys[member]), self.call(
+                        "absent", text_of(member), text_of(prototype))))
             # A text that the program makes can also be a name that is here, but not in the program.
             missing = " ".join(item for item in builtins.STANDARD_MEMBERS[kind]
                                if item not in members or item not in self.keys)

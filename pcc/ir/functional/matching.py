@@ -218,10 +218,10 @@ class Matching:
 
     @staticmethod
     def as_check(pattern):
-        """An integer among tests of other kinds, such as a range of characters."""
+        """An integer among tests of other kinds, such as a range of characters. The subject may be an object."""
         if not isinstance(pattern, Constant):
             return pattern
-        return Check(lambda value: Primitive("equal", (value, Int(pattern.key[1]))), pattern.key)
+        return Check(lambda value: Primitive("same_word", (value, Int(pattern.key[1]))), pattern.key)
 
     @staticmethod
     def others(subjects, rows, column):

@@ -9,7 +9,7 @@ tests them first, with `is_integer` and `has_tag`.
 from pcc.ir import stdlib_bindings
 from pcc.ir.compat import ir
 from pcc.ir.managed import I1, I8, I32, I64, word
-from pcc.ir.objects import SLOTS
+from pcc.ir.objects import FIRST, SLOTS
 
 from .runtime import FLOAT, FUNCTION, PARTIAL, TEXT, special_word
 
@@ -237,6 +237,31 @@ def _fill_fields(runtime, builder, target, at, count, value):
 def _length(runtime, builder, value):
     """Elements of an array or bytes of a text."""
     return runtime.integer(builder, runtime.length(builder, value))
+
+
+@operation("find_word", "biib", "i")
+def _find_word(runtime, builder, array, end, step, value):
+    """The first index of a word among the elements 0, step, 2 * step, ... before `end`, or -1."""
+    def emit(function, b):
+        array, end, step, value = function.args
+        entry = b.block
+        check, compare, found, missing = (function.append_basic_block(name) for name in (
+            "check", "compare", "found", "missing"))
+        b.branch(check)
+        b.position_at_end(check)
+        index = b.phi(I64)
+        index.add_incoming(word(0), entry)
+        b.cbranch(b.icmp_signed("<", index, end), compare, missing)
+        b.position_at_end(compare)
+        following = b.add(index, step)
+        index.add_incoming(following, compare)
+        b.cbranch(b.icmp_unsigned("==", runtime.read(b, array, b.add(index, word(FIRST))), value), found, check)
+        b.position_at_end(found)
+        b.ret(index)
+        b.position_at_end(missing)
+        b.ret(word(-1))
+    places = [array, runtime.native(builder, end), runtime.native(builder, step), value]
+    return runtime.integer(builder, builder.call(runtime.helper("find_word", I64, [I64] * 4, emit), places))
 
 
 # Bytes.

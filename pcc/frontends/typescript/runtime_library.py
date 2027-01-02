@@ -156,7 +156,7 @@ function enumerable(object, entry) {
 }
 
 function visit_own(value, kind) {
-  // The own enumerable properties: 0 their names, 1 their values, 2 pairs, 3 all names.
+  // The own enumerable properties: 0 their names, 1 their values, 2 pairs, 3 all names, 4 their keys.
   need_object(value)
   const members = $is(value, OBJECT) ? value : $is(value, FUNCTION) ? value[3] : undefined
   if (members !== undefined) if (members[4] & 32) if (kind === 3 || members[4] & 256)
@@ -191,7 +191,7 @@ function visit_own(value, kind) {
     const linked = key === constructor_key && own_entry(object, NAME) !== MISSING
     const first = kind === 3 && callable && (key === $key("length") || key === $key("name") || key === $key("prototype"))
     if (is_name(key) && (kind === 3 ? !linked && !first : enumerable(object, entry)))
-      append(found, visited(key, kind === 0 || kind === 3 ? undefined : property_get_plain(entry, value), kind))
+      append(found, visited(key, kind === 1 || kind === 2 ? property_get_plain(entry, value) : undefined, kind))
     i = i + 1
   }
   return found
@@ -199,7 +199,7 @@ function visit_own(value, kind) {
 
 function visited(key, value, kind) {
   if (kind === 1) return value
-  return kind === 2 ? array_of([key_name(key), value]) : key_name(key)
+  return kind === 2 ? array_of([key_name(key), value]) : kind === 4 ? key : key_name(key)
 }
 
 function object_keys(self, value) {
@@ -221,8 +221,8 @@ function object_names(self, value) {
 function assign_all(target, source) {
   // The spread in an object literal: own properties, defined in the target.
   if (!is_object(source) && !$is_text(source)) return undefined
-  const pairs = visit_own(source, 2)
-  for (let i = 0; i < pairs[1]; i++) define(target, key_of_text(pairs[0][i][0][0]), pairs[0][i][0][1])
+  const keys = visit_own(source, 4)
+  for (let i = 0; i < keys[1]; i++) define(target, keys[0][i], get(source, keys[0][i]))
   const symbols = shown_symbols(source)
   for (let i = 0; i < symbols[1]; i++) define(target, symbols[0][i], get(source, symbols[0][i]))
   return undefined
@@ -230,9 +230,17 @@ function assign_all(target, source) {
 
 function shown_symbols(source) {
   // The symbols of the enumerable own properties.
-  const found = new_list()
-  const symbols = object_symbols(undefined, source)
-  for (let i = 0; i < symbols[1]; i++) if (shows(source, symbols[0][i])) append(found, symbols[0][i])
+  return visit_symbols(new_list(), source, 0)
+}
+
+function visit_symbols(found, value, all) {
+  // Add the symbols of the own properties, or only of those that are enumerable.
+  const holder = $is(value, OBJECT) ? value : $is(value, ARRAY) ? value[2] : is_function_object(value) ? value[3]
+    : undefined
+  if (holder === undefined) return found
+  const slots = holder[1]
+  for (let i = 0; i < holder[2]; i++)
+    if (is_symbol(slots[i * 2])) if (all || enumerable(holder, slots[i * 2 + 1])) append(found, slots[i * 2])
   return found
 }
 
@@ -249,11 +257,8 @@ function object_assign(self, values) {
   for (let i = 1; i < values.length; i++) {
     const source = values[i]
     if (source !== undefined && source !== null) {
-      const names = visit_own(source, 0)
-      for (let k = 0; k < names[1]; k++) {
-        const key = key_of_text(names[0][k])
-        set(target, key, get(source, key))
-      }
+      const keys = visit_own(source, 4)
+      for (let k = 0; k < keys[1]; k++) set(target, keys[0][k], get(source, keys[0][k]))
       const symbols = shown_symbols(source)
       for (let k = 0; k < symbols[1]; k++) set(target, symbols[0][k], get(source, symbols[0][k]))
     }
@@ -454,10 +459,9 @@ function object_define_properties(self, target, descriptors) {
 }
 
 function object_symbols(self, value) {
-  const found = new_list()
-  const keys = own_keys(value)
-  for (let i = 0; i < keys[1]; i++) if (is_symbol(keys[0][i])) append(found, keys[0][i])
-  return found
+  need_object(value)
+  if ($is(value, OBJECT)) if (value[4] & 32) unsupported("builtin: the names in an object of the standard library")
+  return visit_symbols(new_list(), value, 1)
 }
 
 function global_symbol(self, description) {
@@ -508,11 +512,7 @@ function own_keys(value) {
   // All names and symbols of the own properties, as keys.
   const names = visit_own(value, 3)
   for (let i = 0; i < names[1]; i++) names[0][i] = key_of_text(names[0][i])
-  const others = $is(value, OBJECT) ? value : $is(value, ARRAY) ? value[2]
-    : is_function_object(value) ? value[3] : undefined
-  if (others !== undefined) for (let i = 0; i < others[2]; i++)
-    if (is_symbol(others[1][i * 2])) append(names, others[1][i * 2])
-  return names
+  return visit_symbols(names, value, 1)
 }
 
 function holder_of(target, key) {

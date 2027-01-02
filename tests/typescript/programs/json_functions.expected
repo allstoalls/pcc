@@ -1,0 +1,50 @@
+{"a":2,"c":[2,{"d":8}],"e":"x"} [null,2]
+{"a":1,"b":{"a":2},"1":5} {
+  "a": [
+    {
+      "c": 2
+    }
+  ]
+} {
+ "a": 1
+} {}
+{"when":["1970-01-01T00:00:00.000Z",true],"nested":{"x":1}}
+undefined {"inner":"a"}
+TypeError Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    --- property 'self' closes the circle
+TypeError Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    |     property 'list' -> object with constructor 'Array'
+    |     index 0 -> object with constructor 'Object'
+    --- property 'back' closes the circle
+TypeError Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    |     property 'b' -> object with constructor 'Object'
+    |     property 'c' -> object with constructor 'Object'
+    |     ...
+    |     property 'e' -> object with constructor 'Object'
+    --- property 'top' closes the circle
+TypeError Converting circular structure to JSON
+    --> starting at object with constructor 'Node1'
+    |     property 'next' -> object with constructor 'Node1'
+    --- property 'next' closes the circle
+TypeError Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    |     property 'a' -> object with constructor 'Object'
+    |     property 'b' -> object with constructor 'Object'
+    |     property 'c' -> object with constructor 'Object'
+    --- property 'x' closes the circle
+TypeError Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    |     property 'a' -> object with constructor 'Object'
+    |     property 'b' -> object with constructor 'Object'
+    --- property 'x' closes the circle
+TypeError Converting circular structure to JSON
+    --> starting at object with constructor 'Object'
+    |     property 'me' -> object with constructor 'Array'
+    --- index 0 closes the circle
+{"a":{"z":1},"b":{"z":1}}
+{ a: [ 2, 3, { b: 4 } ], d: null }
+[ 1, [ 2 ], { k: 3 } ] 0|0|1|k|2| [ '', 5 ]
+0

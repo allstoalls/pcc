@@ -254,6 +254,8 @@ class Emitter:
                 if kind == "b":
                     after.append(value)
         del self.held[held:]
+        # An operation with an `i` is wrong for an object, so these variables hold integers from here on.
+        self.integers.update(term.name for term, kind in zip(terms, kinds) if kind == "i" and isinstance(term, Var))
         after.extend(self.values[name] for name in sorted(borrowed) if name not in keep)
         return values, after
 
@@ -327,8 +329,10 @@ class Emitter:
             if not merge.incoming:
                 self.builder.unreachable()  # Every branch stops the program or raises.
                 raise Diverged
-            if len(merge.incoming) == 1:
-                return merge.incoming[0][0]
+            first = merge.incoming[0][0]
+            if len(merge.incoming) == 1 or isinstance(first, ir.Constant) and all(
+                    isinstance(value, ir.Constant) and value.value == first.value for value, _ in merge.incoming):
+                return first
             result = self.builder.phi(I64)
             for value, block in merge.incoming:
                 result.add_incoming(value, block)
