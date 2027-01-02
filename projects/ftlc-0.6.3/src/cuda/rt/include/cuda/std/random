@@ -1,0 +1,40 @@
+// MIT License, see LICENSE
+// Copyright (c) 2026 Rysana, Inc.
+
+#pragma once
+#include <random>
+#include "../../__ftl_cuda_std.h"
+
+namespace cuda::std {
+__host__ __device__ inline uint4 __ftl_philox_block(uint4 counter, uint2 key) {
+  for (int round = 0; round < 10; ++round) {
+    const unsigned long long a = 0xD2511F53ull * counter.x, b = 0xCD9E8D57ull * counter.z;
+    counter = {unsigned(b >> 32) ^ counter.y ^ key.x, unsigned(b), unsigned(a >> 32) ^ counter.w ^ key.y, unsigned(a)};
+    key.x += 0x9E3779B9u, key.y += 0xBB67AE85u;
+  }
+  return counter;
+}
+__host__ __device__ inline void __ftl_philox_next(uint4& counter) {
+  if (!++counter.x && !++counter.y && !++counter.z) ++counter.w;
+}
+class philox4x32 {
+  uint4 counter_, out_;
+  unsigned key_, at_;
+
+ public:
+  using result_type = unsigned;
+  static constexpr result_type default_seed = 20111115u;
+  static constexpr result_type min() { return 0; }
+  static constexpr result_type max() { return ~0u; }
+  __host__ __device__ explicit philox4x32(result_type s = default_seed) { seed(s); }
+  __host__ __device__ void seed(result_type s = default_seed) {
+    counter_ = out_ = uint4{0, 0, 0, 0}, key_ = s, at_ = 3;
+  }
+  __host__ __device__ result_type operator()() {
+    at_ = (at_ + 1) & 3;
+    if (at_ == 0) out_ = __ftl_philox_block(counter_, uint2{key_, 0}), __ftl_philox_next(counter_);
+    return at_ == 0 ? out_.x : at_ == 1 ? out_.y : at_ == 2 ? out_.z : out_.w;
+  }
+  __host__ __device__ void discard(unsigned long long n) { while (n--) (*this)(); }
+};
+}

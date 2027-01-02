@@ -1,0 +1,6 @@
+// MIT License, see LICENSE
+// Copyright (c) 2026 Rysana, Inc.
+
+#pragma once
+#include <ranges>
+#include "../../__ftl_cuda_std.h"

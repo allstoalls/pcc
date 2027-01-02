@@ -1,0 +1,68 @@
+// MIT License, see LICENSE
+// Copyright (c) 2026 Rysana, Inc.
+
+    String mangle_function(Func* f, bool types = true);
+    String mangle_closure(Type* t);
+    String cuda_symbol(Func* f);
+    String cuda_symbol(const Var* v, Func* in, u32 name = 0);
+    Type* open_signature(TemplateDef* td);
+    StringView cuda_name(const Var* v);
+    Func* member_function(const TArg& a);
+    void member_key_to(const Func* f, String& k);
+    void targs_key_to(const Vec<TArg>& args, String& k);
+    void functions_key_to(Type* t, usize at, Vec<u8>& data, String& k);
+    void template_key_to(const TemplateDef* t, String& k);
+    Expr* cuda_trait(StringView name, SrcLoc loc);
+    Expr* extended_lambda_trait(StringView name, SrcLoc loc);
+    Type* trait_operand();
+    u8 callable_side(StructDef* sd);
+    const u8* side_at(usize k) const;
+    u8 side_said(usize from) const;
+    Func* device_library_target(Func* f);
+    bool host_file(u32 unit) const;
+    bool in_cuda_library(u32 ns) const;
+    bool device_code_differs(usize first, usize again, u32 cls) const;
+    Cuda::BodyRules rules_here() const;
+    void finish_cuda();
+    bool needs_other_files();
+    void note_classes();
+    void point_to_managed();
+    String cuda_lambda_id(SrcLoc loc);
+    UnorderedMap<String, int> cuda_lambdas_;
+    Stmt* device_asm(String& tmpl, Vec<AsmOperand>& outs, Vec<AsmOperand>& ins, SrcLoc loc);
+    UnorderedMap<i64, Func*> func_of_number_;
+    UnorderedSet<i64> numbers_folded_;
+    i64 program_number(Func* f);
+    u8 template_side(const TemplateDef* td) const;
+    bool in_cuda_header();
+    bool of_cuda_header(usize pos) const;
+    void use_device_math();
+    bool defer_cuda_extern();
+    bool read_when_called(Func* f, const Vec<Var*>& params, SrcLoc loc, bool weak);
+    void check_kernel_result(const Func* f);
+    void unhide_c_variable(u32 name, SrcLoc loc);
+    void name_numbers();
+    void place_stubs();
+    void place_device_instance(const TemplateDef* td, Var* g, const Vec<TArg>& targs);
+    void note_device_instance(Func* f, TemplateDef* td, const Vec<TArg>& args);
+    String mangle_template(TemplateDef* t);
+    void note_lambda_side(StructDef* closure);
+    Expr* device_alloca(Expr* size, i64 al, SrcLoc loc);
+    Expr* device_callable(SrcLoc loc);
+    void refuse_callbacks(const Func* f, SrcLoc loc);
+    void note_stream(const Func* f, Expr* e);
+    bool launched_by_address(const Func* f);
+    bool not_in_this_pass(Func* f);
+    u32 cuda_header_from_ = 1, cuda_header_to_ = 0;
+    bool cuda_header_ = false;
+    static int chosen_standard() {
+        return Cuda::on() && !diag_cxx_std_given() ? 2017 : diag_cxx_std();
+    }
+    void place_cuda_stubs();
+    void place_library_stubs();
+    bool converts_classes_ = false;
+    bool cuda_stubs_ = false;
+    SrcLoc cuda_stubs_loc_{};
+    void use_runtime_compiled_names();
+    void note_folded_number(const Expr* e, const Type* to);
+    void check_shared_start(usize dpos, u32 name, SrcLoc dloc);

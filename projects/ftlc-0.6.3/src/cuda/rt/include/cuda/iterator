@@ -1,0 +1,46 @@
+// MIT License, see LICENSE
+// Copyright (c) 2026 Rysana, Inc.
+
+#pragma once
+#include <iterator>
+#include "../__ftl_cuda_std.h"
+#include "../cub/detail/util.h"
+
+namespace cuda {
+template <class T = ptrdiff_t> class counting_iterator : public ::cub::CountingInputIterator<T> {
+  using B = ::cub::CountingInputIterator<T>;
+
+ public:
+  __host__ __device__ constexpr explicit counting_iterator(T v = T()) : B(v) {}
+  __host__ __device__ counting_iterator(const B& b) : B(b) {}
+};
+template <class T> class constant_iterator : public ::cub::ConstantInputIterator<T> {
+ public:
+  using ::cub::ConstantInputIterator<T>::ConstantInputIterator;
+};
+template <class T> constant_iterator(T) -> constant_iterator<T>;
+template <class F, class I>
+using __ftl_transformed_t = ::std::remove_cvref_t<decltype(::std::declval<F&>()(*::std::declval<I&>()))>;
+template <class F, class I>
+using transform_iterator = ::cub::TransformInputIterator<__ftl_transformed_t<F, I>, F, I>;
+template <class T>
+__host__ __device__ counting_iterator<T> make_counting_iterator(T v) { return counting_iterator<T>(v); }
+template <class T>
+__host__ __device__ constant_iterator<T> make_constant_iterator(T v) { return constant_iterator<T>(v); }
+template <class I, class F>
+__host__ __device__ transform_iterator<F, I> make_transform_iterator(I it, F f) { return {it, f}; }
+struct discard_iterator {
+  struct sink {
+    template <class T> __host__ __device__ const sink& operator=(const T&) const { return *this; }
+  };
+  using iterator_category = ::std::random_access_iterator_tag;
+  using value_type = sink;
+  using difference_type = ptrdiff_t;
+  using pointer = sink*;
+  using reference = sink;
+  __host__ __device__ sink operator*() const { return {}; }
+  template <class D> __host__ __device__ sink operator[](D) const { return {}; }
+  template <class D> __host__ __device__ discard_iterator operator+(D) const { return *this; }
+};
+__host__ __device__ inline discard_iterator make_discard_iterator() { return {}; }
+}

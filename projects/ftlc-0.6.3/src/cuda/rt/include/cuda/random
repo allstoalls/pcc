@@ -1,0 +1,45 @@
+// MIT License, see LICENSE
+// Copyright (c) 2026 Rysana, Inc.
+
+#pragma once
+#include <random>
+#include "../__ftl_cuda_std.h"
+
+namespace cuda {
+class pcg64 {
+  unsigned __int128 state_, increment_;
+  __host__ __device__ void step() {
+    constexpr unsigned __int128 multiplier =
+        ((unsigned __int128)2549297995355413924ull << 64) + 4865540595714422341ull;
+    state_ = state_ * multiplier + increment_;
+  }
+
+ public:
+  using result_type = unsigned long long;
+  static constexpr result_type default_seed = 0xcafef00dd15ea5e5ull;
+  static constexpr result_type min() { return 0; }
+  static constexpr result_type max() { return ~0ull; }
+  __host__ __device__ explicit pcg64(result_type s = default_seed) { seed(s); }
+  __host__ __device__ void seed(result_type s = default_seed) {
+    unsigned long long words[4];
+    for (auto& word : words) {
+      unsigned long long z = s += 0x9e3779b97f4a7c15ull;
+      z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
+      z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
+      word = z ^ (z >> 31);
+    }
+    increment_ = ((unsigned __int128)words[2] << 64 | words[3]) << 1 | 1;
+    state_ = 0;
+    step();
+    state_ += (unsigned __int128)words[0] << 64 | words[1];
+    step();
+  }
+  __host__ __device__ result_type operator()() {
+    step();
+    const unsigned rotation = (unsigned)(state_ >> 122);
+    const unsigned long long x = (unsigned long long)(state_ >> 64) ^ (unsigned long long)state_;
+    return x >> rotation | x << (-rotation & 63);
+  }
+  __host__ __device__ void discard(unsigned long long n) { while (n--) step(); }
+};
+}

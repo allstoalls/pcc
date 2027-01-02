@@ -1,0 +1,227 @@
+// MIT License, see LICENSE
+// Copyright (c) 2026 Rysana, Inc.
+
+#pragma once
+#pragma GCC system_header
+#include <atomic>
+#include <type_traits>
+#include "../__ftl_cuda_std.h"
+#include "../cuda_runtime.h"
+
+namespace cuda {
+
+enum class thread_scope {
+  thread_scope_system = 0,
+  thread_scope_device = 1,
+  thread_scope_block = 2,
+  thread_scope_thread = 3
+};
+inline constexpr thread_scope thread_scope_system = thread_scope::thread_scope_system;
+inline constexpr thread_scope thread_scope_device = thread_scope::thread_scope_device;
+inline constexpr thread_scope thread_scope_block = thread_scope::thread_scope_block;
+inline constexpr thread_scope thread_scope_thread = thread_scope::thread_scope_thread;
+
+using memory_order = ::std::memory_order;
+inline constexpr memory_order memory_order_relaxed = memory_order::relaxed;
+inline constexpr memory_order memory_order_consume = memory_order::consume;
+inline constexpr memory_order memory_order_acquire = memory_order::acquire;
+inline constexpr memory_order memory_order_release = memory_order::release;
+inline constexpr memory_order memory_order_acq_rel = memory_order::acq_rel;
+inline constexpr memory_order memory_order_seq_cst = memory_order::seq_cst;
+
+#ifdef __CUDA_ARCH__
+template <class T, thread_scope S, bool = sizeof(T) >= 4> struct __ftl_atomic_ops {
+  static constexpr bool sys = S == thread_scope_system;
+  using order = ::std::memory_order;
+  using D = ::std::conditional_t<::std::is_pointer_v<T>, ptrdiff_t, T>;
+  static __device__ void fence() {
+    if constexpr (sys) __threadfence_system();
+    else if constexpr (S == thread_scope_device) __threadfence();
+    else __threadfence_block();
+  }
+  static __device__ void before(order o) {
+    if (o != order::relaxed && o != order::acquire && o != order::consume) fence();
+  }
+  static __device__ void after(order o) {
+    if (o != order::relaxed && o != order::release) fence();
+  }
+  using U = typename __ftl_nv_word<sizeof(T)>::type;
+  static __device__ T load(const T* p, order o) {
+    before(o == order::seq_cst ? o : order::relaxed);
+    const T v = __ftl_nv_read(p);
+    after(o);
+    return v;
+  }
+  static __device__ void store(T* p, T v, order o) {
+    if constexpr (sizeof(T) == 16)
+      __nv_atomic_store_n(p, v, o == order::relaxed ? __NV_ATOMIC_RELAXED : __NV_ATOMIC_RELEASE);
+    else __atomic_store_n((U*)p, __builtin_bit_cast(U, v), o == order::relaxed ? __ATOMIC_RELAXED : __ATOMIC_RELEASE);
+    if (o == order::seq_cst) fence();
+  }
+  static __device__ T exchange(T* p, T v, order o) {
+    before(o);
+    const U next = __builtin_bit_cast(U, v);
+    const U r = sys ? atomicExch_system((U*)p, next) : atomicExch((U*)p, next);
+    after(o);
+    return __builtin_bit_cast(T, r);
+  }
+  static __device__ bool cas(T* p, T& expected, T v, order o) {
+    before(o);
+    const U want = __builtin_bit_cast(U, expected), next = __builtin_bit_cast(U, v);
+    const U got = sys ? atomicCAS_system((U*)p, want, next) : atomicCAS((U*)p, want, next);
+    after(o);
+    expected = __builtin_bit_cast(T, got);
+    return got == want;
+  }
+
+#define __FTL_OP(NAME, CALL) \
+  static __device__ T NAME(T* p, D v, order o) { \
+    before(o); \
+    T r = (T)(CALL); \
+    after(o); \
+    return r; \
+  }
+  static __device__ T add(T* p, D v, order o) {
+    before(o);
+    T r;
+    if constexpr (::std::is_pointer_v<T>) {
+      const long long bytes = v * (D)sizeof(*T());
+      r = (T)(sys ? atomicAdd_system((long long*)p, bytes) : atomicAdd((long long*)p, bytes));
+    } else r = sys ? atomicAdd_system(p, v) : atomicAdd(p, v);
+    after(o);
+    return r;
+  }
+  static __device__ T sub(T* p, D v, order o) { return add(p, (D)-v, o); }
+  __FTL_OP(and_, sys ? atomicAnd_system(p, v) : atomicAnd(p, v))
+  __FTL_OP(or_, sys ? atomicOr_system(p, v) : atomicOr(p, v))
+  __FTL_OP(xor_, sys ? atomicXor_system(p, v) : atomicXor(p, v))
+#undef __FTL_OP
+
+  template <class F> static __device__ T loop(T* p, F f, order o) {
+    T old = load(p, order::relaxed);
+    while (!cas(p, old, f(old), o)) {}
+    return old;
+  }
+  static __device__ T max_(T* p, D v, order o) {
+    if constexpr (::std::is_integral_v<T>) {
+      before(o);
+      T r = sys ? atomicMax_system(p, v) : atomicMax(p, v);
+      after(o);
+      return r;
+    } else return loop(p, [=](T a) { return a < v ? v : a; }, o);
+  }
+  static __device__ T min_(T* p, D v, order o) {
+    if constexpr (::std::is_integral_v<T>) {
+      before(o);
+      T r = sys ? atomicMin_system(p, v) : atomicMin(p, v);
+      after(o);
+      return r;
+    } else return loop(p, [=](T a) { return v < a ? v : a; }, o);
+  }
+};
+#else
+template <class T, thread_scope S, bool = false> struct __ftl_atomic_ops;
+#endif
+template <class T, thread_scope S> struct __ftl_atomic_ops<T, S, false> {
+  using order = ::std::memory_order;
+  using D = ::std::conditional_t<::std::is_pointer_v<T>, ptrdiff_t, T>;
+  using R = ::std::atomic_ref<T>;
+  static __host__ __device__ T load(const T* p, order o) { return R(*(T*)p).load(o); }
+  static __host__ __device__ void store(T* p, T v, order o) { R(*p).store(v, o); }
+  static __host__ __device__ T exchange(T* p, T v, order o) { return R(*p).exchange(v, o); }
+  static __host__ __device__ bool cas(T* p, T& expected, T v, order o) {
+    return R(*p).compare_exchange_strong(expected, v, o);
+  }
+  static __host__ __device__ T add(T* p, D v, order o) { return R(*p).fetch_add(v, o); }
+  static __host__ __device__ T sub(T* p, D v, order o) { return R(*p).fetch_sub(v, o); }
+  static __host__ __device__ T and_(T* p, D v, order o) { return R(*p).fetch_and(v, o); }
+  static __host__ __device__ T or_(T* p, D v, order o) { return R(*p).fetch_or(v, o); }
+  static __host__ __device__ T xor_(T* p, D v, order o) { return R(*p).fetch_xor(v, o); }
+  static __host__ __device__ T max_(T* p, D v, order o) {
+    T old = load(p, order::relaxed);
+    while (old < v && !cas(p, old, v, o)) {}
+    return old;
+  }
+  static __host__ __device__ T min_(T* p, D v, order o) {
+    T old = load(p, order::relaxed);
+    while (v < old && !cas(p, old, v, o)) {}
+    return old;
+  }
+};
+
+#define __FTL_HD __host__ __device__
+#define __FTL_ATOMIC_TYPES \
+  using value_type = T; \
+  using __ops = __ftl_atomic_ops<T, S>; \
+  using __diff = typename __ops::D; \
+  using __order = ::std::memory_order; \
+  static constexpr bool is_always_lock_free = true;
+#define __FTL_ATOMIC_MEMBERS(PTR, READ, WRITE) \
+  __FTL_HD bool is_lock_free() READ { return true; } \
+  __FTL_HD T load(__order o = __order::seq_cst) READ { return __ops::load(PTR, o); } \
+  __FTL_HD operator T() READ { return load(); } \
+  __FTL_HD void store(T v, __order o = __order::seq_cst) WRITE { __ops::store(PTR, v, o); } \
+  __FTL_HD T operator=(T v) WRITE { return store(v), v; } \
+  __FTL_HD T exchange(T v, __order o = __order::seq_cst) WRITE { return __ops::exchange(PTR, v, o); } \
+  __FTL_HD bool compare_exchange_strong(T& e, T v, __order o = __order::seq_cst) WRITE { \
+    return __ops::cas(PTR, e, v, o); \
+  } \
+  __FTL_HD bool compare_exchange_strong(T& e, T v, __order s, __order f) WRITE { \
+    return __ops::cas(PTR, e, v, __ftl_nv_cas_order(s, f)); \
+  } \
+  __FTL_HD bool compare_exchange_weak(T& e, T v, __order o = __order::seq_cst) WRITE { \
+    return __ops::cas(PTR, e, v, o); \
+  } \
+  __FTL_HD bool compare_exchange_weak(T& e, T v, __order s, __order f) WRITE { \
+    return __ops::cas(PTR, e, v, __ftl_nv_cas_order(s, f)); \
+  } \
+  __FTL_HD T fetch_add(__diff v, __order o = __order::seq_cst) WRITE { return __ops::add(PTR, v, o); } \
+  __FTL_HD T fetch_sub(__diff v, __order o = __order::seq_cst) WRITE { return __ops::sub(PTR, v, o); } \
+  __FTL_HD T fetch_and(__diff v, __order o = __order::seq_cst) WRITE { return __ops::and_(PTR, v, o); } \
+  __FTL_HD T fetch_or(__diff v, __order o = __order::seq_cst) WRITE { return __ops::or_(PTR, v, o); } \
+  __FTL_HD T fetch_xor(__diff v, __order o = __order::seq_cst) WRITE { return __ops::xor_(PTR, v, o); } \
+  __FTL_HD T fetch_max(__diff v, __order o = __order::seq_cst) WRITE { return __ops::max_(PTR, v, o); } \
+  __FTL_HD T fetch_min(__diff v, __order o = __order::seq_cst) WRITE { return __ops::min_(PTR, v, o); } \
+  __FTL_HD T operator++() WRITE { return (T)(fetch_add(1) + 1); } \
+  __FTL_HD T operator--() WRITE { return (T)(fetch_sub(1) - 1); } \
+  __FTL_HD T operator++(int) WRITE { return fetch_add(1); } \
+  __FTL_HD T operator--(int) WRITE { return fetch_sub(1); } \
+  __FTL_HD T operator+=(__diff v) WRITE { return (T)(fetch_add(v) + v); } \
+  __FTL_HD T operator-=(__diff v) WRITE { return (T)(fetch_sub(v) - v); } \
+  __FTL_HD T operator&=(__diff v) WRITE { return (T)(fetch_and(v) & v); } \
+  __FTL_HD T operator|=(__diff v) WRITE { return (T)(fetch_or(v) | v); } \
+  __FTL_HD T operator^=(__diff v) WRITE { return (T)(fetch_xor(v) ^ v); }
+
+template <class T, thread_scope S = thread_scope_system> struct atomic {
+  alignas(sizeof(T) == 8 || sizeof(T) == 16 ? sizeof(T) : 4) T __value;
+  atomic() = default;
+  __FTL_HD constexpr atomic(T v) : __value(v) {}
+  atomic(const atomic&) = delete;
+  atomic& operator=(const atomic&) = delete;
+  __FTL_ATOMIC_TYPES
+  __FTL_ATOMIC_MEMBERS(const_cast<T*>(&__value), const, )
+  __FTL_ATOMIC_MEMBERS(const_cast<T*>(&__value), const volatile, volatile)
+};
+template <class T, thread_scope S = thread_scope_system> struct atomic_ref {
+  static constexpr size_t required_alignment = ::std::atomic_ref<T>::required_alignment;
+  T* __ptr;
+  explicit __FTL_HD atomic_ref(T& v) : __ptr(&v) {}
+  __FTL_ATOMIC_TYPES
+  __FTL_ATOMIC_MEMBERS(__ptr, const, const)
+};
+#undef __FTL_ATOMIC_TYPES
+#undef __FTL_ATOMIC_MEMBERS
+#undef __FTL_HD
+
+__ftl_hd void atomic_thread_fence(::std::memory_order o, thread_scope s = thread_scope_system) {
+#ifdef __CUDA_ARCH__
+  if (o == ::std::memory_order::relaxed) return;
+  if (s == thread_scope_block) __threadfence_block();
+  else if (s == thread_scope_device) __threadfence();
+  else if (s == thread_scope_system) __threadfence_system();
+#else
+  ::std::atomic_thread_fence(o);
+#endif
+}
+
+}

@@ -1,0 +1,58 @@
+// MIT License, see LICENSE
+// Copyright (c) 2026 Rysana, Inc.
+
+#pragma once
+#include <cmath>
+#include <type_traits>
+#include "../__ftl_cuda_std.h"
+
+namespace cuda {
+template <class T, class U> __host__ __device__ constexpr auto ceil_div(T a, U b) {
+  using R = ::std::common_type_t<T, U>;
+  const R x = (R)a, y = (R)b;
+  return (T)(x / y + (x % y != 0));
+}
+template <class T, class U>
+__host__ __device__ constexpr auto round_up(T a, U b) { return (::std::common_type_t<T, U>)(ceil_div(a, b) * b); }
+template <class T, class U>
+__host__ __device__ constexpr auto round_down(T a, U b) { return (::std::common_type_t<T, U>)(a / b * b); }
+template <class T> __host__ __device__ constexpr ::std::make_unsigned_t<T> uabs(T v) {
+  using U = ::std::make_unsigned_t<T>;
+  return v < 0 ? U(U(0) - U(v)) : U(v);
+}
+template <class T>
+__host__ __device__ constexpr auto neg(T v) { return (::std::make_unsigned_t<T>)(0 - (::std::make_unsigned_t<T>)v); }
+template <class T> requires(::std::is_unsigned_v<T>) __host__ __device__ constexpr T mul_hi(T a, T b) {
+  if constexpr (sizeof(T) == 8) return (T)((unsigned __int128)a * b >> 64);
+  else return (T)((unsigned long long)a * b >> sizeof(T) * 8);
+}
+template <class T> __host__ __device__ constexpr bool is_power_of_two(T v) { return v > 0 && (v & (v - 1)) == 0; }
+template <class T> __host__ __device__ constexpr T next_power_of_two(T v) {
+  T r = 1;
+  while (r < v) r *= 2;
+  return r;
+}
+template <class T> __host__ __device__ constexpr T prev_power_of_two(T v) {
+  T r = 1;
+  while (r <= v / 2) r *= 2;
+  return r;
+}
+template <class T> __host__ __device__ constexpr int ilog2(T v) {
+  int r = -1;
+  for (; v; ++r) v = (T)(v >> 1);
+  return r;
+}
+template <class T> __host__ __device__ constexpr int ilog10(T v) {
+  int r = -1;
+  for (; v; ++r) v /= 10;
+  return r;
+}
+template <class T> __host__ __device__ constexpr T isqrt(T v) {
+  T r = 0;
+  for (int b = sizeof(T) * 4 - 1; b >= 0; --b) {
+    const T t = r | (T)((T)1 << b);
+    if ((::std::make_unsigned_t<T>)t <= (::std::make_unsigned_t<T>)v / t) r = t;
+  }
+  return r;
+}
+}

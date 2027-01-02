@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "kind": "whole-release",
+  "directory": "ftlc-0.6.3",
+  "languages": [
+    "C++",
+    "C"
+  ],
+  "repository": "https://github.com/rysana-os/ftlc",
+  "tag": "0.6.3",
+  "revision": "3a914e2e60a86c6627d2d1d6909faa0cd95097d5",
+  "license": "MIT with runtime exception (see LICENSE); ts/ is MIT with Apache-2.0 parts (see ts/NOTICE.md)",
+  "git_tree": "c708b96d25416bffb2f52a6df0e9df72cdc62fa2",
+  "prebuilt": [],
+  "archives": [],
+  "omitted": [
+    ".gitattributes",
+    "docs/agents.md"
+  ],
+  "files": 1138,
+  "total_bytes": 28469496,
+  "digest": "0651fea76db83377e12fdb958e32ec5ae059e09ef63c5dc6bb6ab19ed6d51765"
+}

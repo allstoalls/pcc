@@ -1,0 +1,222 @@
+// MIT License, see LICENSE
+// Copyright (c) 2026 Rysana, Inc.
+
+#pragma once
+#ifdef __CUDA_ARCH__
+#define __FTL_NV_NV_IS_DEVICE 1
+#define __FTL_NV_NV_IS_HOST 0
+#define __FTL_NV_ARCH __CUDA_ARCH__
+#else
+#define __FTL_NV_NV_IS_DEVICE 0
+#define __FTL_NV_NV_IS_HOST 1
+#define __FTL_NV_ARCH 0
+#endif
+#define __FTL_NV_NV_ANY_TARGET 1
+#define __FTL_NV_NV_NO_TARGET 0
+#if __FTL_NV_ARCH >= 350
+#define __FTL_NV_NV_PROVIDES_SM_35 1
+#else
+#define __FTL_NV_NV_PROVIDES_SM_35 0
+#endif
+#if __FTL_NV_ARCH == 350
+#define __FTL_NV_NV_IS_EXACTLY_SM_35 1
+#else
+#define __FTL_NV_NV_IS_EXACTLY_SM_35 0
+#endif
+#if __FTL_NV_ARCH >= 370
+#define __FTL_NV_NV_PROVIDES_SM_37 1
+#else
+#define __FTL_NV_NV_PROVIDES_SM_37 0
+#endif
+#if __FTL_NV_ARCH == 370
+#define __FTL_NV_NV_IS_EXACTLY_SM_37 1
+#else
+#define __FTL_NV_NV_IS_EXACTLY_SM_37 0
+#endif
+#if __FTL_NV_ARCH >= 500
+#define __FTL_NV_NV_PROVIDES_SM_50 1
+#else
+#define __FTL_NV_NV_PROVIDES_SM_50 0
+#endif
+#if __FTL_NV_ARCH == 500
+#define __FTL_NV_NV_IS_EXACTLY_SM_50 1
+#else
+#define __FTL_NV_NV_IS_EXACTLY_SM_50 0
+#endif
+#if __FTL_NV_ARCH >= 520
+#define __FTL_NV_NV_PROVIDES_SM_52 1
+#else
+#define __FTL_NV_NV_PROVIDES_SM_52 0
+#endif
+#if __FTL_NV_ARCH == 520
+#define __FTL_NV_NV_IS_EXACTLY_SM_52 1
+#else
+#define __FTL_NV_NV_IS_EXACTLY_SM_52 0
+#endif
+#if __FTL_NV_ARCH >= 530
+#define __FTL_NV_NV_PROVIDES_SM_53 1
+#else
+#define __FTL_NV_NV_PROVIDES_SM_53 0
+#endif
+#if __FTL_NV_ARCH == 530
+#define __FTL_NV_NV_IS_EXACTLY_SM_53 1
+#else
+#define __FTL_NV_NV_IS_EXACTLY_SM_53 0
+#endif
+#if __FTL_NV_ARCH >= 600
+#define __FTL_NV_NV_PROVIDES_SM_60 1
+#else
+#define __FTL_NV_NV_PROVIDES_SM_60 0
+#endif
+#if __FTL_NV_ARCH == 600
+#define __FTL_NV_NV_IS_EXACTLY_SM_60 1
+#else
+#define __FTL_NV_NV_IS_EXACTLY_SM_60 0
+#endif
+#if __FTL_NV_ARCH >= 610
+#define __FTL_NV_NV_PROVIDES_SM_61 1
+#else
+#define __FTL_NV_NV_PROVIDES_SM_61 0
+#endif
+#if __FTL_NV_ARCH == 610
+#define __FTL_NV_NV_IS_EXACTLY_SM_61 1
+#else
+#define __FTL_NV_NV_IS_EXACTLY_SM_61 0
+#endif
+#if __FTL_NV_ARCH >= 620
+#define __FTL_NV_NV_PROVIDES_SM_62 1
+#else
+#define __FTL_NV_NV_PROVIDES_SM_62 0
+#endif
+#if __FTL_NV_ARCH == 620
+#define __FTL_NV_NV_IS_EXACTLY_SM_62 1
+#else
+#define __FTL_NV_NV_IS_EXACTLY_SM_62 0
+#endif
+#if __FTL_NV_ARCH >= 700
+#define __FTL_NV_NV_PROVIDES_SM_70 1
+#else
+#define __FTL_NV_NV_PROVIDES_SM_70 0
+#endif
+#if __FTL_NV_ARCH == 700
+#define __FTL_NV_NV_IS_EXACTLY_SM_70 1
+#else
+#define __FTL_NV_NV_IS_EXACTLY_SM_70 0
+#endif
+#if __FTL_NV_ARCH >= 750
+#define __FTL_NV_NV_PROVIDES_SM_75 1
+#else
+#define __FTL_NV_NV_PROVIDES_SM_75 0
+#endif
+#if __FTL_NV_ARCH == 750
+#define __FTL_NV_NV_IS_EXACTLY_SM_75 1
+#else
+#define __FTL_NV_NV_IS_EXACTLY_SM_75 0
+#endif
+#if __FTL_NV_ARCH >= 800
+#define __FTL_NV_NV_PROVIDES_SM_80 1
+#else
+#define __FTL_NV_NV_PROVIDES_SM_80 0
+#endif
+#if __FTL_NV_ARCH == 800
+#define __FTL_NV_NV_IS_EXACTLY_SM_80 1
+#else
+#define __FTL_NV_NV_IS_EXACTLY_SM_80 0
+#endif
+#if __FTL_NV_ARCH >= 860
+#define __FTL_NV_NV_PROVIDES_SM_86 1
+#else
+#define __FTL_NV_NV_PROVIDES_SM_86 0
+#endif
+#if __FTL_NV_ARCH == 860
+#define __FTL_NV_NV_IS_EXACTLY_SM_86 1
+#else
+#define __FTL_NV_NV_IS_EXACTLY_SM_86 0
+#endif
+#if __FTL_NV_ARCH >= 890
+#define __FTL_NV_NV_PROVIDES_SM_89 1
+#else
+#define __FTL_NV_NV_PROVIDES_SM_89 0
+#endif
+#if __FTL_NV_ARCH == 890
+#define __FTL_NV_NV_IS_EXACTLY_SM_89 1
+#else
+#define __FTL_NV_NV_IS_EXACTLY_SM_89 0
+#endif
+#if __FTL_NV_ARCH >= 900
+#define __FTL_NV_NV_PROVIDES_SM_90 1
+#else
+#define __FTL_NV_NV_PROVIDES_SM_90 0
+#endif
+#if __FTL_NV_ARCH == 900
+#define __FTL_NV_NV_IS_EXACTLY_SM_90 1
+#else
+#define __FTL_NV_NV_IS_EXACTLY_SM_90 0
+#endif
+#if __FTL_NV_ARCH >= 1000
+#define __FTL_NV_NV_PROVIDES_SM_100 1
+#else
+#define __FTL_NV_NV_PROVIDES_SM_100 0
+#endif
+#if __FTL_NV_ARCH == 1000
+#define __FTL_NV_NV_IS_EXACTLY_SM_100 1
+#else
+#define __FTL_NV_NV_IS_EXACTLY_SM_100 0
+#endif
+#if __FTL_NV_ARCH >= 1200
+#define __FTL_NV_NV_PROVIDES_SM_120 1
+#else
+#define __FTL_NV_NV_PROVIDES_SM_120 0
+#endif
+#if __FTL_NV_ARCH == 1200
+#define __FTL_NV_NV_IS_EXACTLY_SM_120 1
+#else
+#define __FTL_NV_NV_IS_EXACTLY_SM_120 0
+#endif
+#define __FTL_NV_CAT(a, b) __FTL_NV_CAT_(a, b)
+#define __FTL_NV_CAT_(a, b) a##b
+#define __FTL_NV_BODY(...) __FTL_NV_OPEN(__FTL_NV_IN __VA_ARGS__)
+#define __FTL_NV_IN(...) __FTL_NV_IN __VA_ARGS__
+#define __FTL_NV_OPEN(...) __FTL_NV_OPEN_(__VA_ARGS__)
+#define __FTL_NV_OPEN_(...) __FTL_NV_NO##__VA_ARGS__
+#define __FTL_NV_NO__FTL_NV_IN
+#define __FTL_NV_THEN(C) __FTL_NV_CAT(__FTL_NV_THEN_, __FTL_NV_##C)
+#define __FTL_NV_THEN_0(...)
+#define __FTL_NV_THEN_1(...) __VA_ARGS__
+#define __FTL_NV_ELSE(C) __FTL_NV_CAT(__FTL_NV_ELSE_, __FTL_NV_##C)
+#define __FTL_NV_ELSE_0(...) __VA_ARGS__
+#define __FTL_NV_ELSE_1(...)
+#define __FTL_NV_CHOOSE(C, T, ...) { __FTL_NV_THEN(C)(T) __FTL_NV_ELSE(C)(__VA_ARGS__) }
+#define NV_IF_TARGET(C, T, ...) __FTL_NV_CHOOSE(C, __FTL_NV_BODY(T), __VA_OPT__(__FTL_NV_BODY(__VA_ARGS__)))
+#define NV_IF_ELSE_TARGET(C, T, F) NV_IF_TARGET(C, T, F)
+#define NV_DISPATCH_TARGET(C, T, ...) \
+  __FTL_NV_CHOOSE(C, __FTL_NV_BODY(T), __VA_OPT__(NV_DISPATCH_TARGET2(__VA_ARGS__)))
+#define NV_DISPATCH_TARGET2(C, T, ...) \
+  __FTL_NV_CHOOSE(C, __FTL_NV_BODY(T), __VA_OPT__(NV_DISPATCH_TARGET3(__VA_ARGS__)))
+#define NV_DISPATCH_TARGET3(C, T, ...) \
+  __FTL_NV_CHOOSE(C, __FTL_NV_BODY(T), __VA_OPT__(NV_DISPATCH_TARGET4(__VA_ARGS__)))
+#define NV_DISPATCH_TARGET4(C, T, ...) \
+  __FTL_NV_CHOOSE(C, __FTL_NV_BODY(T), __VA_OPT__(NV_DISPATCH_TARGET5(__VA_ARGS__)))
+#define NV_DISPATCH_TARGET5(C, T, ...) \
+  __FTL_NV_CHOOSE(C, __FTL_NV_BODY(T), __VA_OPT__(NV_DISPATCH_TARGET6(__VA_ARGS__)))
+#define NV_DISPATCH_TARGET6(C, T, ...) \
+  __FTL_NV_CHOOSE(C, __FTL_NV_BODY(T), __VA_OPT__(NV_DISPATCH_TARGET7(__VA_ARGS__)))
+#define NV_DISPATCH_TARGET7(C, T, ...) \
+  __FTL_NV_CHOOSE(C, __FTL_NV_BODY(T), __VA_OPT__(NV_DISPATCH_TARGET8(__VA_ARGS__)))
+#define NV_DISPATCH_TARGET8(C, T, ...) \
+  __FTL_NV_CHOOSE(C, __FTL_NV_BODY(T), __VA_OPT__(NV_DISPATCH_TARGET9(__VA_ARGS__)))
+#define NV_DISPATCH_TARGET9(C, T, ...) \
+  __FTL_NV_CHOOSE(C, __FTL_NV_BODY(T), __VA_OPT__(NV_DISPATCH_TARGET10(__VA_ARGS__)))
+#define NV_DISPATCH_TARGET10(C, T, ...) \
+  __FTL_NV_CHOOSE(C, __FTL_NV_BODY(T), __VA_OPT__(NV_DISPATCH_TARGET11(__VA_ARGS__)))
+#define NV_DISPATCH_TARGET11(C, T, ...) \
+  __FTL_NV_CHOOSE(C, __FTL_NV_BODY(T), __VA_OPT__(NV_DISPATCH_TARGET12(__VA_ARGS__)))
+#define NV_DISPATCH_TARGET12(C, T, ...) \
+  __FTL_NV_CHOOSE(C, __FTL_NV_BODY(T), __VA_OPT__(NV_DISPATCH_TARGET13(__VA_ARGS__)))
+#define NV_DISPATCH_TARGET13(C, T, ...) \
+  __FTL_NV_CHOOSE(C, __FTL_NV_BODY(T), __VA_OPT__(NV_DISPATCH_TARGET14(__VA_ARGS__)))
+#define NV_DISPATCH_TARGET14(C, T, ...) \
+  __FTL_NV_CHOOSE(C, __FTL_NV_BODY(T), __VA_OPT__(NV_DISPATCH_TARGET15(__VA_ARGS__)))
+#define NV_DISPATCH_TARGET15(C, T, ...) \
+  __FTL_NV_CHOOSE(C, __FTL_NV_BODY(T), __VA_OPT__(NV_DISPATCH_TARGET16(__VA_ARGS__)))
+#define NV_DISPATCH_TARGET16(C, T) __FTL_NV_CHOOSE(C, __FTL_NV_BODY(T), )

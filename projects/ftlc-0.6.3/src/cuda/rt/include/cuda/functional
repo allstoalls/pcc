@@ -1,0 +1,29 @@
+// MIT License, see LICENSE
+// Copyright (c) 2026 Rysana, Inc.
+
+#pragma once
+#include <functional>
+#include "../__ftl_cuda_std.h"
+
+namespace cuda {
+template <class T = void> struct maximum {
+  __host__ __device__ constexpr T operator()(const T& a, const T& b) const { return a < b ? b : a; }
+};
+template <> struct maximum<void> {
+  template <class A, class B>
+  __host__ __device__ constexpr ::std::common_type_t<A, B> operator()(const A& a, const B& b) const {
+    return a < b ? b : a;
+  }
+};
+template <class T = void> struct minimum {
+  __host__ __device__ constexpr T operator()(const T& a, const T& b) const { return b < a ? b : a; }
+};
+template <> struct minimum<void> {
+  template <class A, class B>
+  __host__ __device__ constexpr ::std::common_type_t<A, B> operator()(const A& a, const B& b) const {
+    return b < a ? b : a;
+  }
+};
+template <class R, class F> __host__ __device__ constexpr F proclaim_return_type(F f) { return f; }
+template <class F> __host__ __device__ constexpr F proclaim_copyable_arguments(F f) { return f; }
+}

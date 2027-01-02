@@ -155,8 +155,8 @@ Upstream sources are kept unchanged; tests and scripts read them in place.
 - `projects/numpy-2.4.4`: NumPy source for the package, Meson, C-API and
   native frontier gates (`scripts/numpy_*`, `tests/integration/test_numpy_*`,
   `tests/test_numpy_*`).
-- `projects/ftlc-0.4.28`: pinned FTLC C++23 compiler source and
-  design reference; see its [PCC source target notes](../projects/ftlc-0.4.28/PCC-README.md).
+- `projects/ftlc-0.6.3`: pinned FTLC C++23 compiler source and
+  design reference; see its [PCC source target notes](../projects/ftlc-0.6.3/PCC-README.md).
 - `projects/c-testsuite`: `tests/c/test_c_testsuite.py`.
 - `projects/clang-c-tests`: `tests/c/test_clang_c.py`.
 - `projects/gcc-torture-execute`: `tests/c/test_gcc_torture_execute.py`.

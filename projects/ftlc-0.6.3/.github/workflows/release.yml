@@ -1,0 +1,252 @@
+# Builds and publishes the pushed commit. The previous release's compiler builds FTLC from src/ (g++ when there is
+# none or it fails); FTLC must then build itself to the same bytes, then the tools (FTL TS, ts/), and match every
+# SHA-256 in checksums.txt.
+name: release
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+permissions: {}
+concurrency: {group: release, queue: max}
+jobs:
+  # The version, and whether it is already published (then there is nothing to do). A draft does not count: a
+  # create that failed midway leaves one, and the release job replaces it.
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      released: ${{ steps.released.outputs.released }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Version
+        id: version
+        run: |
+          version=$(sed -n 's/.*ftlc_public_version = "\([^"]*\)".*/\1/p' src/version.h)
+          test -n "$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Released already?
+        id: released
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          draft=$(gh release view "$VERSION" --json isDraft --jq .isDraft 2> /dev/null || true)
+          if [ "$draft" = false ]; then
+            echo "::notice::FTLC $VERSION is already released: nothing to do (bump src/version.h)"
+            echo "released=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "released=false" >> "$GITHUB_OUTPUT"
+          fi
+  release:
+    needs: check
+    if: needs.check.outputs.released != 'true'
+    # A larger runner shows the compiler's own parallelism: set the repository variable RELEASE_RUNNER to its label.
+    runs-on: ${{ vars.RELEASE_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      FLAGS: -std=c++23 -O3 -Wall -Wextra -Wno-unused-parameter
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Version
+        run: |
+          version=$(sed -n 's/.*ftlc_public_version = "\([^"]*\)".*/\1/p' src/version.h)
+          test -n "$version"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      # The source: the repository's files but checksums.txt (which lists this archive), each as a plain file (no
+      # time, owner or git data) under ftlc-<version>/, so that every checkout gives the same bytes.
+      - name: Source archive
+        run: |
+          mkdir -p dist
+          git ls-files -z | grep -zvx checksums.txt | LC_ALL=C sort -z \
+            | tar --null --no-recursion -T - --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u+rw,go+r,go-w \
+                --format=ustar --transform="flags=r;s|^|ftlc-$VERSION/|" -cf - \
+            | gzip -9n > "dist/ftlc-$VERSION-src.tar.gz"
+      - name: Seed (the previous release's compiler)
+        id: seed
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: seed
+          key: ftlc-${{ env.VERSION }}
+          restore-keys: ftlc-
+      # The tools and stage 1 are built by the seed, else by g++-14 (a tool goes to a temporary name first).
+      - name: Generated sources
+        run: |
+          mkdir -p build/gen
+          if ! { test -x seed/ftlc && seed/ftlc -std=c++23 -O3 src/tools/mkembed.cpp -o build/mkembed.new; }; then
+            g++-14 -std=c++23 -O2 src/tools/mkembed.cpp -o build/mkembed.new
+          fi
+          mv build/mkembed.new build/mkembed
+          build/mkembed src build/gen
+          if ! { test -x seed/ftlc && seed/ftlc -std=c++23 -O3 -Isrc -Ibuild/gen src/tools/mkimage.cpp -o build/mkimage.new; }; then
+            g++-14 -std=c++23 -O1 -Isrc -Ibuild/gen src/tools/mkimage.cpp -o build/mkimage.new
+          fi
+          mv build/mkimage.new build/mkimage
+          build/mkimage build/gen/libimage.bin build/gen/libimage_embed.cpp
+      - name: Stage 1
+        run: |
+          if ! { test -x seed/ftlc && seed/ftlc $FLAGS -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage1; }; then
+            g++-14 -std=c++23 -O0 -w -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage0
+            build/stage0 $FLAGS -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage1
+          fi
+      # Stage 1 compiles src/tools/train/ at -O0 and -O3 and records the runtime's code; stages 2 and 3 carry it.
+      - name: Runtime memo
+        run: |
+          rm -rf build/rtmemo && mkdir -p build/rtmemo && n=0
+          for f in src/tools/train/*.c src/tools/train/*.cpp; do
+            for o in -O0 -O3; do
+              n=$((n + 1)) && mkdir -p "build/rtmemo/$n"
+              (cd build/rtmemo && FTLC_RTMEMO_RECORD="$PWD/$n" FTLC_NOCACHE=1 ../stage1 $o "../../$f" -o /dev/null)
+            done
+          done
+          build/mkembed --rtmemo build/rtmemo build/gen
+          echo "MEMO=-DFTLC_RTMEMO_IMAGE=$(sha256sum build/gen/rtmemo.inc | cut -c1-64)" >> "$GITHUB_ENV"
+      - name: Stages 2 and 3 (same bytes)
+        run: |
+          start=$(date +%s.%N)
+          build/stage1 $FLAGS $MEMO -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage2
+          echo "SELF_SECONDS=$(date +%s.%N | awk -v s="$start" '{ printf "%.1f", $1 - s }')" >> "$GITHUB_ENV"
+          build/stage2 $FLAGS $MEMO -Isrc -Ibuild/gen src/unity.cpp -static -o build/stage3
+          cmp build/stage2 build/stage3
+      - name: Binaries
+        run: |
+          mkdir -p dist
+          while read -r sum name; do
+            name=${name#\*}
+            case $name in *.tar.gz) continue ;; ftlc-cuda-*) continue ;; ftlc-*) ;; *) continue ;; esac  # (the source's, the tools' and FTLC CUDA's: their own steps)
+            target=${name#ftlc-} target=${target%.exe} target=${target%.wasm}
+            if [ "$target" = x64-linux ]; then cp build/stage2 "dist/$name"; continue; fi
+            arch=${target%%-*} os=${target#*-} gen=build/gen/$target
+            defines="-DFTL_ARCH_${arch^^} -DFTL_OS_${os^^}"
+            build/mkembed src "$gen" "$target"
+            build/stage2 $FLAGS $defines -Isrc -I"$gen" src/tools/mkimage.cpp -o "build/mkimage-$target"
+            "build/mkimage-$target" "$gen/libimage.bin" "$gen/libimage_embed.cpp"
+            build/stage2 $FLAGS $defines -Isrc -I"$gen" src/unity.cpp -static -o "build/cross-$target"
+            mkdir -p "build/$target"
+            case "$target" in  # (flags a hosted build needs: docs/build.md)
+              a64-linux) hosted=-fsigned-char ;;  # (FTLC assumes a signed plain char)
+              wasm64-wasi | wasm32-wasi) hosted=-Wno-unused-function ;;
+              *) hosted= ;;
+            esac
+            "build/cross-$target" $FLAGS $hosted $defines -Isrc -I"$gen" src/unity.cpp -o "build/$target/ftlc"
+            cp "build/$target/ftlc" "dist/$name"
+          done < checksums.txt
+      # The arm64 Linux FTL TS stores its lib files by running once, here under qemu (as the build of each: its memory).
+      - name: qemu
+        # (the package is qemu-user-static on older runner images and qemu-user on newer ones; either program serves)
+        run: |
+          if ! command -v qemu-aarch64-static > /dev/null && ! command -v qemu-aarch64 > /dev/null; then
+            sudo apt-get update -q
+            sudo apt-get install -y -q qemu-user-static || sudo apt-get install -y -q qemu-user
+          fi
+      # FTL TS (ts/), as ts/docs/build.md says, by this release's compilers: stage 2 for x86-64 Linux (its code
+      # reordered, its lib files stored inside), the cross compilers above for the others (macOS, Windows and
+      # WebAssembly parse the lib files at each run).
+      - name: FTL TS
+        run: |
+          cd ts && mkdir -p build
+          ../build/stage2 -O3 src/tools/layout.cpp -o build/layout
+          while read -r sum name; do
+            name=${name#\*}
+            case $name in ftl-ts-*) ;; *) continue ;; esac
+            target=${name#ftl-ts-} target=${target%.wasm}
+            if [ "$target" = x64-linux ]; then cc=../build/stage2; else cc=../build/cross-$target; fi
+            "$cc" -w -O3 -Isrc src/cli/main.cpp -o "build/bare-$target"
+            case $target in
+              x64-linux)
+                build/layout apply "build/bare-$target" src/tools/order.bin build/moved
+                build/moved --embed-libs "../dist/$name" ;;
+              a64-linux) "$(command -v qemu-aarch64-static || command -v qemu-aarch64)" "build/bare-$target" --embed-libs "../dist/$name" ;;
+              *) cp "build/bare-$target" "../dist/$name" ;;
+            esac
+          done < ../checksums.txt
+      # FTLC with CUDA (x86-64 Linux only): the same src/ compiled with -DFTLC_CUDA=1 (docs/build.md), with this
+      # release's stage 2 as the first compiler and generated sources of its own (build/gen/cuda): the CUDA runtime
+      # built at two addresses (the words that differ are what its loader relocates), the runtime memo trained on
+      # the CUDA programs too; its stage 2 is ftlc-cuda-x64-linux, stage 3 the same bytes.
+      - name: FTLC CUDA
+        run: |
+          gen=build/gen/cuda cuda="-DFTLC_CUDA=1 -include src/cuda/core_includes.h"
+          rm -rf "$gen" build/rtmemo-cuda && mkdir -p "$gen" build/rtmemo-cuda
+          export FTLC_NOCACHE=1
+          build/stage2 -std=c++23 -O3 $cuda src/tools/mkembed.cpp -o build/mkembed-cuda
+          build/mkembed-cuda src "$gen"
+          build/stage2 -std=c++23 -O3 $cuda -Isrc -I"$gen" src/tools/mkimage.cpp -o build/mkimage-cuda
+          build/mkimage-cuda "$gen/libimage.bin" "$gen/libimage_embed.cpp"
+          build/stage2 $FLAGS $cuda -Isrc -I"$gen" src/unity.cpp -static -o build/cuda-stage1
+          for at in 0x10000000 0x20000000; do
+            build/cuda-stage1 -std=c++23 -O3 -Isrc/cuda/rt/include -I"$gen" --cuda-image=$at src/cuda/rt/image.cpp -o "build/cuda-$at"
+          done
+          build/mkembed-cuda --cuda build/cuda-0x10000000 build/cuda-0x20000000 "$gen"
+          build/cuda-stage1 $FLAGS $cuda -DFTLC_CUDA_PREBUILT -Isrc -I"$gen" src/unity.cpp -static -o build/cuda-stage1c
+          n=0
+          for f in src/tools/train/*.c src/tools/train/*.cpp src/cuda/train/*.cu; do
+            for o in -O0 -O3; do
+              n=$((n + 1)) && mkdir -p "build/rtmemo-cuda/$n"
+              (cd build/rtmemo-cuda && FTLC_RTMEMO_RECORD="$PWD/$n" ../cuda-stage1c $o "../../$f" -o /dev/null)
+            done
+          done
+          build/mkembed-cuda --rtmemo build/rtmemo-cuda "$gen"
+          memo="-DFTLC_CUDA_PREBUILT -DFTLC_RTMEMO_IMAGE=$(sha256sum "$gen/rtmemo.inc" | cut -c1-64)"
+          build/cuda-stage1 $FLAGS $cuda $memo -Isrc -I"$gen" src/unity.cpp -static -o build/cuda-stage2
+          build/cuda-stage2 $FLAGS $cuda $memo -Isrc -I"$gen" src/unity.cpp -static -o build/cuda-stage3
+          cmp build/cuda-stage2 build/cuda-stage3
+          cp build/cuda-stage2 dist/ftlc-cuda-x64-linux
+      # dist/ holds exactly the files checksums.txt names, each non-empty and with its SHA-256.
+      - name: Checksums
+        run: |
+          while read -r sum name; do test -s "dist/${name#\*}"; done < checksums.txt
+          test "$(ls dist | LC_ALL=C sort)" = "$(sed 's/^[0-9a-f]* \*\{0,1\} *//' checksums.txt | LC_ALL=C sort)"
+          cd dist && diff <(sha256sum * | sort -k 2) <(sed 's/ \*/  /' ../checksums.txt | sort -k 2)
+      - name: Summary
+        run: |
+          echo "FTLC $VERSION compiled itself at -O3 in $SELF_SECONDS s on $(nproc) cores; stages 2 and 3 are the same bytes." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+      # For the site: one line, the version as the binary prints it (and as src/version.h has it).
+      - name: latest.txt
+        run: |
+          printed=$(build/stage2 --version | sed -n '1s/^ftlc \([^ ]*\) (.*)$/\1/p')
+          test "$printed" = "$VERSION"
+          echo "$printed" > latest.txt
+      # A leftover draft of this version is deleted first; a published release is never touched. A version with a
+      # "-" is marked pre-release once a stable release exists, so it never becomes the latest over a stable one.
+      - name: Publish
+        if: github.ref_name == github.event.repository.default_branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          draft=$(gh release view "$VERSION" --json isDraft --jq .isDraft 2> /dev/null || true)
+          if [ "$draft" = false ]; then
+            echo "::notice::FTLC $VERSION is already released: not published again"
+            exit 0
+          fi
+          if [ "$draft" = true ]; then gh release delete "$VERSION" --yes; fi
+          pre=
+          if [[ $VERSION == *-* ]]; then
+            stable=$(gh release list --limit 1000 --json isPrerelease,isDraft \
+              --jq '[.[] | select(.isPrerelease == false and .isDraft == false)] | length')
+            if [ "$stable" -gt 0 ]; then pre=--prerelease; fi
+          fi
+          # The notes are exactly this version's file, docs/changes/v<version>.md.
+          notes=docs/changes/v$VERSION.md
+          if [ ! -f "$notes" ]; then notes=notes.md; echo "FTLC $VERSION" > notes.md; fi
+          gh release create "$VERSION" dist/* checksums.txt latest.txt LICENSE --target "$GITHUB_SHA" \
+            --title "FTLC $VERSION" $pre --notes-file "$notes"
+      - name: Seed for the next release
+        if: steps.seed.outputs.cache-hit != 'true'
+        run: mkdir -p seed && cp build/stage2 seed/ftlc
+      - name: Cache the seed
+        if: steps.seed.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: seed
+          key: ftlc-${{ env.VERSION }}

@@ -46,7 +46,7 @@ The maintainer fixed this list on 2026-12-24. No language is added to it.
 | --- | --- | --- |
 | Python | pcc itself, NumPy, PyTorch | yes |
 | C | SQLite, PostgreSQL, nginx, Lua and the other C projects under `projects/` | yes |
-| C++ | TinyXML2, the C++ of NumPy and PyTorch, and [FTLC](../projects/ftlc-0.4.28/PCC-README.md) | yes |
+| C++ | TinyXML2, the C++ of NumPy and PyTorch, and [FTLC](../projects/ftlc-0.6.3/PCC-README.md) | yes |
 | Rust | uv | yes |
 | Go | the `math/bits` package of Go | yes |
 | Java | Apache Spark (`projects/spark-4.3.0`) | yes |

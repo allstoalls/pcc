@@ -1,0 +1,172 @@
+// MIT License, see LICENSE
+// Copyright (c) 2026 Rysana, Inc.
+
+#pragma once
+#include "../cuda_runtime.h"
+
+namespace cuda { namespace ptx {
+template <int> struct __ftl_sem {};
+template <int> struct __ftl_scope {};
+template <int> struct __ftl_space {};
+using sem_acq_rel_t = __ftl_sem<0>;
+using sem_acquire_t = __ftl_sem<1>;
+using sem_relaxed_t = __ftl_sem<2>;
+using sem_release_t = __ftl_sem<3>;
+using sem_sc_t = __ftl_sem<4>;
+using scope_cta_t = __ftl_scope<0>;
+using scope_cluster_t = __ftl_scope<1>;
+using scope_gpu_t = __ftl_scope<2>;
+using scope_sys_t = __ftl_scope<3>;
+using space_global_t = __ftl_space<0>;
+using space_shared_t = __ftl_space<1>;
+using space_cluster_t = __ftl_space<2>;
+inline constexpr sem_acq_rel_t sem_acq_rel{};
+inline constexpr sem_acquire_t sem_acquire{};
+inline constexpr sem_relaxed_t sem_relaxed{};
+inline constexpr sem_release_t sem_release{};
+inline constexpr sem_sc_t sem_sc{};
+inline constexpr scope_cta_t scope_cta{};
+inline constexpr scope_cluster_t scope_cluster{};
+inline constexpr scope_gpu_t scope_gpu{};
+inline constexpr scope_sys_t scope_sys{};
+inline constexpr space_global_t space_global{};
+inline constexpr space_shared_t space_shared{};
+inline constexpr space_cluster_t space_cluster{};
+template <int N> struct n32_t {
+  constexpr operator int() const { return N; }
+};
+
+__ftl_d unsigned __ftl_shared_at(const void* p) { return (unsigned)__cvta_generic_to_shared(p); }
+
+#define __FTL_FENCE(SEM, SCOPE) \
+  __ftl_d void fence(sem_##SEM##_t, scope_##SCOPE##_t) { asm volatile("fence." #SEM "." #SCOPE ";" ::: "memory"); }
+#define __FTL_FENCES(SEM) __FTL_FENCE(SEM, cta) __FTL_FENCE(SEM, cluster) __FTL_FENCE(SEM, gpu) __FTL_FENCE(SEM, sys)
+__FTL_FENCES(acq_rel) __FTL_FENCES(sc)
+#undef __FTL_FENCES
+#undef __FTL_FENCE
+__ftl_d void fence_mbarrier_init(sem_release_t, scope_cluster_t) {
+  asm volatile("fence.mbarrier_init.release.cluster;" ::: "memory");
+}
+__ftl_d void fence_proxy_async() { asm volatile("fence.proxy.async;" ::: "memory"); }
+__ftl_d void fence_proxy_async(space_global_t) { asm volatile("fence.proxy.async.global;" ::: "memory"); }
+__ftl_d void fence_proxy_async(space_shared_t) { asm volatile("fence.proxy.async.shared::cta;" ::: "memory"); }
+__ftl_d void fence_proxy_async(space_cluster_t) { asm volatile("fence.proxy.async.shared::cluster;" ::: "memory"); }
+
+__ftl_d void barrier_cluster_arrive() { asm volatile("barrier.cluster.arrive;" ::: "memory"); }
+__ftl_d void barrier_cluster_arrive(sem_release_t) { barrier_cluster_arrive(); }
+__ftl_d void barrier_cluster_arrive(sem_relaxed_t) { asm volatile("barrier.cluster.arrive.relaxed;" ::: "memory"); }
+__ftl_d void barrier_cluster_wait() { asm volatile("barrier.cluster.wait;" ::: "memory"); }
+__ftl_d void barrier_cluster_wait(sem_acquire_t) { barrier_cluster_wait(); }
+
+template <class T> __ftl_d void mbarrier_init(T* bar, unsigned count) {
+  static_assert(sizeof(T) == 8, "a barrier in shared memory has 8 bytes");
+  asm volatile("mbarrier.init.shared.b64 [%0], %1;" :: "r"(__ftl_shared_at(bar)), "r"(count) : "memory");
+}
+#define __FTL_ARRIVE(SEM, SCOPE) \
+  template <class T> __ftl_d unsigned long mbarrier_arrive(sem_##SEM##_t, scope_##SCOPE##_t, T* bar) { \
+    unsigned long state; \
+    asm volatile("mbarrier.arrive." #SEM "." #SCOPE ".shared.b64 %0, [%1];" : "=l"(state) \
+                 : "r"(__ftl_shared_at(bar)) : "memory"); \
+    return state; \
+  } \
+  template <class T> \
+  __ftl_d unsigned long mbarrier_arrive(sem_##SEM##_t, scope_##SCOPE##_t, space_shared_t, T* bar, \
+                                        unsigned count = 1) { \
+    unsigned long state; \
+    asm volatile("mbarrier.arrive." #SEM "." #SCOPE ".shared.b64 %0, [%1], %2;" : "=l"(state) \
+                 : "r"(__ftl_shared_at(bar)), "r"(count) : "memory"); \
+    return state; \
+  } \
+  template <class T> \
+  __ftl_d unsigned long mbarrier_arrive_expect_tx(sem_##SEM##_t, scope_##SCOPE##_t, space_shared_t, T* bar, \
+                                                  unsigned bytes) { \
+    unsigned long state; \
+    asm volatile("mbarrier.arrive.expect_tx." #SEM "." #SCOPE ".shared.b64 %0, [%1], %2;" : "=l"(state) \
+                 : "r"(__ftl_shared_at(bar)), "r"(bytes) : "memory"); \
+    return state; \
+  }
+__FTL_ARRIVE(release, cta) __FTL_ARRIVE(release, cluster) __FTL_ARRIVE(relaxed, cta) __FTL_ARRIVE(relaxed, cluster)
+#undef __FTL_ARRIVE
+template <class T> __ftl_d unsigned long mbarrier_arrive(T* bar, unsigned count = 1) {
+  return mbarrier_arrive(sem_release, scope_cta, space_shared, bar, count);
+}
+template <class T> __ftl_d unsigned long mbarrier_arrive_no_complete(T* bar, unsigned count) {
+  unsigned long state;
+  asm volatile("mbarrier.arrive.noComplete.shared.b64 %0, [%1], %2;" : "=l"(state) : "r"(__ftl_shared_at(bar)),
+               "r"(count) : "memory");
+  return state;
+}
+#define __FTL_WAIT(NAME, OP, STATE, KIND, SEM, SCOPE) \
+  template <class T> __ftl_d bool NAME(sem_##SEM##_t, scope_##SCOPE##_t, const T* bar, STATE state) { \
+    int done; \
+    asm volatile("{ .reg .pred p; mbarrier." OP "." #SEM "." #SCOPE ".shared.b64 p, [%1], %2; " \
+                 "selp.b32 %0, 1, 0, p; }" : "=r"(done) \
+                 : "r"(__ftl_shared_at(bar)), KIND(state) : "memory"); \
+    return done; \
+  }
+#define __FTL_WAITS(NAME, OP, STATE, KIND) \
+  __FTL_WAIT(NAME, OP, STATE, KIND, acquire, cta) __FTL_WAIT(NAME, OP, STATE, KIND, acquire, cluster) \
+  __FTL_WAIT(NAME, OP, STATE, KIND, relaxed, cta) __FTL_WAIT(NAME, OP, STATE, KIND, relaxed, cluster) \
+  template <class T> __ftl_d bool NAME(const T* bar, STATE state) { return NAME(sem_acquire, scope_cta, bar, state); }
+__FTL_WAITS(mbarrier_test_wait, "test_wait", unsigned long, "l")
+__FTL_WAITS(mbarrier_try_wait, "try_wait", unsigned long, "l")
+__FTL_WAITS(mbarrier_test_wait_parity, "test_wait.parity", unsigned, "r")
+__FTL_WAITS(mbarrier_try_wait_parity, "try_wait.parity", unsigned, "r")
+#undef __FTL_WAITS
+#undef __FTL_WAIT
+
+template <class T, class U, class B>
+__ftl_d void cp_async_bulk(space_cluster_t, space_global_t, T* to, const U* from, unsigned bytes, B* bar) {
+  asm volatile("cp.async.bulk.shared::cluster.global.mbarrier::complete_tx::bytes [%0], [%1], %2, [%3];"
+               :: "r"(__ftl_shared_at(to)), "l"(__cvta_generic_to_global(from)), "r"(bytes), "r"(__ftl_shared_at(bar))
+               : "memory");
+}
+template <class T, class U, class B>
+__ftl_d void cp_async_bulk(space_shared_t, space_global_t, T* to, const U* from, unsigned bytes, B* bar) {
+  cp_async_bulk(space_cluster, space_global, to, from, bytes, bar);
+}
+template <class T, class U, class B>
+__ftl_d void cp_async_bulk(space_cluster_t, space_shared_t, T* to, const U* from, unsigned bytes, B* bar) {
+  asm volatile("cp.async.bulk.shared::cluster.shared::cta.mbarrier::complete_tx::bytes [%0], [%1], %2, [%3];"
+               :: "r"(__ftl_shared_at(to)), "r"(__ftl_shared_at(from)), "r"(bytes), "r"(__ftl_shared_at(bar))
+               : "memory");
+}
+template <class T, class U>
+__ftl_d void cp_async_bulk(space_global_t, space_shared_t, T* to, const U* from, unsigned bytes) {
+  asm volatile("cp.async.bulk.global.shared::cta.bulk_group [%0], [%1], %2;"
+               :: "l"(__cvta_generic_to_global(to)), "r"(__ftl_shared_at(from)), "r"(bytes) : "memory");
+}
+__ftl_d void cp_async_bulk_commit_group() { asm volatile("cp.async.bulk.commit_group;" ::: "memory"); }
+template <int N> __ftl_d void cp_async_bulk_wait_group(n32_t<N>) {
+  asm volatile("cp.async.bulk.wait_group %0;" :: "n"(N) : "memory");
+}
+template <int N> __ftl_d void cp_async_bulk_wait_group_read(n32_t<N>) {
+  asm volatile("cp.async.bulk.wait_group.read %0;" :: "n"(N) : "memory");
+}
+
+#define __FTL_SREG(NAME, TYPE, MOV, KIND) \
+  __ftl_d TYPE get_sreg_##NAME { \
+    TYPE value; \
+    asm volatile(MOV : KIND(value)); \
+    return value; \
+  }
+#define __FTL_SREG32(NAME) __FTL_SREG(NAME(), unsigned, "mov.u32 %0, %%" #NAME ";", "=r")
+#define __FTL_SREG_AXES(NAME) \
+  __FTL_SREG(NAME##_x(), unsigned, "mov.u32 %0, %%" #NAME ".x;", "=r") \
+  __FTL_SREG(NAME##_y(), unsigned, "mov.u32 %0, %%" #NAME ".y;", "=r") \
+  __FTL_SREG(NAME##_z(), unsigned, "mov.u32 %0, %%" #NAME ".z;", "=r")
+__FTL_SREG_AXES(tid) __FTL_SREG_AXES(ntid) __FTL_SREG_AXES(ctaid) __FTL_SREG_AXES(nctaid)
+__FTL_SREG_AXES(cluster_ctaid) __FTL_SREG_AXES(cluster_nctaid) __FTL_SREG_AXES(clusterid) __FTL_SREG_AXES(nclusterid)
+__FTL_SREG32(laneid) __FTL_SREG32(warpid) __FTL_SREG32(nwarpid) __FTL_SREG32(smid) __FTL_SREG32(nsmid)
+__FTL_SREG32(clock)
+__FTL_SREG32(cluster_ctarank) __FTL_SREG32(cluster_nctarank)
+__FTL_SREG32(lanemask_eq) __FTL_SREG32(lanemask_le) __FTL_SREG32(lanemask_lt)
+__FTL_SREG32(lanemask_ge) __FTL_SREG32(lanemask_gt)
+__FTL_SREG32(total_smem_size) __FTL_SREG32(dynamic_smem_size)
+__FTL_SREG(clock64(), unsigned long, "mov.u64 %0, %%clock64;", "=l")
+__FTL_SREG(globaltimer(), unsigned long, "mov.u64 %0, %%globaltimer;", "=l")
+__FTL_SREG(gridid(), unsigned long, "mov.u64 %0, %%gridid;", "=l")
+#undef __FTL_SREG_AXES
+#undef __FTL_SREG32
+#undef __FTL_SREG
+}}

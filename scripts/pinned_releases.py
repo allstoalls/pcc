@@ -64,11 +64,11 @@ RELEASES = {
                       "46458eb6eb1e12552f14fd6ef2d69cab1829828072553d41feb0ba4ec0128ce8")],
         "prebuilt": [],
     },
-    "ftlc-0.4.28": {
-        "languages": ["C++", "C"], "repository": "https://github.com/rysana-os/ftlc", "tag": "0.4.28",
-        "revision": "17864652475cad8da4daf2b5b71571fd75eecd27",
-        "license": "MIT with runtime exception, Apache-2.0 WITH LLVM-exception (see LICENSE)",
-        "git_tree": "b378c858362219689e55ea765df39f7b6e81b1c3",
+    "ftlc-0.6.3": {
+        "languages": ["C++", "C"], "repository": "https://github.com/rysana-os/ftlc", "tag": "0.6.3",
+        "revision": "3a914e2e60a86c6627d2d1d6909faa0cd95097d5",
+        "license": "MIT with runtime exception (see LICENSE); ts/ is MIT with Apache-2.0 parts (see ts/NOTICE.md)",
+        "git_tree": "c708b96d25416bffb2f52a6df0e9df72cdc62fa2",
         "prebuilt": [],
     },
     "spark-4.3.0": {

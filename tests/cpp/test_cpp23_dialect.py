@@ -73,7 +73,7 @@ def test_cpp23_string_contains_reference(tmp_path):
     ("aarch64-unknown-linux-gnu", "ftlc builds with GCC 14\\+ or Clang 18\\+ only"),
 ])
 def test_ftlc_embedded_runtime_generator_reaches_platform_checks(target, reason):
-    name = "ftlc-0.4.28"
+    name = "ftlc-0.6.3"
     root = Path(__file__).resolve().parents[2] / "projects" / name
     blobs = indexed_blobs(name)
     assert digest(blobs) == load_lock(name)["digest"]

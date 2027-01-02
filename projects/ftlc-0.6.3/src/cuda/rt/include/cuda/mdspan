@@ -1,0 +1,41 @@
+// MIT License, see LICENSE
+// Copyright (c) 2026 Rysana, Inc.
+
+#pragma once
+#include <array>
+#include "std/mdspan"
+#include <stdexcept>
+#include "../__ftl_cuda_std.h"
+
+namespace cuda {
+#define __FTL_VIEW(Name) \
+  template <class T, class E, class L = ::std::layout_right, class A = ::std::default_accessor<T>> \
+  class Name : public ::std::mdspan<T, E, L, A> { \
+    using B = ::std::mdspan<T, E, L, A>; \
+\
+   public: \
+    Name() = default; \
+    __host__ __device__ constexpr explicit Name(typename B::data_handle_type p, const E& e) : B(p, e) {} \
+    __host__ __device__ constexpr Name(typename B::data_handle_type p, const typename B::mapping_type& m) : B(p, m) {} \
+    template <class... I> requires(sizeof...(I) > 0 && (::std::is_convertible_v<I, typename B::index_type> && ...)) \
+    __host__ __device__ constexpr explicit Name(typename B::data_handle_type p, I... n) : B(p, E(n...)) {} \
+    __host__ __device__ constexpr Name(const B& b) : B(b) {} \
+    template <class... I> requires(sizeof...(I) == E::rank()) \
+    __host__ __device__ constexpr decltype(auto) operator()(I... i) const { \
+      return static_cast<const B&>(*this)[i...]; \
+    } \
+  }; \
+  template <class T, class I, ::std::size_t... X> \
+  Name(T*, ::std::extents<I, X...>) -> Name<T, ::std::extents<I, X...>>; \
+  template <class T, class M> requires requires { typename M::layout_type; } \
+  Name(T*, const M&) -> Name<T, typename M::extents_type, typename M::layout_type>;
+__FTL_VIEW(host_mdspan)
+__FTL_VIEW(device_mdspan)
+__FTL_VIEW(managed_mdspan)
+__FTL_VIEW(shared_memory_mdspan)
+#undef __FTL_VIEW
+}
+
+#if __has_include(<dlpack/dlpack.h>)
+#include <dlpack/dlpack.h>
+#endif
