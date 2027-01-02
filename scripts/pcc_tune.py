@@ -400,6 +400,8 @@ def main(argv=None):
     register(commands)
     from scripts.tune_scan import study
     study.register(commands)
+    from scripts.tune_stages import survey as stages
+    stages.register(commands)
     run = argparse.ArgumentParser(add_help=False)
     run.add_argument("--root", type=Path, default=trials.ROOT)
     run.add_argument("--archive", type=Path, required=True)
