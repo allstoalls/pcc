@@ -39,37 +39,6 @@ def _writes_a_tag_body(node) -> bool:
     return False
 
 
-class DeadArgElimAnalysisPass(ASTPass):
-    """Record unused function parameters without rewriting ABI signatures."""
-
-    name = "deadargelim-analysis"
-
-    def run(self, ast, ctx: PassContext):
-        if not isinstance(ast, c_ast.FileAST):
-            return None
-
-        for ext in ast.ext or []:
-            if not isinstance(ext, c_ast.FuncDef):
-                continue
-            decl = getattr(ext, "decl", None)
-            func_type = getattr(decl, "type", None)
-            args = getattr(func_type, "args", None)
-            if decl is None or args is None:
-                continue
-
-            used_names = collect_ids(ext.body)
-            func_name = decl.name or "<anon>"
-            for param in args.params or []:
-                if not isinstance(param, c_ast.Decl) or not param.name:
-                    continue
-                if param.name in used_names:
-                    continue
-                ctx.record(self.name, "dead_param", f"{func_name}::{param.name}")
-                ctx.bump("deadargelim.dead_params")
-
-        return None
-
-
 class ElimAvailExternPass(ASTPass):
     """Remove unused file-scope extern declarations from the translation unit."""
 

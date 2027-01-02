@@ -118,16 +118,10 @@ _TRANSLATION_OVERRIDES: dict[str, LLVMPythonTranslation] = {
     ),
     "gvn": LLVMPythonTranslation(
         llvm_name="gvn",
-        python_passes=(
-            "ssa-gvn",
-            "ssa-gvn-rewrite",
-            "gvn",
-            "local-value-numbering",
-            "copy-propagation",
-        ),
+        python_passes=("ssa-gvn", "ssa-gvn-rewrite", "local-value-numbering", "copy-propagation"),
         status=STATUS_DEPRECATED_SOURCE,
         upstream_sources=("llvm/lib/Transforms/Scalar/GVN.cpp",),
-        notes="pcc now combines a first dominator-aware SSA GVN analysis, a bounded SSA-backed source rewrite for whole-expression reuse, the existing delegation marker, local value numbering, and copy propagation; full MemorySSA-aware cross-block elimination remains LLVM territory.",
+        notes="pcc now combines a first dominator-aware SSA GVN analysis, a bounded SSA-backed source rewrite for whole-expression reuse, local value numbering, and copy propagation; full MemorySSA-aware cross-block elimination remains LLVM territory.",
     ),
     "indvars": LLVMPythonTranslation(
         llvm_name="indvars",
@@ -215,13 +209,7 @@ _TRANSLATION_OVERRIDES: dict[str, LLVMPythonTranslation] = {
     ),
     "newgvn": LLVMPythonTranslation(
         llvm_name="newgvn",
-        python_passes=(
-            "ssa-gvn",
-            "ssa-gvn-rewrite",
-            "gvn",
-            "local-value-numbering",
-            "copy-propagation",
-        ),
+        python_passes=("ssa-gvn", "ssa-gvn-rewrite", "local-value-numbering", "copy-propagation"),
         status=STATUS_DEPRECATED_SOURCE,
         upstream_sources=("llvm/lib/Transforms/Scalar/NewGVN.cpp",),
         notes="pcc gives newgvn the same staged boundary as gvn: a first dominator-aware SSA analysis, a bounded SSA-backed source rewrite, plus local value numbering and copy propagation, with full LLVM newgvn equivalence-class reasoning still delegated to LLVM.",
@@ -290,7 +278,7 @@ _TRANSLATION_OVERRIDES: dict[str, LLVMPythonTranslation] = {
     ),
     "annotation2metadata": LLVMPythonTranslation(
         llvm_name="annotation2metadata",
-        python_passes=("noalias", "align", "loop-metadata", "range-metadata"),
+        python_passes=("noalias", "align"),
         status=STATUS_DEPRECATED_SOURCE,
         upstream_sources=("llvm/lib/Transforms/IPO/Annotation2Metadata.cpp",),
         notes="pcc expands this leaf pass into explicit IR metadata annotation passes for restrict/noalias, alignment, loop metadata opportunities, and known range opportunities.",
@@ -325,10 +313,10 @@ _TRANSLATION_OVERRIDES: dict[str, LLVMPythonTranslation] = {
     ),
     "deadargelim": LLVMPythonTranslation(
         llvm_name="deadargelim",
-        python_passes=("deadargelim-analysis", "inline-opt", "dce"),
+        python_passes=("inline-opt", "dce"),
         status=STATUS_DEPRECATED_SOURCE,
         upstream_sources=("llvm/lib/Transforms/IPO/DeadArgumentElimination.cpp",),
-        notes="pcc gives deadargelim an explicit source-level boundary by inventorying unused parameters with deadargelim-analysis and composing that with inline-opt and dce cleanup around thin wrappers, without ABI-level signature rewriting.",
+        notes="pcc gives deadargelim an explicit source-level boundary by composing inline-opt and dce cleanup around thin wrappers, without ABI-level signature rewriting.",
     ),
     "elim-avail-extern": LLVMPythonTranslation(
         llvm_name="elim-avail-extern",
@@ -435,71 +423,11 @@ _TRANSLATION_OVERRIDES: dict[str, LLVMPythonTranslation] = {
         upstream_sources=("llvm/lib/Transforms/Scalar/SpeculativeExecution.cpp",),
         notes="pcc gives speculative-execution an explicit source-level boundary by composing control-flow and canonicalize for speculation-friendly simplifications such as if-converting side-effect-free fallthrough returns and cleaning pure guarded expressions, while true speculative hoisting remains LLVM territory.",
     ),
-    "coro-early": LLVMPythonTranslation(
-        llvm_name="coro-early",
-        python_passes=("coro-early",),
-        status=STATUS_DEPRECATED_SOURCE,
-        notes="pcc treats coro-early as a source-level coroutine builtin inventory pass that records __builtin_coro* sites without mutating the AST.",
-    ),
-    "ee-instrument": LLVMPythonTranslation(
-        llvm_name="ee-instrument",
-        python_passes=("ee-instrument",),
-        status=STATUS_DEPRECATED_SOURCE,
-        notes="pcc records explicit instrumentation hook sites such as __cyg_profile_*, __llvm_profile_*, and sanitizer runtime calls.",
-    ),
-    "openmp-opt": LLVMPythonTranslation(
-        llvm_name="openmp-opt",
-        python_passes=("openmp-opt",),
-        status=STATUS_DEPRECATED_SOURCE,
-        notes="pcc records OpenMP source/runtime inventory through pragma sites when available and __kmpc_/omp_ runtime hooks otherwise.",
-    ),
-    "require": LLVMPythonTranslation(
-        llvm_name="require",
-        python_passes=("require",),
-        status=STATUS_DEPRECATED_SOURCE,
-        notes="pcc treats require as an explicit analysis barrier that records module prerequisites and keeps pass scheduling visible without mutating the AST.",
-    ),
-    "invalidate": LLVMPythonTranslation(
-        llvm_name="invalidate",
-        python_passes=("invalidate",),
-        status=STATUS_DEPRECATED_SOURCE,
-        notes="pcc treats invalidate as an explicit source-level invalidation barrier that records current tracked analysis state instead of mutating AST structure.",
-    ),
     "libcalls-shrinkwrap": LLVMPythonTranslation(
         llvm_name="libcalls-shrinkwrap",
         python_passes=("libcalls-shrinkwrap",),
         status=STATUS_DEPRECATED_SOURCE,
         notes="pcc folds an explicit source-level subset of zero-length and obviously pure libcalls, including zero-sized memcpy/memmove/memset, zero-length memcmp, equal strcmp, and empty-string strlen.",
-    ),
-    "coro-elide": LLVMPythonTranslation(
-        llvm_name="coro-elide",
-        python_passes=("coro-elide",),
-        status=STATUS_DEPRECATED_SOURCE,
-        notes="pcc treats coro-elide as an explicit coroutine builtin inventory boundary without AST mutation.",
-    ),
-    "coro-split": LLVMPythonTranslation(
-        llvm_name="coro-split",
-        python_passes=("coro-split",),
-        status=STATUS_DEPRECATED_SOURCE,
-        notes="pcc treats coro-split as an explicit coroutine builtin inventory boundary without AST mutation.",
-    ),
-    "coro-annotation-elide": LLVMPythonTranslation(
-        llvm_name="coro-annotation-elide",
-        python_passes=("coro-annotation-elide",),
-        status=STATUS_DEPRECATED_SOURCE,
-        notes="pcc treats coro-annotation-elide as an explicit coroutine builtin inventory boundary without AST mutation.",
-    ),
-    "coro-cleanup": LLVMPythonTranslation(
-        llvm_name="coro-cleanup",
-        python_passes=("coro-cleanup",),
-        status=STATUS_DEPRECATED_SOURCE,
-        notes="pcc treats coro-cleanup as an explicit coroutine builtin inventory boundary without AST mutation.",
-    ),
-    "recompute-globalsaa": LLVMPythonTranslation(
-        llvm_name="recompute-globalsaa",
-        python_passes=("recompute-globalsaa",),
-        status=STATUS_DEPRECATED_SOURCE,
-        notes="pcc recomputes coarse file-scope alias buckets, constness, pointer/array shape, and address-taken global summaries at the source level.",
     ),
     "float2int": LLVMPythonTranslation(
         llvm_name="float2int",
@@ -525,23 +453,11 @@ _TRANSLATION_OVERRIDES: dict[str, LLVMPythonTranslation] = {
         status=STATUS_DEPRECATED_SOURCE,
         notes="pcc rewrites a conservative subset of builtin libc-style calls to their plain libc/TLI entry points.",
     ),
-    "loop-vectorize": LLVMPythonTranslation(
-        llvm_name="loop-vectorize",
-        python_passes=("loop-vectorize",),
-        status=STATUS_DEPRECATED_SOURCE,
-        notes="pcc treats the explicit direct-pass boundary as a verified no-op for the currently scoped upstream neighborhood, matching bare `opt -passes=loop-vectorize` unless earlier legality / canonicalization stages have prepared a vectorizable loop.",
-    ),
     "vector-combine": LLVMPythonTranslation(
         llvm_name="vector-combine",
         python_passes=("vector-combine",),
         status=STATUS_DEPRECATED_SOURCE,
         notes="pcc combines a conservative subset of nested pure bitwise constant chains at the source level.",
-    ),
-    "transform-warning": LLVMPythonTranslation(
-        llvm_name="transform-warning",
-        python_passes=("transform-warning",),
-        status=STATUS_DEPRECATED_SOURCE,
-        notes="pcc records source-level transform blockers such as goto/label/switch/indirect-call sites instead of emitting Python warnings.",
     ),
     "alignment-from-assumptions": LLVMPythonTranslation(
         llvm_name="alignment-from-assumptions",
@@ -561,36 +477,6 @@ _TRANSLATION_OVERRIDES: dict[str, LLVMPythonTranslation] = {
         status=STATUS_DEPRECATED_SOURCE,
         notes="pcc merges a conservative subset of duplicate file-scope static const scalar definitions.",
     ),
-    "cg-profile": LLVMPythonTranslation(
-        llvm_name="cg-profile",
-        python_passes=("cg-profile",),
-        status=STATUS_DEPRECATED_SOURCE,
-        notes="pcc computes a source-level callgraph profile summary covering direct, internal, indirect, and recursive calls.",
-    ),
-    "rel-lookup-table-converter": LLVMPythonTranslation(
-        llvm_name="rel-lookup-table-converter",
-        python_passes=("rel-lookup-table-converter",),
-        status=STATUS_DEPRECATED_SOURCE,
-        notes="pcc records conservative file-scope lookup-table candidates whose array initializers are made of symbol/address-like entries.",
-    ),
-    "annotation-remarks": LLVMPythonTranslation(
-        llvm_name="annotation-remarks",
-        python_passes=("annotation-remarks",),
-        status=STATUS_DEPRECATED_SOURCE,
-        notes="pcc records source annotations and builtin hints such as pragma, restrict, __builtin_expect, __builtin_assume_aligned, and __builtin_constant_p sites.",
-    ),
-    "verify": LLVMPythonTranslation(
-        llvm_name="verify",
-        python_passes=("verify",),
-        status=STATUS_DEPRECATED_SOURCE,
-        notes="pcc runs a cheap source-level structural verifier for the translated AST.",
-    ),
-    "openmp-opt-cgscc": LLVMPythonTranslation(
-        llvm_name="openmp-opt-cgscc",
-        python_passes=("openmp-opt-cgscc",),
-        status=STATUS_DEPRECATED_SOURCE,
-        notes="pcc records the same OpenMP source/runtime inventory at the explicit CGSCC boundary without mutating the AST.",
-    ),
     "extra-simple-loop-unswitch-passes": LLVMPythonTranslation(
         llvm_name="extra-simple-loop-unswitch-passes",
         python_passes=("extra-simple-loop-unswitch-passes",),
@@ -602,12 +488,6 @@ _TRANSLATION_OVERRIDES: dict[str, LLVMPythonTranslation] = {
         python_passes=("move-auto-init",),
         status=STATUS_DEPRECATED_SOURCE,
         notes="pcc merges a conservative subset of adjacent local decl+store pairs into initialized declarations.",
-    ),
-    "slp-vectorizer": LLVMPythonTranslation(
-        llvm_name="slp-vectorizer",
-        python_passes=("slp-vectorizer",),
-        status=STATUS_DEPRECATED_SOURCE,
-        notes="pcc treats the explicit direct-pass boundary as a verified no-op for the currently scoped upstream neighborhood, matching bare `opt -passes=slp-vectorizer` unless surrounding pipeline staging has already exposed a profitable SLP pack.",
     ),
     "chr": LLVMPythonTranslation(
         llvm_name="chr",

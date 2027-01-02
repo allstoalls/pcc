@@ -1,7 +1,7 @@
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.c.parse.c_parser import CParser
 from pcc.frontends.c.passes import PassContext
-from pcc.frontends.c.passes.ipo_boundary import DeadArgElimAnalysisPass, ElimAvailExternPass
+from pcc.frontends.c.passes.ipo_boundary import ElimAvailExternPass
 
 
 def _parse(code: str):
@@ -14,29 +14,6 @@ def _file_scope_decl_names(ast):
         for ext in ast.ext
         if isinstance(ext, c_ast.Decl) and getattr(ext, "name", None)
     ]
-
-
-def test_deadargelim_analysis_records_unused_parameter():
-    ast = _parse(
-        """
-        int callee(int x) { return x; }
-        int wrapper(int live, int dead) { return callee(live); }
-        """
-    )
-    ctx = PassContext()
-
-    DeadArgElimAnalysisPass().run(ast, ctx)
-
-    assert ctx.stats["deadargelim.dead_params"] == 1
-
-
-def test_deadargelim_analysis_ignores_used_parameters():
-    ast = _parse("int f(int x) { return x + 1; }")
-    ctx = PassContext()
-
-    DeadArgElimAnalysisPass().run(ast, ctx)
-
-    assert "deadargelim.dead_params" not in ctx.stats
 
 
 def test_elim_avail_extern_removes_unused_file_scope_extern_declaration():

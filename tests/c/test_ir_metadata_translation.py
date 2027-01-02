@@ -3,9 +3,7 @@ from pcc.frontends.c.passes.context import AllocStrategy
 from pcc.frontends.c.passes.ir_metadata import (
     AlignPass,
     FuncAttrPass,
-    LoopMetadataPass,
     NoaliasPass,
-    RangeMetadataPass,
 )
 from pcc.frontends.c.passes.propagation import SROAPass
 from pcc.frontends.c.parse.c_parser import CParser
@@ -41,37 +39,6 @@ entry:
     out = NoaliasPass().run(ir_text, ctx)
 
     assert 'define i32 @"sum"(noalias i32* %"p")' in out
-
-
-def test_loop_metadata_pass_records_branch_opportunities():
-    ir_text = """
-define i32 @main(i1 %cond) {
-entry:
-  br i1 %cond, label %loop, label %exit
-loop:
-  br label %loop
-exit:
-  ret i32 0
-}
-""".strip()
-    ctx = PassContext()
-
-    out = LoopMetadataPass().run(ir_text, ctx)
-
-    assert out == ir_text
-    assert ctx.stats["loop_metadata.branches"] == 2
-
-
-def test_range_metadata_pass_records_known_range_variables():
-    ctx = PassContext()
-    var = ctx.get_var("main", "x")
-    var.range_min = 0
-    var.range_max = 10
-
-    out = RangeMetadataPass().run("define i32 @main() { ret i32 0 }", ctx)
-
-    assert out == "define i32 @main() { ret i32 0 }"
-    assert ctx.stats["range_metadata.opportunities"] == 1
 
 
 def test_func_attr_pass_adds_conservative_leaf_attributes():

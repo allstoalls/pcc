@@ -16,9 +16,15 @@ from pcc.frontends.c.passes.context import PassContext
 # Passes that need every function: they resolve references between them, or
 # collect facts that hold for a volatile access too.
 _WHOLE_UNIT_PASSES = frozenset((
-    "lower-expect", "escape-analysis", "alloc-decision", "nsw-inference", "inline-opt", "deadargelim-analysis",
-    "global-dce", "elim-avail-extern-src", "scc-analysis", "verify", "constmerge",
+    "lower-expect", "escape-analysis", "alloc-decision", "inline-opt",
+    "global-dce", "elim-avail-extern-src", "constmerge",
 ))
+
+
+def _pass_failure(pass_, tier, ctx, exc):
+    """The error that ends the compilation: the pass may have left the program half rewritten."""
+    ctx.note_pass_failure(pass_.name, tier, exc)
+    return RuntimeError(f"C optimization pass '{pass_.name}' failed: {type(exc).__name__}: {exc}")
 
 
 def _run_without(functions, pass_, ast, ctx):
@@ -148,10 +154,7 @@ class PassPipeline:
                 else:
                     result = p.run(ast, ctx)
             except Exception as exc:
-                ctx.note_pass_failure(p.name, "high", exc)
-                if not ctx.fail_open:
-                    raise
-                continue
+                raise _pass_failure(p, "high", ctx, exc) from exc
             elapsed = time.monotonic() - t0
             elapsed_ms = round(elapsed * 1000, 3)
             ctx.bump(f"pass.{p.name}.time_ms", elapsed_ms)
@@ -177,10 +180,7 @@ class PassPipeline:
             try:
                 ir_text = p.run(ir_text, ctx)
             except Exception as exc:
-                ctx.note_pass_failure(p.name, "low", exc)
-                if not ctx.fail_open:
-                    raise
-                continue
+                raise _pass_failure(p, "low", ctx, exc) from exc
             elapsed = time.monotonic() - t0
             elapsed_ms = round(elapsed * 1000, 3)
             ctx.bump(f"pass.{p.name}.time_ms", elapsed_ms)
@@ -205,31 +205,28 @@ class PassPipeline:
         # ── HighTier imports ────────────────────────────────────────────
         from pcc.frontends.c.passes.escape_analysis import EscapeAnalysisPass
         from pcc.frontends.c.passes.alloc_decision import AllocDecisionPass
-        from pcc.frontends.c.passes.nsw_inference import NSWInferencePass
         from pcc.frontends.c.passes.canonicalize import CanonicalizerPass
         from pcc.frontends.c.passes.dce import DCEPass
         from pcc.frontends.c.passes.control_flow import ControlFlowPass
         from pcc.frontends.c.passes.global_dce import GlobalDCEPass
         from pcc.frontends.c.passes.lower_expect import LowerExpectPass
-        from pcc.frontends.c.passes.propagation import CopyPropagationPass, ExpressionReassociationPass, LocalValueNumberingPass, GVNPass, SROAPass
+        from pcc.frontends.c.passes.propagation import CopyPropagationPass, ExpressionReassociationPass, LocalValueNumberingPass, SROAPass
         from pcc.frontends.c.passes.ssa_bootstrap import SSABootstrapPass
         from pcc.frontends.c.passes.ssa_adce import SSAADCEPass
         from pcc.frontends.c.passes.ssa_branch_prune import SSABranchPrunePass
         from pcc.frontends.c.passes.ssa_dse import SSADSEPass
         from pcc.frontends.c.passes.ssa_gvn import SSAGVNPass
         from pcc.frontends.c.passes.ssa_gvn_rewrite import SSAGVNRewritePass
-        from pcc.frontends.c.passes.ssa_loop_phi import SSALoopPhiPass
         from pcc.frontends.c.passes.ssa_sccp import SSASCCPPass
         from pcc.frontends.c.passes.ssa_sccp_rewrite import SSASCCPRewritePass
         from pcc.frontends.c.passes.loop_opt import LoopOptPass
         from pcc.frontends.c.passes.llvm_loop_explicit import IndVarsPass, LICMPass, LoopDeletionPass, LoopFullUnrollPass, LoopRotatePass, LoopUnrollPass, SimpleLoopUnswitchPass
         from pcc.frontends.c.passes.inline_opt import InlineOptPass
-        from pcc.frontends.c.passes.ipo_boundary import DeadArgElimAnalysisPass, ElimAvailExternPass
-        from pcc.frontends.c.passes.llvm_explicit import preanalysis_explicit_llvm_passes, precanonicalize_explicit_llvm_passes, late_explicit_llvm_passes
-        from pcc.frontends.c.passes.chez_transforms import LetElevationPass, PrimitiveSpecializationPass, RecursiveUnrollingPass, AssignmentConversionPass, LoopRecognitionPass, SCCAnalysisPass, ClosureLiftingPass, RedundantCheckPass, FloatUnboxingPass
+        from pcc.frontends.c.passes.ipo_boundary import ElimAvailExternPass
+        from pcc.frontends.c.passes.llvm_explicit import precanonicalize_explicit_llvm_passes, late_explicit_llvm_passes
 
         # ── LowTier imports ────────────────────────────────────────────
-        from pcc.frontends.c.passes.ir_metadata import NoaliasPass, AlignPass, NSWAnnotationPass, LoopMetadataPass, FuncAttrPass, RangeMetadataPass
+        from pcc.frontends.c.passes.ir_metadata import NoaliasPass, AlignPass, FuncAttrPass
         from pcc.frontends.c.passes.memory_opt import MemoryOptIRPass
         from pcc.frontends.c.passes.clang_compat import TailCallPass, NoundefPass
 
@@ -245,37 +242,18 @@ class PassPipeline:
         pipeline.add_high(LowerExpectPass())           # LLVM lower-expect builtin lowering — must run before SSABootstrapPass so the SSA builder sees plain expressions, not unlinked __builtin_expect FuncCalls
         pipeline.add_high(EscapeAnalysisPass())        # 41: variable escape analysis
         pipeline.add_high(AllocDecisionPass())         # 42-43: alloca vs SSA decision
-        pipeline.add_high(NSWInferencePass())          # 59: overflow flag inference
         pipeline.add_high(LoopOptPass())               # 25-32: loop analysis + hints
         pipeline.add_high(InlineOptPass())             # 38-40, 44-45, 53: inline analysis
-        pipeline.add_high(DeadArgElimAnalysisPass())   # explicit dead-arg boundary
         pipeline.add_high(GlobalDCEPass())             # IPO/global dead code cleanup
         pipeline.add_high(ElimAvailExternPass())       # explicit unused extern cleanup
         pipeline.add_high(SROAPass())                  # 36: scalar replacement analysis
         pipeline.add_high(LocalValueNumberingPass())   # 34: local CSE
-        pipeline.add_high(GVNPass())                   # 33: global VN (delegates to LLVM)
         pipeline.add_high(SSABootstrapPass())          # experimental internal SSA bootstrap
         pipeline.add_high(SSAGVNPass())                # experimental SSA GVN analysis
         pipeline.add_high(SSASCCPPass())               # experimental SSA SCCP analysis
-        pipeline.add_high(SSALoopPhiPass())            # Phase 5: SSA loop-phi classifier (induction/reduction/dead/invariant)
-        for pass_ in preanalysis_explicit_llvm_passes():
-            pipeline.add_high(pass_)
 
         # ════════════════════════════════════════════════════════════════
-        # HighTier Phase 2: Chez Scheme Nanopass-Inspired Analysis
-        # ════════════════════════════════════════════════════════════════
-        pipeline.add_high(SCCAnalysisPass())           # 51: Tarjan SCC on call graph
-        pipeline.add_high(LoopRecognitionPass())       # 50: tail-recursive loop detection
-        pipeline.add_high(RecursiveUnrollingPass())    # 48: recursive unroll candidates
-        pipeline.add_high(AssignmentConversionPass())  # 49: mutability classification
-        pipeline.add_high(LetElevationPass())          # 46: binding elevation candidates
-        pipeline.add_high(PrimitiveSpecializationPass())  # 47: known-type specialization
-        pipeline.add_high(ClosureLiftingPass())        # 52: function pointer devirt
-        pipeline.add_high(RedundantCheckPass())        # 54: null guard analysis
-        pipeline.add_high(FloatUnboxingPass())         # 55: FP register candidates
-
-        # ════════════════════════════════════════════════════════════════
-        # HighTier Phase 3: AST Transforms
+        # HighTier Phase 2: AST Transforms
         #
         # These run after analysis so PassContext still sees original source
         # structure even when transforms are conservative and decide to elide
@@ -313,10 +291,7 @@ class PassPipeline:
         pipeline.add_low(MemoryOptIRPass())            # 19-24: memory opt analysis
         pipeline.add_low(NoaliasPass())                # 57: restrict → noalias
         pipeline.add_low(AlignPass())                  # 58: alignment hints
-        pipeline.add_low(NSWAnnotationPass())          # 59: nsw/nuw opportunities
         pipeline.add_low(FuncAttrPass())               # 61: nounwind, readonly, etc.
-        pipeline.add_low(LoopMetadataPass())           # 60: !llvm.loop hints
-        pipeline.add_low(RangeMetadataPass())          # 62: !range metadata
 
         return pipeline
 
@@ -325,12 +300,10 @@ class PassPipeline:
         """Minimal pipeline: only analysis, no AST transforms."""
         from pcc.frontends.c.passes.escape_analysis import EscapeAnalysisPass
         from pcc.frontends.c.passes.alloc_decision import AllocDecisionPass
-        from pcc.frontends.c.passes.nsw_inference import NSWInferencePass
 
         pipeline = cls()
         pipeline.add_high(EscapeAnalysisPass())
         pipeline.add_high(AllocDecisionPass())
-        pipeline.add_high(NSWInferencePass())
         return pipeline
 
     def describe(self) -> str:

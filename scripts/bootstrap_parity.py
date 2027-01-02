@@ -204,7 +204,7 @@ def _checked_pass_report(report, label):
     for name, row in passes.items():
         if not isinstance(row, dict) or row.get("failures") != 0:
             raise ValueError(f"{label} failed optimization pass {name}: {str(row)[:640]}")
-    for name in ("canonicalize", "alloc-decision", "ssa-loop-phi", "loop-rotate"):
+    for name in ("canonicalize", "alloc-decision", "ssa-sccp", "loop-rotate"):
         if not passes.get(name, {}).get("runs"):
             raise ValueError(f"{label} did not run optimization pass {name}")
     if stats.get("loop-rotate.rotate", 0) < 1:

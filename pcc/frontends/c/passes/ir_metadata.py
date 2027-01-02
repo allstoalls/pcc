@@ -1,11 +1,8 @@
-"""Passes 57-62: IR Metadata Annotation.
+"""IR metadata annotation.
 
   57. noalias for restrict          — C99 restrict → LLVM noalias
   58. Alignment Annotation          — add align to load/store
-  59. NSW/NUW Flag Annotation       — add overflow flags to arithmetic
-  60. Loop Metadata                 — !llvm.loop vectorize/unroll hints
   61. Function Attribute Inference   — nounwind, readonly, willreturn, etc.
-  62. Range Metadata                — !range on loads with known bounds
 
 All operate on LLVM IR text after codegen.
 """
@@ -119,76 +116,6 @@ class AlignPass(IRPass):
         return ir_text
 
 
-# ── 59. NSW/NUW Flag Annotation ────────────────────────────────────────
-
-class NSWAnnotationPass(IRPass):
-    """Add nsw/nuw flags to arithmetic instructions in LLVM IR.
-
-    Reads range information from PassContext to determine where
-    overflow flags are safe to add.
-
-    Conservative: only annotates instructions within functions where
-    we have proven range info for the operands.
-    """
-    name = "nsw-annotation"
-
-    # Match: %x = add i32 %a, %b (or sub, mul)
-    _ARITH_RE = re.compile(
-        r"^(\s+%\S+\s+=\s+)(add|sub|mul)(\s+i32\s+.*)$",
-        re.MULTILINE,
-    )
-
-    def run(self, ir_text: str, ctx: PassContext) -> str:
-        # For now, we don't blindly add nsw — too risky.
-        # Only add when we have proven it safe via range analysis.
-        # This is a placeholder that counts opportunities.
-        count = 0
-        for m in self._ARITH_RE.finditer(ir_text):
-            if "nsw" not in m.group(0) and "nuw" not in m.group(0):
-                count += 1
-
-        if count:
-            ctx.bump("nsw.opportunities", count)
-            ctx.record(
-                self.name, "opportunities",
-                f"{count} arithmetic ops could get nsw/nuw",
-            )
-        return ir_text
-
-
-# ── 60. Loop Metadata ──────────────────────────────────────────────────
-
-class LoopMetadataPass(IRPass):
-    """Add !llvm.loop metadata to back-edges for vectorization/unroll hints.
-
-    Identifies loop back-edge branches (br ... !llvm.loop) and adds
-    metadata suggesting vectorization and unrolling to LLVM.
-    """
-    name = "loop-metadata"
-
-    # Match unconditional/conditional branch to a loop header
-    _BR_RE = re.compile(
-        r"^(\s+br\s+(?:i1\s+\S+,\s+)?label\s+%\S+.*)$",
-        re.MULTILINE,
-    )
-
-    def run(self, ir_text: str, ctx: PassContext) -> str:
-        # Loop metadata injection requires identifying back-edges,
-        # which needs CFG analysis. For now, count loop-like branches.
-        loop_branches = 0
-        for m in self._BR_RE.finditer(ir_text):
-            if "!llvm.loop" not in m.group(0):
-                loop_branches += 1
-
-        if loop_branches:
-            ctx.bump("loop_metadata.branches", loop_branches)
-            ctx.record(
-                self.name, "analysis",
-                f"{loop_branches} branches (loop metadata needs CFG analysis)",
-            )
-        return ir_text
-
-
 # ── 61. Function Attribute Inference ───────────────────────────────────
 
 class FuncAttrPass(IRPass):
@@ -280,33 +207,3 @@ class FuncAttrPass(IRPass):
             ctx.bump("func_attr.added", count)
             ctx.record(self.name, "added", f"{count} attributes")
         return "\n".join(lines)
-
-
-# ── 62. Range Metadata ─────────────────────────────────────────────────
-
-class RangeMetadataPass(IRPass):
-    """Add !range metadata to loads where value range is known.
-
-    For example, if a variable is known to be in [0, 100],
-    the load can be annotated with !range !{i32 0, i32 101}.
-    This helps LLVM eliminate range checks.
-    """
-    name = "range-metadata"
-
-    def run(self, ir_text: str, ctx: PassContext) -> str:
-        # Range metadata requires mapping IR variables back to source variables,
-        # which is complex with the current text-based approach.
-        # Record opportunities for future implementation.
-        range_vars = 0
-        for func_info in ctx.functions.values():
-            for var_info in func_info.var_infos.values():
-                if var_info.range_min is not None and var_info.range_max is not None:
-                    range_vars += 1
-
-        if range_vars:
-            ctx.bump("range_metadata.opportunities", range_vars)
-            ctx.record(
-                self.name, "opportunities",
-                f"{range_vars} vars with known ranges",
-            )
-        return ir_text

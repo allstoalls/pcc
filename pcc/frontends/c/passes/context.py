@@ -42,12 +42,10 @@ class VarInfo:
     single_def: bool = False          # exactly one assignment (including init)
     is_param: bool = False            # function parameter
 
-    # Type range analysis
+    # Type
     type_name: str = ""               # C type name (e.g. "int", "unsigned int")
     is_unsigned: bool = False
     bit_width: int = 0
-    range_min: Optional[int] = None   # proven lower bound
-    range_max: Optional[int] = None   # proven upper bound
 
     # Allocation decision (set by HighTier, read by codegen)
     alloc_strategy: AllocStrategy = AllocStrategy.ALLOCA
@@ -75,14 +73,6 @@ class FuncInfo:
 
 
 @dataclass
-class TypeAliasClass:
-    """TBAA (Type-Based Alias Analysis) class for IR metadata."""
-    name: str
-    parent: Optional[str] = None  # None = root
-    is_const: bool = False
-
-
-@dataclass
 class PassMetric:
     tier: str = ""
     runs: int = 0
@@ -91,29 +81,6 @@ class PassMetric:
     total_time_ms: float = 0.0
     last_status: str = ""
     last_detail: str = ""
-
-
-# Default C TBAA hierarchy (strict aliasing rule):
-# root
-#   ├── char (aliases everything)
-#   ├── short
-#   ├── int
-#   ├── long
-#   ├── long long
-#   ├── float
-#   ├── double
-#   ├── pointer
-#   └── struct.<name>
-DEFAULT_TBAA_HIERARCHY = {
-    "omnipotent char": TypeAliasClass("omnipotent char", "root"),
-    "short": TypeAliasClass("short", "omnipotent char"),
-    "int": TypeAliasClass("int", "omnipotent char"),
-    "long": TypeAliasClass("long", "omnipotent char"),
-    "long long": TypeAliasClass("long long", "omnipotent char"),
-    "float": TypeAliasClass("float", "omnipotent char"),
-    "double": TypeAliasClass("double", "omnipotent char"),
-    "any pointer": TypeAliasClass("any pointer", "omnipotent char"),
-}
 
 
 class PassContext:
@@ -148,9 +115,6 @@ class PassContext:
         self.ssa_gvn_results: dict[str, SSAGVNResult] = {}
         self.ssa_sccp_results: dict[str, SSASCCPResult] = {}
 
-        # TBAA hierarchy (can be extended by passes)
-        self.tbaa: dict[str, TypeAliasClass] = dict(DEFAULT_TBAA_HIERARCHY)
-
         # Pass execution log (Graal-inspired optimization log)
         self.log: list[PassLogEntry] = []
 
@@ -163,7 +127,6 @@ class PassContext:
         # Pipeline configuration
         self.enabled: bool = True   # master switch
         self.disabled_passes: set[str] = set()
-        self.fail_open: bool = True
 
     def get_func(self, func_name: str) -> FuncInfo:
         if func_name not in self.functions:
@@ -253,7 +216,6 @@ class PassContext:
         raw_opt_level = report.get("opt_level")
         ctx.opt_level = None if raw_opt_level is None else int(raw_opt_level)
         ctx.enabled = bool(report.get("enabled", True))
-        ctx.fail_open = bool(report.get("fail_open", True))
         ctx.disabled_passes = set(report.get("disabled_passes", ()))
 
         stats = report.get("stats", {})
@@ -281,7 +243,6 @@ class PassContext:
         return {
             "opt_level": self.opt_level,
             "enabled": self.enabled,
-            "fail_open": self.fail_open,
             "disabled_passes": sorted(self.disabled_passes),
             "passes": {
                 name: {

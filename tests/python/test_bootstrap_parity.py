@@ -167,9 +167,9 @@ def test_optimization_barrier_checks_real_reports_and_ir(tmp_path, monkeypatch, 
                 failures=1, last_detail="AttributeError: unbound slot",
             )
         elif drift == "skipped":
-            report["passes"]["ssa-loop-phi"].update(runs=0, skips=1)
+            report["passes"]["ssa-sccp"].update(runs=0, skips=1)
         elif drift == "stat":
-            report["stats"]["verify.nodes"] += 1
+            report["stats"]["ssa.bootstrap.success"] += 1
         elif drift == "wrong-request":
             payload["request_sha256"] = "0" * 64
         elif drift == "ir":

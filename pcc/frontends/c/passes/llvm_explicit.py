@@ -1,11 +1,4 @@
-"""Concrete Python-managed LLVM leaf-pass shims and lowerings.
-
-This module gives LLVM leaf-pass names first-class visibility inside the
-repository's Python pass system. Some passes are real AST transforms
-(`lower-constant-intrinsics`, `float2int`, `alignment-from-assumptions`);
-others are explicit analysis/no-op shims for LLVM subsystems that pcc does not
-yet model directly at the AST/IR-text layer.
-"""
+"""Source-level lowerings that carry the name of the LLVM pass they stand for."""
 
 from __future__ import annotations
 
@@ -17,8 +10,6 @@ from pcc.frontends.c.ast import c_ast
 from pcc.frontends.c.passes.ast_utils import ASTTransformer, collect_ids, contains_node_type, get_int_value, get_safe_int_value, is_side_effect_free, make_int_constant
 from pcc.frontends.c.passes.base import ASTPass
 from pcc.frontends.c.passes.context import PassContext
-
-_PRAGMA_NODE = getattr(c_ast, "Pragma", ())
 
 
 def _walk(node):
@@ -159,138 +150,6 @@ def _const_float_value(node) -> float | None:
     return None
 
 
-def _func_name(funcdef) -> str:
-    decl = getattr(funcdef, "decl", None)
-    return str(getattr(decl, "name", "") or "<anon>")
-
-
-def _iter_global_object_decls(ast):
-    """Return a list of top-level object (non-function) decls."""
-    out: list = []
-    if not isinstance(ast, c_ast.FileAST):
-        return out
-    for ext in ast.ext or ():
-        if not isinstance(ext, c_ast.Decl):
-            continue
-        if "typedef" in tuple(getattr(ext, "storage", ()) or ()):
-            continue
-        if isinstance(getattr(ext, "type", None), c_ast.FuncDecl):
-            continue
-        if getattr(ext, "name", None):
-            out.append(ext)
-    return out
-
-
-def _decl_has_qualifier(decl, qualifier: str) -> bool:
-    node = decl
-    while node is not None:
-        quals = tuple(getattr(node, "quals", ()) or ())
-        if qualifier in quals:
-            return True
-        if isinstance(node, c_ast.Decl):
-            node = getattr(node, "type", None)
-            continue
-        if isinstance(node, (c_ast.TypeDecl, c_ast.PtrDecl, c_ast.ArrayDecl)):
-            node = getattr(node, "type", None)
-            continue
-        break
-    return False
-
-
-def _decl_type_contains(decl, node_type) -> bool:
-    node = getattr(decl, "type", None)
-    while node is not None:
-        if isinstance(node, node_type):
-            return True
-        if isinstance(node, (c_ast.TypeDecl, c_ast.PtrDecl, c_ast.ArrayDecl)):
-            node = getattr(node, "type", None)
-            continue
-        break
-    return False
-
-
-def _function_local_names(funcdef) -> set[str]:
-    names = set()
-    ftype = getattr(getattr(funcdef, "decl", None), "type", None)
-    for param in getattr(getattr(ftype, "args", None), "params", None) or ():
-        if isinstance(param, c_ast.Decl) and getattr(param, "name", None):
-            names.add(param.name)
-    for node in _walk(getattr(funcdef, "body", None)):
-        if isinstance(node, c_ast.Decl) and getattr(node, "name", None):
-            names.add(node.name)
-    return names
-
-
-def _is_pointer_like_lookup_expr(node) -> bool:
-    if isinstance(node, c_ast.ID):
-        return True
-    if isinstance(node, c_ast.UnaryOp) and node.op == "&":
-        return isinstance(node.expr, c_ast.ID)
-    if isinstance(node, c_ast.Cast):
-        return _is_pointer_like_lookup_expr(node.expr)
-    return False
-
-
-def _is_pure_data_expr(node) -> bool:
-    if isinstance(node, (c_ast.Constant, c_ast.ID)):
-        return True
-    if isinstance(node, c_ast.ArrayRef):
-        return _is_pure_data_expr(node.name) and _is_pure_data_expr(node.subscript)
-    if isinstance(node, c_ast.UnaryOp):
-        if node.op in ("++", "--", "p++", "p--"):
-            return False
-        return _is_pure_data_expr(node.expr)
-    if isinstance(node, c_ast.BinaryOp):
-        return _is_pure_data_expr(node.left) and _is_pure_data_expr(node.right)
-    if isinstance(node, c_ast.Cast):
-        return _is_pure_data_expr(node.expr)
-    if isinstance(node, c_ast.TernaryOp):
-        return (
-            _is_pure_data_expr(node.cond)
-            and _is_pure_data_expr(node.iftrue)
-            and _is_pure_data_expr(node.iffalse)
-        )
-    return False
-
-
-def _is_pragma_node(node) -> bool:
-    return bool(_PRAGMA_NODE) and isinstance(node, _PRAGMA_NODE)
-
-
-def _stringify_type_bucket(bucket) -> str:
-    if isinstance(bucket, tuple):
-        return "(" + ", ".join(_stringify_type_bucket(item) for item in bucket) + ")"
-    return str(bucket)
-
-
-def _iter_named_calls(node):
-    """Return a list of ``(FuncCall, name)`` pairs for every named
-    call reachable from ``node``."""
-    out: list = []
-    for child in _walk(node):
-        if isinstance(child, c_ast.FuncCall) and isinstance(child.name, c_ast.ID):
-            out.append((child, child.name.name))
-    return out
-
-
-class _ScannerPass(ASTPass):
-    """Tiny base class for explicit named passes that mainly expose control."""
-
-    name = "llvm-scanner"
-
-    def scan(self, ast, ctx: PassContext) -> int:
-        return 0
-
-    def run(self, ast, ctx: PassContext):
-        count = int(self.scan(ast, ctx) or 0)
-        if count:
-            ctx.bump(f"{self.name}.matches", count)
-            ctx.record(self.name, "analysis", "module", f"{count} match(es)")
-        else:
-            ctx.bump(f"{self.name}.modules")
-        return None
-
-
 class _BuiltinConstantIntrinsicTransformer(ASTTransformer):
     def __init__(self, ctx: PassContext):
         self.ctx = ctx
@@ -413,122 +272,7 @@ class FloatToIntPass(ASTPass):
         return ast if transformer.changed else None
 
 
-class CoroEarlyPass(_ScannerPass):
-    name = "coro-early"
-
-    def run(self, ast, ctx: PassContext):
-        prefix = self.name.replace("-", "_")
-        counts = Counter()
-        for node, callee in _iter_named_calls(ast):
-            if callee.startswith("__builtin_coro"):
-                counts[callee] += 1
-                ctx.record(self.name, "builtin", _coord(node), callee)
-        ctx.bump(f"{prefix}.modules")
-        ctx.bump(f"{prefix}.sites", sum(counts.values()))
-        if counts:
-            detail = " ".join(f"{name}={count}" for name, count in sorted(counts.items()))
-            ctx.record(self.name, "summary", "module", detail)
-        return None
-
-
-class EEInstrumentPass(_ScannerPass):
-    name = "ee-instrument"
-
-    _HOOK_PREFIXES = (
-        "__cyg_profile_",
-        "__llvm_profile_",
-        "__sanitizer_",
-        "__ubsan_",
-        "__asan_",
-        "__tsan_",
-        "__msan_",
-    )
-
-    def run(self, ast, ctx: PassContext):
-        counts = Counter()
-        for node, callee in _iter_named_calls(ast):
-            if callee.startswith(self._HOOK_PREFIXES):
-                counts[callee] += 1
-                ctx.record(self.name, "hook", _coord(node), callee)
-        ctx.bump("ee_instrument.modules")
-        ctx.bump("ee_instrument.hook_sites", sum(counts.values()))
-        if counts:
-            detail = " ".join(f"{name}={count}" for name, count in sorted(counts.items()))
-            ctx.record(self.name, "summary", "module", detail)
-        return None
-
-
-class OpenMPOptPass(_ScannerPass):
-    name = "openmp-opt"
-
-    def run(self, ast, ctx: PassContext):
-        counts = Counter()
-        for node in _walk(ast):
-            if _is_pragma_node(node) and "omp" in str(getattr(node, "string", "")).lower():
-                counts["pragma_sites"] += 1
-                ctx.record(self.name, "pragma", _coord(node), str(getattr(node, "string", "") or ""))
-        for node, callee in _iter_named_calls(ast):
-            if callee.startswith("__kmpc_") or callee.startswith("omp_"):
-                counts["runtime_calls"] += 1
-                ctx.record(self.name, "runtime_hook", _coord(node), callee)
-        ctx.bump("openmp_opt.modules")
-        for key, value in sorted(counts.items()):
-            ctx.bump(f"openmp_opt.{key}", value)
-        if counts:
-            detail = " ".join(f"{name}={count}" for name, count in sorted(counts.items()))
-            ctx.record(self.name, "summary", "module", detail)
-        return None
-
-
-class RequirePass(_ScannerPass):
-    name = "require"
-
-    def run(self, ast, ctx: PassContext):
-        func_count = 0
-        pragma_count = 0
-        for node in _walk(ast):
-            if isinstance(node, c_ast.FuncDef):
-                func_count += 1
-            elif _is_pragma_node(node):
-                pragma_count += 1
-        global_count = sum(1 for _ in _iter_global_object_decls(ast))
-        ctx.bump("require.modules")
-        ctx.bump("require.functions_seen", func_count)
-        ctx.bump("require.globals_seen", global_count)
-        ctx.bump("require.pragmas_seen", pragma_count)
-        ctx.record(
-            self.name,
-            "satisfied",
-            "module",
-            f"functions={func_count} globals={global_count} pragmas={pragma_count}",
-        )
-        return None
-
-
-class InvalidatePass(_ScannerPass):
-    name = "invalidate"
-
-    def run(self, ast, ctx: PassContext):
-        tracked_functions = len(ctx.functions)
-        tracked_stats = len(ctx.stats)
-        tracked_tbaa = len(ctx.tbaa)
-        ctx.bump("invalidate.boundaries")
-        ctx.bump("invalidate.tracked_functions", tracked_functions)
-        ctx.bump("invalidate.tracked_stats", tracked_stats)
-        ctx.bump("invalidate.tracked_tbaa_classes", tracked_tbaa)
-        ctx.record(
-            self.name,
-            "barrier",
-            "module",
-            (
-                f"functions={tracked_functions} "
-                f"stats={tracked_stats} tbaa={tracked_tbaa}"
-            ),
-        )
-        return None
-
-
-class LibcallsShrinkwrapPass(_ScannerPass):
+class LibcallsShrinkwrapPass(ASTPass):
     name = "libcalls-shrinkwrap"
 
     def run(self, ast, ctx: PassContext):
@@ -625,162 +369,7 @@ class LibcallsShrinkwrapPass(_ScannerPass):
         return ast if tx.changed else None
 
 
-class CoroElidePass(_ScannerPass):
-    name = "coro-elide"
-
-    def run(self, ast, ctx: PassContext):
-        prefix = self.name.replace("-", "_")
-        counts = Counter()
-        for node, callee in _iter_named_calls(ast):
-            if callee.startswith("__builtin_coro"):
-                counts[callee] += 1
-                ctx.record(self.name, "builtin", _coord(node), callee)
-        ctx.bump(f"{prefix}.modules")
-        ctx.bump(f"{prefix}.sites", sum(counts.values()))
-        if counts:
-            detail = " ".join(f"{name}={count}" for name, count in sorted(counts.items()))
-            ctx.record(self.name, "summary", "module", detail)
-        return None
-
-
-class CoroSplitPass(_ScannerPass):
-    name = "coro-split"
-
-    def run(self, ast, ctx: PassContext):
-        prefix = self.name.replace("-", "_")
-        counts = Counter()
-        for node, callee in _iter_named_calls(ast):
-            if callee.startswith("__builtin_coro"):
-                counts[callee] += 1
-                ctx.record(self.name, "builtin", _coord(node), callee)
-        ctx.bump(f"{prefix}.modules")
-        ctx.bump(f"{prefix}.sites", sum(counts.values()))
-        if counts:
-            detail = " ".join(f"{name}={count}" for name, count in sorted(counts.items()))
-            ctx.record(self.name, "summary", "module", detail)
-        return None
-
-
-class CoroAnnotationElidePass(_ScannerPass):
-    name = "coro-annotation-elide"
-
-    def run(self, ast, ctx: PassContext):
-        prefix = self.name.replace("-", "_")
-        counts = Counter()
-        for node, callee in _iter_named_calls(ast):
-            if callee.startswith("__builtin_coro"):
-                counts[callee] += 1
-                ctx.record(self.name, "builtin", _coord(node), callee)
-        ctx.bump(f"{prefix}.modules")
-        ctx.bump(f"{prefix}.sites", sum(counts.values()))
-        if counts:
-            detail = " ".join(f"{name}={count}" for name, count in sorted(counts.items()))
-            ctx.record(self.name, "summary", "module", detail)
-        return None
-
-
-class CoroCleanupPass(_ScannerPass):
-    name = "coro-cleanup"
-
-    def run(self, ast, ctx: PassContext):
-        prefix = self.name.replace("-", "_")
-        counts = Counter()
-        for node, callee in _iter_named_calls(ast):
-            if callee.startswith("__builtin_coro"):
-                counts[callee] += 1
-                ctx.record(self.name, "builtin", _coord(node), callee)
-        ctx.bump(f"{prefix}.modules")
-        ctx.bump(f"{prefix}.sites", sum(counts.values()))
-        if counts:
-            detail = " ".join(f"{name}={count}" for name, count in sorted(counts.items()))
-            ctx.record(self.name, "summary", "module", detail)
-        return None
-
-
-class OpenMPCGSCCPass(_ScannerPass):
-    name = "openmp-opt-cgscc"
-
-    def run(self, ast, ctx: PassContext):
-        counts = Counter()
-        for node in _walk(ast):
-            if _is_pragma_node(node) and "omp" in str(getattr(node, "string", "")).lower():
-                counts["pragma_sites"] += 1
-                ctx.record(self.name, "pragma", _coord(node), str(getattr(node, "string", "") or ""))
-        for node, callee in _iter_named_calls(ast):
-            if callee.startswith("__kmpc_") or callee.startswith("omp_"):
-                counts["runtime_calls"] += 1
-                ctx.record(self.name, "runtime_hook", _coord(node), callee)
-        ctx.bump("openmp_opt_cgscc.modules")
-        for key, value in sorted(counts.items()):
-            ctx.bump(f"openmp_opt_cgscc.{key}", value)
-        if counts:
-            detail = " ".join(f"{name}={count}" for name, count in sorted(counts.items()))
-            ctx.record(self.name, "summary", "module", detail)
-        return None
-
-
-class RecomputeGlobalsAAPass(_ScannerPass):
-    name = "recompute-globalsaa"
-
-    def run(self, ast, ctx: PassContext):
-        globals_ = list(_iter_global_object_decls(ast))
-        address_taken = {
-            node.expr.name
-            for node in _walk(ast)
-            if (
-                isinstance(node, c_ast.UnaryOp)
-                and node.op == "&"
-                and isinstance(node.expr, c_ast.ID)
-            )
-        }
-        type_buckets = Counter()
-        const_globals = 0
-        mutable_globals = 0
-        pointer_globals = 0
-        array_globals = 0
-        address_taken_globals = 0
-
-        for decl in globals_:
-            bucket = _type_key(getattr(decl, "type", None)) or ("unknown",)
-            type_buckets[bucket] += 1
-            if _decl_has_qualifier(decl, "const"):
-                const_globals += 1
-            else:
-                mutable_globals += 1
-            if _decl_type_contains(decl, c_ast.PtrDecl):
-                pointer_globals += 1
-            if isinstance(getattr(decl, "type", None), c_ast.ArrayDecl):
-                array_globals += 1
-            if decl.name in address_taken:
-                address_taken_globals += 1
-
-        ctx.bump("recompute_globalsaa.modules")
-        ctx.bump("recompute_globalsaa.globals", len(globals_))
-        ctx.bump("recompute_globalsaa.const_globals", const_globals)
-        ctx.bump("recompute_globalsaa.mutable_globals", mutable_globals)
-        ctx.bump("recompute_globalsaa.pointer_globals", pointer_globals)
-        ctx.bump("recompute_globalsaa.array_globals", array_globals)
-        ctx.bump("recompute_globalsaa.address_taken_globals", address_taken_globals)
-        for bucket, count in sorted(type_buckets.items()):
-            ctx.record(
-                self.name,
-                "alias_bucket",
-                "module",
-                f"{_stringify_type_bucket(bucket)}:{count}",
-            )
-        ctx.record(
-            self.name,
-            "recomputed",
-            "module",
-            (
-                f"globals={len(globals_)} const={const_globals} mutable={mutable_globals} "
-                f"ptr={pointer_globals} arrays={array_globals} addr_taken={address_taken_globals}"
-            ),
-        )
-        return None
-
-
-class LoopDistributePass(_ScannerPass):
+class LoopDistributePass(ASTPass):
     name = "loop-distribute"
 
     def run(self, ast, ctx: PassContext):
@@ -874,7 +463,7 @@ class LoopDistributePass(_ScannerPass):
         return None
 
 
-class InjectTLIMappingsPass(_ScannerPass):
+class InjectTLIMappingsPass(ASTPass):
     name = "inject-tli-mappings"
 
     _DIRECT_NAME_MAP = {
@@ -943,81 +532,7 @@ class InjectTLIMappingsPass(_ScannerPass):
         return ast if tx.changed else None
 
 
-class LoopVectorizePass(_ScannerPass):
-    name = "loop-vectorize"
-
-    def run(self, ast, ctx: PassContext):
-        candidate_count = 0
-        vector_stmt_count = 0
-        reduction_count = 0
-
-        for node in _walk(ast):
-            if not isinstance(node, c_ast.For):
-                continue
-            if getattr(node, "cond", None) is None or getattr(node, "next", None) is None:
-                continue
-            body = getattr(node, "stmt", None)
-            if not isinstance(body, c_ast.Compound) or not body.block_items:
-                continue
-            if any(
-                contains_node_type(item, (c_ast.If, c_ast.Switch, c_ast.Case, c_ast.Default))
-                for item in body.block_items
-            ):
-                continue
-
-            loop_vector_stmts = 0
-            loop_reductions = 0
-            for item in body.block_items:
-                if self._is_vector_store_stmt(item):
-                    loop_vector_stmts += 1
-                elif self._is_reduction_stmt(item):
-                    loop_reductions += 1
-
-            if loop_vector_stmts == 0 and loop_reductions == 0:
-                continue
-
-            candidate_count += 1
-            vector_stmt_count += loop_vector_stmts
-            reduction_count += loop_reductions
-            ctx.record(
-                self.name,
-                "candidate",
-                _coord(node),
-                f"vector_stmts={loop_vector_stmts} reductions={loop_reductions}",
-            )
-
-        ctx.bump("loop_vectorize.modules")
-        ctx.bump("loop_vectorize.candidates", candidate_count)
-        ctx.bump("loop_vectorize.vector_stmts", vector_stmt_count)
-        ctx.bump("loop_vectorize.reductions", reduction_count)
-        return None
-
-    @staticmethod
-    def _is_vector_store_stmt(stmt) -> bool:
-        if not isinstance(stmt, c_ast.Assignment) or stmt.op != "=":
-            return False
-        if not isinstance(stmt.lvalue, c_ast.ArrayRef):
-            return False
-        if not _is_pure_data_expr(stmt.rvalue):
-            return False
-        ids = collect_ids(stmt.rvalue)
-        return bool(ids)
-
-    @staticmethod
-    def _is_reduction_stmt(stmt) -> bool:
-        if not isinstance(stmt, c_ast.Assignment):
-            return False
-        if not isinstance(stmt.lvalue, c_ast.ID):
-            return False
-        if stmt.op in {"+=", "-=", "*=", "&=", "|=", "^="}:
-            return is_side_effect_free(stmt.rvalue)
-        if stmt.op != "=" or not isinstance(stmt.rvalue, c_ast.BinaryOp):
-            return False
-        target = stmt.lvalue.name
-        return target in collect_ids(stmt.rvalue) and is_side_effect_free(stmt.rvalue)
-
-
-class VectorCombinePass(_ScannerPass):
+class VectorCombinePass(ASTPass):
     name = "vector-combine"
 
     def run(self, ast, ctx: PassContext):
@@ -1093,103 +608,7 @@ class VectorCombinePass(_ScannerPass):
         return ast if tx.changed else None
 
 
-class TransformWarningPass(_ScannerPass):
-    name = "transform-warning"
-
-    def run(self, ast, ctx: PassContext):
-        functions_with_blockers = 0
-        blocker_hits = 0
-        for node in getattr(ast, "ext", ()) or ():
-            if not isinstance(node, c_ast.FuncDef):
-                continue
-            blockers = set()
-            local_names = _function_local_names(node)
-            for item in _walk(getattr(node, "body", None)):
-                if isinstance(item, c_ast.Goto):
-                    blockers.add("goto")
-                elif isinstance(item, c_ast.Label):
-                    blockers.add("label")
-                elif isinstance(item, (c_ast.Switch, c_ast.Case, c_ast.Default)):
-                    blockers.add("switch")
-                elif _is_pragma_node(item):
-                    blockers.add("pragma")
-                elif isinstance(item, c_ast.FuncCall):
-                    if not isinstance(item.name, c_ast.ID) or item.name.name in local_names:
-                        blockers.add("indirect-call")
-            if blockers:
-                functions_with_blockers += 1
-                blocker_hits += len(blockers)
-                ctx.record(
-                    self.name,
-                    "blockers",
-                    _func_name(node),
-                    ",".join(sorted(blockers)),
-                )
-        ctx.bump("transform_warning.modules")
-        ctx.bump("transform_warning.functions_with_blockers", functions_with_blockers)
-        ctx.bump("transform_warning.blocker_kinds", blocker_hits)
-        return None
-
-
-class AnnotationRemarksPass(_ScannerPass):
-    name = "annotation-remarks"
-
-    def run(self, ast, ctx: PassContext):
-        counts = Counter()
-        for node in _walk(ast):
-            if _is_pragma_node(node):
-                counts["pragmas"] += 1
-                ctx.record(
-                    self.name,
-                    "pragma",
-                    _coord(node),
-                    str(getattr(node, "string", "") or ""),
-                )
-                continue
-            if isinstance(node, c_ast.PtrDecl) and "restrict" in tuple(getattr(node, "quals", ()) or ()):
-                counts["restrict_pointers"] += 1
-                ctx.record(self.name, "restrict", _coord(node))
-                continue
-            if not isinstance(node, c_ast.FuncCall) or not isinstance(node.name, c_ast.ID):
-                continue
-            callee = node.name.name
-            if callee in {"__builtin_expect", "__builtin_expect_with_probability"}:
-                counts["builtin_expect"] += 1
-                ctx.record(self.name, "builtin_expect", _coord(node), callee)
-            elif callee == "__builtin_assume_aligned":
-                counts["builtin_assume_aligned"] += 1
-                ctx.record(self.name, "builtin_assume_aligned", _coord(node))
-            elif callee == "__builtin_constant_p":
-                counts["builtin_constant_p"] += 1
-                ctx.record(self.name, "builtin_constant_p", _coord(node))
-
-        ctx.bump("annotation_remarks.modules")
-        for name, count in sorted(counts.items()):
-            ctx.bump(f"annotation_remarks.{name}", count)
-        if counts:
-            detail = " ".join(f"{name}={count}" for name, count in sorted(counts.items()))
-            ctx.record(self.name, "summary", "module", detail)
-        return None
-
-
-class VerifyPass(ASTPass):
-    """Cheap source-level structural verifier for the translated AST."""
-
-    name = "verify"
-
-    def run(self, ast, ctx: PassContext):
-        node_count = 0
-        for node in _walk(ast):
-            node_count += 1
-            if isinstance(node, c_ast.FuncDef):
-                if getattr(node, "decl", None) is None or getattr(node, "body", None) is None:
-                    raise ValueError("malformed FuncDef encountered during verify")
-        ctx.bump("verify.nodes", node_count)
-        ctx.record(self.name, "verified", "module", f"{node_count} nodes")
-        return None
-
-
-class ExtraSimpleLoopUnswitchPass(_ScannerPass):
+class ExtraSimpleLoopUnswitchPass(ASTPass):
     name = "extra-simple-loop-unswitch-passes"
 
     def run(self, ast, ctx: PassContext):
@@ -1198,7 +617,7 @@ class ExtraSimpleLoopUnswitchPass(_ScannerPass):
         return SimpleLoopUnswitchPass().run(ast, ctx)
 
 
-class MoveAutoInitPass(_ScannerPass):
+class MoveAutoInitPass(ASTPass):
     name = "move-auto-init"
 
     def run(self, ast, ctx: PassContext):
@@ -1266,54 +685,6 @@ class MoveAutoInitPass(_ScannerPass):
         tx = _AutoInitMover()
         ast = tx.visit(ast)
         return ast if tx.changed else None
-
-
-class SLPVectorizerPass(_ScannerPass):
-    name = "slp-vectorizer"
-
-    def run(self, ast, ctx: PassContext):
-        group_count = 0
-        lane_count = 0
-        for node in _walk(ast):
-            if not isinstance(node, c_ast.Compound) or not node.block_items:
-                continue
-
-            streak = []
-            last_key = None
-            for item in list(node.block_items or ()) + [None]:
-                key = self._stmt_key(item)
-                if key is not None and key == last_key:
-                    streak.append(item)
-                else:
-                    if len(streak) >= 2:
-                        group_count += 1
-                        lane_count += len(streak)
-                        ctx.record(
-                            self.name,
-                            "group",
-                            _coord(streak[0]),
-                            f"lanes={len(streak)} op={last_key}",
-                        )
-                    streak = [item] if key is not None else []
-                last_key = key
-
-        ctx.bump("slp_vectorizer.modules")
-        ctx.bump("slp_vectorizer.groups", group_count)
-        ctx.bump("slp_vectorizer.lanes", lane_count)
-        return None
-
-    @staticmethod
-    def _stmt_key(stmt):
-        if not isinstance(stmt, c_ast.Assignment):
-            return None
-        if stmt.op != "=" or not isinstance(stmt.rvalue, c_ast.BinaryOp):
-            return None
-        if not is_side_effect_free(stmt.rvalue):
-            return None
-        lhs = stmt.lvalue
-        if not isinstance(lhs, (c_ast.ID, c_ast.ArrayRef)):
-            return None
-        return stmt.rvalue.op
 
 
 class _DivRemPairAnalyzer(ASTPass):
@@ -1543,7 +914,7 @@ class DivRemPairsPass(_DivRemPairAnalyzer):
     pass
 
 
-class ConstMergePass(_ScannerPass):
+class ConstMergePass(ASTPass):
     name = "constmerge"
 
     def run(self, ast, ctx: PassContext):
@@ -1634,81 +1005,7 @@ class ConstMergePass(_ScannerPass):
         return isinstance(decl_type, c_ast.IdentifierType)
 
 
-class CGProfilePass(_ScannerPass):
-    name = "cg-profile"
-
-    def run(self, ast, ctx: PassContext):
-        direct_calls = 0
-        indirect_calls = 0
-        recursive_calls = 0
-        internal_calls = 0
-        defined = {
-            _func_name(node)
-            for node in getattr(ast, "ext", ()) or ()
-            if isinstance(node, c_ast.FuncDef)
-        }
-
-        for node in getattr(ast, "ext", ()) or ():
-            if not isinstance(node, c_ast.FuncDef):
-                continue
-            caller = _func_name(node)
-            local_names = _function_local_names(node)
-            for item in _walk(getattr(node, "body", None)):
-                if not isinstance(item, c_ast.FuncCall):
-                    continue
-                if isinstance(item.name, c_ast.ID) and item.name.name not in local_names:
-                    callee = item.name.name
-                    direct_calls += 1
-                    if callee in defined:
-                        internal_calls += 1
-                    if callee == caller:
-                        recursive_calls += 1
-                    ctx.record(self.name, "edge", caller, callee)
-                else:
-                    indirect_calls += 1
-                    ctx.record(self.name, "indirect", caller, _coord(item))
-
-        ctx.bump("cg_profile.modules")
-        ctx.bump("cg_profile.functions_seen", len(defined))
-        ctx.bump("cg_profile.direct_calls", direct_calls)
-        ctx.bump("cg_profile.internal_calls", internal_calls)
-        ctx.bump("cg_profile.indirect_calls", indirect_calls)
-        ctx.bump("cg_profile.recursive_calls", recursive_calls)
-        return None
-
-
-class RelLookupTableConverterPass(_ScannerPass):
-    name = "rel-lookup-table-converter"
-
-    def run(self, ast, ctx: PassContext):
-        candidates = 0
-        entries = 0
-        for decl in _iter_global_object_decls(ast):
-            if not isinstance(getattr(decl, "type", None), c_ast.ArrayDecl):
-                continue
-            init = getattr(decl, "init", None)
-            if not isinstance(init, c_ast.InitList):
-                continue
-            exprs = list(init.exprs or ())
-            if len(exprs) < 2:
-                continue
-            if not all(_is_pointer_like_lookup_expr(expr) for expr in exprs):
-                continue
-            candidates += 1
-            entries += len(exprs)
-            ctx.record(
-                self.name,
-                "candidate",
-                _coord(decl),
-                f"{decl.name}[{len(exprs)}]",
-            )
-        ctx.bump("rel_lookup_table_converter.modules")
-        ctx.bump("rel_lookup_table_converter.candidates", candidates)
-        ctx.bump("rel_lookup_table_converter.entries", entries)
-        return None
-
-
-class CHRPass(_ScannerPass):
+class CHRPass(ASTPass):
     name = "chr"
 
     def run(self, ast, ctx: PassContext):
@@ -1843,17 +1140,6 @@ class CHRPass(_ScannerPass):
         return ast if tx.changed else None
 
 
-def preanalysis_explicit_llvm_passes() -> tuple[ASTPass, ...]:
-    """Return explicit LLVM leaf passes that should run before AST transforms."""
-    return (
-        CoroEarlyPass(),
-        EEInstrumentPass(),
-        OpenMPOptPass(),
-        RequirePass(),
-        InvalidatePass(),
-    )
-
-
 def precanonicalize_explicit_llvm_passes() -> tuple[ASTPass, ...]:
     """Return AST lowerings that should run before canonicalization."""
     return (
@@ -1866,26 +1152,13 @@ def precanonicalize_explicit_llvm_passes() -> tuple[ASTPass, ...]:
 def late_explicit_llvm_passes() -> tuple[ASTPass, ...]:
     """Return later explicit LLVM leaf passes for the default pipeline."""
     return (
-        OpenMPCGSCCPass(),
         LibcallsShrinkwrapPass(),
         ExtraSimpleLoopUnswitchPass(),
-        CoroElidePass(),
-        CoroSplitPass(),
-        CoroAnnotationElidePass(),
-        RecomputeGlobalsAAPass(),
-        CoroCleanupPass(),
         LoopDistributePass(),
         InjectTLIMappingsPass(),
-        LoopVectorizePass(),
         VectorCombinePass(),
-        TransformWarningPass(),
-        AnnotationRemarksPass(),
-        VerifyPass(),
         MoveAutoInitPass(),
-        SLPVectorizerPass(),
         DivRemPairsPass(),
         ConstMergePass(),
-        CGProfilePass(),
-        RelLookupTableConverterPass(),
         CHRPass(),
     )

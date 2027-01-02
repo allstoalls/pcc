@@ -78,14 +78,6 @@ def _pipeline_without_high_passes(*pass_names):
         'early-cse',
         'globaldce',
         'elim-avail-extern',
-        'annotation-remarks',
-        'cg-profile',
-        'ee-instrument',
-        'coro-annotation-elide',
-        'coro-cleanup',
-        'coro-early',
-        'coro-elide',
-        'coro-split',
         'simplifycfg',
         'bdce',
         'instcombine',
@@ -98,19 +90,11 @@ def _pipeline_without_high_passes(*pass_names):
         'lower-expect',
         'inferattrs',
         'libcalls-shrinkwrap',
-        'require',
-        'invalidate',
-        'verify',
-        'openmp-opt',
-        'openmp-opt-cgscc',
-        'rel-lookup-table-converter',
-        'transform-warning',
         'lower-constant-intrinsics',
         'infer-alignment',
         'annotation2metadata',
         'forceattrs',
         'inject-tli-mappings',
-        'recompute-globalsaa',
         'aggressive-instcombine',
         'alignment-from-assumptions',
         'chr',
@@ -142,25 +126,17 @@ def test_c_pass_registry_retains_source_mapping_and_reference_anchor():
         "adce",
         "alignment-from-assumptions",
         "argpromotion",
-        "annotation-remarks",
         "bdce",
-        "cg-profile",
         "called-value-propagation",
         "callsite-splitting",
         "chr",
         "constraint-elimination",
         "constmerge",
         "correlated-propagation",
-        "coro-annotation-elide",
-        "coro-cleanup",
-        "coro-early",
-        "coro-elide",
-        "coro-split",
         "deadargelim",
         "div-rem-pairs",
         "dse",
         "early-cse",
-        "ee-instrument",
         "elim-avail-extern",
         "infer-alignment",
         "extra-simple-loop-unswitch-passes",
@@ -171,7 +147,6 @@ def test_c_pass_registry_retains_source_mapping_and_reference_anchor():
         "globalopt",
         "gvn",
         "inferattrs",
-        "invalidate",
         "inject-tli-mappings",
         "inline",
         "indvars",
@@ -190,7 +165,6 @@ def test_c_pass_registry_retains_source_mapping_and_reference_anchor():
         "loop-simplifycfg",
         "loop-unroll",
         "loop-unroll-full",
-        "loop-vectorize",
         "lower-expect",
         "lower-constant-intrinsics",
         "mem2reg",
@@ -198,24 +172,16 @@ def test_c_pass_registry_retains_source_mapping_and_reference_anchor():
         "mldst-motion",
         "move-auto-init",
         "newgvn",
-        "openmp-opt",
-        "openmp-opt-cgscc",
-        "recompute-globalsaa",
         "reassociate",
-        "rel-lookup-table-converter",
-        "require",
         "rpo-function-attrs",
         "sccp",
         "simplifycfg",
         "simple-loop-unswitch",
-        "slp-vectorizer",
         "sroa",
         "speculative-execution",
         "always-inline",
         "tailcallelim",
-        "transform-warning",
         "vector-combine",
-        "verify",
         "annotation2metadata",
     ],
 )
@@ -241,7 +207,6 @@ def test_registered_pass_name_expands_to_owned_passes_and_alias_spelling():
         "global-dce",
         "globaldce",
     )
-    assert expand_registered_pass_name("verify") == ("verify",)
     assert expand_registered_pass_name("lower-constant-intrinsics") == (
         "lower-constant-intrinsics",
     )
@@ -279,27 +244,10 @@ def test_registered_pass_name_expands_to_owned_passes_and_alias_spelling():
         'lower-expect',
         'inferattrs',
         'libcalls-shrinkwrap',
-        'annotation-remarks',
-        'cg-profile',
-        'ee-instrument',
-        'coro-annotation-elide',
-        'coro-cleanup',
-        'coro-early',
-        'coro-elide',
-        'coro-split',
         'lower-constant-intrinsics',
-        'require',
-        'invalidate',
-        'verify',
-        'openmp-opt',
-        'openmp-opt-cgscc',
-        'rel-lookup-table-converter',
         'extra-simple-loop-unswitch-passes',
         'simple-loop-unswitch',
         'loop-distribute',
-        'loop-vectorize',
-        'slp-vectorizer',
-        'transform-warning',
         'aggressive-instcombine',
         'alignment-from-assumptions',
         'annotation2metadata',
@@ -311,7 +259,6 @@ def test_registered_pass_name_expands_to_owned_passes_and_alias_spelling():
         'loop-idiom',
         'memcpyopt',
         'move-auto-init',
-        'recompute-globalsaa',
         'speculative-execution',
     ],
 )
@@ -350,7 +297,7 @@ def test_unimplemented_loop_simplify_alias_is_rejected():
         ("callsite-splitting", ("inline-opt", "control-flow", "callsite-splitting")),
         ("constraint-elimination", ("control-flow", "canonicalize", "constraint-elimination")),
         ("correlated-propagation", ("control-flow", "canonicalize", "dce", "correlated-propagation")),
-        ("deadargelim", ("deadargelim-analysis", "inline-opt", "dce", "deadargelim")),
+        ("deadargelim", ("inline-opt", "dce", "deadargelim")),
         ("instcombine", ("canonicalize", "expr-reassociation", "copy-propagation", "instcombine")),
         ("early-cse", ("local-value-numbering", "copy-propagation", "early-cse")),
         ("dse", ("ssa-dse", "ssa-adce", "dce", "memory-opt-ir", "dse")),
@@ -361,9 +308,9 @@ def test_unimplemented_loop_simplify_alias_is_rejected():
             (
                 "ssa-gvn",
                 "ssa-gvn-rewrite",
-                "gvn",
                 "local-value-numbering",
                 "copy-propagation",
+                "gvn",
             ),
         ),
         ("jump-threading", ("control-flow", "jump-threading")),
@@ -394,7 +341,6 @@ def test_unimplemented_loop_simplify_alias_is_rejected():
             (
                 "ssa-gvn",
                 "ssa-gvn-rewrite",
-                "gvn",
                 "local-value-numbering",
                 "copy-propagation",
                 "newgvn",
@@ -403,7 +349,6 @@ def test_unimplemented_loop_simplify_alias_is_rejected():
         ("ipsccp", ("canonicalize", "dce", "inline-opt", "ipsccp")),
         ("globaldce", ("global-dce", "globaldce")),
         ("libcalls-shrinkwrap", ("libcalls-shrinkwrap",)),
-        ("openmp-opt", ("openmp-opt",)),
         ("float2int", ("float2int",)),
         ("div-rem-pairs", ("div-rem-pairs",)),
         ("constmerge", ("constmerge",)),
@@ -420,7 +365,6 @@ def test_unimplemented_loop_simplify_alias_is_rejected():
             ),
         ),
         ("simplifycfg", ("canonicalize", "control-flow", "dce", "simplifycfg")),
-        ("slp-vectorizer", ("slp-vectorizer",)),
         ("sroa", ("sroa",)),
         ("speculative-execution", ("control-flow", "canonicalize", "speculative-execution")),
     ],
@@ -466,8 +410,6 @@ def test_unique_managed_pass_names_exposes_owned_c_aliases_at_o0():
     assert "lower-expect" in names
     assert "lower-constant-intrinsics" in names
     assert "alignment-from-assumptions" in names
-    assert "verify" in names
-    assert "openmp-opt" in names
     assert "div-rem-pairs" in names
     assert "constmerge" in names
     assert "instsimplify" in names
@@ -477,7 +419,7 @@ def test_unique_managed_pass_names_exposes_owned_c_aliases_at_o0():
     assert "speculative-execution" in names
 
 
-def test_reference_profile_aliases_have_explicit_c_source_registrations():
+def test_reference_profile_names_without_an_owned_pass_are_known():
     defaults = []
     for opt_level in sorted(LLVM_DEFAULT_PROFILE_PASSES):
         for pass_name in LLVM_DEFAULT_PROFILE_PASSES[opt_level]:
@@ -490,7 +432,14 @@ def test_reference_profile_aliases_have_explicit_c_source_registrations():
         if llvm_python_translation(pass_name).python_passes == ()
     ]
 
-    assert missing == []
+    # A name in this list does nothing in pcc. A pass that only counted nodes
+    # under such a name took compile time and looked like support for it.
+    assert sorted(missing) == [
+        "annotation-remarks", "cg-profile", "coro-annotation-elide", "coro-cleanup", "coro-early", "coro-elide",
+        "coro-split", "ee-instrument", "invalidate", "loop-vectorize", "openmp-opt", "openmp-opt-cgscc",
+        "recompute-globalsaa", "rel-lookup-table-converter", "require", "slp-vectorizer", "transform-warning",
+        "verify",
+    ]
 
 
 def test_registered_disable_alias_can_turn_off_python_function_attrs(monkeypatch):
@@ -664,7 +613,6 @@ def test_registered_disable_alias_can_turn_off_python_tail_call_marking(monkeypa
             (
                 "ssa-gvn",
                 "ssa-gvn-rewrite",
-                "gvn",
                 "local-value-numbering",
                 "copy-propagation",
             ),
@@ -856,30 +804,6 @@ def test_registered_disable_alias_can_turn_off_argpromotion_boundary_analysis(
     assert disabled_artifact["pass_report"]["passes"]["inline-opt"]["skips"] >= 1
     assert disabled_artifact["pass_report"]["passes"]["sroa"]["skips"] >= 1
     assert disabled_artifact["pass_report"]["passes"]["alloc-decision"]["skips"] >= 1
-
-
-def test_registered_disable_alias_can_turn_off_deadargelim_boundary_analysis(
-    monkeypatch,
-):
-    code = (
-        "int callee(int x){ return x; } "
-        "int wrapper(int live, int dead){ return callee(live); } "
-        "int f(void){ return wrapper(7, 9); }"
-    )
-
-    default_artifact = _compile_preprocessed_translation_unit_artifact("probe.c", code)
-
-    assert default_artifact["pass_report"]["stats"]["deadargelim.dead_params"] == 1
-
-    monkeypatch.setenv("PCC_DISABLE_PASSES", "deadargelim")
-    disabled_artifact = _compile_preprocessed_translation_unit_artifact("probe.c", code)
-
-    assert "deadargelim.dead_params" not in disabled_artifact["pass_report"]["stats"]
-    assert (
-        disabled_artifact["pass_report"]["passes"]["deadargelim-analysis"]["skips"] >= 1
-    )
-    assert disabled_artifact["pass_report"]["passes"]["inline-opt"]["skips"] >= 1
-    assert disabled_artifact["pass_report"]["passes"]["dce"]["skips"] >= 1
 
 
 def test_registered_disable_alias_can_turn_off_elim_avail_extern_boundary(
@@ -1185,7 +1109,6 @@ def test_owned_gvn_family_removes_repeated_add(monkeypatch, alias):
     assert disabled_artifact["ir_text"].count(" add ") == 2
     assert disabled_artifact["pass_report"]["passes"]["ssa-gvn"]["skips"] >= 1
     assert disabled_artifact["pass_report"]["passes"]["ssa-gvn-rewrite"]["skips"] >= 1
-    assert disabled_artifact["pass_report"]["passes"]["gvn"]["skips"] >= 1
     assert (
         disabled_artifact["pass_report"]["passes"]["local-value-numbering"]["skips"] >= 1
     )

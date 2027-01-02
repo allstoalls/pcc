@@ -17,7 +17,6 @@ from pcc.frontends.c.passes.escape_analysis import EscapeAnalysisPass
 from pcc.frontends.c.passes.alloc_decision import AllocDecisionPass
 from pcc.frontends.c.passes.clang_compat import TailCallPass
 from pcc.frontends.c.passes.canonicalize import CanonicalizerPass
-from pcc.frontends.c.passes.nsw_inference import NSWInferencePass
 from pcc.frontends.c.passes.propagation import CopyPropagationPass
 from pcc.frontends.c.parse.c_parser import CParser
 
@@ -169,34 +168,6 @@ class TestAllocDecision(unittest.TestCase):
         assert v.alloc_strategy == AllocStrategy.SSA
 
 
-class TestNSWInference(unittest.TestCase):
-
-    def test_for_loop_bounded(self):
-        ctx = _analyze("""
-            int main() {
-                int sum = 0;
-                for (int i = 0; i < 100; i++) {
-                    sum += i;
-                }
-                return sum;
-            }
-        """)
-        v = ctx.get_var("main", "i")
-        assert v.range_min == 0
-        assert v.range_max == 100
-
-    def test_unsigned_range(self):
-        ctx = _analyze("""
-            int main() {
-                unsigned int x = 42;
-                return x;
-            }
-        """)
-        v = ctx.get_var("main", "x")
-        assert v.range_min == 0
-        assert v.range_max == (1 << 32) - 1
-
-
 class TestPassPipeline(unittest.TestCase):
 
     def test_default_pipeline_describes(self):
@@ -204,7 +175,7 @@ class TestPassPipeline(unittest.TestCase):
         desc = p.describe()
         assert "escape-analysis" in desc
         assert "alloc-decision" in desc
-        assert "nsw-inference" in desc
+        assert "canonicalize" in desc
         assert "llvm-o2-pipeline" not in desc
 
     def test_disabled_pipeline_is_noop(self):
@@ -242,7 +213,8 @@ class TestPassPipeline(unittest.TestCase):
         assert not ctx.is_pass_enabled("inline-opt")
         assert ctx.is_pass_enabled("canonicalize")
 
-    def test_failing_pass_is_skipped_when_fail_open(self):
+    def test_a_failing_pass_ends_the_compilation(self):
+        # It may have left the program half rewritten.
         class ExplodingPass(ASTPass):
             name = "explode"
 
@@ -252,9 +224,9 @@ class TestPassPipeline(unittest.TestCase):
         ctx = PassContext()
         ast = CParser().parse("int main() { return 0; }")
         pipeline = PassPipeline().add_high(ExplodingPass())
-        out = pipeline.run_high_tier(ast, ctx)
+        with self.assertRaisesRegex(RuntimeError, "C optimization pass 'explode' failed: RuntimeError: boom"):
+            pipeline.run_high_tier(ast, ctx)
 
-        assert out is ast
         assert ctx.pass_metrics["explode"].failures == 1
         assert ctx.pass_metrics["explode"].runs == 0
         assert "RuntimeError: boom" in ctx.pass_metrics["explode"].last_detail
@@ -270,6 +242,14 @@ class TestPassPipeline(unittest.TestCase):
         assert restored.pass_metrics["canonicalize"].total_time_ms == 1.25
 
 
+
+    def test_copy_propagation_reaches_the_operand_of_a_unary_operator(self):
+        ast = CParser().parse("int f(int a) { int b = a; return -b; }")
+        ctx = PassContext()
+        EscapeAnalysisPass().run(ast, ctx)
+        ast = CopyPropagationPass().run(ast, ctx)
+        value = ast.ext[0].body.block_items[-1].expr
+        assert (value.op, value.expr.name) == ("-", "a")
 
     def test_copy_propagation_skips_reassigned_function_pointer(self):
         ast = CParser().parse("""

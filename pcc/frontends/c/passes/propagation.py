@@ -1,6 +1,5 @@
-"""Passes 33-37: Value Propagation & Numbering.
+"""Passes 34-37: Value Propagation & Numbering.
 
-  33. Global Value Numbering (GVN)       — cross-block CSE
   34. Local Value Numbering              — within-block CSE
   35. Expression Reassociation           — reorder for const folding / LICM
   36. Scalar Replacement of Aggregates   — struct fields → scalars
@@ -242,7 +241,7 @@ class _IDReplacer(ASTTransformer):
         # mutate storage, so substituting the operand is not semantics-preserving.
         if node.op in ("&", "++", "--", "p++", "p--"):
             return node
-        return super().visit_UnaryOp(node)
+        return self.generic_visit(node)
 
 
 class _ExpressionReassociator(ASTTransformer):
@@ -657,22 +656,6 @@ class LocalValueNumberingPass(ASTPass):
         lvn = _LocalValueNumbering(ctx)
         ast = lvn.visit(ast)
         return ast if lvn.changed else None
-
-
-class GVNPass(ASTPass):
-    """Pass 33: Global Value Numbering.
-
-    Full GVN requires SSA + dominator tree — at AST level, we delegate
-    the cross-block CSE to LLVM's GVN pass and focus on local numbering.
-    This pass records analysis info in PassContext for codegen to use.
-    """
-    name = "gvn"
-
-    def run(self, ast, ctx: PassContext):
-        # At AST level, GVN is approximated by LVN + copy propagation.
-        # Real cross-block GVN is done by LLVM -O2.
-        ctx.record(self.name, "delegated", "LLVM GVN handles cross-block CSE")
-        return None
 
 
 class SROAPass(FunctionAnalysisPass):

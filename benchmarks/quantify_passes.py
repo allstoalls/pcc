@@ -82,7 +82,6 @@ def main():
         print(f"{bench_name}")
         print(f"  total_pass_time_ms: {total_time_ms:.3f}")
         print(f"  disabled_passes: {', '.join(report.get('disabled_passes', [])) or '<none>'}")
-        print(f"  fail_open: {report.get('fail_open', True)}")
         print("  top_passes:")
         for name, metric in ranked[: args.top]:
             aggregate_totals[name] = aggregate_totals.get(name, 0.0) + metric["total_time_ms"]

@@ -56,7 +56,6 @@ def test_scalar_type_classifier_has_one_owner():
     "module,name",
     [
         ("pcc.frontends.c.passes.escape_analysis", "EscapeAnalysisPass"),
-        ("pcc.frontends.c.passes.nsw_inference", "NSWInferencePass"),
         ("pcc.frontends.c.passes.propagation", "SROAPass"),
     ],
 )
