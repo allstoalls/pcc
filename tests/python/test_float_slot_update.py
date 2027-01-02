@@ -373,6 +373,6 @@ def test_nobody_sees_a_float_change(tmp_path, pcc_runtime_archive):
     for probe in ("", "1", "2", "3"):
         environment = dict(os.environ)
         if probe:
-            environment.update(PCC_GC_REFCOUNT_PROVENANCE_PROBE=probe, PCC_GC_DEBT_THRESHOLD="4096")
+            environment.update(PCC_GC_REFCOUNT_PROVENANCE_PROBE=probe, PCC_GC_THRESHOLD="1")
         ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60, env=environment)
         assert (ran.returncode, ran.stdout, ran.stderr) == (0, expected.stdout, expected.stderr), probe

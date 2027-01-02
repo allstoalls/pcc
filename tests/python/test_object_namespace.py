@@ -354,10 +354,9 @@ def test_super_stops_at_an_unported_builtin_base(tmp_path, monkeypatch, pcc_runt
 
 def test_object_members_survive_collection_pressure(tmp_path, monkeypatch, pcc_runtime_archive):
     # The member entries hold the receiver and arguments across allocating
-    # calls; a low debt threshold runs collections (and the relocating
-    # collectors' moves) between them.
+    # calls; a low threshold collects between them.
     monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(pcc_runtime_archive))
-    monkeypatch.setenv("PCC_GC_DEBT_THRESHOLD", "1024")
+    monkeypatch.setenv("PCC_GC_THRESHOLD", "1")
 
     source = textwrap.dedent(
         """

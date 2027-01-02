@@ -33,7 +33,7 @@ def test_generator_observer_matches_cpython(observer_program):
     )
     result = run_process_group_timeout(
         [str(observer_program)], timeout=15, env=dict(
-            os.environ, PCC_GC_DEBT_THRESHOLD="1099511627776",
+            os.environ, PCC_GC_THRESHOLD="0",
         ),
     )
     assert oracle.returncode == 0 and not oracle.stderr

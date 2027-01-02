@@ -51,6 +51,9 @@ FILES={
     'freestanding_gc_pressure.py': {
         '_pressure_allowed': '6d60fa65eef2d8aff86ffa85d05e9efa62a53514a1a54d68ed078beeaccecd6d',
     },
+    'freestanding_gc_public_collection.py': {
+        'pcc_gc_config_ensure': '556da2051c6413792dd6f6123dece4d50bd7d3667276f59b6d936874a0c39bf3',
+    },
     'freestanding_gc_tracking.py': {
         '_young_log_pace_full': '4c3c00142a1a22a69bebccecd781c9e1fc1c528e67f869c75defe437f54574b4',
         '_tracked_growth': 'b70cde78e56dffd74ab9d3ecd713ac1a4175038ee31047d1b29953b497ad2f87',
@@ -116,6 +119,8 @@ an accepted nonnegative setter atomically exchanges it, returning the
 prior word at the exchange. A negative setter reads without writing.
 GC enable and threshold words are individually acquire/read and
 release/write, not an atomic three-threshold tuple transaction.
+PCC_GC_THRESHOLD writes the first one the same way, before the
+configuration is published (gc_setting.py).
 Counters increment atomically and relaxed loads are individual
 observations, not a coherent sampling of multiple counters. No claim
 of wall-clock progress or a hard pause deadline is made by this cut.

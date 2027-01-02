@@ -74,7 +74,7 @@ def test_owned_native_frame_pool_returns_fully_zeroed_reused_nodes(frame_pool_bi
         command, timeout=30,
         env=dict(
             os.environ, PCC_THREADS="1",
-            PCC_REFCOUNT_KIND="atomic", PCC_GC_DEBT_THRESHOLD="1099511627776",
+            PCC_REFCOUNT_KIND="atomic", PCC_GC_THRESHOLD="0",
             PCC_TEST_NO_NATIVE_PROVISIONING="1", PCC_NO_AUTO_PCC1="1",
             PATH="/nonexistent",
         ),

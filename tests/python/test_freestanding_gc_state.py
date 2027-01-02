@@ -120,10 +120,6 @@ extern int32_t py_gc_threshold0;
 extern int32_t py_gc_threshold1;
 extern int32_t py_gc_threshold2;
 extern int32_t pcc_gc_backend_selected;
-extern int32_t pcc_gc_pause;
-extern int32_t pcc_gc_stepmul;
-extern int32_t pcc_gc_minor_heap_size;
-extern int32_t pcc_gc_minor_alloc_max;
 extern int32_t pcc_gc_full_concurrent;
 extern int64_t pcc_gc_table_lock_owner_token;
 extern void *py_gc_head;
@@ -135,16 +131,13 @@ int main(void) {
     if (py_gc_threshold0 != 2000) return 2;
     if (py_gc_threshold1 != 10 || py_gc_threshold2 != 10) return 3;
     if (pcc_gc_backend_selected != 0) return 4;
-    if (pcc_gc_pause != 1000 || pcc_gc_stepmul != 10000) return 5;
-    if (pcc_gc_minor_heap_size != 1048576) return 6;
-    if (pcc_gc_minor_alloc_max != 256) return 7;
     if (pcc_gc_full_concurrent != 2) return 8;
     if (py_gc_head || pcc_gc_young_handover_blocks) return 9;
     if (pcc_gc_table_lock_owner_token != 0) return 13;
 
-    pcc_gc_pause = 600;
+    py_gc_threshold0 = 600;
     pcc_gc_full_concurrent = 0;
-    if (pcc_gc_pause != 600) return 10;
+    if (py_gc_threshold0 != 600) return 10;
     if (pcc_gc_full_concurrent != 0) return 11;
     return 0;
 }
@@ -176,7 +169,7 @@ def test_freestanding_gc_state_has_complete_raw_abi_and_initial_values(
     expected = _state_definitions(STATE_SOURCE)
     # dc32b7e77 removed pcc_gc_stackmap_index and pcc_gc_stackmap_location_base;
     # pcc_gc_cycle_young_request is thread-local in freestanding_gc_tracking.
-    assert len(expected) == 110
+    assert len(expected) == 105
     assert expected["pcc_gc_full_concurrent"] == ("define_global_i32", 2)
     assert expected["pcc_gc_full_slice_us"] == ("define_global_i64", 200)
     assert expected["pcc_gc_young_handover_blocks"] == ("define_global_ptr_null", None)

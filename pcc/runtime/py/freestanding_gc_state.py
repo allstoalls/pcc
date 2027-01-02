@@ -276,15 +276,6 @@ define_global_i64("pcc_gc_metric_graph_wait_store_max_us", 0)
 # The public byte-count APIs are i64; retain that width in raw state too.
 define_global_i32("pcc_gc_auto_step_pending", 0)
 define_global_i64("pcc_gc_live_bytes", 0)
-# Bytes the last completed tracing mark found reachable (Go's heap marked):
-# the pacing threshold grows with it, not with garbage awaiting its sweep.
-define_global_i32("pcc_gc_pause", 1000)
-define_global_i32("pcc_gc_stepmul", 10000)
-define_global_i64("pcc_gc_debt_threshold_override", 0)
-
-# Counters of removed collectors: telemetry still answers 0 for them.
-define_global_i32("pcc_gc_minor_heap_size", 1048576)
-define_global_i32("pcc_gc_minor_alloc_max", 256)
 
 
 # Raw linked structures and root registries.

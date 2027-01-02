@@ -20,6 +20,10 @@ completed phase-zero publication follows cleanup, and the old worker
 must have ended before another start. The checked state invariant applies
 at completed exclusive transitions, not in the middle of freeing state.
 
+`PCC_GC_THRESHOLD` stores the first threshold once, before the collector's
+configuration is published. `pcc/proof/gc_setting.py` proves that it stores the
+number that the digits spell, at most 2147483647, and nothing for another text.
+
 The threshold values are individual words, not an atomic three-value
 tuple; the concurrent control policy may sample different updates.
 The relaxed counter loads are also individual observations, not a

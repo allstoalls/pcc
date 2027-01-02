@@ -714,7 +714,7 @@ def test_strict_thread_unregister_cleanup_reentry_fails_stop(tmp_path: Path) -> 
             /* Existing production TLS, not a new hook or a replacement guard. */
             extern _Thread_local int32_t pcc_tls_unregister_in_progress_py;
             extern _Thread_local void *pcc_tls_thread_state_py;
-            extern int64_t pcc_gc_debt_threshold_override;
+            extern int32_t py_gc_threshold0;
             static int direct_guard;
             static int delayed;
             static int callback_error;
@@ -763,7 +763,7 @@ def test_strict_thread_unregister_cleanup_reentry_fails_stop(tmp_path: Path) -> 
             int main(int argc, char **argv) {
                 if (argc != 3 || argv[1][0] < '0' || argv[1][0] > '4' || argv[1][1] != 0) return 6;
                 if (pcc_gc_backend() != argv[1][0] - '0') return 7;
-                if (pcc_gc_debt_threshold_override != 1099511627776LL) return 8;
+                if (py_gc_threshold0 != 0) return 8;
                 if (argv[2][0] != 'g' && argv[2][0] != 'c' && argv[2][0] != 'd') return 9;
                 direct_guard = argv[2][0] == 'g';
                 delayed = argv[2][0] == 'd';
@@ -794,7 +794,7 @@ def test_strict_thread_unregister_cleanup_reentry_fails_stop(tmp_path: Path) -> 
             timeout=20,
             env={
                 **os.environ,
-                "PCC_GC_DEBT_THRESHOLD": "1099511627776",
+                "PCC_GC_THRESHOLD": "0",
             },
         )
         context = f"GC0 {mode}: {run.returncode}: {run.stdout}{run.stderr}"

@@ -321,7 +321,7 @@ main()
     compile_python(str(source), str(binary), backend="self",
                    runtime_archive=str(pcc_diagnostic_runtime_archive), object_inputs=(str(helper),))
     result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60,
-        env=dict(os.environ, PCC_GC_MINOR_ALLOC_MAX="4096",
+        env=dict(os.environ, PCC_GC_THRESHOLD="1",
                  PATH="", PCC_HOST_PYTHON="/nonexistent/host-python"))
     assert result.returncode == 0 and result.stdout == "0\n", (result.stdout, result.stderr)
 

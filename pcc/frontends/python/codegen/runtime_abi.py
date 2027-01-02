@@ -1822,13 +1822,9 @@ FREESTANDING_GC_I32_GLOBALS: frozenset[str] = frozenset(
         'pcc_gc_metric_pause_hist2',
         'pcc_gc_metric_pause_hist3',
         'pcc_gc_metric_safepoint',
-        'pcc_gc_minor_alloc_max',
-        'pcc_gc_minor_heap_size',
         'pcc_gc_object_node_free_count',
-        'pcc_gc_pause',
         'pcc_gc_stackmap_roots_setting',
         'pcc_gc_stackmap_walk_state',
-        'pcc_gc_stepmul',
         'pcc_gc_tracked_node_pool_count',
         'py_class_attr_cache_epoch',
         'py_gc_callbacks_firing',
@@ -1887,7 +1883,6 @@ FREESTANDING_GC_I64_GLOBALS: frozenset[str] = frozenset(
         'pcc_gc_metric_graph_wait_store_max_us',
         'pcc_builtin_function_cache_mutex_bits',
         'pcc_gc_live_bytes',
-        'pcc_gc_debt_threshold_override',
         # PCC_GC_COUNTER_UNMANAGED_REFCOUNT_OPS (py_runtime.h:116).  Written
         # by both refcount-prepare mirrors, read by pcc_gc_telemetry.
         'pcc_allocator_double_frees',

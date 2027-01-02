@@ -13,6 +13,11 @@ Make it repeatable before guessing the cause: fix the random seed; replace
 filesystem/time input with constants; run with `-n0`; isolate one test file, not
 a whole suite. If the failure is random, removing the randomness IS the first job.
 
+For a program that fails only when the collector runs, `PCC_GC_THRESHOLD=1` asks for
+a collection as often as the runtime can make one, and `PCC_GC_THRESHOLD=0` turns
+automatic collections off. The setting is the first argument of `gc.set_threshold`,
+read once at the start, and needs no change of the program.
+
 ### 2. Compare `pcc` against a reference from the same source
 
 This separates "the program is odd" from "the compiler/runtime lowered it wrong":

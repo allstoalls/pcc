@@ -204,7 +204,7 @@ def test_unpinned_arguments_survive_collection_and_relocation(tmp_path: Path) ->
     assert build.returncode == 0, build.stderr[-4000:]
     run = subprocess.run(
         [str(executable)], text=True, capture_output=True, timeout=120,
-        env={**env, "PCC_GC_DEBT_THRESHOLD": "4096"},
+        env={**env, "PCC_GC_THRESHOLD": "1"},
     )
     assert run.returncode == 0, run.stderr[-2000:]
     # Only the relocating backend forwards objects; it must have moved

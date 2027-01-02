@@ -84,6 +84,6 @@ def test_a_displaced_method_is_never_called(tmp_path, threaded_pcc_runtime_archi
     expected = subprocess.run([sys.executable, "-I", str(program)], capture_output=True, text=True, timeout=120)
     assert (expected.returncode, expected.stdout, expected.stderr) == (0, "3 0\n", "")
     compile_python(str(program), str(binary), backend="self", ir_scaffold_mode="on", runtime_archive=str(threaded_pcc_runtime_archive))
-    for values in ({}, {"PCC_GC_REFCOUNT_PROVENANCE_PROBE": "3"}, {"PCC_GC_DEBT_THRESHOLD": "4096"}) * 3:
+    for values in ({}, {"PCC_GC_REFCOUNT_PROVENANCE_PROBE": "3"}, {"PCC_GC_THRESHOLD": "1"}) * 3:
         native = subprocess.run([str(binary)], capture_output=True, text=True, timeout=120, env={**os.environ, **values})
         assert (native.returncode, native.stdout, native.stderr) == (0, expected.stdout, ""), values

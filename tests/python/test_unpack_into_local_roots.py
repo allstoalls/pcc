@@ -331,9 +331,9 @@ print(sorted(results), len(ended), sum(ended))
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name,program,settings", [
-    ("unpack", PROGRAM, ({}, {"PCC_GC_DEBT_THRESHOLD": "4096"},
+    ("unpack", PROGRAM, ({}, {"PCC_GC_THRESHOLD": "1"},
                        {"PCC_GC_REFCOUNT_PROVENANCE_PROBE": "3", "PCC_GC_KNOWN_REF_CHECKS": "1"})),
-    ("threads", THREADS, ({}, {"PCC_GC_DEBT_THRESHOLD": "4096"})),
+    ("threads", THREADS, ({}, {"PCC_GC_THRESHOLD": "1"})),
 ])
 def test_unpacking_answers_as_in_cpython(tmp_path: Path, pcc_runtime_archive, name, program, settings):
     from pcc.frontends.python.pipeline import compile_python

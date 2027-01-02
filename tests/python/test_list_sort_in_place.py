@@ -194,8 +194,8 @@ print(len(grown), sorted(grown) == sorted(list(range(3000)) + list(range(500, 30
 
 
 @pytest.mark.parametrize("name, source, settings", [
-    ("order", ORDER, ({}, {"PCC_GC_REFCOUNT_PROVENANCE_PROBE": "3"}, {"PCC_GC_DEBT_THRESHOLD": "4096"})),
-    ("threads", THREADS, ({}, {}, {"PCC_GC_DEBT_THRESHOLD": "4096"})),
+    ("order", ORDER, ({}, {"PCC_GC_REFCOUNT_PROVENANCE_PROBE": "3"}, {"PCC_GC_THRESHOLD": "1"})),
+    ("threads", THREADS, ({}, {}, {"PCC_GC_THRESHOLD": "1"})),
 ], ids=["order", "threads"])
 def test_the_programs_do_what_cpython_does(tmp_path, threaded_pcc_runtime_archive, name, source, settings):
     from pcc.frontends.python.pipeline import compile_python

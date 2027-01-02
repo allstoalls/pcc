@@ -456,9 +456,9 @@ print(len(target), target[271], calls)
 
 
 @pytest.mark.parametrize("program,settings", (
-    (WHOLE_PROGRAM, ({}, {"PCC_GC_REFCOUNT_PROVENANCE_PROBE": "3"}, {"PCC_GC_DEBT_THRESHOLD": "4096"})),
-    (ONCE_PROGRAM, ({}, {"PCC_GC_DEBT_THRESHOLD": "4096"})),
-    (MUTATION_PROGRAM, ({}, {"PCC_GC_REFCOUNT_PROVENANCE_PROBE": "3"}, {"PCC_GC_DEBT_THRESHOLD": "4096"})),
+    (WHOLE_PROGRAM, ({}, {"PCC_GC_REFCOUNT_PROVENANCE_PROBE": "3"}, {"PCC_GC_THRESHOLD": "1"})),
+    (ONCE_PROGRAM, ({}, {"PCC_GC_THRESHOLD": "1"})),
+    (MUTATION_PROGRAM, ({}, {"PCC_GC_REFCOUNT_PROVENANCE_PROBE": "3"}, {"PCC_GC_THRESHOLD": "1"})),
 ), ids=("whole", "once", "mutation"))
 def test_whole_dict_copies_match_cpython(tmp_path, pcc_runtime_archive, program, settings):
     from pcc.frontends.python.pipeline import compile_python

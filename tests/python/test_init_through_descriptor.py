@@ -186,7 +186,7 @@ def test_init_binds_like_any_attribute(tmp_path, pcc_runtime_archive):
     assert (expected.returncode, expected.stderr) == (0, "")
     compile_python(str(source), str(binary), backend="self", ir_scaffold_mode="on",
                    runtime_archive=str(pcc_runtime_archive))
-    for values in ({}, {"PCC_GC_DEBT_THRESHOLD": "4096"}):
+    for values in ({}, {"PCC_GC_THRESHOLD": "1"}):
         native = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60,
                                 env={**os.environ, **values})
         assert (native.returncode, native.stderr) == (0, ""), values

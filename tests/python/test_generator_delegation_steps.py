@@ -451,6 +451,6 @@ def test_a_program_sees_what_cpython_shows(tmp_path, threaded_pcc_runtime_archiv
     expected = subprocess.run([sys.executable, "-I", str(program)], capture_output=True, text=True, timeout=120)
     assert (expected.returncode, expected.stderr) == (0, "")
     compile_python(str(program), str(binary), backend="self", ir_scaffold_mode="on", runtime_archive=str(threaded_pcc_runtime_archive))
-    for values in ({}, {"PCC_GC_REFCOUNT_PROVENANCE_PROBE": "3"}, {"PCC_GC_DEBT_THRESHOLD": "4096"}):
+    for values in ({}, {"PCC_GC_REFCOUNT_PROVENANCE_PROBE": "3"}, {"PCC_GC_THRESHOLD": "1"}):
         native = subprocess.run([str(binary)], capture_output=True, text=True, timeout=120, env={**os.environ, **values})
         assert (native.returncode, native.stdout, native.stderr) == (0, expected.stdout, ""), values

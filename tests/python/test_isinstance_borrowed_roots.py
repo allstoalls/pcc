@@ -111,7 +111,7 @@ def test_classinfo_callbacks_failures_and_operand_lifetimes_native(tmp_path, pcc
     compile_python(str(source), str(binary), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
     result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
-        env=dict(os.environ, PATH="/nonexistent", PCC_GC_MINOR_HEAP_SIZE="4096", PCC_GC_MINOR_ALLOC_MAX="128"))
+        env=dict(os.environ, PATH="/nonexistent", PCC_GC_THRESHOLD="1"))
     (tmp_path / ("0" + ".stdout")).write_text(result.stdout)
     (tmp_path / ("0" + ".stderr")).write_text(result.stderr)
     assert (result.returncode, result.stdout, result.stderr) == (0, reference.stdout, "")

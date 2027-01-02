@@ -251,6 +251,6 @@ def test_programs_with_mid_size_blocks_do_what_cpython_does(tmp_path, threaded_p
     expected = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=120)
     assert expected.returncode == 0, expected.stderr
     compile_python(str(source), str(program), backend="self", ir_scaffold_mode="on")
-    for settings in ({}, {"PCC_GC_DEBT_THRESHOLD": "4096"}, {"PCC_GC_REFCOUNT_PROVENANCE_PROBE": "1"}, {"PCC_GC_REFCOUNT_PROVENANCE_PROBE": "3"}):
+    for settings in ({}, {"PCC_GC_THRESHOLD": "1"}, {"PCC_GC_REFCOUNT_PROVENANCE_PROBE": "1"}, {"PCC_GC_REFCOUNT_PROVENANCE_PROBE": "3"}):
         result = subprocess.run([str(program)], capture_output=True, text=True, timeout=180, env={**os.environ, **settings})
         assert (result.returncode, result.stdout, result.stderr) == (0, expected.stdout, ""), (settings, result.returncode, result.stderr[-600:])

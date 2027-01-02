@@ -113,7 +113,7 @@ def test_special_call_slots_native_all_collectors(tmp_path, pcc_runtime_archive)
     compile_python(str(source), str(output), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
     environment = dict(os.environ, PATH="", PCC_HOST_PYTHON="/usr/bin/false",
-                       PCC_HOST_PCC="/usr/bin/false", PCC_GC_MINOR_ALLOC_MAX="4096")
+                       PCC_HOST_PCC="/usr/bin/false", PCC_GC_THRESHOLD="1")
     environment.pop("LC_ALL", None)
     result = subprocess.run([str(output)], env=environment, capture_output=True,
                             text=True, timeout=20)

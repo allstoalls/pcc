@@ -254,7 +254,7 @@ def test_finalizer_created_instance_keeps_its_class_and_runs_its_own_finalizer(
         result = subprocess.run(
             [str(binary)], capture_output=True, text=True, timeout=30,
             env=dict(os.environ, PATH="/nonexistent",
-                     PCC_GC4_TRACING_ONLY=tracing, PCC_GC_DEBT_THRESHOLD="1099511627776"),
+                     PCC_GC4_TRACING_ONLY=tracing, PCC_GC_THRESHOLD="0"),
         )
         assert (result.returncode, result.stdout, result.stderr) == (0, reference.stdout, ""), tracing
 

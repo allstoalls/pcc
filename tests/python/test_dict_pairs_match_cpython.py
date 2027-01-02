@@ -161,7 +161,7 @@ def test_dicts_from_pairs_match_cpython(tmp_path, pcc_runtime_archive):
     expected = subprocess.run([sys.executable, "-I", str(source)], capture_output=True, timeout=60)
     assert (expected.returncode, expected.stderr) == (0, b"")
     compile_python(str(source), str(binary), backend="self", ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for values in ({}, {"PCC_GC_REFCOUNT_PROVENANCE_PROBE": "3"}, {"PCC_GC_DEBT_THRESHOLD": "4096"}):
+    for values in ({}, {"PCC_GC_REFCOUNT_PROVENANCE_PROBE": "3"}, {"PCC_GC_THRESHOLD": "1"}):
         native = subprocess.run([str(binary)], capture_output=True, timeout=60, env={**os.environ, **values})
         assert (native.returncode, native.stderr) == (0, b""), values
         assert native.stdout.decode().splitlines() == expected.stdout.decode().splitlines(), values

@@ -479,10 +479,9 @@ def test_codegen_member_tables_match_the_runtime_namespaces():
 
 def test_builtin_base_members_survive_collection_pressure(tmp_path, monkeypatch, pcc_runtime_archive):
     # The dict and exception members hold storage, keys and notes across
-    # allocating calls; a low debt threshold collects (and, on the relocating
-    # collectors, moves objects) between them.
+    # allocating calls; a low threshold collects between them.
     monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(pcc_runtime_archive))
-    monkeypatch.setenv("PCC_GC_DEBT_THRESHOLD", "1024")
+    monkeypatch.setenv("PCC_GC_THRESHOLD", "1")
 
     source = textwrap.dedent(
         """

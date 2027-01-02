@@ -173,7 +173,7 @@ def test_managed_encoding_bytes_and_exception_payload_all_gc(tmp_path, threaded_
     compile_python(str(source), str(binary), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(threaded_pcc_runtime_archive))
     run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
-                         env=dict(os.environ, PCC_GC_MINOR_ALLOC_MAX="4096", PATH="/nonexistent"))
+                         env=dict(os.environ, PCC_GC_THRESHOLD="1", PATH="/nonexistent"))
     (tmp_path / ("contract-gc0.stdout")).write_text(run.stdout)
     (tmp_path / ("contract-gc0.stderr")).write_text(run.stderr)
     assert run.returncode == 0 and run.stderr == "" and run.stdout == reference.stdout, (run.returncode, run.stdout, run.stderr)

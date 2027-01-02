@@ -225,7 +225,7 @@ def test_receivers_live_as_long_as_in_cpython(tmp_path: Path, pcc_runtime_archiv
     binary = tmp_path / "receivers"
     compile_python(str(source), str(binary), backend="self", ir_scaffold_mode="on",
                    runtime_archive=str(pcc_runtime_archive))
-    for settings in ({}, {"PCC_GC_DEBT_THRESHOLD": "4096"},
+    for settings in ({}, {"PCC_GC_THRESHOLD": "1"},
                      {"PCC_GC_REFCOUNT_PROVENANCE_PROBE": "3", "PCC_GC_KNOWN_REF_CHECKS": "1"}):
         ran = subprocess.run([str(binary)], env=dict(os.environ, **settings),
                              capture_output=True, text=True, timeout=120)

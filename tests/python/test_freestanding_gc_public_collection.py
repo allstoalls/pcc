@@ -20,7 +20,7 @@ MAKEFILE = RUNTIME_DIR / "Makefile"
 
 OWNED_SYMBOLS = {
     "pcc_gc_config_ensure",
-    "pcc_gc_config_parse_env_i32",
+    "pcc_gc_config_setting",
 }
 RAW_FUNCTION_IMPORTS = {
     "pcc_platform_getenv",
@@ -33,17 +33,13 @@ RAW_GLOBAL_IMPORTS = {
     "pcc_allocator_double_free_audit",
     "pcc_gc_backend_selected",
     "pcc_gc_config_initialized",
-    "pcc_gc_debt_threshold_override",
     "pcc_gc_frame_registry_inactive",
     "pcc_gc_leases_inert",
-    "pcc_gc_minor_alloc_max",
-    "pcc_gc_minor_heap_size",
-    "pcc_gc_pause",
     "pcc_gc_pins_inert",
     "pcc_gc_refcount_atomic",
     "pcc_gc_refcount_fast",
     "pcc_gc_refcount_provenance_probe",
-    "pcc_gc_stepmul",
+    "py_gc_threshold0",
 }
 
 

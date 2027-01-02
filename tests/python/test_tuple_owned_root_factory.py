@@ -337,7 +337,7 @@ def test_tuple_transfer_preserves_aliases_finalizers_and_reachable_cycles(
     result = subprocess.run(
         [str(binary)], capture_output=True, text=True, timeout=30,
         env=dict(os.environ, PATH='/nonexistent',
-                 PCC_GC_MINOR_ALLOC_MAX='4096'),
+                 PCC_GC_THRESHOLD='1'),
     )
     (tmp_path / 'native.stdout').write_text(result.stdout)
     (tmp_path / 'native.stderr').write_text(result.stderr)

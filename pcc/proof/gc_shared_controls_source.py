@@ -15,6 +15,8 @@ an accepted nonnegative setter atomically exchanges it, returning the
 prior word at the exchange. A negative setter reads without writing.
 GC enable and threshold words are individually acquire/read and
 release/write, not an atomic three-threshold tuple transaction.
+PCC_GC_THRESHOLD writes the first one the same way, before the
+configuration is published (gc_setting.py).
 Counters increment atomically and relaxed loads are individual
 observations, not a coherent sampling of multiple counters. No claim
 of wall-clock progress or a hard pause deadline is made by this cut.

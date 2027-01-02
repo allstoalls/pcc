@@ -286,7 +286,7 @@ def test_a_thread_may_start_in_the_middle_of_anything(tmp_path, pcc_runtime_arch
     for place in ("lock", "del", "cycle", "loop", "hash", "eq", "sort"):
         expected = subprocess.run([sys.executable, "-I", str(program), place], capture_output=True, text=True, timeout=60)
         assert (expected.returncode, expected.stderr) == (0, "")
-        for settings in ({}, {"PCC_GC_DEBT_THRESHOLD": "4096"}, {"PCC_GC_REFCOUNT_PROVENANCE_PROBE": "3"}):
+        for settings in ({}, {"PCC_GC_THRESHOLD": "1"}, {"PCC_GC_REFCOUNT_PROVENANCE_PROBE": "3"}):
             for _run in range(4):
                 native = subprocess.run([str(binary), place], capture_output=True, text=True, timeout=60, env={**os.environ, **settings})
                 assert (native.returncode, native.stdout, native.stderr) == (0, expected.stdout, ""), (place, settings)

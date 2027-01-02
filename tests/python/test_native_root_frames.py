@@ -29,7 +29,7 @@ def _compile(tmp_path, runtime_archive, fixture):
     return executable
 
 
-def _run(executable, *arguments, backend=0, tracing_only=0, minor_alloc_max=16):
+def _run(executable, *arguments, backend=0, tracing_only=0):
     return subprocess.run(
         [str(executable), *arguments],
         capture_output=True,
@@ -40,7 +40,6 @@ def _run(executable, *arguments, backend=0, tracing_only=0, minor_alloc_max=16):
             PATH="/nonexistent",
             PCC_GC_TRACING_ONLY=str(tracing_only),
             PCC_GC4_TRACING_ONLY="0",
-            PCC_GC_MINOR_ALLOC_MAX=str(minor_alloc_max),
         ),
     )
 

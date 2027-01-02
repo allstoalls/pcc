@@ -205,7 +205,7 @@ def test_native_class_lookup_cleanup_restores_error(
         timeout=30,
         env=dict(
             os.environ,
-            PCC_GC_MINOR_ALLOC_MAX="4096",
+            PCC_GC_THRESHOLD="1",
             PCC_GC_REFCOUNT_PROVENANCE_PROBE="2",
             PCC_HOST_PYTHON="/nonexistent/host-python",
             PATH="",
