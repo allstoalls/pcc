@@ -341,3 +341,42 @@ def test_random_functions_compute_the_same(monkeypatch, tmp_path, first):
             printed.append(ran.stdout[:8])
         assert printed[0] == printed[1], seed
         assert asked[1] < asked[0], seed
+
+
+def test_an_exit_that_many_ways_share_is_followed_once(monkeypatch):
+    """Each of many tests goes to one exit with a flag of its own, as the cases of a dispatch do."""
+    from pcc.ir.optimization import indexed_flags
+
+    visits = []
+    choice = indexed_flags._choice
+    monkeypatch.setattr(indexed_flags, "_choice", lambda *a: visits.append(a[-1]) or choice(*a))
+    module = _source(monkeypatch, ("mem2reg",), LINUX)
+    release = _releases(module)
+    function, builder = _function(module, "dispatch", [I64])
+    cases = 60
+    flags = [_flag(builder, f"x{number}.owned") for number in range(cases)]
+    shared = function.append_basic_block("shared")
+    for number, flag in enumerate(flags):
+        found = function.append_basic_block(f"found{number}")
+        after = function.append_basic_block(f"after{number}")
+        builder.cbranch(builder.icmp_signed("==", function.args[0], ir.Constant(I64, number)), found, after)
+        builder.position_at_end(found)
+        builder.store(TRUE, flag)
+        builder.branch(shared)
+        builder.position_at_end(after)
+    builder.branch(shared)
+    builder.position_at_end(shared)
+    for number, flag in enumerate(flags):
+        owns = function.append_basic_block(f"owns{number}")
+        after = function.append_basic_block(f"left{number}")
+        builder.cbranch(builder.load(flag), owns, after)
+        builder.position_at_end(owns)
+        release(builder, number)
+        builder.branch(after)
+        builder.position_at_end(after)
+    builder.ret(ir.Constant(I64, 0))
+    _finish(module)
+    blocks = 4 * cases + 2
+    # _follow asks once a visit, and _close_ways once a block afterwards. A
+    # pass whose facts let more flags be settled follows the blocks again.
+    assert blocks <= len(visits) <= 4 * blocks, (blocks, len(visits))

@@ -518,49 +518,79 @@ def _implied(function, builder: DirectIndexedFunctionBuilder, live, ends, edges,
     return paired & ~uses.refused & ~facts.escaped
 
 
+def _ways_first(edges, facts: _Facts) -> list[int]:
+    """The blocks that can be reached, each before those that it leads to but around a loop."""
+    seen: set[int] = set()
+    left: list[int] = []
+    # A block that is under way waits below its ways, as a negative number.
+    stack = [0]
+    while stack:
+        block_id = stack.pop()
+        if block_id < 0:
+            left.append(-1 - block_id)
+            continue
+        if block_id in seen:
+            continue
+        seen.add(block_id)
+        stack.append(-1 - block_id)
+        for target in edges[block_id]:
+            if target not in seen:
+                stack.append(target)
+        for kind, _position, _bit, detail in facts.events[block_id]:
+            if kind == _LEAVE and detail not in seen:
+                stack.append(detail)
+    left.reverse()
+    return left
+
+
 def _follow(function, builder: DirectIndexedFunctionBuilder, ends, edges, facts: _Facts) -> dict[int, int]:
     """The reads that have one answer in every run, with it.
 
     A block is reached only by a way that its last branch can take. The facts
-    only grow, so they hold for every run once nothing changes any more.
+    only grow, so they hold for every run once nothing changes any more. The
+    order of the blocks decides how soon that is, not what they are: a block
+    comes after those that lead to it, or an exit that many ways share would
+    be followed again for each of them.
     """
     every = (1 << len(facts.bits)) - 1
     # Nothing is known of a flag before its first write.
     facts.zero[0] = every
     facts.one[0] = every
     answers: dict[int, int] = {}
-    waiting = [0]
-    queued = {0}
+    order = _ways_first(edges, facts)
+    waiting = {0}
     while waiting:
-        block_id = waiting.pop()
-        queued.discard(block_id)
-        zero = facts.zero[block_id]
-        one = facts.one[block_id]
-        # Only what this block read itself: it is read anew when more is known.
-        here: dict[int, int] = {}
-        for kind, _position, bit, detail in facts.events[block_id]:
-            if kind == _WRITE:
-                value = here.get(detail, -1) if detail >= 0 else facts.written(detail)
-                zero = zero & ~bit if value == 1 else zero | bit
-                one = one & ~bit if value == 0 else one | bit
-            elif kind == _READ:
-                if facts.escaped & bit or zero & one & ~facts.implied & bit:
-                    here[detail] = -1
+        for block_id in order:
+            if block_id not in waiting:
+                continue
+            waiting.discard(block_id)
+            zero = facts.zero[block_id]
+            one = facts.one[block_id]
+            # Only what this block read itself: it is read anew when more is known.
+            here: dict[int, int] = {}
+            for kind, _position, bit, detail in facts.events[block_id]:
+                if kind == _WRITE:
+                    value = here.get(detail, -1) if detail >= 0 else facts.written(detail)
+                    zero = zero & ~bit if value == 1 else zero | bit
+                    one = one & ~bit if value == 0 else one | bit
+                elif kind == _READ:
+                    if facts.escaped & bit or zero & one & ~facts.implied & bit:
+                        here[detail] = -1
+                    else:
+                        here[detail] = 1 if one & bit else 0
                 else:
-                    here[detail] = 1 if one & bit else 0
-            else:
-                _reach(facts, detail, zero, one, waiting, queued)
-        answers.update(here)
-        targets = edges[block_id]
-        choice = _choice(function, builder, ends, here, block_id)
-        if choice >= 0:
-            targets = [targets[1 - choice]]
-        for target in targets:
-            _reach(facts, target, zero, one, waiting, queued)
+                    _reach(facts, detail, zero, one, waiting)
+            answers.update(here)
+            targets = edges[block_id]
+            choice = _choice(function, builder, ends, here, block_id)
+            if choice >= 0:
+                targets = [targets[1 - choice]]
+            for target in targets:
+                _reach(facts, target, zero, one, waiting)
     return {value: answer for value, answer in answers.items() if answer >= 0}
 
 
-def _reach(facts: _Facts, block_id: int, zero: int, one: int, waiting: list, queued: set) -> None:
+def _reach(facts: _Facts, block_id: int, zero: int, one: int, waiting: set) -> None:
     if block_id in facts.zero:
         zero |= facts.zero[block_id]
         one |= facts.one[block_id]
@@ -568,9 +598,7 @@ def _reach(facts: _Facts, block_id: int, zero: int, one: int, waiting: list, que
             return
     facts.zero[block_id] = zero
     facts.one[block_id] = one
-    if block_id not in queued:
-        queued.add(block_id)
-        waiting.append(block_id)
+    waiting.add(block_id)
 
 
 def _choice(function, builder: DirectIndexedFunctionBuilder, ends, answers, block_id: int) -> int:
