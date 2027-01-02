@@ -200,7 +200,7 @@ def _check_work(plan, arm, row):
         answer = row.get("answer")
         require(isinstance(answer, str) and re.fullmatch(r"[0-9a-f]{64}", answer),
                 "invalid application answer")
-    for key in (("qps",) if arm == "reference" else METRICS[case]):
+    for key in (("qps",) if arm == "reference" else plan.get("metrics", METRICS[case])):
         _positive(row[key])
     if case == "expression":
         images = plan["arms"]
@@ -231,12 +231,18 @@ def _check_work(plan, arm, row):
         require(row["objects"] == plan["objects"], "emitted object set differs")
 
 
+def objectives(case, *, counted):
+    """Most virtual Linux machines count no instructions. The other metrics decide there."""
+    return [key for key in METRICS[case] if counted or key != "instructions"]
+
+
 def evaluate(plan, attempts):
     """Derive eligibility and selection again. No stored verdict is trusted."""
     case = plan["case"]
     pairs = plan["pairs"]
     require(case in METRICS and type(pairs) is int and pairs >= 5, "need at least five pairs")
-    require(plan["metrics"] == list(METRICS[case]), "objective changed")
+    counted = "instructions" in plan["metrics"] or not plan.get("platform", "").startswith("Linux")
+    require(plan["metrics"] == objectives(case, counted=counted), "objective changed")
     if case in COMPILATIONS:
         require(plan.get("memory_policy") == COMPILER_MEMORY_POLICY,
                 "compiler memory policy changed, remeasure the original workload")
@@ -273,7 +279,7 @@ def evaluate(plan, attempts):
             accepted.append(rows)
     require(len(accepted) == pairs, "insufficient clean pairs")
     policy = paired_verdict.policy_of(plan)
-    metrics = {key: _score(accepted, key, policy) for key in METRICS[case]}
+    metrics = {key: _score(accepted, key, policy) for key in plan["metrics"]}
     losses = [key for key, value in metrics.items()
               if value["verdict"] == "loss" and key != "max_rss_bytes"]
     winner = metrics[METRICS[case][0]]["verdict"] == "gain" and not losses
@@ -441,7 +447,8 @@ def run(args, identity, measure, *, on_accepted=None, probe=None):
     # The search for an arithmetic rule prices its proposals itself.
     ceiling = None if args.case == "expression" else pcc_candidates.admit(getattr(args, "idea", None))
     plan = dict(case=args.case, factor=args.factor, pairs=args.pairs, rounds=args.rounds,
-                workers=args.workers, metrics=list(METRICS[args.case]), python=sys.version,
+                workers=args.workers, metrics=objectives(args.case, counted=getattr(args, "counted", True)),
+                python=sys.version,
                 platform=platform.platform(), cpus=os.cpu_count(),
                 driver=[sha(__file__), sha(perf.__file__), sha(host.__file__), sha(paired_verdict.__file__)],
                 verdict_policy=paired_verdict.POLICY, ceiling=ceiling, **inputs)

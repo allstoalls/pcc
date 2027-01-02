@@ -188,8 +188,6 @@ def compare(roots, out, group, *, native=False, pairs=5, size=64, batches=128, t
     saved = feature_resume.load(resume, expected) if resume else None
     if pairs < 5 or min(size, batches, timeout) < 1 or size % 16:
         raise ValueError("use five or more pairs, positive limits and a multiple of 16 for size")
-    if time_builds and sys.platform != "darwin":
-        raise ValueError("paired build measurements require Darwin /usr/bin/time")
     trials.check_outer_lock()
     names = selected_names(group, features)
     if (target is not None and target not in names) or wait_limit <= 0:
@@ -288,7 +286,7 @@ def main():
                         help="directory for the shared timing pause (default: main checkout build directory)")
     parser.add_argument("--native", action="store_true")
     parser.add_argument("--time-builds", action="store_true",
-                        help="also compare uncached compiler CPU and elapsed time on Darwin")
+                        help="also compare uncached compiler CPU and elapsed time")
     parser.add_argument("--pairs", type=int, default=5)
     parser.add_argument("--batches", type=int, default=128)
     parser.add_argument("--size", type=int, default=64)

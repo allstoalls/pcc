@@ -1,12 +1,15 @@
 """Bounded Linux user-mode task-clock sample transport for pcc_perf.
 
-This layer samples the calling thread or one directly launched cooperative
-child. It does not accept an external PID or infer a CPU distribution.
+The captures here sample the calling thread or one directly launched
+cooperative child. They do not accept an external PID or infer a CPU
+distribution. linux_program.py builds its counts and samples of ordinary
+programs on the same kernel events.
 """
 
 from __future__ import annotations
 
 import ctypes
+import errno
 import hashlib
 import mmap
 import os
@@ -30,14 +33,17 @@ PERF_COUNT_SW_CPU_CLOCK = 0
 PERF_ATTR_SIZE_VER0 = 64
 PERF_SAMPLE_IP = 1 << 0
 PERF_SAMPLE_TID = 1 << 1
+PERF_SAMPLE_CALLCHAIN = 1 << 5
 PERF_SAMPLE_PERIOD = 1 << 8
 PERF_FORMAT_TOTAL_TIME_ENABLED = 1 << 0
 PERF_FORMAT_TOTAL_TIME_RUNNING = 1 << 1
 PERF_FORMAT_LOST = 1 << 4
 EVENT_READ = struct.Struct("=QQQQ")
 PERF_ATTR_DISABLED = 1 << 0
+PERF_ATTR_INHERIT = 1 << 1
 PERF_ATTR_EXCLUDE_KERNEL = 1 << 5
 PERF_ATTR_EXCLUDE_HV = 1 << 6
+PERF_ATTR_ENABLE_ON_EXEC = 1 << 12
 PERF_ATTR_REQUEST_ZERO_SKID = 2 << 15
 PERF_FLAG_FD_CLOEXEC = 1 << 3
 PERF_EVENT_IOC_ENABLE = 0x2400
@@ -48,7 +54,9 @@ PERF_RECORD_LOST_SAMPLES = 13
 PERF_RECORD_MISC_CPUMODE_MASK = 0b111
 PERF_RECORD_MISC_USER = 2
 PERF_RECORD_MISC_EXACT_IP = 1 << 14
+PERF_CONTEXT_MAX = (1 << 64) - 4095  # from here up a call chain holds markers
 MMAP_DATA_HEAD = 1024
+MMAP_DATA_TAIL = 1032
 RECORD_HEADER = struct.Struct("=IHH")
 SAMPLE = struct.Struct("=QIIQ")
 RING_PAGES = 32
@@ -131,8 +139,8 @@ def read_executable_image(data: bytes) -> ExecutableImage:
     return image
 
 
-def _read_frozen_ring(mapping, *, require_exact_ip: bool = False) -> list[TaskSample]:
-    """Read only after disabling this non-inherited event."""
+def _user_records(mapping) -> tuple[list[tuple[int, bytes]], int]:
+    """Every complete user sample in the ring, and the cursor behind the last."""
     if len(mapping) < MMAP_DATA_HEAD + 32:
         raise ValueError("truncated perf metadata")
     head, tail, data_offset, size = struct.unpack_from("=QQQQ", mapping, MMAP_DATA_HEAD)
@@ -146,7 +154,7 @@ def _read_frozen_ring(mapping, *, require_exact_ip: bool = False) -> list[TaskSa
         return (mapping[data_offset + offset:data_offset + offset + first]
                 + mapping[data_offset:data_offset + length - first])
 
-    samples = []
+    records = []
     while tail < head:
         if head - tail < RECORD_HEADER.size:
             raise ValueError("truncated perf record header")
@@ -156,18 +164,45 @@ def _read_frozen_ring(mapping, *, require_exact_ip: bool = False) -> list[TaskSa
         payload = take(tail + RECORD_HEADER.size, length - RECORD_HEADER.size)
         if kind in (PERF_RECORD_LOST, PERF_RECORD_LOST_SAMPLES):
             raise ValueError("perf lost samples; no attribution is valid")
-        if kind != PERF_RECORD_SAMPLE or len(payload) != SAMPLE.size:
+        if kind != PERF_RECORD_SAMPLE or len(payload) < SAMPLE.size:
             raise ValueError(f"unexpected perf record type or layout: {kind}")
         if (misc & PERF_RECORD_MISC_CPUMODE_MASK) != PERF_RECORD_MISC_USER:
             raise ValueError("unexpected non-user perf sample")
+        records.append((misc, payload))
+        tail += length
+    return records, head
+
+
+def _read_frozen_ring(mapping, *, require_exact_ip: bool = False) -> list[TaskSample]:
+    """Read only after disabling this non-inherited event."""
+    samples = []
+    for misc, payload in _user_records(mapping)[0]:
+        if len(payload) != SAMPLE.size:
+            raise ValueError("unexpected perf sample layout")
         if require_exact_ip and (misc & PERF_RECORD_MISC_EXACT_IP) == 0:
             raise ValueError("hardware sample did not carry an exact IP")
         sample = TaskSample(*SAMPLE.unpack(payload))
         if not sample.ip or not sample.pid or not sample.tid or not sample.period:
             raise ValueError("incomplete perf sample")
         samples.append(sample)
-        tail += length
     return samples
+
+
+def drain_stacks(mapping) -> list[tuple[int, tuple[int, ...]]]:
+    """Take the samples of a running program out of its ring: process and stack, innermost first."""
+    records, head = _user_records(mapping)
+    result = []
+    for _, payload in records:
+        sample = TaskSample(*SAMPLE.unpack_from(payload))
+        depth = struct.unpack_from("=Q", payload, SAMPLE.size)[0]
+        chain = struct.unpack_from(f"={depth}Q", payload, SAMPLE.size + 8)
+        stack = tuple(pc for pc in chain if 0 < pc < PERF_CONTEXT_MAX)
+        if not stack or stack[0] != sample.ip:
+            raise ValueError("call chain does not start at the sampled address")
+        result.append((sample.pid, stack))
+    # Only now may the kernel write over these records.
+    struct.pack_into("=Q", mapping, MMAP_DATA_TAIL, head)
+    return result
 
 
 def _event_attributes(period: int, *, precise_cycles: bool) -> bytearray:
@@ -186,28 +221,57 @@ def _event_attributes(period: int, *, precise_cycles: bool) -> bytearray:
     return attr
 
 
+def program_attributes(kind: int, event: int, period: int = 0) -> bytearray:
+    """Follow one program and its threads from its exec on. With a period, record their stacks."""
+    attr = bytearray(PERF_ATTR_SIZE_VER0)
+    flags = (PERF_ATTR_DISABLED | PERF_ATTR_INHERIT | PERF_ATTR_ENABLE_ON_EXEC
+             | PERF_ATTR_EXCLUDE_KERNEL | PERF_ATTR_EXCLUDE_HV)
+    fields = PERF_SAMPLE_IP | PERF_SAMPLE_TID | PERF_SAMPLE_PERIOD | PERF_SAMPLE_CALLCHAIN
+    times = PERF_FORMAT_TOTAL_TIME_ENABLED | PERF_FORMAT_TOTAL_TIME_RUNNING
+    # Linux reports lost samples in a read since 6.0. A bare count has none to lose.
+    struct.pack_into("=IIQQQQQ", attr, 0, kind, len(attr), event, period,
+                     fields if period else 0, times | PERF_FORMAT_LOST if period else times, flags)
+    return attr
+
+
 def _open_task(tid: int, period: int, *, precise_cycles: bool = False) -> int:
+    try:
+        return open_event(_event_attributes(period, precise_cycles=precise_cycles), tid)
+    except OSError as error:
+        kind = "precise hardware cycles" if precise_cycles else "user task-clock"
+        raise OSError(error.errno, f"kernel rejected perf_event_open for {kind}: {error.strerror}") from error
+
+
+def open_event(attr: bytearray, tid: int, cpu: int = -1) -> int:
     if (sys.platform != "linux" or sys.byteorder != "little"
             or platform.machine() not in PERF_EVENT_OPEN):
-        raise OSError("task-clock preflight supports Linux x86-64 and arm64")
-    attr = _event_attributes(period, precise_cycles=precise_cycles)
+        raise OSError(errno.ENODEV, "perf events need Linux on x86-64 or arm64")
     payload = (ctypes.c_char * len(attr)).from_buffer(attr)
     libc = ctypes.CDLL(None, use_errno=True)
     syscall = libc.syscall
     syscall.restype = ctypes.c_long
     fd = syscall(ctypes.c_long(PERF_EVENT_OPEN[platform.machine()]), payload,
-                 ctypes.c_int(tid), ctypes.c_int(-1), ctypes.c_int(-1),
+                 ctypes.c_int(tid), ctypes.c_int(cpu), ctypes.c_int(-1),
                  ctypes.c_ulong(PERF_FLAG_FD_CLOEXEC))
     if fd < 0:
         code = ctypes.get_errno()
-        kind = "precise hardware cycles" if precise_cycles else "user task-clock"
-        raise OSError(code, f"kernel rejected perf_event_open for {kind}: {os.strerror(code)}")
+        raise OSError(code, os.strerror(code))
     return fd
 
 
 @contextmanager
 def _task_ring(tid: int, period: int, data_pages: int = RING_PAGES, *, precise_cycles: bool = False):
-    fd = _open_task(tid, period, precise_cycles=precise_cycles)
+    with _mapped(_open_task(tid, period, precise_cycles=precise_cycles), data_pages) as ring:
+        yield ring
+
+
+def program_ring(attr: bytearray, pid: int, cpu: int):
+    """One processor's ring of a program. An inherited event cannot share one for all of them."""
+    return _mapped(open_event(attr, pid, cpu), RING_PAGES)
+
+
+@contextmanager
+def _mapped(fd: int, data_pages: int):
     try:
         size = os.sysconf("SC_PAGE_SIZE") * (1 + data_pages)
         with mmap.mmap(fd, size, flags=mmap.MAP_SHARED,
@@ -238,6 +302,22 @@ def _decode_event_read(data: bytes) -> tuple[int, int]:
     if not value or not enabled or running != enabled:
         raise ValueError("perf event did not run for its full enabled time")
     return value, running
+
+
+def read_count(fd: int) -> int:
+    """A count that never had to share its hardware counter."""
+    value, enabled, running = struct.unpack("=QQQ", os.read(fd, 24))
+    if not value or running != enabled:
+        raise ValueError("the hardware counter did not run all the time")
+    return value
+
+
+def read_clock(fd: int) -> int:
+    """CPU time on the ring's processor, none if the program never ran there."""
+    value, _, _, lost = EVENT_READ.unpack(os.read(fd, EVENT_READ.size))
+    if lost:
+        raise ValueError(f"kernel counted {lost} lost perf samples")
+    return value
 
 
 def _read_capture(fd: int, mapping, *, require_exact_ip: bool = False) -> tuple[list[TaskSample], int, int]:

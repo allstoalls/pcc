@@ -22,7 +22,7 @@ import statistics
 import sys
 import time
 
-from scripts import run_pcc_compile_ab as ab
+from scripts import linux_program, run_pcc_compile_ab as ab
 from scripts.verify_nolibpython import check_native_linkage
 
 
@@ -61,18 +61,36 @@ def _launch_environment(directory: Path, source: Path, archive: Path, *, host: b
     return env
 
 
+def _timer(path):
+    """The words in front of a command that make this system write its costs."""
+    if sys.platform == "linux":
+        return linux_program.command("count", path)
+    return [str(ab.TIME_BINARY), "-lp", "-o", str(path)]
+
+
+def _read_timer(path):
+    """Linux has no footprint, and instructions only where the processor counts them."""
+    return json.loads(path.read_text()) if sys.platform == "linux" else ab.parse_time_output(path.read_text())
+
+
+def _median_counts(rows):
+    return {"instructions": statistics.median(row["instructions"] for row in rows)} if "instructions" in rows[0] else {}
+
+
 def measure(command, env, directory, name, timeout):
     # The same timer wraps every command. Its coarse wall field can round
     # short programs to zero, so keep a high resolution end-to-end clock too.
     path = directory / (name + ".time")
-    timed = [str(ab.TIME_BINARY), "-lp", "-o", str(path), *command]
+    timed = [*_timer(path), *command]
     start = time.perf_counter_ns()
     run = ab._run_process(timed, env=env, cwd=directory, timeout=timeout)
     wall = time.perf_counter_ns() - start
     if run.returncode:
         raise RuntimeError(f"{name} exited {run.returncode}\n{run.stderr[-1600:]}")
-    metrics = ab.parse_time_output(path.read_text())
-    metrics["elapsed_ns"] = wall
+    metrics = _read_timer(path)
+    # The Linux timer has such a clock itself. Ours would add the 50 ms that
+    # its interpreter takes to start.
+    metrics.setdefault("elapsed_ns", wall)
     return metrics, (run.stdout, run.stderr)
 
 
@@ -190,7 +208,7 @@ def compare_programs(python: Path, runs: dict[str, tuple[Path, Path]], out: Path
     summary = {arm: {
         "ms": statistics.median(row[arm]["elapsed_ns"] for row in rows[1:]) / 1e6,
         "rss": max(row[arm]["max_rss_bytes"] for row in rows[1:]),
-        "instructions": statistics.median(row[arm]["instructions"] for row in rows[1:]),
+        **_median_counts([row[arm] for row in rows[1:]]),
     } for arm in commands}
     report = {
         "schema": "pcc.program-launch.v1", "commands": commands,
@@ -344,8 +362,8 @@ def _launch_pairs(out, commands, envs, expected, pairs, rounds, timeout, caches=
                 item["load"].append(load)
                 item["rows"][arm] = {
                     "ms": statistics.median(row["elapsed_ns"] for row in samples) / 1e6,
-                    "instructions": statistics.median(row["instructions"] for row in samples),
                     "rss": max(row["max_rss_bytes"] for row in samples),
+                    **_median_counts(samples),
                     "samples": samples,
                 }
                 if load["background_percent"] is None:
@@ -364,7 +382,7 @@ def _launch_pairs(out, commands, envs, expected, pairs, rounds, timeout, caches=
             return attempts, dict(reason=state["reason"], progress=state, completed=len(valid))
     summary = {k: {**trials._score(valid, k),
                       "cpython": statistics.median(row["reference"][k] for row in valid)}
-               for k in ("ms", "instructions", "rss")}
+               for k in ("ms", "instructions", "rss") if k in valid[0]["base"]}
     return attempts, summary
 
 
@@ -510,16 +528,17 @@ def _compile_application(compiler, script, root, archive, directory, timeout, rs
         "--result", str(directory / "tree.json"), "--samples", str(directory / "samples.tsv"),
         "--stdout", str(directory / "stdout"), "--stderr", str(directory / "stderr"),
         "--timeout", str(timeout), "--max-tree-rss-bytes", str(rss_limit),
-        "--darwin-preflight-reserve-bytes", str(4 << 30),
+        "--linux-physical-preflight-reserve-bytes" if sys.platform == "linux" else "--darwin-preflight-reserve-bytes",
+        str(4 << 30),
         "--", "/usr/bin/env", "-i", *(k + "=" + v for k, v in env.items()),
-        str(ab.TIME_BINARY), "-lp", "-o", str(clock), str(compiler), str(script), "-o", str(binary),
+        *_timer(clock), str(compiler), str(script), "-o", str(binary),
     ])
     before = host.sample()
     tree = sampler.run(args)
     load = host.window(before, host.sample(), os.cpu_count())
     if tree["status"] != "COMPLETE" or tree["returncode"] != 0:
         raise RuntimeError(f"compiler failed in {directory}: {tree['status']}, exit {tree['returncode']}")
-    metrics = ab.parse_time_output(clock.read_text())
+    metrics = _read_timer(clock)
     return dict(**metrics, elapsed_s=metrics["wall_s"], tree_rss_bytes=tree["peak_tree_rss_bytes"],
                 peak_processes=tree["peak_process_count"]), load, binary
 
@@ -557,7 +576,8 @@ def compare_compilers(script, compilers, root, archive, reference, out, *, facto
                 raise ValueError(f"unsealed application input: {path}")
             if path.is_file():
                 sources[str(path.relative_to(script.parent))] = trials.sha(path)
-        tools = [Path(__file__), Path(sampler.__file__), Path(sys.executable), ab.TIME_BINARY]
+        timer = Path(linux_program.__file__) if sys.platform == "linux" else ab.TIME_BINARY
+        tools = [Path(__file__), Path(sampler.__file__), Path(sys.executable), timer]
         deps = {} if libraries is None else {p.name: trials.sha(p) for p in libraries.iterdir()}
         return dict(arms=arms, entry=script.name, arguments=list(arguments),
                     objects={"application": trials.sha(reference)}, inputs=trials.digest(sources),
@@ -577,7 +597,7 @@ def compare_compilers(script, compilers, root, archive, reference, out, *, facto
     def execute(command, path, *, native=False):
         env = _program_environment(path)
         if native and libraries is not None:
-            env["DYLD_LIBRARY_PATH"] = str(libraries)
+            env["LD_LIBRARY_PATH" if sys.platform == "linux" else "DYLD_LIBRARY_PATH"] = str(libraries)
         result = ab._run_process([*command, *arguments], env=env, cwd=path, timeout=60)
         if result.returncode:
             raise RuntimeError(f"{command[0]} exited {result.returncode}: {result.stderr[-1000:]}")
@@ -598,7 +618,8 @@ def compare_compilers(script, compilers, root, archive, reference, out, *, facto
         return metrics, load
 
     args = argparse.Namespace(case="application", workers="auto", factor=factor, idea=idea, rounds=1,
-                              pairs=pairs, timeout=timeout * 3 * (pairs + 2), output=out, replay=None)
+                              counted=sys.platform != "linux" or linux_program.has_counter(), pairs=pairs,
+                              timeout=timeout * 3 * (pairs + 2), output=out, replay=None)
     return trials.run(args, identity, measure_one)
 
 
@@ -612,8 +633,8 @@ def main(argv=None):
     parser.add_argument("--timeout", type=int, default=120)
     parser.add_argument("programs", nargs="+", type=Path)
     args = parser.parse_args(argv)
-    if sys.platform != "darwin" or args.runs < 1 or args.timeout < 1:
-        parser.error("requires Darwin time -lp, positive repetitions and timeout")
+    if sys.platform not in ("darwin", "linux") or args.runs < 1 or args.timeout < 1:
+        parser.error("requires macOS or Linux, positive repetitions and timeout")
     root = args.source_root.resolve(strict=True)
     archive = args.archive.resolve(strict=True)
     compiler = args.pcc1.resolve(strict=True)
@@ -629,7 +650,7 @@ def main(argv=None):
         "host_version": sys.version,
         "platform": [sys.platform, os.uname().release, os.uname().machine],
         "runs_after_first": args.runs,
-        "clock": "Elapsed process time including the same Darwin time wrapper for every invocation",
+        "clock": "Elapsed process time including the same timer process for every invocation",
         "input_root": str(root),
         "source_sha256": ab._source_manifest_identity(
             {str(p.relative_to(root)): digest for p, digest in source.items()}),

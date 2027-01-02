@@ -182,7 +182,7 @@ without a quiet window if nobody was building in that time. Read individual obse
 `attempt-*.json`, the latest decision in `progress.json` and early exits in
 `stopped.json`. A stopped trial has no selectable timing report.
 
-On Darwin, add `--time-builds` to measure compilation separately. The
+Add `--time-builds` to measure compilation separately. The
 three initial builds warm up the host and produce the programs used for
 execution. Each later round rotates the independent control and alternates
 which compiler goes first. Every invocation has a fresh directory and

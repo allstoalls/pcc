@@ -1,5 +1,6 @@
 """A cold CLI call, a repeat and a standalone program answer different questions."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -257,10 +258,10 @@ def test_runtime_pairs_require_independent_builds_and_equal_work(tmp_path, monke
 
 
 @pytest.mark.usefixtures("priced_idea")
-@pytest.mark.parametrize("fault", [
+@pytest.mark.parametrize("fault, system", [("", "linux"), *((fault, "darwin") for fault in (
     "", "image", "execution", "control", "samefile", "mutable", "new_input", "failed", "tree_limit",
-])
-def test_ordinary_compile_trials_keep_work_and_inputs_identical(tmp_path, monkeypatch, fault):
+))])
+def test_ordinary_compile_trials_keep_work_and_inputs_identical(tmp_path, monkeypatch, fault, system):
     from contextlib import nullcontext
     from types import SimpleNamespace
 
@@ -283,6 +284,9 @@ def test_ordinary_compile_trials_keep_work_and_inputs_identical(tmp_path, monkey
         compilers["control"] = compilers["base"]
     elif fault == "control":
         compilers["control"].write_text("other")
+    monkeypatch.setattr(user.sys, "platform", system)
+    monkeypatch.setattr(trials.platform, "platform", lambda: {"linux": "Linux-6.18", "darwin": "macOS-27"}[system])
+    monkeypatch.setattr(user.linux_program, "has_counter", lambda: False)
     monkeypatch.setattr(user.ab, "TIME_BINARY", tmp_path / "timer")
     user.ab.TIME_BINARY.write_bytes(b"timer")
     monkeypatch.setattr(user.ab, "build_source_files", lambda path: [])
@@ -300,7 +304,8 @@ def test_ordinary_compile_trials_keep_work_and_inputs_identical(tmp_path, monkey
         assert args.timeout == 30
         command = args.command
         assert command[:3] == ["--", "/usr/bin/env", "-i"]
-        index = command.index(str(user.ab.TIME_BINARY))
+        clock = command.index("-o") + 1
+        index = command.index(user._timer(Path(command[clock]))[0])
         env = dict(token.split("=", 1) for token in command[3:index])
         assert env["PATH"] == "/nonexistent"
         assert env["PCC_RUNTIME_ARCHIVE"] == str(archive)
@@ -316,8 +321,9 @@ def test_ordinary_compile_trials_keep_work_and_inputs_identical(tmp_path, monkey
         if fault == "new_input":
             archive.write_bytes(b"different")
         seconds = 6 if command[-4] == str(compilers["trial"]) else 10
-        Path(command[index + 3]).write_text(
-            f"real {seconds}\nuser 4\nsys 1\n300 maximum resident set size\n"
+        Path(command[clock]).write_text(
+            json.dumps(dict(wall_s=seconds, user_s=4, system_s=1, cpu_s=5, max_rss_bytes=300)) if system == "linux"
+            else f"real {seconds}\nuser 4\nsys 1\n300 maximum resident set size\n"
             "400 instructions retired\n500 cycles elapsed\n300 peak memory footprint\n"
         )
         return dict(status="MEMORY_LIMIT" if fault == "tree_limit" else "COMPLETE",
@@ -349,6 +355,10 @@ def test_ordinary_compile_trials_keep_work_and_inputs_identical(tmp_path, monkey
         assert not (out / "report.json").exists()
         return
     assert report["plan"]["case"] == "application"
+    assert ("instructions" in report["plan"]["metrics"]) is (system == "darwin")
+    if system == "linux":  # only there can the count be missing
+        with pytest.raises(ValueError, match="objective changed"):
+            trials.evaluate(dict(report["plan"], platform="macOS-27"), report["attempts"])
     assert len(cache_dirs) == 19  # warmup, a rejected busy arm, five triples
     result = trials.audit(report)
     assert result["selected"] == "trial"
