@@ -129,6 +129,10 @@ An explicit adapter can pass its contract while ordinary use and performance rem
   branch switch that discards work.
 - Author and committer are `jiamo` with the email of the existing commits on `main`, on every machine. Before
   each push read `git log --format='%h %an <%ae> | %cn <%ce>' origin/main..HEAD` and stop if a line differs.
+- Every clone compares the proofs with their sources before it pushes. Run
+  `uv run python scripts/check_proof_sources.py --install` once per clone, before the first push. When the hook
+  stops a push, read what changed in the source and whether the theorem still holds. Correct the source or renew
+  the translation and check its proof. Do not renew it unread or push with `--no-verify`.
 - Default to one commit per independently verifiable outcome. Group related small fixes, regression
   tests and documentation for the same goal, including fixes found in one CI run. Split changes
   when they need independent review or rollback. Keep unrelated work separate.
