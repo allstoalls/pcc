@@ -37,7 +37,8 @@ static void mix(const void *bytes, unsigned long size) {
     printf(#type " %llx\n", total); \
 } while (0)
 #define FLOATING(type, mask) do { \
-    type a = {1.5, -2.25}, b = {0.5, 4}, r; mask m; \
+    type a, b, r; mask m; int i, n = sizeof(a) / sizeof(a[0]); \
+    for (i = 0; i < n; i++) { a[i] = 1.5 - i * 2.25; b[i] = i * 3.5 + 0.5; } \
     total = 0; r = a + b; SHOW(r); r = a - b * 2; SHOW(r); r = a / b; SHOW(r); r = -a; SHOW(r); \
     m = a < b; SHOW(m); m = a != a; SHOW(m); \
     printf(#type " %llx\n", total); \
@@ -75,8 +76,8 @@ si d8d878f6a44c44a5
 ui b9c6fc0d971198d8
 sl c2625bab5312922f
 ul bc4277894393586f
-vf 88cae3b38620fecf
-vd 351201c31a5f5258
+vf 1e1b0a9b862f23c1
+vd aecd11a4db8f2f6d
 16 16 32 4
 2 4 6 0
 x 6 40 9
