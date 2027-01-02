@@ -81,7 +81,9 @@ class CallLowering(ExpressionLowering):
 
     def passed(self, name, first, nodes):
         """A call of the routine `name0` to `name3`, or `name_packed` for more arguments or a spread."""
-        atoms, packed = self.arguments(nodes)
+        return self.passed_atoms(name, first, *self.arguments(nodes))
+
+    def passed_atoms(self, name, first, atoms, packed):
         if atoms is not None and len(atoms) <= REGISTERS:
             return self.runtime(name + str(len(atoms)), *first, *atoms)
         if packed is None:
@@ -90,9 +92,13 @@ class CallLowering(ExpressionLowering):
 
     def call_value(self, node, function, receiver):
         """Call an evaluated function. It must be one only after the arguments are evaluated."""
-        call = self.passed("call", (function.term, receiver.term), node.arguments)
+        atoms, packed = self.arguments(node.arguments)
+        if atoms is not None and len(atoms) > REGISTERS:
+            atoms, packed = None, self.raw_array(atoms)
+        call = self.passed_atoms("call", (function.term, receiver.term), atoms, packed)
+        of_class = self.passed_atoms("class_call", (function.term,), atoms, packed)
         failure = self.runtime("not_callable", function.term, text_of(self.describe(node.callee)))
-        return self.let(Switch(function.term, ((("tag", FUNCTION), call),), failure))
+        return self.let(Switch(function.term, ((("tag", FUNCTION), call), (("tag", CLASS), of_class)), failure))
 
     def lower_call(self, node):
         callee = node.callee
@@ -161,8 +167,10 @@ class CallLowering(ExpressionLowering):
             part = ".".join(names[:count])
             if part in builtins.VALUES or builtins.function(part) is not None:
                 return None  # A property of this value.
-        if node.name in builtins.CLASSES and names[1:] and names[1] in ("prototype", "name", "length"):
-            return None  # A property of the class, which is a value.
+        if names[1:] and node.name in builtins.STATIC_MEMBERS or node.name in builtins.CLASSES:
+            if names[1:] and (names[1] not in builtins.STATIC_MEMBERS.get(node.name, ()) or names[1] in
+                              builtins.CLASS_MEMBERS.get(node.name, ())):
+                return None  # A property of the value with this name.
         if names[1:] and (node.name in builtins.NAMESPACES or node.name in builtins.CLASSES):
             raise unsupported(node.position, "builtin", f"'{path}'")
         return None

@@ -118,27 +118,83 @@ function call_packed(f, self, values) {
   return $call(f[0], self, argument(values, 0), argument(values, 1), argument(values, 2))
 }
 
+function is_library(f) {
+  // Whether a value is a function of the standard library with members, such as Object.
+  if (!$is(f, FUNCTION)) return 0
+  return f[3] === undefined ? 0 : f[3][4] >> 5 & 1
+}
+
+function build(f, values) {
+  const made = own_entry(f[3], BUILD)
+  if (text_equal(function_name(f[2] / 256), "Symbol")) type_error("Symbol is not a constructor")
+  if (made === MISSING) unsupported(join4("builtin: 'new ", function_name(f[2] / 256), "'", ""))
+  return $call(made[0], values)
+}
+
+function need_callable_class(f) {
+  // The classes of errors and RegExp are also functions.
+  if (f[3] !== undefined) if (f[3][4] & 512) return undefined
+  type_error(join4("Class constructor ", function_name(f[2] / 256), " cannot be invoked without 'new'", ""))
+}
+
+function class_call0(f) {
+  need_callable_class(f)
+  return construct0(f)
+}
+
+function class_call1(f, a) {
+  need_callable_class(f)
+  return construct1(f, a)
+}
+
+function class_call2(f, a, b) {
+  need_callable_class(f)
+  return construct2(f, a, b)
+}
+
+function class_call3(f, a, b, c) {
+  need_callable_class(f)
+  return construct3(f, a, b, c)
+}
+
+function class_call_packed(f, values) {
+  need_callable_class(f)
+  return construct_packed(f, values)
+}
+
+function mark_class(f) {
+  // A class of the standard library. All errors inherit the mark of the prototype of Error.
+  const statics = properties_of(f)
+  statics[4] = statics[4] | 512
+  return undefined
+}
+
 function construct0(f) {
+  if (is_library(f)) return build(f, $new_array(0, undefined))
   const self = new_object(instance_prototype(f))
   return constructed(call0(f, self), self)
 }
 
 function construct1(f, a) {
+  if (is_library(f)) return build(f, [a])
   const self = new_object(instance_prototype(f))
   return constructed(call1(f, self, a), self)
 }
 
 function construct2(f, a, b) {
+  if (is_library(f)) return build(f, [a, b])
   const self = new_object(instance_prototype(f))
   return constructed(call2(f, self, a, b), self)
 }
 
 function construct3(f, a, b, c) {
+  if (is_library(f)) return build(f, [a, b, c])
   const self = new_object(instance_prototype(f))
   return constructed(call3(f, self, a, b, c), self)
 }
 
 function construct_packed(f, values) {
+  if (is_library(f)) return build(f, values)
   const self = new_object(instance_prototype(f))
   return constructed(call_packed(f, self, values), self)
 }
@@ -159,6 +215,7 @@ function instance_prototype(f) {
 
 function constructs(f) {
   // Whether `new` works with a function that is no class.
+  if (is_library(f)) return 1
   if (f[1] === PACKED && f[3] !== undefined) if (own_entry(f[3], NAME) !== MISSING)
     unsupported("function-constructor: 'new' with the result of 'bind'")
   return function_constructs(f[2] / 256)
@@ -185,6 +242,7 @@ function not_constructor(value, name) {
 
 function check_parent(value) {
   if ($is(value, CLASS)) return value
+  if (is_library(value)) unsupported(concat("class-parent: a class that extends ", function_name(value[2] / 256)))
   if ($is(value, FUNCTION)) if (constructs(value)) {
     const prototype = function_prototype(value)
     if ($is(prototype, OBJECT) || prototype === null) return value
@@ -223,6 +281,10 @@ function has_instance(value, f) {
   let prototype = undefined
   if ($is(f, CLASS)) prototype = f[4]
   else if ($is(f, FUNCTION)) {
+    if (is_library(f)) {
+      const test = own_entry(f[3], TEST)
+      return test === MISSING ? 0 : $call(test[0], value)
+    }
     if (!is_object(value)) return 0
     if (f[3] !== undefined) if (own_entry(f[3], NAME) !== MISSING) return instance_of(value, own_entry(f[3], NAME))
     prototype = function_prototype(f)

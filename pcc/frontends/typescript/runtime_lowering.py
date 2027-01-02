@@ -27,7 +27,8 @@ LAYOUT = {name: Int(getattr(blocks, name)) for name in (
     "CELL", "OBJECT", "ARRAY", "FUNCTION", "CLASS", "PROPERTY", "MAP", "ITERATOR", "PACKED", "KEY", "SYMBOL",
     "PRIVATE", "SAFE", "SUSPENDED", "FINISHED", "THROWN", "RETURNED", "TUPLE", "PROMISE",
     "NAMED")}
-LAYOUT.update({name: getattr(blocks, name) for name in ("UNREADY", "OBJECT_PROTOTYPE", "MISSING", "HOLE", "NAME")})
+LAYOUT.update({name: getattr(blocks, name) for name in ("UNREADY", "OBJECT_PROTOTYPE", "MISSING", "HOLE", "NAME", "OTHERS",
+                                                         "BUILD", "TEST")})
 LAYOUT.update(TEXT=Int(-2), FLOAT=Int(-3), NAN=Float(float("nan")), INFINITY=Float(float("inf")),
               MINUS_INFINITY=Float(float("-inf")), MINUS_ZERO=Float(-0.0))
 
@@ -39,7 +40,7 @@ class RuntimeLowering(FrameLowering):
         self.serial = 0
         self.block, self.names, self.this, self.home = Block(), {}, NOTHING, None
         self.frame, self.landings, self.around, self.ends_function = Frame(), {}, frozenset(), False
-        self.celled = frozenset()
+        self.celled, self.library = frozenset(), True
 
     def routine(self, function):
         """The Lambda of a routine, without the parameter `this`."""
@@ -233,6 +234,10 @@ class RuntimeLowering(FrameLowering):
     def special_error(self, arguments):
         """A class of errors of the standard library."""
         return Value(Global(self.program.library_class(arguments[0].value)))
+
+    def special_prototype(self, arguments):
+        """The object with the members of a kind of values, for example `Array.prototype`."""
+        return Value(Global(self.program.library_prototype(arguments[0].value)))
 
     def special_raise(self, arguments):
         self.block.last = Raise(self.expression(arguments[0]).term)

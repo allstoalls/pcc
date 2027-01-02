@@ -109,6 +109,10 @@ A program does what the same text does as a module in Node.js 22, and `console.l
   it assigns to members of `globalThis`, for example `globalThis.setTimeout = ...`, every file sees by name.
 - **Symbols**: `Symbol()`, `Symbol.for`, `keyFor` and `description`, symbols as keys everywhere, and the symbols
   `iterator`, `hasInstance`, `toPrimitive` and `toStringTag` with their effect. `asyncIterator` is only a key.
+- **The standard library as values**: `Object`, `Promise`, `Math` and the others can be stored, passed, compared,
+  called and constructed, and `constructor`, `prototype` and `Object.getPrototypeOf` lead to them. `Error` and `RegExp`
+  work without `new`, also with `call`. A member that Node has and pcc lacks is refused when the program uses it, and
+  so are a change of a member, a new member of a prototype, and a list of their names.
 - **The global object**: `globalThis` as a value, names that the program gives it, and `ReferenceError` for names that
   nobody has. A name that Node defines and nobody supplies is refused, so it never looks `undefined`.
 - **Regular expressions** with the flags `d`, `g`, `i`, `m`, `s`, `u` and `y`: groups with and without names, back
@@ -120,7 +124,7 @@ A program does what the same text does as a module in Node.js 22, and `console.l
 
 Of the standard library, `builtins.py` is the exact list: most methods of arrays and strings, `Map`, `Set`,
 `Math` without `random` and `hypot`, `JSON`, `Number`, `Object`, the error classes, `Symbol.iterator`,
-`parseInt`, `parseFloat`, and `console.log` with its relatives.
+most of `Reflect`, `parseInt`, `parseFloat`, and `console.log` with its relatives.
 
 `yield*` over an object of the program gives a new result object for each value, and not the object that `next` of
 the other iterator returned.

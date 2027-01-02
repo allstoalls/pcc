@@ -173,6 +173,7 @@ function object_get(object, key, self) {
       const found = slots[at]
       return $is(found, PROPERTY) ? property_get(found, self) : found
     }
+    if (holder[4] & 32) absent_static(holder, key)
     const above = holder[0]
     if (!$is(above, OBJECT)) return above === null ? undefined : object_member(key)
     holder = above
@@ -236,10 +237,15 @@ function function_get(value, key, self) {
     }
     if (key === $key("name")) return function_name(holder[2] / 256)
     if (key === $key("length")) return holder[2] % 256
+    if (others !== undefined) if (others[4] & 32) absent_static(others, key)
     if (!$is(holder, CLASS)) {
       if (key === $key("prototype")) if (function_constructs(holder[2] / 256)) return function_prototype(holder)
       const above = others === undefined ? null : others[0]
-      if (above === null) return function_member(key)
+      if (above === null) {
+        if (key === constructor_key) if (!text_equal(function_kind(holder[2] / 256), "Function"))
+          unsupported("builtin: the constructor of async functions and generators")
+        return function_member(key)
+      }
       if ($is(above, OBJECT)) return object_get(above, key, self)
       holder = above
       continue
@@ -265,6 +271,37 @@ function absent_member(key, missing, holder) {
 function text_equal_at(text, start, name, size) {
   for (let i = 0; i < size; i++) if ($text_byte(text, start + i) !== $text_byte(name, i)) return 0
   return 1
+}
+
+function absent_static(holder, key) {
+  // A member of an object of the standard library that is not there. The text starts with the name of the object.
+  const others = own_entry(holder, OTHERS)
+  if (others === MISSING) return undefined
+  const name = key_name(key)
+  const end = text_find(others, " ", 0)
+  const last = others.length - name.length - 2
+  for (let i = end * 2; i < last; i = i + 2)
+    if ($text_byte(others, i + 1) === 32) if (text_equal_at(others, i + 2, name, name.length))
+      if ($text_byte(others, i + name.length + 3) === 32)
+        unsupported(join4("builtin: '", slice_text(others, 0, end), name, "'"))
+  return undefined
+}
+
+function new_members(prototype) {
+  return $make(OBJECT, prototype, $new_array(16, undefined), 0, 0, 1)
+}
+
+function finish_members(object, others, flags) {
+  insert(object, OTHERS, others)
+  object[4] = 33 + flags
+  return undefined
+}
+
+function absent_value(object, key, path) {
+  const stop = $make(FUNCTION, $code((self) => {
+    unsupported(join4("builtin: '", path, "'", ""))
+  }), 0, 0, undefined)
+  return insert(object, key, $make(PROPERTY, stop, undefined, 3))
 }
 
 function absent(name, holder) {
@@ -327,7 +364,10 @@ function object_set(object, key, value, self) {
   if (at >= 0) {
     const old = slots[at]
     if ($is(old, PROPERTY)) return property_set(old, key, value, self)
-    if (object[4] & 4) read_only(key, self)
+    if (object[4] & 36) {
+      if (object[4] & 32) unsupported(concat("builtin: a change of ", key_name(key)))
+      read_only(key, self)
+    }
     slots[at] = value
     return undefined
   }
@@ -501,6 +541,7 @@ function function_set(value, key, element) {
 
 function insert(object, key, value) {
   // A new own property, after those that come before it in the order of enumeration.
+  if (object[4] & 64) unsupported("builtin: a new member of a prototype of the standard library")
   const count = object[2]
   if (count * 2 === object[1].length) {
     const old = object[1]

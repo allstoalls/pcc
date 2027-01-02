@@ -14,12 +14,13 @@ function identity(value) {
   const tag = $tag_of(value)
   const at = tag === OBJECT ? 4 : tag === ARRAY ? 3 : tag === MAP ? 5 : 0
   if (at === 0) return 1
-  if (value[at] < 8) {
+  // The flags of the object are in the lowest 16 bits.
+  if (value[at] < 65536) {
     const counter = identity_counter
     counter[0] = counter[0] + 1
-    value[at] = value[at] + counter[0] * 8
+    value[at] = value[at] + counter[0] * 65536
   }
-  return value[at] >> 3
+  return value[at] >> 16
 }
 
 function hash_of(value) {

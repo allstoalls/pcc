@@ -12,7 +12,8 @@ from pcc.ir.functional import Call, Global, If, Int, Lambda, Make, Program, Spec
 from ..source_tree import Position
 from . import builtins, runtime, tree
 from .blocks import (
-    CELL, FUNCTION, KEY, MISSING, NOTHING, OBJECT_PROTOTYPE, SYMBOL, TUPLE, UNDEFINED, UNREADY, Block, text_of,
+    BUILD, CELL, FUNCTION, KEY, MISSING, NOTHING, OBJECT_PROTOTYPE, SYMBOL, TEST, TUPLE, UNDEFINED, UNREADY, Block,
+    number_of, text_of,
 )
 from .class_lowering import ClassLowering
 from .modules import load_files
@@ -41,6 +42,8 @@ class ProgramTerms:
         self.names = {}        # Binding at the top of the module -> the name of its global
         self.keys = {}         # name of a property -> its number
         self.symbols = set()   # Numbers of the symbols of the language that the program mentions.
+        self.values = []       # (prefix of its members, global, standard names) of objects of the library
+        self.texts = set()     # Strings in the program that can be the names of properties.
         self.infos = {}        # (name, length, kind) of a function -> its number
         self.privates = {}     # number of a private name -> its spelling
         self.definitions = []  # Of the module being lowered.
@@ -91,6 +94,8 @@ class ProgramTerms:
 
     def library_function(self, path):
         """The function object of a function or method of the standard library."""
+        if path in builtins.VALUE_FUNCTIONS:
+            return self.library_value(path)
         if path not in self.known:
             self.known.add(path)
             routine, kind, length = builtins.function(path)
@@ -98,6 +103,74 @@ class ProgramTerms:
             info = self.info(path[path.index("["):] if "[" in path else path.split(".")[-1], length)
             self.library.append((path, Make(FUNCTION, (Global(routine), Int(kind), Int(info), UNDEFINED))))
         return path
+
+    def library_value(self, name):
+        """A function of the standard library with its members, or one of its objects such as Math."""
+        members = "members of " + name
+        if members not in self.known:
+            self.known.add(members)
+            self.values.append((name, members, builtins.STATIC_MEMBERS[name]))
+            above = OBJECT_PROTOTYPE if name in builtins.OBJECTS else Special(1)
+            self.library.append((members, self.call("new_members", above)))
+            if name not in builtins.OBJECTS:
+                routine, kind, length = builtins.function(name)
+                self.need(routine)
+                self.library.append((name, Make(FUNCTION, (Global(routine), Int(kind), Int(self.info(
+                    name, length)), Global(members)))))
+        return members if name in builtins.OBJECTS else name
+
+    def library_prototype(self, name):
+        """The prototype of a kind of values. Only reflection sees it, the values find their methods in tables."""
+        members = name + ".prototype"
+        if members not in self.known:
+            self.known.add(members)
+            kind = next(kind for kind, other in builtins.PROTOTYPES.items() if other == name)
+            self.values.append((members, members, builtins.STANDARD_MEMBERS[kind]))
+            self.library.append((members, self.call("new_members", Special(1) if name == "Object" else
+                                                    OBJECT_PROTOTYPE)))
+        return members
+
+    def library_members(self):
+        """The members of the library objects in use that have a name in the program."""
+        result, done = [], 0
+        while done < len(self.values):
+            prefix, holder, standard = self.values[done]
+            done += 1
+            name = prefix.split(".")[0]
+            for member, number in list(self.keys.items()):
+                path, value = f"{prefix}.{member}", None
+                if path in builtins.VALUES:
+                    value = number_of(builtins.VALUES[path]).term
+                elif path in builtins.SYMBOLS:
+                    value = Special(SYMBOL, builtins.SYMBOLS[path])
+                elif member == "constructor" and prefix != name:
+                    value = Global(self.library_value(name))
+                elif member == "prototype" and prefix in builtins.VALUE_FUNCTIONS:
+                    value = Global(self.library_prototype(name))
+                elif builtins.function(path) is not None:
+                    value = Global(self.library_function(path))
+                elif member in standard:
+                    result.append((None, self.call("absent_value", Global(holder), Special(KEY, number), text_of(path))))
+                if value is not None:
+                    result.append((None, self.call("insert", Global(holder), Special(KEY, number), value)))
+            if prefix != name and 0 in self.symbols:
+                for kind, path in builtins.ITERATION.items():
+                    if builtins.PROTOTYPES[kind] == name:
+                        result.append((None, self.call("insert", Global(holder), Special(SYMBOL, 0), Global(
+                            self.library_function(path)))))
+            if prefix == name:
+                for key, routines in ((BUILD, builtins.CONSTRUCTORS), (TEST, builtins.INSTANCES)):
+                    if name in routines:
+                        self.need(routines[name])
+                        result.append((None, self.call("insert", Global(holder), key, Make(FUNCTION, (
+                            Global(routines[name]), Int(0), Int(0), UNDEFINED)))))
+            if prefix in builtins.TAGS:
+                result.append((None, self.call("insert", Global(holder), Special(SYMBOL, 4), text_of(
+                    builtins.TAGS[prefix]))))
+            rest = " ".join(item for item in standard if item not in self.keys)
+            result.append((None, self.call("finish_members", Global(holder), text_of(f"{prefix}. {rest} "), Int(
+                256 if name == "console" else 64 if prefix != name else 0))))
+        return result
 
     def library_class(self, name):
         """A class of the standard library that is written in TypeScript."""
@@ -111,19 +184,24 @@ class ProgramTerms:
             binding = next(binding for binding in module.bindings if binding.name == name)
             self.classes[name] = self.global_name(binding)
             self.library += self.definitions
+            self.library.append((None, self.call("mark_class", Global(self.classes[name]))))
             self.definitions = saved
         return self.classes[name]
 
     def finish(self):
         """Lower the routines in demand, until the tables of names need no further one."""
+        for name in sorted(self.texts & builtins.STANDARD_NAMES):
+            self.key(name)
+        if "Symbol" in self.known:
+            self.symbols.update(number for path, number in builtins.SYMBOLS.items() if path.split(".")[1] in self.keys)
         while True:
             while self.pending:
                 name = self.pending.pop()
                 function = runtime.routine(name)
                 self.routines.append((name, RuntimeLowering(self).routine(function)))
-            sizes = len(self.keys), len(self.infos), len(self.library)
-            tables, late = self.tables(), self.standard_globals()
-            if not self.pending and sizes == (len(self.keys), len(self.infos), len(self.library)):
+            sizes = len(self.keys), len(self.infos), len(self.library), len(self.values)
+            tables, late = self.tables(), self.standard_globals() + self.library_members()
+            if not self.pending and sizes == (len(self.keys), len(self.infos), len(self.library), len(self.values)):
                 return [*self.routines, *tables, *self.library, *late, *self.definitions]
 
     def standard_globals(self):
@@ -137,8 +215,12 @@ class ProgramTerms:
             target = Global("global_object"), Special(KEY, self.keys[name])
             if name in builtins.CLASSES:
                 result.append((None, self.call("define_hidden", *target, Global(self.library_class(name)))))
+            elif name in builtins.OBJECTS:
+                result.append((None, self.call("define_hidden", *target, Global(self.library_value(name)))))
             elif name in builtins.FUNCTIONS:
                 result.append((None, self.call("define_hidden", *target, Global(self.library_function(name)))))
+            elif name in builtins.VALUES:
+                result.append((None, self.call("define_hidden", *target, number_of(builtins.VALUES[name]).term)))
             elif name == "globalThis":
                 result.append((None, self.call("define_hidden", *target, target[0])))
             else:
@@ -166,8 +248,10 @@ class ProgramTerms:
         ]
         for kind, members in builtins.MEMBERS.items():
             name = kind + "_member"
-            cases = []
+            cases, prototype = [], builtins.PROTOTYPES[kind]
             if name in self.known:
+                if "constructor" in self.keys and prototype in builtins.VALUE_FUNCTIONS:
+                    cases.append((("special", KEY, self.keys["constructor"]), Global(self.library_value(prototype))))
                 for member in list(self.keys):
                     if member in members:
                         path = f"{builtins.PROTOTYPES[kind]}.prototype.{member}"
@@ -179,7 +263,9 @@ class ProgramTerms:
                     path = self.library_function(builtins.ITERATION[kind])
                     cases.append((("special", SYMBOL, 0), Global(path)))
             # The other names that JavaScript defines here must not look undefined.
-            missing = " ".join(item for item in builtins.STANDARD_MEMBERS[kind] if item not in members)
+            # A text that the program makes can also be a name that is here, but not in the program.
+            missing = " ".join(item for item in builtins.STANDARD_MEMBERS[kind]
+                               if item not in members or item not in self.keys)
             self.need("absent_member")
             result.append((name, Lambda(("key",), Switch(Var("key"), tuple(cases), self.call(
                 "absent_member", Var("key"), text_of(f" {missing} "), text_of(builtins.PROTOTYPES[kind]))))))

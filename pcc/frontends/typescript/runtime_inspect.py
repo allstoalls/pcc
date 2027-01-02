@@ -97,6 +97,8 @@ function shown(c, value, level) {
   const custom = registered_symbol("nodejs.util.inspect.custom")
   if (custom !== MISSING) if (!is_nothing(get(value, custom)))
     unsupported("console-object: console.log of an object with its own inspection")
+  if ($is(value, OBJECT)) if (value[4] & 32)
+    unsupported("console-object: console.log of an object of the standard library")
   if (place_in(c[2], value) >= 0) {
     if (place_in(c[3], value) < 0) append(c[3], value)
     return join4("[Circular *", integer_text(place_in(c[3], value) + 1), "]", "")

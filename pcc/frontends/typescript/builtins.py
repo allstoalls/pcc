@@ -26,6 +26,13 @@ ITERATION = {"array": "Array.prototype.values", "text": "String.prototype.[Symbo
 
 # path -> (routine, how it takes its arguments, kind of the result)
 FUNCTIONS = {
+    "Object": ("object_of", 1, None), "Array": ("array_called", PACKED, None), "Function": ("function_of", PACKED, None),
+    "Promise": ("promise_called", 1, None), "Map": ("map_called", 0, None), "Set": ("set_called", 0, None),
+    "Reflect.ownKeys": ("reflect_own_keys", 1, None), "Reflect.has": ("reflect_has", 2, "boolean"),
+    "Reflect.get": ("reflect_get", PACKED, None), "Reflect.apply": ("reflect_apply", 3, None),
+    "Reflect.construct": ("reflect_construct", PACKED, None),
+    "Reflect.getPrototypeOf": ("object_get_prototype_of", 1, None),
+    "Reflect.deleteProperty": ("reflect_delete", 2, "boolean"),
     "String": ("global_string", PACKED, "string"), "Number": ("global_number", PACKED, "number"),
     "Boolean": ("global_boolean", 1, "boolean"), "parseInt": ("global_parse_int", 2, "number"),
     "parseFloat": ("global_parse_float", 1, "number"), "isNaN": ("global_is_nan", 1, "boolean"),
@@ -170,8 +177,47 @@ MISSING_MEMBERS = frozenset(name for kind, names in STANDARD_MEMBERS.items() for
 CLASSES = ("Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "EvalError", "URIError", "AggregateError",
            "RegExp")
 CONSTRUCTORS = {"Array": "new_array_object", "Map": "new_map", "Set": "new_set", "Promise": "new_promise_object"}
-INSTANCES = {"Array": "is_array_object", "Map": "is_map", "Set": "is_set", "Object": "is_object",
+INSTANCES = {"Array": "is_array_object", "Map": "is_map", "Set": "is_set", "Object": "has_object_prototype",
              "Function": "is_function_object", "Promise": "is_promise"}
+# What the names of the standard library have in Node.js 22, apart from `name`, `length` and `prototype`.
+STATIC_MEMBERS = {
+    "Object": """assign getOwnPropertyDescriptor getOwnPropertyDescriptors getOwnPropertyNames
+getOwnPropertySymbols hasOwn is preventExtensions seal create defineProperties defineProperty freeze
+getPrototypeOf setPrototypeOf isExtensible isFrozen isSealed keys entries fromEntries values groupBy""".split(),
+    "Array": """isArray from of fromAsync""".split(),
+    "String": """fromCharCode fromCodePoint raw""".split(),
+    "Number": """isFinite isInteger isNaN isSafeInteger parseFloat parseInt MAX_VALUE MIN_VALUE NaN
+NEGATIVE_INFINITY POSITIVE_INFINITY MAX_SAFE_INTEGER MIN_SAFE_INTEGER EPSILON""".split(),
+    "Boolean": """""".split(),
+    "Function": """""".split(),
+    "Symbol": """for keyFor asyncIterator hasInstance isConcatSpreadable iterator match matchAll replace search
+species split toPrimitive toStringTag unscopables dispose asyncDispose""".split(),
+    "Promise": """all allSettled any race resolve reject withResolvers""".split(),
+    "Map": """groupBy""".split(),
+    "Set": """""".split(),
+    "RegExp": """input lastMatch lastParen leftContext rightContext""".split(),
+    "Error": """captureStackTrace prepareStackTrace stackTraceLimit""".split(),
+    "Date": """now parse UTC""".split(),
+    "Math": """abs acos acosh asin asinh atan atanh atan2 ceil cbrt expm1 clz32 cos cosh exp floor fround hypot
+imul log log1p log2 log10 max min pow random round sign sin sinh sqrt tan tanh trunc E LN10 LN2 LOG10E LOG2E PI
+SQRT1_2 SQRT2""".split(),
+    "JSON": """parse stringify rawJSON isRawJSON""".split(),
+    "Reflect": """defineProperty deleteProperty apply construct get getOwnPropertyDescriptor getPrototypeOf has
+isExtensible ownKeys preventExtensions set setPrototypeOf""".split(),
+    "console": """log info debug warn error dir time timeEnd timeLog trace assert clear count countReset group
+groupEnd table dirxml groupCollapsed Console profile profileEnd timeStamp context createTask""".split(),
+}
+# The names of all members of the standard library.
+STANDARD_NAMES = frozenset(name for table in (STANDARD_MEMBERS, STATIC_MEMBERS) for names in table.values()
+                           for name in names)
+# The value of `Symbol.toStringTag` in objects of the standard library.
+TAGS = {"Math": "Math", "JSON": "JSON", "Reflect": "Reflect", "console": "console", "Promise.prototype": "Promise",
+        "Map.prototype": "Map", "Set.prototype": "Set", "Symbol.prototype": "Symbol"}
+# The members of classes that are written in TypeScript.
+CLASS_MEMBERS = {"Error": ("captureStackTrace", "stackTraceLimit", "prepareStackTrace")}
+# Objects that are no functions, and functions. A program can use them as values.
+OBJECTS = ("Math", "JSON", "console", "Reflect")
+VALUE_FUNCTIONS = ("Object", "Array", "String", "Number", "Boolean", "Function", "Symbol", "Promise", "Map", "Set")
 NAMESPACES = ("Math", "Object", "Number", "String", "Array", "console", "JSON", "Reflect", "Symbol", "Promise",
               "Map", "Set", "Date", "Boolean", "Function", "globalThis", "process")
 # Names that Node.js 22 gives every program and that this library does not have. Sources of a project can, see

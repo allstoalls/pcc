@@ -397,6 +397,14 @@ function is_function_object(value) {
   return tag === FUNCTION || tag === CLASS
 }
 
+function has_object_prototype(value) {
+  // Whether a value is an instance of Object.
+  if (!is_object(value)) return 0
+  let holder = value
+  while ($is(holder, OBJECT)) holder = holder[0]
+  return holder !== null
+}
+
 function is_map(value) {
   if (!$is(value, MAP)) return 0
   return value[1] !== undefined

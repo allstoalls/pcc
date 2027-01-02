@@ -52,6 +52,8 @@ class ExpressionLowering(VariableLowering):
         if isinstance(value, bool):
             return Value(TRUE if value else FALSE, "boolean")
         if isinstance(value, str):
+            if not self.library and len(value) < 40:
+                self.program.texts.add(value)
             return Value(text_of(value), "string")
         return number_of(value)
 
@@ -68,6 +70,8 @@ class ExpressionLowering(VariableLowering):
             return number_of(builtins.VALUES[node.name])
         if node.name in builtins.CLASSES:
             return Value(Global(self.program.library_class(node.name)))
+        if node.name in builtins.OBJECTS:
+            return Value(Global(self.program.library_value(node.name)))
         if node.name in builtins.FUNCTIONS:
             return Value(Global(self.program.library_function(node.name)))
         raise unsupported(node.position, "global", f"the global '{node.name}'")
@@ -203,6 +207,9 @@ class ExpressionLowering(VariableLowering):
     def place(self, target):
         """What an assignment needs to know of its target before the value is evaluated."""
         if isinstance(target, tree.Property):
+            path = self.builtin_path(target)
+            if path is not None and not self.library:
+                raise unsupported(target.position, "builtin", f"an assignment to '{path}'")
             holder = self.atom(self.expression(target.object)).term
             if isinstance(target.key, tree.Expression):
                 return holder, self.atom(self.expression(target.key)).term

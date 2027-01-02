@@ -17,6 +17,9 @@ UNDEFINED, NULL, FALSE, TRUE = Special(0), Special(1), Special(2, 0), Special(2,
 UNREADY, OBJECT_PROTOTYPE, MISSING, HOLE = (Special(3, index) for index in range(4))
 KEY, SYMBOL, PRIVATE = 4, 5, 6  # Kinds of the constants that stand for names of properties.
 NAME = Special(PRIVATE, 0)  # In a prototype, the name of its class.
+# In an object of the standard library: the names that exist in JavaScript but not here, what `new` does, and what
+# `instanceof` asks.
+OTHERS, BUILD, TEST = (Special(PRIVATE, (1 << 40) + index) for index in range(3))
 
 CELL, OBJECT, ARRAY, FUNCTION, CLASS, PROPERTY, MAP, ITERATOR = range(1, 9)
 SUSPENDED, FINISHED, PROMISE = 10, 11, 12  # The first two are one step of a generator or an async function.

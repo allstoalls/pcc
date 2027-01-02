@@ -504,8 +504,7 @@ function report(message) {
 }
 
 function not_callable(value, message) {
-  if ($is(value, CLASS)) type_error(concat(concat("Class constructor ", function_name(value[2] / 256)),
-    " cannot be invoked without 'new'"))
+  if ($is(value, CLASS)) return need_callable_class(value)
   type_error(concat(message, " is not a function"))
 }
 '''

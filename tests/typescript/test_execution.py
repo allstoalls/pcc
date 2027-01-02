@@ -15,7 +15,7 @@ from pcc.frontends.typescript.modules import read_import
 from tests.functional.execution import HOST, UNAVAILABLE, execute, programs
 
 PROGRAMS = Path(__file__).with_name("programs")
-CYCLIC = ("constructor_links",)  # Their objects refer to each other, which counting alone does not free.
+CYCLIC = ("constructor_links", "library_values")  # Their objects refer to each other, which counting alone does not free.
 TARGETS = ("arm64-apple-macosx", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu")
 native = pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
 
@@ -221,6 +221,12 @@ def test_an_uncaught_error_ends_the_program(tmp_path, source, message):
     ("console.log([1].values())", "console-object"),
     ("console.log(new Error('x').stack)", "error-stack"),
     ("const name = 'loc' + 'aleCompare'; console.log('a'[name]('b'))", "builtin-method"),
+    ("const math: any = Math, name = 'hy' + 'pot'; console.log(math[name])", "builtin"),
+    ("const kind: any = Array; console.log(kind.fromAsync([]))", "builtin"),
+    ("const kind: any = Object; kind.keys = () => 1", "builtin"),
+    ("const kind: any = Array; kind.prototype.last = () => 1", "builtin"),
+    ("console.log(Object.getOwnPropertyNames(Promise))", "builtin"),
+    ("console.log(async function () {}.constructor)", "builtin"),
 ])
 def test_what_shows_only_at_run_time_stops_the_program(tmp_path, source, slug):
     outcome = run("try {" + source + "} catch { console.log('caught') }", tmp_path)

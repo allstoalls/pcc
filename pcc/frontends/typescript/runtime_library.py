@@ -158,6 +158,9 @@ function enumerable(object, entry) {
 function visit_own(value, kind) {
   // The own enumerable properties: 0 their names, 1 their values, 2 pairs, 3 all names.
   need_object(value)
+  const members = $is(value, OBJECT) ? value : $is(value, FUNCTION) ? value[3] : undefined
+  if (members !== undefined) if (members[4] & 32) if (kind === 3 || members[4] & 256)
+    unsupported("builtin: the names in an object of the standard library")
   const found = new_list()
   const tag = $tag_of(value)
   if (tag === ARRAY) {
@@ -301,8 +304,11 @@ function object_is_extensible(self, value) {
 }
 
 function object_create(self, prototype, properties) {
-  if (prototype !== null && !$is(prototype, OBJECT)) {
-    if (is_object(prototype)) unsupported("builtin: Object.create with this kind of prototype")
+  if (is_object(prototype)) if ($identical(prototype, $prototype("Object")))
+    return object_create(undefined, OBJECT_PROTOTYPE, properties)
+  if ($is(prototype, OBJECT) ? prototype[4] & 64 : is_object(prototype))
+    unsupported("builtin: Object.create with this kind of prototype")
+  if (prototype !== null && prototype !== OBJECT_PROTOTYPE && !$is(prototype, OBJECT)) {
     type_error(concat("Object prototype may only be an Object or null: ", to_text(prototype)))
   }
   const found = new_object(prototype)
@@ -311,10 +317,99 @@ function object_create(self, prototype, properties) {
 }
 
 function object_get_prototype_of(self, value) {
-  if ($is(value, OBJECT)) if (value[0] !== OBJECT_PROTOTYPE) return value[0]
-  if ($is(value, CLASS)) if (value[5] !== undefined) return value[5]
-  if ($is(value, FUNCTION)) if (value[3] !== undefined) if (value[3][0] !== null) return value[3][0]
-  unsupported("builtin: the prototype objects of the standard library")
+  need_object(value)
+  const tag = $tag_of(value)
+  if (tag === OBJECT) return value[0] === OBJECT_PROTOTYPE ? $prototype("Object") : value[0]
+  if (tag === CLASS) return value[5] === undefined ? $prototype("Function") : value[5]
+  if (tag === ARRAY) return $prototype("Array")
+  if (tag === FUNCTION) {
+    if (value[3] !== undefined) if (value[3][0] !== null) return value[3][0]
+    if (text_equal(function_kind(value[2] / 256), "Function")) return $prototype("Function")
+  }
+  if (tag === MAP) return value[1] === undefined ? $prototype("Set") : $prototype("Map")
+  if (tag === PROMISE) return $prototype("Promise")
+  if ($is_text(value)) return $prototype("String")
+  if (value === true || value === false) return $prototype("Boolean")
+  if (is_symbol(value)) return $prototype("Symbol")
+  if (!is_object(value)) return $prototype("Number")
+  unsupported("builtin: this prototype object of the standard library")
+}
+
+function object_of(self, value) {
+  if (is_nothing(value)) return new_object(OBJECT_PROTOTYPE)
+  if (!is_object(value)) unsupported("builtin: an object for a primitive value")
+  return value
+}
+
+function array_called(self, values) {
+  return new_array_object(values)
+}
+
+function function_of(self, values) {
+  unsupported("builtin: a function from a text")
+}
+
+function promise_called(self, value) {
+  type_error("Promise constructor cannot be invoked without 'new'")
+}
+
+function map_called(self) {
+  type_error("Constructor Map requires 'new'")
+}
+
+function set_called(self) {
+  type_error("Constructor Set requires 'new'")
+}
+
+function reflect_target(value, name) {
+  if (!is_object(value)) type_error(join4("Reflect.", name, " called on non-object", ""))
+  return undefined
+}
+
+function reflect_own_keys(self, value) {
+  reflect_target(value, "ownKeys")
+  const found = visit_own(value, 3)
+  const symbols = object_symbols(undefined, value)
+  for (let i = 0; i < symbols[1]; i++) append(found, symbols[0][i])
+  return found
+}
+
+function reflect_has(self, value, key) {
+  reflect_target(value, "has")
+  return has_property(value, to_key(key)) ? true : false
+}
+
+function reflect_get(self, values) {
+  const value = argument(values, 0)
+  reflect_target(value, "get")
+  if (values.length < 3) return get_index(value, argument(values, 1))
+  if (!$is(value, OBJECT)) unsupported("builtin: Reflect.get with a receiver from this kind of object")
+  return object_get(value, to_key(values[1]), values[2])
+}
+
+function reflect_apply(self, f, receiver, values) {
+  if (!$is(f, FUNCTION)) type_error("Function.prototype.apply was called on a value that is not a function")
+  if (!is_object(values)) type_error("CreateListFromArrayLike called on non-object")
+  return function_apply(f, receiver, values)
+}
+
+function reflect_construct(self, values) {
+  const f = argument(values, 0)
+  const given = argument(values, 1)
+  if (!$is(f, CLASS) && ($is(f, FUNCTION) ? !constructs(f) : 1)) type_error(concat(brief(f), " is not a constructor"))
+  if (!is_object(given)) type_error("CreateListFromArrayLike called on non-object")
+  const all = exact_elements(array_like(given))
+  if (values.length < 3 || $identical(argument(values, 2), f)) return construct_packed(f, all)
+  const target = values[2]
+  if (is_library(f) || !$is(target, CLASS) && !$is(target, FUNCTION))
+    unsupported("builtin: Reflect.construct with this target")
+  const made = new_object(instance_prototype(target))
+  return constructed(call_packed(f, made, all), made)
+}
+
+function reflect_delete(self, value, key) {
+  reflect_target(value, "deleteProperty")
+  return delete_property(value, to_key(key)) ? true : false
 }
 
 function object_is(self, a, b) {
@@ -524,6 +619,17 @@ function object_set_prototype_of(self, target, prototype) {
   if (prototype !== null && !is_object(prototype))
     type_error(concat("Object prototype may only be an Object or null: ", to_text(prototype)))
   if (!is_object(target)) return target
+  if (is_object(prototype)) {
+    if ($is(target, OBJECT)) if ($identical(prototype, $prototype("Object")))
+      return set_prototype(target, OBJECT_PROTOTYPE)
+    if ($is(target, FUNCTION)) if ($identical(prototype, $prototype("Function"))) return set_prototype(target, null)
+    if ($is(prototype, OBJECT)) if (prototype[4] & 64)
+      unsupported("builtin: Object.setPrototypeOf to a prototype of the standard library")
+  }
+  return set_prototype(target, prototype)
+}
+
+function set_prototype(target, prototype) {
   if ($is(target, CLASS)) {
     if (!is_function_object(prototype)) unsupported("builtin: Object.setPrototypeOf of a class to this value")
     target[5] = prototype
@@ -531,7 +637,7 @@ function object_set_prototype_of(self, target, prototype) {
   }
   const own = $is(target, OBJECT)
   if (!own && !$is(target, FUNCTION)) unsupported("builtin: Object.setPrototypeOf of this kind of object")
-  if (prototype !== null && !$is(prototype, OBJECT) && (own || !is_function_object(prototype)))
+  if (is_object(prototype) && !$is(prototype, OBJECT) && (own || !is_function_object(prototype)))
     unsupported("builtin: Object.setPrototypeOf to this kind of object")
   if (own && target[4] & 2 && !$identical(target[0], prototype))
     type_error(concat(outline(target), " is not extensible"))
@@ -585,6 +691,11 @@ function object_to_text(self) {
   if (self === undefined) return "[object Undefined]"
   if (self === null) return "[object Null]"
   if (tag === ARRAY) return "[object Array]"
+  if (tag === OBJECT) if (self[4] & 32) {
+    const text = own_entry(self, $symbol(4))
+    if (text !== MISSING) return join4("[object ", text, "]", "")
+    if (self[0] !== null) unsupported("builtin: the text of a prototype of the standard library")
+  }
   if (tag === OBJECT && self[4] & 8) return "[object Arguments]"
   if (tag === OBJECT && self[4] & 16) return "[object RegExp]"
   if (tag === CLASS) return "[object Function]"
@@ -612,7 +723,10 @@ function function_to_text(self) {
 }
 
 function function_call(self, values) {
-  if (!$is(self, FUNCTION)) not_callable(self, "the value")
+  if (!$is(self, FUNCTION)) {
+    not_callable(self, "the value")
+    return construct_packed(self, drop_first(values, 1))
+  }
   return call_packed(self, argument(values, 0), drop_first(values, 1))
 }
 
@@ -624,7 +738,10 @@ function drop_first(values, count) {
 }
 
 function function_apply(self, receiver, values) {
-  if (!$is(self, FUNCTION)) not_callable(self, "the value")
+  if (!$is(self, FUNCTION)) {
+    not_callable(self, "the value")
+    return construct_packed(self, is_nothing(values) ? $new_array(0, undefined) : exact_elements(array_like(values)))
+  }
   if (values === undefined || values === null) return call0(self, receiver)
   if (!$is(values, ARRAY)) {
     if (!is_object(values)) type_error("CreateListFromArrayLike called on non-object")
