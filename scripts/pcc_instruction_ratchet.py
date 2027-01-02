@@ -13,6 +13,11 @@ instructions of most programs by less than 1%, so this needs neither a quiet
 host nor the performance lock. It cannot replace a timing: a change of cache
 misses, waits or parallelism does not show here.
 
+macOS and the processors of some Linux hosts count retired instructions. On
+every other Linux host Cachegrind simulates the programs and repeats its count
+almost exactly. Each of these counters has its own baseline, and two of them
+are never compared.
+
 The baseline is the best accepted result of each program, never the previous
 run. A difference within the noise leaves it where it is, so that a series of
 small losses adds up until one of them is reported. Programs whose own count
@@ -40,6 +45,7 @@ if __package__ in (None, ""):
 from benchmarks import bench_pcc_user as user
 from benchmarks.python import feature_costs
 from benchmarks.python.self_hosted import PROGRAMS, SCENARIOS
+from scripts import linux_program
 from scripts.pcc_optimization_opportunities import require
 from scripts.pcc_optimization_trials import sha
 
@@ -51,25 +57,44 @@ BASELINES = ROOT / "benchmarks" / "baselines"
 FLOOR_PCT = 1.0
 RESOLVED_PCT = 5.0
 MIN_LAUNCHES = 5
+# The second one only shows whether the program itself does the same again.
+MIN_SIMULATED = 2
 
 
 def host():
+    """System, what else the counts depend on, and machine.
+
+    A hardware count can move with the kernel. A simulated one never sees the
+    kernel. Another version of the simulator is another counter.
+    """
     system = os.uname()
-    return [sys.platform, system.release, system.machine]
+    counter = system.release
+    if sys.platform == "linux" and not linux_program.has_counter():
+        counter = linux_program.simulator()
+    return [sys.platform, counter, system.machine]
+
+
+def simulated(machine):
+    return machine[1].startswith("cachegrind-")
+
+
+def least_launches(machine):
+    return MIN_SIMULATED if simulated(machine) else MIN_LAUNCHES
 
 
 def baseline_path(machine):
-    return BASELINES / f"programs-{machine[0]}-{machine[2]}.json"
+    return BASELINES / f"programs-{machine[0]}-{machine[2]}{'-cachegrind' if simulated(machine) else ''}.json"
 
 
 def spread(samples):
     return 100 * (max(samples) - min(samples)) / median(samples)
 
 
-def _samples(row):
+def _samples(row, machine):
     values = row["instructions"]
-    require(isinstance(values, list) and len(values) >= MIN_LAUNCHES
-            and all(type(v) is int and v > 0 for v in values), "need at least five instruction counts")
+    least = least_launches(machine)
+    require(isinstance(values, list) and len(values) >= least
+            and all(type(v) is int and v > 0 for v in values), f"need at least {least} instruction counts")
     return values
 
 
@@ -82,12 +107,12 @@ def compare(baseline, report):
     require(old.keys() <= new.keys(), f"missing programs: {sorted(old.keys() - new.keys())}")
     rows = {}
     for name, row in new.items():
-        counts = _samples(row)
+        counts = _samples(row, report["host"])
         if name not in old:
             rows[name] = dict(verdict="new", change_pct=None, floor_pct=None)
             continue
         require(old[name]["program"] == row["program"], f"{name} is a different program now")
-        before = _samples(old[name])
+        before = _samples(old[name], baseline["host"])
         change = 100 * (median(counts) / median(before) - 1)
         floor = max(FLOOR_PCT, 2 * (spread(before) + spread(counts)))
         if abs(change) > floor:
@@ -150,7 +175,14 @@ def source_matches(root, revision):
     return expected == found
 
 
-def _program(name, root, archive, out, launches):
+def _launch(command, env, folder, name, machine):
+    if simulated(machine):
+        return linux_program.simulated(command, env, folder, folder / (name + ".log"), 1800)
+    metrics, output = user.measure(command, env, folder, name, 300)
+    return metrics["instructions"], output
+
+
+def _program(name, root, archive, out, launches, machine):
     folder = out / name
     (folder / "src").mkdir(parents=True)
     source = folder / "src" / (name + ".py")
@@ -160,30 +192,35 @@ def _program(name, root, archive, out, launches):
         folder / "pcc0", root, archive, [sys.executable, "-B", "-m", "pcc"], source, 300, host=True)
     image_digest = sha(image)
     env = user._program_environment(folder)
-    reference, answer = user.measure([sys.executable, "-I", "-B", str(source)], env, folder, "cpython", 300)
+    reference, answer = _launch([sys.executable, "-I", "-B", str(source)], env, folder, "cpython", machine)
     counts = []
-    # The first launch of a new image also pays for its signature check.
-    for index in range(launches + 1):
-        metrics, output = user.measure([str(image)], env, folder, f"pcc-{index}", 300)
+    # The first launch of a new image also pays for its signature check. The
+    # simulator never counts the kernel.
+    unpaid = 0 if simulated(machine) else 1
+    for index in range(launches + unpaid):
+        instructions, output = _launch([str(image)], env, folder, f"pcc-{index}", machine)
         require(output == answer and not output[1], f"{name} differs from CPython")
-        counts.append(metrics["instructions"])
+        counts.append(instructions)
     require(sha(source) == digest and sha(image) == image_digest, f"{name} changed during measurement")
-    return dict(program=digest, image=image_digest, instructions=counts[1:],
-                cpython_instructions=reference["instructions"])
+    return dict(program=digest, image=image_digest, instructions=counts[unpaid:],
+                cpython_instructions=reference)
 
 
-def measure(root, archive, out, *, revision=None, launches=MIN_LAUNCHES, jobs=4):
-    require(sys.platform == "darwin", "instruction counts of a whole process need Darwin's /usr/bin/time -l")
-    require(launches >= MIN_LAUNCHES and jobs > 0, "need five launches and one job")
+def measure(root, archive, out, *, revision=None, launches=None, jobs=4):
+    require(sys.platform in ("darwin", "linux"), "instruction counts of a whole process need macOS or Linux")
+    machine = host()
+    least = least_launches(machine)
+    launches = least if launches is None else launches
+    require(launches >= least and jobs > 0, f"need {least} launches and one job")
     require(revision is None or re.fullmatch(r"[0-9a-f]{40}", revision), "give the full commit id")
     require(revision is None or source_matches(root, revision), f"{root} is not the compiler of {revision}")
     archive_digest = sha(archive)
     out.mkdir(parents=True)
     with ThreadPoolExecutor(jobs) as pool:
-        rows = pool.map(lambda name: _program(name, root, archive, out, launches), PROGRAMS)
+        rows = pool.map(lambda name: _program(name, root, archive, out, launches, machine), PROGRAMS)
         programs = dict(zip(PROGRAMS, rows, strict=True))
     require(sha(archive) == archive_digest, "runtime archive changed during measurement")
-    report = dict(schema=REPORT, host=host(), python=sys.version.split()[0], revision=revision,
+    report = dict(schema=REPORT, host=machine, python=sys.version.split()[0], revision=revision,
                   runtime=archive_digest, programs=programs)
     _write(out / "report.json", report)
     return report
@@ -213,7 +250,7 @@ def main(argv=None):
     run.add_argument("--archive", type=Path, required=True)
     run.add_argument("--out", type=Path, required=True)
     run.add_argument("--revision", help="full commit id of the source root; needed to accept the report")
-    run.add_argument("--launches", type=int, default=MIN_LAUNCHES)
+    run.add_argument("--launches", type=int, help="default: the least that the counter of this host needs")
     run.add_argument("--jobs", type=int, default=4)
     for name in ("check", "accept"):
         command = commands.add_parser(name)

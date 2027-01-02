@@ -2,6 +2,7 @@
 import copy
 import json
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 
@@ -91,7 +92,7 @@ def test_programs_cannot_change_or_disappear(baseline):
 def test_incomplete_or_uncommitted_reports_are_refused(baseline):
     short = report()
     short["programs"]["loop"]["instructions"].pop()
-    with pytest.raises(ValueError, match="at least five"):
+    with pytest.raises(ValueError, match="at least 5"):
         ratchet.compare(baseline, short)
     with pytest.raises(ValueError, match="committed revision"):
         ratchet.accept(baseline, report(revision=None))
@@ -165,11 +166,53 @@ def test_a_wrong_answer_is_no_measurement(tmp_path, monkeypatch, output, message
     monkeypatch.setattr(ratchet.user, "measure", run)
     if message:
         with pytest.raises(ValueError, match=message):
-            ratchet._program("startup", tmp_path, tmp_path, tmp_path, 5)
+            ratchet._program("startup", tmp_path, tmp_path, tmp_path, 5, HOST)
         return
-    row = ratchet._program("startup", tmp_path, tmp_path, tmp_path, 5)
+    row = ratchet._program("startup", tmp_path, tmp_path, tmp_path, 5, HOST)
     # The first launch of a fresh image is not a sample.
     assert row["instructions"] == [101, 102, 103, 104, 105] and row["cpython_instructions"] == 50
+
+
+def test_each_counter_has_its_own_baseline(baseline, monkeypatch):
+    monkeypatch.setattr(ratchet.sys, "platform", "linux")
+    monkeypatch.setattr(ratchet.os, "uname", lambda: SimpleNamespace(release="6.18", machine="x86_64"))
+    monkeypatch.setattr(ratchet.linux_program, "simulator", lambda: "cachegrind-3.22.0")
+    monkeypatch.setattr(ratchet.linux_program, "has_counter", lambda: False)
+    simulated = ratchet.host()
+    monkeypatch.setattr(ratchet.linux_program, "has_counter", lambda: True)
+    hardware = ratchet.host()
+    assert simulated == ["linux", "cachegrind-3.22.0", "x86_64"] and hardware == ["linux", "6.18", "x86_64"]
+    assert len({ratchet.baseline_path(machine) for machine in (HOST, simulated, hardware)}) == 3
+
+    # A simulated count repeats itself, so two launches are enough. Hardware needs five.
+    def counted(machine, launches, scale=1.0):
+        programs = {name: dict(row, instructions=row["instructions"][:launches])
+                    for name, row in report(FIRST, scale=scale)["programs"].items()}
+        return dict(report(FIRST), host=machine, programs=programs)
+
+    first = ratchet.accept(None, counted(simulated, 2))
+    assert verdicts(first, counted(simulated, 2, 1.02))["loop"] == "regression"
+    for other in (baseline, ratchet.accept(None, counted(hardware, 5))):
+        with pytest.raises(ValueError, match="different host"):
+            ratchet.compare(other, counted(simulated, 2))
+    with pytest.raises(ValueError, match="at least 2"):
+        ratchet.compare(first, counted(simulated, 1))
+    with pytest.raises(ValueError, match="at least 5"):
+        ratchet.compare(ratchet.accept(None, counted(hardware, 5)), counted(hardware, 2))
+
+
+def test_a_simulated_program_runs_every_launch_in_the_simulator(tmp_path, monkeypatch):
+    def compile_program(folder, root, archive, driver, source, timeout, *, host):
+        folder.mkdir()
+        (folder / "program").write_bytes(b"image")
+        return folder / "program", {}
+
+    counts = iter((50, 100, 101))
+    monkeypatch.setattr(ratchet.feature_costs, "compile_program", compile_program)
+    monkeypatch.setattr(ratchet.linux_program, "simulated", lambda *a: (next(counts), ("7\n", "")))
+    monkeypatch.setattr(ratchet.user, "measure", lambda *a: pytest.fail("used the hardware counter"))
+    row = ratchet._program("startup", tmp_path, tmp_path, tmp_path, 2, ["linux", "cachegrind-3.22.0", "x86_64"])
+    assert row["instructions"] == [100, 101] and row["cpython_instructions"] == 50
 
 
 def test_committed_baselines_cover_the_current_programs():

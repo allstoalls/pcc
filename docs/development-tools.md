@@ -655,9 +655,20 @@ uv run --frozen python -m scripts.pcc_instruction_ratchet accept "$OUT/report.js
 ```
 
 [pcc_instruction_ratchet.py](../scripts/pcc_instruction_ratchet.py) compiles the eight programs in
-`benchmarks/python/scenarios` with host pcc, checks each answer against CPython and counts retired instructions. It
-runs on macOS only, because it reads `/usr/bin/time -l`. `check` exits with 1 on a regression. Exit code 2
-means that nothing could be measured or compared.
+`benchmarks/python/scenarios` with host pcc, checks each answer against CPython and counts instructions. `check` exits
+with 1 on a regression. Exit code 2 means that nothing could be measured or compared.
+
+| Host | Counter | Launches | Baseline in `benchmarks/baselines` |
+| --- | --- | --- | --- |
+| macOS | `/usr/bin/time -l` | 5, after one that does not count | `programs-darwin-arm64.json` |
+| Linux, where the processor counts instructions for us | kernel performance events | the same | `programs-linux-x86_64.json` |
+| Any other Linux, like most virtual machines | Cachegrind, which needs `valgrind` | 2 | `programs-linux-x86_64-cachegrind.json` |
+
+Each counter has its own baseline, and a comparison across two of them is refused. The simulator never sees the kernel,
+so its baseline names the version of Cachegrind in place of the kernel's. It runs a program 30 to 45 times slower. Two
+counts of one image differed by 0.013% for `objects` and by nothing for the other seven programs.
+
+No Linux baseline is committed yet. The first one needs a runtime archive built on Linux from a committed revision.
 
 | Verdict | Meaning |
 | --- | --- |
@@ -667,7 +678,7 @@ means that nothing could be measured or compared.
 
 The baseline in [benchmarks/baselines](../benchmarks/baselines) holds the best accepted result of each program. A
 change inside the floor never moves it, so several small losses add up until the check reports them. `accept` refuses
-a regression without `--because`, and the reason stays in the file. After a macOS update or an edited program, measure
+a regression without `--because`, and the reason stays in the file. After a system update or an edited program, measure
 the accepted revision again and pass `--rebase` with the reason. No other revision can be used for that.
 
 On the M2 Max two revisions measured under a load average of 65 to 95 agreed within 0.12% on the six stable programs.
