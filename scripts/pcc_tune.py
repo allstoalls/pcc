@@ -360,6 +360,8 @@ def main(argv=None):
     commands = parser.add_subparsers(required=True)
     from scripts.tune_evolution.campaign import register
     register(commands)
+    from scripts.tune_scan import study
+    study.register(commands)
     run = argparse.ArgumentParser(add_help=False)
     run.add_argument("--root", type=Path, default=trials.ROOT)
     run.add_argument("--archive", type=Path, required=True)

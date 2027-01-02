@@ -108,6 +108,7 @@ qualified:
 | `scripts/pcc_optimization_opportunities.py` | [Rank observed Stage1 and Stage2 costs](#rank-bootstrap-costs-offline) and estimate how much a shorter window could contribute to a wall-time target. |
 | `python -m scripts.pcc_tune evolve` | [Learn a checked factor order](design/pcc-tune-evolution.md) and judge it on independently generated Python inputs. |
 | `python -m scripts.pcc_tune evolve generations` | [Run and reconstruct ten independent generations](design/pcc-tune-generations.md) and compare the first and tenth incumbents. |
+| `python -m scripts.pcc_tune scan-registers` | [Evolve executable linear scans](design/pcc-tune-linear-scan.md) and check the actual self-backend object files. |
 | `python -m benchmarks.bench_pcc_tune_policy` | [Profile the compiler cost](design/pcc-tune-evolution.md#compiler-overhead) of producing the same measured executables. |
 | `scripts/pcc_optimization_calibration.py` | [Check an emit cost estimate](#check-an-emit-cost-estimate) against held-out modules using existing fixed-input replay receipts. |
 | `scripts/pcc_optimization_schedule.py` | [Model a Stage2 priority order](#model-a-stage2-priority-order) and check it against a separate chain without launching workers. |

@@ -1,0 +1,20 @@
+{
+  "schema": "pcc.improvement_candidate.v1",
+  "issue": 410,
+  "hypothesis": "Source-level changes to interval expiry and register reuse can reduce allocation time and carry through to PCC emitting its own modules.",
+  "mechanism": {
+    "metric": "CPU time to allocate real compiler intervals and emit 16 independent compiler objects",
+    "direction": "decrease",
+    "probe": "Compare the exact sorted intervals, register assignments and saved set against the current two-pool allocator, then require byte-identical PCO output with no fallback."
+  },
+  "paths": [
+    "scripts/tune_scan",
+    "pcc/backend/self_backend_aarch64_darwin_regalloc.py"
+  ],
+  "commits": [
+    "846f692dbd54e6ff0acc7b36c04f1fbbecb2248f"
+  ],
+  "attempts": [],
+  "status": "open",
+  "next": "Run ten sealed tournaments on distinct compiler modules, compare the two retained endpoints and qualify whole-stage performance separately."
+}
