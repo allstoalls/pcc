@@ -75,6 +75,8 @@ def _providers():
     add("freestanding_digest", "pcc_digest_final", context + ("mutable_bytes",), "i64")
     add("freestanding_digest", "pcc_hmac_init", context + ("i64",) + span, "void")
     add("freestanding_digest", "pcc_hmac_final", context + ("mutable_bytes",), "i64")
+    add("freestanding_modular_power", "pcc_modular_power",
+        context + ("borrowed_bytes",) + span + span, "i64", "-1 for an even modulus or a base that is not below it")
     add("freestanding_http1", "pcc_http_token", span, "i64")
     add("freestanding_http1", "pcc_http_field_value", span, "i64")
     add("freestanding_http1", "pcc_http1_fields", span + ("i64",) + writable, "i64", "negative for bad input")
