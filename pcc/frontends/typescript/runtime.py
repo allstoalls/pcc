@@ -1,7 +1,7 @@
 """Finds the source of a routine or class of the runtime by its name, and parses it when a program needs it."""
 from . import (
     runtime_arrays, runtime_calls, runtime_inspect, runtime_iteration, runtime_json, runtime_library, runtime_maps,
-    runtime_numbers, runtime_objects, runtime_strings, runtime_values,
+    runtime_numbers, runtime_objects, runtime_promises, runtime_strings, runtime_values,
 )
 from .resolution_statements import resolve
 from .statements import parse_source
@@ -10,11 +10,13 @@ MODULES = {
     "values": runtime_values, "numbers": runtime_numbers, "strings": runtime_strings, "objects": runtime_objects,
     "calls": runtime_calls, "iteration": runtime_iteration, "arrays": runtime_arrays, "maps": runtime_maps,
     "library": runtime_library, "inspect": runtime_inspect, "json": runtime_json,
+    "promises": runtime_promises,
 }
-# Routines that `lowering` makes from the names in the program, and its one global variable.
+# Routines that `lowering` makes from the names in the program, and its global variables.
 GENERATED = ("key_text", "known_key", "function_name", "function_kind", "private_name", "constructor_key", "array_member", "text_member",
              "number_member", "boolean_member", "object_member", "function_member", "map_member", "set_member",
-             "iterator_member", "generator_member", "identity_counter")
+             "iterator_member", "generator_member", "promise_member", "identity_counter",
+             "job_queue")
 
 ERROR = '''
 class Error {
@@ -34,6 +36,16 @@ class Error {
   get message() { return "" }
   set message(value) { Object.defineProperty(this, "message", { value, writable: true, enumerable: true }) }
   get name() { return "Error" }
+  set name(value) { Object.defineProperty(this, "name", { value, writable: true, enumerable: true }) }
+}
+'''
+AGGREGATE = '''
+class AggregateError extends Error {
+  constructor(errors, message, options) {
+    super(message, options)
+    Object.defineProperty(this, "errors", { value: [...errors], writable: true })
+  }
+  get name() { return "AggregateError" }
   set name(value) { Object.defineProperty(this, "name", { value, writable: true, enumerable: true }) }
 }
 '''
@@ -72,4 +84,6 @@ def class_source(name):
         from .runtime_regexp import SOURCE
 
         return SOURCE
+    if name == "AggregateError":
+        return AGGREGATE
     return ERROR if name == "Error" else DERIVED.replace("NAME", name)

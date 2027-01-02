@@ -25,7 +25,7 @@ OPERATORS = {
 }
 LAYOUT = {name: Int(getattr(blocks, name)) for name in (
     "CELL", "OBJECT", "ARRAY", "FUNCTION", "CLASS", "PROPERTY", "MAP", "ITERATOR", "PACKED", "KEY", "SYMBOL",
-    "PRIVATE", "SAFE", "SUSPENDED", "FINISHED", "THROWN", "RETURNED", "TUPLE")}
+    "PRIVATE", "SAFE", "SUSPENDED", "FINISHED", "THROWN", "RETURNED", "TUPLE", "PROMISE")}
 LAYOUT.update({name: getattr(blocks, name) for name in ("UNREADY", "OBJECT_PROTOTYPE", "MISSING", "HOLE", "NAME")})
 LAYOUT.update(TEXT=Int(-2), FLOAT=Int(-3), NAN=Float(float("nan")), INFINITY=Float(float("inf")),
               MINUS_INFINITY=Float(float("-inf")), MINUS_ZERO=Float(-0.0))
@@ -177,7 +177,7 @@ class RuntimeLowering(FrameLowering):
         """The tag of an object of the program, or 0 for a constant."""
         value, = self.atoms(arguments)
         tags = (blocks.OBJECT, blocks.ARRAY, blocks.FUNCTION, blocks.CLASS, blocks.MAP, blocks.ITERATOR,
-                blocks.PROPERTY, -2, -3)
+                blocks.PROMISE, blocks.PROPERTY, -2, -3)
         return self.let(Switch(value, tuple((("tag", tag), Int(tag)) for tag in tags), Int(0)))
 
     def special_make(self, arguments):
@@ -208,6 +208,11 @@ class RuntimeLowering(FrameLowering):
     def special_catches(self, arguments):
         """Whether the program can handle errors. If not, one ends it at once."""
         return Value(Int(1 if self.program.catches else 0))
+
+    def special_info(self, arguments):
+        """`$info(name, length)` of a function that a routine makes."""
+        name, length = arguments
+        return Value(Int(self.program.info(name.value, int(length.value))))
 
     def special_closes(self, arguments):
         """Whether a source of values can have a method `return` that a loop must call."""

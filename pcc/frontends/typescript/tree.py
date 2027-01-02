@@ -120,6 +120,7 @@ class Function(Expression):
     uses_this: bool = False  # Itself or an arrow function inside.
     arguments: object = None  # The implicit binding, only for functions that use it.
     generator: bool = False
+    waits: bool = False  # It is async.
 
     @property
     def expected(self):
@@ -219,6 +220,11 @@ class New(Expression):
 class Yield(Expression):
     value: object  # An expression or None.
     delegate: bool = False  # `yield*`
+
+
+@dataclass(eq=False)
+class Await(Expression):
+    value: object
 
 
 @dataclass(eq=False)
@@ -371,3 +377,12 @@ class Return(Statement):
 @dataclass(eq=False)
 class Throw(Statement):
     value: object
+
+
+@dataclass
+class Traits:
+    """What the whole program uses."""
+    defined: set  # Names of properties that it gives to objects.
+    catches: bool  # Errors are values that a handler gets.
+    closes: bool  # A loop that ends early can have to close its source.
+    promises: bool  # Jobs can wait when the last statement has run.

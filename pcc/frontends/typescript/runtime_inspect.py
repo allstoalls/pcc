@@ -134,6 +134,9 @@ function object_shown(c, value, level) {
     name = constructor_name(value)
     if (!text_equal(name, "Object")) open = concat(name, " {")
     if (places[1] === 0) return concat(open, "}")
+  } else if (tag === PROMISE) {
+    name = "Promise"
+    open = "Promise {"
   } else if (value[0] === 8) {
     name = "Object [Generator]"
     open = "Object [Generator] {"
@@ -145,6 +148,8 @@ function object_shown(c, value, level) {
   const parts = new_list()
   if (list) show_elements(c, value, level + 1, parts)
   if (tag === MAP) show_entries(c, value, level + 1, parts)
+  if (tag === PROMISE) append(parts, value[0] === 0 ? "<pending>"
+    : value[0] === 1 ? shown(c, value[1], level + 1) : concat("<rejected> ", shown(c, value[1], level + 1)))
   for (let i = 0; i < places[1]; i++) {
     const at = places[0][i]
     append(parts, property_shown(c, properties[1][at], properties[1][at + 1], level + 1))

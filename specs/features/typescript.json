@@ -41,6 +41,16 @@
       "id": "ecma.iteration",
       "title": "Operations on iterator objects",
       "url": "https://tc39.es/ecma262/multipage/abstract-operations.html#sec-operations-on-iterator-objects"
+    },
+    {
+      "id": "ecma.promise",
+      "title": "Promise objects",
+      "url": "https://tc39.es/ecma262/multipage/control-abstraction-objects.html#sec-promise-objects"
+    },
+    {
+      "id": "ecma.async",
+      "title": "Async function objects",
+      "url": "https://tc39.es/ecma262/multipage/control-abstraction-objects.html#sec-async-function-objects"
     }
   ],
   "features": [
@@ -59,7 +69,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:a8d6749c633265156c9a047008119a59379859632e1fd0414f91d535655bd9f6",
+        "source_revision": "sha256:6feaeb05c6488afa29314f90d15a8b197c49ad96758783d6c1c92658e44b7056",
         "sources": [
           {
             "path": "pcc/driver/cli_language_entry.py",
@@ -79,7 +89,7 @@
           },
           {
             "path": "pcc/frontends/typescript/lowering.py",
-            "sha256": "e41659b07f3547b27e2b96c8522202e464ed25358d16eaed05d3b6ac5e45478a"
+            "sha256": "a09dcb3c0e096502229cf03603d7f1a321a5e5cdd75edc93a422f3b4622fb190"
           }
         ]
       },
@@ -140,15 +150,15 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:27a8aad63f5c8375afb6b6492a55ac0593f6fa5d59f59b715dd043fa4ea271a7",
+        "source_revision": "sha256:24628e32b394c02bb41ffcc0700f075f66064910ca27fccccd1b54c6769df9c1",
         "sources": [
           {
             "path": "pcc/frontends/typescript/builtins.py",
-            "sha256": "9803e1964d2dfa102d8a8eda106f81d5be733eccfa3a7238a76abd398e0e94a9"
+            "sha256": "5017956cd73159d7857fc197190ac7843146327f2606026bfe19575e9decd649"
           },
           {
             "path": "pcc/frontends/typescript/names.py",
-            "sha256": "7312aca610109b24317d3b4b3fa0cfe360457e56bfed1dfee8faf3c1ebb986d5"
+            "sha256": "8a5e187fc11fe75353b651d801c8e274c794e50842d433d3cfee7d2c092c3379"
           },
           {
             "path": "pcc/frontends/typescript/resolution.py",
@@ -156,7 +166,7 @@
           },
           {
             "path": "pcc/frontends/typescript/runtime.py",
-            "sha256": "e075c9fbbcc18f2ddabcdc70cc636ecbb5488d5233f8d8d86097276f02689746"
+            "sha256": "7ef2b1c22c4ccafed20fe39fc57d0a57e036ab5b1fa93508cd8adbc88f2ce8ae"
           },
           {
             "path": "pcc/frontends/typescript/runtime_regexp.py",
@@ -181,7 +191,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:dc9cf3b66fd57293a677161658dd9833719300c1b6422e5559abb628a94d2b5e",
+        "source_revision": "sha256:e41229aae5c0f968d69a19f93e4e8ecb408d2ea6a7c35b75181da0e9a23c673c",
         "sources": [
           {
             "path": "pcc/frontends/typescript/call_lowering.py",
@@ -189,7 +199,7 @@
           },
           {
             "path": "pcc/frontends/typescript/names.py",
-            "sha256": "7312aca610109b24317d3b4b3fa0cfe360457e56bfed1dfee8faf3c1ebb986d5"
+            "sha256": "8a5e187fc11fe75353b651d801c8e274c794e50842d433d3cfee7d2c092c3379"
           },
           {
             "path": "pcc/frontends/typescript/runtime_arrays.py",
@@ -205,19 +215,19 @@
           },
           {
             "path": "pcc/frontends/typescript/runtime_library.py",
-            "sha256": "cc72e4a58632d9a8a131805447d3104a68e8efcf1622f2bc1131e2cd2fa20022"
+            "sha256": "9d0ac0d2dbebeaadb46a5f60cfa4769f5966e1652bb53a25fba87aa8d2bbb42a"
           },
           {
             "path": "pcc/frontends/typescript/runtime_objects.py",
-            "sha256": "ab51df43b8b7a9a040d3b0610fccaf8c01d77db81973fbf18e8bf2869b305c6f"
+            "sha256": "8078337d0501235a4f15b277036f1bc7043d2943effa244780e056f7be1c20d9"
           },
           {
             "path": "pcc/frontends/typescript/statement_lowering.py",
-            "sha256": "67a3029b1ea8dc51535d553564fa6133c496bee336d865d70e4ecf4a2c5ff0c5"
+            "sha256": "41bb9a2898ccda6aba4572ed4385e7314c26e8be65608d01a4815f376a189a6d"
           },
           {
             "path": "pcc/frontends/typescript/tree.py",
-            "sha256": "b4e6d75f02ad9b4254f9feb8faff8a4d2fe171e4d4266788d5a0c905b2c2a092"
+            "sha256": "84562b53ae455db439dd98a9a576018fd88e33bc5d1b534c31808bf88b1be541"
           }
         ]
       },
@@ -239,11 +249,11 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:fc30d8b8fcbe555934d69ce87de08477257b987c0fbfa3d717a7023770253e02",
+        "source_revision": "sha256:c6be15500e6efffb88b094e5266afe07dfaa53193b1e53755955c6aa155c8245",
         "sources": [
           {
             "path": "pcc/frontends/typescript/resolution_functions.py",
-            "sha256": "da68bb8b7db5462b8ac03964270e9920cc44423448c417f62c2f2b6f24867ef9"
+            "sha256": "811242e1e030ceffe4a7bf03992959275b04654bad9201168eabaf267f9b9f8d"
           },
           {
             "path": "pcc/frontends/typescript/runtime_iteration.py",
@@ -251,7 +261,7 @@
           },
           {
             "path": "pcc/frontends/typescript/statement_lowering.py",
-            "sha256": "67a3029b1ea8dc51535d553564fa6133c496bee336d865d70e4ecf4a2c5ff0c5"
+            "sha256": "41bb9a2898ccda6aba4572ed4385e7314c26e8be65608d01a4815f376a189a6d"
           },
           {
             "path": "pcc/ir/functional/suspension.py",
@@ -288,6 +298,49 @@
           {
             "path": "pcc/frontends/typescript/runtime_iteration.py",
             "sha256": "4ba2068ccb5f683862707e5c89fb23110524bc7125a3c0c43ec6374139cbc981"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "typescript.runtime.promises",
+      "title": "Promises and async functions",
+      "chapter_ids": [
+        "ecma.promise",
+        "ecma.async"
+      ],
+      "scope": "Run async functions up to each await and go on in a job when the awaited value settles. Provide the promise constructor, its methods and the functions that combine promises, and run the jobs in the order of the specification.",
+      "tests": [
+        "tests/typescript/test_execution.py::test_a_program_prints_what_node_prints",
+        "tests/typescript/test_execution.py::test_a_long_async_function_compiles",
+        "tests/typescript/test_execution.py::test_an_uncaught_error_ends_the_program"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:71f62969886f696001afd9fe6ff2f73d5be15f20824e1e7507764882b066b7d8",
+        "sources": [
+          {
+            "path": "pcc/frontends/typescript/builtins.py",
+            "sha256": "5017956cd73159d7857fc197190ac7843146327f2606026bfe19575e9decd649"
+          },
+          {
+            "path": "pcc/frontends/typescript/resolution_functions.py",
+            "sha256": "811242e1e030ceffe4a7bf03992959275b04654bad9201168eabaf267f9b9f8d"
+          },
+          {
+            "path": "pcc/frontends/typescript/runtime_promises.py",
+            "sha256": "3746053634f97c6faa2abb969c759d3710ab257035a2b360c4b0b041e5ce8efa"
+          },
+          {
+            "path": "pcc/frontends/typescript/statement_lowering.py",
+            "sha256": "41bb9a2898ccda6aba4572ed4385e7314c26e8be65608d01a4815f376a189a6d"
+          },
+          {
+            "path": "pcc/ir/functional/suspension.py",
+            "sha256": "594272f24675a398005a15bda4bb619c7225afec2f551dcffd31fe8d388b63ef"
           }
         ]
       },

@@ -82,6 +82,10 @@ A program does what the same text does as a module in Node.js 22, and `console.l
   `extends`, `super`, and classes that extend `Error`.
 - **Generators**: functions, methods and expressions with `yield` and `yield*`, and the methods `next`, `return` and
   `throw` of their objects. What follows a `yield` is a closure of the layer, so a generator costs no stack.
+- **Promises**: `async` functions, methods and arrow functions, `await` in them, `new Promise`, `then`, `catch`,
+  `finally`, `Promise.resolve`, `reject`, `all`, `allSettled`, `any`, `race` and `withResolvers`. The jobs run after the
+  last statement in the order of the specification. A failed promise that nobody waits for ends the program like an
+  error that nothing catches.
 - **Iteration**: `for`-`of`, patterns, spread and `yield*` over arrays, strings, `Map`, `Set`, generators and objects with
   `Symbol.iterator`. A loop or pattern that ends early calls `return` of its source.
 - **Enums**, constant ones too, whose values are constants or earlier members.
@@ -111,7 +115,7 @@ the last reference goes. Objects that refer to each other in a cycle are left to
 
 | Code | Construct |
 | --- | --- |
-| `async` | `async`, `await`, `for await` |
+| `async` | Async generators, `for await`, `await` outside a function |
 | `regular-expression` | Unsupported patterns and flags, including groups, backreferences and counted repetitions |
 | `bigint`, `tagged-template` | The literals |
 | `decorator`, `accessor`, `using`, `namespace` | Decorators, `accessor` fields, `using`, namespaces with values |

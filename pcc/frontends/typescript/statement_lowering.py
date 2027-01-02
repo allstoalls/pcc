@@ -296,7 +296,8 @@ class StatementLowering(CallLowering):
         return self.function_object(self.code(function), function)
 
     def function_object(self, code, function):
-        info = self.program.info(function.name, function.expected, "GeneratorFunction" if function.generator else "")
+        kind = "GeneratorFunction" if function.generator else "AsyncFunction" if function.waits else ""
+        info = self.program.info(function.name, function.expected, kind)
         return self.let(Make(FUNCTION, (code, Int(self.kind_of(function)), Int(info), UNDEFINED)))
 
     def code(self, function, before=None):
@@ -313,7 +314,11 @@ class StatementLowering(CallLowering):
             self.start(binding, NOTHING)
         if before is not None:
             before()
-        if function.generator:
+        if function.waits:
+            # Also an error of a parameter settles the promise.
+            steps = Lambda((self.fresh("start"),), Steps(self.body_of(function), SUSPENDED, FINISHED), "steps")
+            body = self.runtime("start_async", steps)
+        elif function.generator:
             outer, self.block = self.block, Block()
             steps = Lambda((self.fresh("start"),), Steps(self.body_of(function), SUSPENDED, FINISHED), "steps")
             self.block = outer
@@ -332,7 +337,7 @@ class StatementLowering(CallLowering):
             self.block.last = self.plain(self.expression(function.body)).term
         return self.block.close(self.end_of_function().term)
 
-    # Generators. What a `yield` evaluates to is the argument of `next`, or an object with the tag THROWN or
+    # Generators and async functions. What a `yield` evaluates to is the argument of `next`, or an object with the tag THROWN or
     # RETURNED for the methods `throw` and `return`.
 
     def lower_yield(self, node):
@@ -342,6 +347,11 @@ class StatementLowering(CallLowering):
         sent = self.let(Suspend(value.term))
         self.follow(sent.term, THROWN, self.branch(lambda: self.throw(Field(sent.term, 0))))
         self.follow(sent.term, RETURNED, self.branch(lambda: self.give_back(Value(Field(sent.term, 0)))))
+        return sent
+
+    def lower_await(self, node):
+        sent = self.let(Suspend(self.plain(self.expression(node.value)).term))
+        self.follow(sent.term, THROWN, self.branch(lambda: self.throw(Field(sent.term, 0))))
         return sent
 
     def delegate(self, source, name):

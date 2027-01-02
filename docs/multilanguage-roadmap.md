@@ -139,7 +139,7 @@ These steps serve all five:
 | OCaml | Modules and functors, algebraic data types, effect handlers | GADTs, optional arguments and `stdlib/*.ml` from its own source instead of pcc's version. |
 | Prolog | Unification, backtracking, cut, attributed variables | Streams and `read_term`, then `src/lib` from its own source. Scryer's engine needs the Rust frontend. |
 | Haskell | Delayed values, type classes, higher-rank types and GHC's extensions | Arrays of values (`Array#`, `SmallArray#`) and threads with `STM`, for `primitive`, `stm` and GHC itself. Vector types in PCC's C compiler, for the C code of `text`. |
-| TypeScript | Closures over mutable variables, objects that change their shape, `async` and generators with JavaScript values | `Promise` and `async` over the steps that generators use, then the runtime files of pcc-node. |
+| TypeScript | Closures over mutable variables, objects that change their shape, `async` and generators with JavaScript values | Async generators and `await` at the top of a module, then the runtime files of pcc-node. |
 
 `scripts/source_frontier.py LANGUAGE` parses a whole target and compares the first
 blocker of each file with the record in `tests/LANGUAGE/`.

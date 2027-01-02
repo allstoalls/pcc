@@ -19,7 +19,7 @@ KEY, SYMBOL, PRIVATE = 4, 5, 6  # Kinds of the constants that stand for names of
 NAME = Special(PRIVATE, 0)  # In a prototype, the name of its class.
 
 CELL, OBJECT, ARRAY, FUNCTION, CLASS, PROPERTY, MAP, ITERATOR = range(1, 9)
-SUSPENDED, FINISHED = 10, 11  # One step of a generator.
+SUSPENDED, FINISHED, PROMISE = 10, 11, 12  # The first two are one step of a generator or an async function.
 TUPLE, RETURNED, THROWN, LEFT = 20, 21, 22, 23  # What a loop or `try` gives back; LEFT and up name jumps out of it.
 
 PACKED = -1  # The kind of a function that takes its arguments in one array.

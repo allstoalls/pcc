@@ -192,12 +192,22 @@ def test_a_program_prints_what_node_prints(tmp_path, name):
 
 
 @native
+def test_a_long_async_function_compiles(tmp_path):
+    """What follows each `await` is nested in what comes before it."""
+    lines = "".join(f"  total += await next({index})\n" for index in range(400))
+    outcome = run(f"const next = async (n: number) => n\nasync function all() {{\n  let total = 0\n{lines}"
+                  "  return total\n}\nall().then(console.log)", tmp_path)
+    assert (outcome.output, outcome.errors, outcome.growth) == ("79800\n", "", (0, 0))
+
+
+@native
 @pytest.mark.parametrize("source, message", [
     ("let f; f()", "TypeError: f is not a function"),
     ("const o = { a: {} }; o.a.b.c", "TypeError: Cannot read properties of undefined (reading 'c')"),
     ("throw new RangeError('mine')", "RangeError: mine"),
     ("try { throw 1 } finally { console.log('last') }", "1"),
     ("f(); function f() { return x } const x = 1", "ReferenceError: Cannot access 'x' before initialization"),
+    ("async function f() { await 1; throw new Error('nobody waits') } f().then(() => {})", "Error: nobody waits"),
 ])
 def test_an_uncaught_error_ends_the_program(tmp_path, source, message):
     outcome = run("console.log('start'); " + source, tmp_path)
@@ -298,7 +308,7 @@ console.log(Object.getOwnPropertyNames(B.prototype), Object.keys(B.prototype))
 
 
 @pytest.mark.parametrize("source, slug, column", [
-    ("async function f() {}", "async", 1),
+    ("await 1; export {}", "async", 1),
     ("async function* f() { yield 1 }", "async", 1),
     (r"/\p{Letter}/u.test('a')", "regular-expression", 1),
     ("@dec class A {}", "decorator", 1),

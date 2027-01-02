@@ -373,7 +373,11 @@ function object_to_text(self) {
   if (self === true || self === false) return "[object Boolean]"
   if (tag === 0 || tag === FLOAT) return "[object Number]"
   if (tag === MAP) return self[1] === undefined ? "[object Set]" : "[object Map]"
-  if (tag === ITERATOR) unsupported("builtin: the text of an iterator")
+  if (tag === PROMISE) return "[object Promise]"
+  if (tag === ITERATOR) {
+    if (self[0] === 8) return "[object Generator]"
+    unsupported("builtin: the text of an iterator")
+  }
   return is_error(self) ? "[object Error]" : "[object Object]"
 }
 

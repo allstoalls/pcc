@@ -16,7 +16,6 @@ CONSTANTS = {"null": None, "true": True, "false": False}
 UNSUPPORTED = {
     "bigint": ("bigint", "bigint values"),
     "tagged_template": ("tagged-template", "tagged templates"),
-    "await": ("async", "'await'"),
     "import_call": ("import", "a dynamic import"),
     "meta_property": ("meta-property", "'new.target' and 'import.meta'"),
 }

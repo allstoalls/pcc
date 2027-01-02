@@ -80,11 +80,14 @@ class FunctionResolver(ExpressionResolver):
 
     def function_of(self, node, name, *, arrow=False, constructor=False):
         """A function from any node with parameters and a body."""
-        if any(child.kind == "modifier" and child.value == "async" for child in node.children):
-            raise unsupported(node.position, "async", "an async function")
+        waits = any(child.kind == "modifier" and child.value == "async" for child in node.children)
+        if waits and node.value == "generator":
+            raise unsupported(node.position, "async", "an async generator")
         function = Function(node.position, name if isinstance(name, str) else "", arrow=arrow,
-                            constructor=constructor, parent=self.function, generator=node.value == "generator")
+                            constructor=constructor, parent=self.function, generator=node.value == "generator",
+                            waits=waits)
         self.suspends = self.suspends or function.generator
+        self.promises = self.promises or waits
         parameters = next(child for child in node.children if child.kind == "parameters")
         with_this = arrow or constructor
         saved = self.enter_function(function, with_this)

@@ -37,6 +37,7 @@ class Resolver(FunctionResolver):
         self.mentioned = {}  # id of a syntax node -> the identifiers in it
         self.catches = False  # The program has a `try`.
         self.suspends = False  # It has a generator.
+        self.promises = False  # It uses promises.
 
     def declare_module(self, node):
         """Declare the names at the top of a file, which other files can refer to before it is resolved."""
@@ -386,6 +387,16 @@ class Resolver(FunctionResolver):
         value = self.expression(node.children[0]) if node.children else None
         return tree.Yield(node.position, value, node.value == "*")
 
+    def on_await(self, node):
+        if self.function is None:
+            raise unsupported(node.position, "async", "'await' outside a function")
+        return tree.Await(node.position, self.expression(node.children[0]))
+
+    def on_identifier(self, node):
+        found = super().on_identifier(node)
+        self.promises = self.promises or isinstance(found, tree.GlobalName) and found.name == "Promise"
+        return found
+
     def do_return(self, node):
         for target in self.targets:
             target.returns = True
@@ -550,8 +561,7 @@ def resolve(node):
 
 
 def resolve_files(files):
-    """(modules, names of properties that they define, whether they catch errors, whether a loop can have to
-    close its source) of a whole program."""
+    """(modules, Traits) of a whole program."""
     resolvers = [Resolver(file) for file in files]
     for file, resolver in zip(files, resolvers):
         resolver.declare_module(file.node)
@@ -566,4 +576,6 @@ def resolve_files(files):
                 raise unsupported(position, "namespace-object", "a namespace as the value of 'this'")
     defined = set().union(*(resolver.defined for resolver in resolvers))
     closes = "return" in defined or any(resolver.suspends for resolver in resolvers)
-    return modules, defined, closes or any(resolver.catches for resolver in resolvers), closes
+    promises = any(resolver.promises for resolver in resolvers)
+    catches = closes or promises or any(resolver.catches for resolver in resolvers)
+    return modules, tree.Traits(defined, catches, closes, promises)

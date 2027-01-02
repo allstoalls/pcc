@@ -1,0 +1,48 @@
+first
+a 0
+b 0
+last statement
+a 1
+b 1
+then 1
+Error: parameter
+5
+a 2
+then 2
+then is called
+TypeError: t2
+[ 'a ends', 'b ends', 7, 'value' ]
+finally
+after
+leaves
+[
+  1,
+  'from then',
+  [ 'nested' ],
+  5,
+  'RangeError: awaited',
+  'finally',
+  'returned'
+]
+then is called
+[] [ 'x', 'y' ] quick
+leaves
+[
+  { status: 'fulfilled', value: 1 },
+  { status: 'rejected', reason: 'no' },
+  { status: 'fulfilled', value: 3 }
+]
+Error: own
+any
+AggregateError: All promises were rejected true [ 'Error: one', 'Error: two' ]
+Error: first
+TypeError: number 5 is not iterable (cannot read property Symbol(Symbol.iterator))
+resolved Promise { 'resolved' }
+TypeError: Chaining cycle detected for promise #<Promise>
+inner
+rejected
+Error: executor
+kept kept
+replaced
+Promise { <pending> } [ Promise { { a: 1 } } ] [AsyncFunction: functions] [ [AsyncFunction: early] ] [object Promise] object true
+[ 12, [ 0, 1, 2, 3 ], 449985000 ]

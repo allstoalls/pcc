@@ -127,8 +127,8 @@ cannot raise have no test.
 continuation-passing style, and in it only the functions that can reach a capture.
 Its recursion then uses the heap.
 
-**Functions that stop.** The body of a generator is a `Steps` term, and a `yield`
-in it is a `Suspend`. Only this body is put into continuation-passing style, with
+**Functions that stop.** The body of a generator or `async` function is a
+`Steps` term, and a `yield` or `await` in it is a `Suspend`. Only this body is put into continuation-passing style, with
 the loops in it that can stop. The result is an object with the value and a
 closure for the rest. The rest of the program keeps its direct form, also code
 that calls a generator. A `try` whose body can stop protects each part of it anew.

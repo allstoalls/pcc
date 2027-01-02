@@ -5,11 +5,13 @@ lowers the module and the routines of the runtime that it needs. Nothing here
 checks types: a program means what JavaScript gives it after its types are
 removed. What cannot be compiled is a SourceError at its position.
 """
+import sys
+
 from pcc.ir.functional import Call, Global, If, Int, Lambda, Make, Program, Special, Switch, Text, Var, compile_program
 
 from ..source_tree import Position
 from . import builtins, runtime, tree
-from .blocks import CELL, FUNCTION, KEY, MISSING, NOTHING, SYMBOL, UNDEFINED, UNREADY, Block, text_of
+from .blocks import CELL, FUNCTION, KEY, MISSING, NOTHING, SYMBOL, TUPLE, UNDEFINED, UNREADY, Block, text_of
 from .class_lowering import ClassLowering
 from .modules import load_files
 from .names import unsupported
@@ -30,10 +32,8 @@ def text_hash(data):
 class ProgramTerms:
     """The definitions of one program: its own, and those of the runtime that it needs."""
 
-    def __init__(self, defined, catches, closes):
-        self.defined = defined
-        self.catches = catches  # Errors are values that a handler gets.
-        self.closes = closes  # A loop that ends early can have to close its source.
+    def __init__(self, traits):
+        self.defined, self.catches, self.closes = traits.defined, traits.catches, traits.closes
         self.codes = {}        # Binding of a known function inside of another -> the term that names its code
         self.names = {}        # Binding at the top of the module -> the name of its global
         self.keys = {}         # name of a property -> its number
@@ -77,6 +77,8 @@ class ProgramTerms:
             self.known.add(name)
             if name == "identity_counter":
                 self.library.append((name, Make(CELL, (Int(0),))))
+            elif name == "job_queue":
+                self.library.append((name, Make(TUPLE, (self.call("new_list"), Int(0), self.call("new_list")))))
             elif name not in runtime.GENERATED:
                 self.pending.append(name)
 
@@ -244,16 +246,18 @@ class ModuleLowering(ClassLowering):
 
 def lower_source(text, filename, load=None):
     """The Program of a source text."""
-    modules, defined, catches, closes = resolve_files(load_files(text, filename, load))
-    program = ProgramTerms(defined, catches, closes)
-    if catches:
+    modules, traits = resolve_files(load_files(text, filename, load))
+    program = ProgramTerms(traits)
+    if traits.catches:
         program.need("uncaught")
     lowerings = [(ModuleLowering(program), module) for module in modules]
     for lowering, module in lowerings:
         lowering.begin_module(module)
     for lowering, module in lowerings:
         lowering.run_module(module)
-    return Program(tuple(program.finish()), failure_status=1, uncaught="uncaught" if catches else None)
+    if traits.promises:
+        program.define(None, program.call("run_jobs"))
+    return Program(tuple(program.finish()), failure_status=1, uncaught="uncaught" if traits.catches else None)
 
 
 def compile_source(text, filename, target, load=None):
@@ -262,7 +266,13 @@ def compile_source(text, filename, target, load=None):
     `load(name, filename)` gives the (text, filename) of a file that another one imports, or None. Such a
     function is `modules.read_import`, which reads files. Without one an import of a value is an error.
     """
+    limit = sys.getrecursionlimit()
     try:
-        return compile_program(lower_source(text, filename, load), target, name=filename)
+        program = lower_source(text, filename, load)
+        # What follows an `await` or a `yield` is a function inside of what comes before it.
+        sys.setrecursionlimit(max(limit, 30000))
+        return compile_program(program, target, name=filename)
     except RecursionError:
         raise unsupported(Position(filename, 1, 1), "nesting-depth", "a program nested this deeply") from None
+    finally:
+        sys.setrecursionlimit(limit)

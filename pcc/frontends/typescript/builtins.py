@@ -59,6 +59,13 @@ FUNCTIONS = {
     "console.warn": ("console_error", PACKED, "undefined"),
 }
 
+FUNCTIONS.update({
+    "Promise.resolve": ("promise_resolve", 1, None), "Promise.reject": ("promise_reject", 1, None),
+    "Promise.all": ("promise_all", 1, None), "Promise.allSettled": ("promise_all_settled", 1, None),
+    "Promise.any": ("promise_any", 1, None), "Promise.race": ("promise_race", 1, None),
+    "Promise.withResolvers": ("promise_with_resolvers", 0, None),
+})
+
 ARRAY_METHODS = {
     "push": ("array_push", PACKED, 1), "pop": ("array_pop", 0, 0), "shift": ("array_shift", 0, 0),
     "unshift": ("array_unshift", PACKED, 1), "slice": ("array_slice", 2, 2), "splice": ("array_splice", PACKED, 2),
@@ -101,7 +108,7 @@ SET_METHODS["add"] = ("set_add", 1, 1)
 
 PROTOTYPES = {"array": "Array", "text": "String", "number": "Number", "boolean": "Boolean", "object": "Object",
               "function": "Function", "map": "Map", "set": "Set", "iterator": "Iterator",
-              "generator": "Generator"}
+              "generator": "Generator", "promise": "Promise"}
 MEMBERS = {
     "array": {**OBJECT_METHODS, **ARRAY_METHODS}, "text": {**OBJECT_METHODS, **TEXT_METHODS},
     "number": {**OBJECT_METHODS, "toString": ("number_to_text", 1, 1), "valueOf": ("number_value_of", 0, 0),
@@ -114,6 +121,8 @@ MEMBERS = {
     "iterator": {**OBJECT_METHODS, "next": ("iterator_next", 0, 0)},
     "generator": {**OBJECT_METHODS, "next": ("generator_next", 1, 1), "return": ("generator_return", 1, 1),
                   "throw": ("generator_throw", 1, 1)},
+    "promise": {**OBJECT_METHODS, "then": ("promise_then", 2, 2), "catch": ("promise_catch", 1, 1),
+                "finally": ("promise_finally", 1, 1)},
 }
 
 # The names that JavaScript defines on each prototype, with those that only V8 or old programs use.
@@ -137,16 +146,18 @@ symmetricDifference isSubsetOf isSupersetOf isDisjointFrom""".split(),
     "iterator": OBJECT_NAMES + """next map filter take drop flatMap reduce toArray forEach some every
 find return""".split(),
 }
+STANDARD_MEMBERS["promise"] = OBJECT_NAMES + ["then", "catch", "finally"]
 STANDARD_MEMBERS["generator"] = STANDARD_MEMBERS["iterator"] + ["throw"]
 
 # Methods that no object of the runtime has. A program that uses one must define it itself.
 MISSING_MEMBERS = frozenset(name for kind, names in STANDARD_MEMBERS.items() for name in names) - frozenset(
     name for members in MEMBERS.values() for name in members) - {"constructor", "prototype", "size", "return"}
 
-CLASSES = ("Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "EvalError", "URIError", "RegExp")
-CONSTRUCTORS = {"Array": "new_array_object", "Map": "new_map", "Set": "new_set"}
+CLASSES = ("Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "EvalError", "URIError", "AggregateError",
+           "RegExp")
+CONSTRUCTORS = {"Array": "new_array_object", "Map": "new_map", "Set": "new_set", "Promise": "new_promise_object"}
 INSTANCES = {"Array": "is_array_object", "Map": "is_map", "Set": "is_set", "Object": "is_object",
-             "Function": "is_function_object"}
+             "Function": "is_function_object", "Promise": "is_promise"}
 NAMESPACES = ("Math", "Object", "Number", "String", "Array", "console", "JSON", "Reflect", "Symbol", "Promise",
               "Map", "Set", "Date", "Boolean", "Function", "globalThis", "process")
 KNOWN = NAMESPACES + CLASSES + ("parseInt", "parseFloat", "isNaN", "isFinite", "NaN", "Infinity")
