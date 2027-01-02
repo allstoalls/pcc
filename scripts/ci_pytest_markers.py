@@ -146,7 +146,7 @@ def marker_command(directory, marker, partition="all", workers=DEFAULT_WORKERS):
     width = [] if workers == DEFAULT_WORKERS else ["-n", str(workers)]
     return [sys.executable, "-m", "pytest", *stop, "-vv", "--tb=short", *width,
             "-p", "scripts.pytest_live_report", "--pcc-live-report", str(directory / "live.jsonl"),
-            "-p", "scripts.ci_pytest_markers", "--junitxml", str(directory / "junit.xml"),
+            "--pcc-live-subtests", "-p", "scripts.ci_pytest_markers", "--junitxml", str(directory / "junit.xml"),
             "--basetemp", str(fixtures), "-m", marker, *paths]
 
 
@@ -374,11 +374,15 @@ def summarize(directory, marker, partition="all", shard="", workers=DEFAULT_WORK
         phases = by_node.setdefault(row["nodeid"], {})
         require(row["when"] not in phases, "duplicate phase report")
         phases[row["when"]] = row
+    parts = {}
+    for row in events:
+        if row["event"] == "subtest" and (row["outcome"] != "passed" or "wasxfail" in row):
+            parts.setdefault(row["nodeid"], []).append(row)
     for node in sorted(selected):
         phases = by_node[node]
-        if set(phases) != {"setup", "call", "teardown"} or any(
+        if node in parts or set(phases) != {"setup", "call", "teardown"} or any(
                 row["outcome"] != "passed" or "wasxfail" in row for row in phases.values()):
-            incomplete.append({"nodeid": node, "reports": list(phases.values())})
+            incomplete.append({"nodeid": node, "reports": [*phases.values(), *parts.get(node, ())]})
     return {"marker": marker, "status": "PASS_WITH_GAPS" if first["gated_out"] or incomplete else "PASS",
             "marker_count": len(first["expected"]), "selected_count": len(selected),
             "gated_out": first["gated_out"], "skipped_or_xfailed": incomplete,

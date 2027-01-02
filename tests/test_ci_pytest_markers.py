@@ -309,12 +309,18 @@ def test_complete_marker_entry_real_six_worker_execution(tmp_path, monkeypatch):
         '@pytest.mark.xdist_group("host_group")\n'
         'def test_host(): Path("host-ran").write_text("actual body")\n'
         'def test_unavailable(): raise AssertionError("gate did not deselect")\n'
+        'def test_parts(subtests):\n'
+        '    for part in range(3):\n'
+        '        with subtests.test(part=part): assert part < 3\n'
+        '@pytest.mark.integration\n'
+        'def test_skipped_part(subtests):\n'
+        '    with subtests.test(part=0): pytest.skip("part control")\n'
         '@pytest.mark.integration\n'
         '@pytest.mark.xdist_group("native_group")\n'
         'def test_native_marker(): Path("integration-ran").write_text("actual body")\n'
         '@pytest.mark.integration\n@pytest.mark.skip(reason="hardware fixture control")\n'
         'def test_skipped(): raise AssertionError("skip control")\n')
-    for marker, sentinel, count in (("not integration", "host-ran", 1), ("integration", "integration-ran", 2)):
+    for marker, sentinel, count in (("not integration", "host-ran", 2), ("integration", "integration-ran", 3)):
         out = corpus / marker.replace(" ", "-")
         out.mkdir()
         workers = gate.worker_count("linux-x86_64", marker=marker)
@@ -346,7 +352,8 @@ def test_complete_marker_entry_real_six_worker_execution(tmp_path, monkeypatch):
         assert not rows["unexpected"]
         assert summary["status"] == "PASS_WITH_GAPS" and summary["selected_count"] == count
         assert bool(summary["gated_out"]) == (marker == "not integration")
-        assert bool(summary["skipped_or_xfailed"]) == (marker == "integration")
+        incomplete = [row["nodeid"].split("::")[1] for row in summary["skipped_or_xfailed"]]
+        assert incomplete == (["test_skipped", "test_skipped_part"] if marker == "integration" else [])
         if marker == "not integration":
             assert not (corpus / "integration-ran").exists()
         inventory = out / "inventory-gw0.json"
