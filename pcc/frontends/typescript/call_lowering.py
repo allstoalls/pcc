@@ -132,7 +132,8 @@ class CallLowering(ExpressionLowering):
         return len(function.parameters)
 
     def lower_new(self, node):
-        if isinstance(node.callee, tree.GlobalName) and node.callee.name not in builtins.CLASSES:
+        if isinstance(node.callee, tree.GlobalName) and node.callee.name not in builtins.CLASSES and \
+                not self.is_program_global(node.callee):
             return self.builtin_new(node)
         callee = self.atom(self.expression(node.callee))
         call = self.passed("construct", (callee.term,), node.arguments)
@@ -148,7 +149,7 @@ class CallLowering(ExpressionLowering):
         while isinstance(node, tree.Property) and isinstance(node.key, str) and not node.optional:
             names.append(node.key)
             node = node.object
-        if not isinstance(node, tree.GlobalName):
+        if not isinstance(node, tree.GlobalName) or node.name in self.program.globals:
             return None
         names.append(node.name)
         names.reverse()

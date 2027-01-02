@@ -143,6 +143,32 @@ def test_a_module_gives_require_its_export_module_exports(tmp_path):
     assert (outcome.status, outcome.errors, outcome.output) == (0, "", "a/b true\n")
 
 
+@native
+def test_a_project_can_supply_the_globals_of_node(tmp_path):
+    """Node.js Globals: what the module `node:globals` of a project gives the global object, every file sees."""
+    write(tmp_path, {
+        "tsconfig.json": '{"compilerOptions":{"paths":{"node:*":["./library/*.ts"]}}}',
+        "library/globals.ts": "const jobs: (() => void)[] = []\n"
+                              "globalThis.setImmediate = (f: () => void) => jobs.push(f)\n"
+                              "globalThis.process = { env: { MODE: 'test' }, run() { while (jobs.length) jobs.shift()!() } }\n"
+                              "globalThis.global = globalThis",
+        "main.cjs": "const root = typeof global !== 'undefined' ? global : window\n"
+                    "setImmediate(() => console.log('later', process.env.MODE, root.process === process))\n"
+                    "console.log('now', typeof setImmediate, root.globalThis === global, typeof window)\nprocess.run()",
+    })
+    outcome = execute(build(tmp_path, "main.cjs"), tmp_path, 1)
+    assert (outcome.status, outcome.errors, outcome.output) == (
+        0, "", "now function true undefined\nlater test true\n")
+
+
+@native
+def test_a_global_of_node_without_a_source_never_looks_undefined(tmp_path):
+    write(tmp_path, {"main.cjs": "const root = globalThis\nconsole.log(root.other)\nconsole.log(root.Buffer)"})
+    outcome = execute(build(tmp_path, "main.cjs"), tmp_path, 1)
+    assert (outcome.status, outcome.output) == (1, "undefined\n")
+    assert "typescript.unsupported.global: the global 'Buffer'" in outcome.errors
+
+
 def test_files_of_packages_are_found_as_node_finds_them(tmp_path):
     """Node.js Modules, all together: files, JSON, directories and the modules of Node first."""
     write(tmp_path, {
@@ -165,6 +191,9 @@ def test_files_of_packages_are_found_as_node_finds_them(tmp_path):
 @pytest.mark.parametrize("name, source, slug", [
     ("a.js", "require('http')", "node-module"),
     ("a.js", "const load = () => require('node:fs')\nload()", "node-module"),
+    ("a.js", "setTimeout(() => {}, 1)", "global"),
+    ("a.js", "console.log(typeof process)", "global"),
+    ("a.js", "console.log(globalThis.Buffer)", "global"),
     ("a.mjs", "import * as all from './b.cjs'\nconsole.log(all)", "namespace-object"),
     ("a.mjs", "export * from './b.cjs'", "import"),
     ("a.mjs", "import { x } from './b.cjs'\nx = 1", "import-assignment"),

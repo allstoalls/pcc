@@ -11,7 +11,9 @@ from pcc.ir.functional import Call, Global, If, Int, Lambda, Make, Program, Spec
 
 from ..source_tree import Position
 from . import builtins, runtime, tree
-from .blocks import CELL, FUNCTION, KEY, MISSING, NOTHING, SYMBOL, TUPLE, UNDEFINED, UNREADY, Block, text_of
+from .blocks import (
+    CELL, FUNCTION, KEY, MISSING, NOTHING, OBJECT_PROTOTYPE, SYMBOL, TUPLE, UNDEFINED, UNREADY, Block, text_of,
+)
 from .class_lowering import ClassLowering
 from .modules import load_files
 from .names import unsupported
@@ -34,6 +36,7 @@ class ProgramTerms:
 
     def __init__(self, traits):
         self.defined, self.catches, self.closes = traits.defined, traits.catches, traits.closes
+        self.globals = traits.globals
         self.codes = {}        # Binding of a known function inside of another -> the term that names its code
         self.names = {}        # Binding at the top of the module -> the name of its global
         self.keys = {}         # name of a property -> its number
@@ -77,6 +80,8 @@ class ProgramTerms:
             self.known.add(name)
             if name == "identity_counter":
                 self.library.append((name, Make(CELL, (Int(0),))))
+            elif name == "global_object":
+                self.library.append((name, self.call("new_object", OBJECT_PROTOTYPE)))
             elif name == "job_queue":
                 self.library.append((name, Make(TUPLE, (self.call("new_list"), Int(0), self.call("new_list")))))
             elif name not in runtime.GENERATED:
@@ -115,9 +120,28 @@ class ProgramTerms:
                 function = runtime.routine(name)
                 self.routines.append((name, RuntimeLowering(self).routine(function)))
             sizes = len(self.keys), len(self.infos), len(self.library)
-            tables = self.tables()
+            tables, late = self.tables(), self.standard_globals()
             if not self.pending and sizes == (len(self.keys), len(self.infos), len(self.library)):
-                return [*self.routines, *tables, *self.library, *self.definitions]
+                return [*self.routines, *tables, *self.library, *late, *self.definitions]
+
+    def standard_globals(self):
+        """The properties of the global object that the language or Node defines, if the program mentions them."""
+        if "global_object" not in self.known:
+            return []
+        result = []
+        for name in list(self.keys):
+            if name in self.globals or name not in builtins.KNOWN and name not in builtins.HOST:
+                continue
+            target = Global("global_object"), Special(KEY, self.keys[name])
+            if name in builtins.CLASSES:
+                result.append((None, self.call("define_hidden", *target, Global(self.library_class(name)))))
+            elif name in builtins.FUNCTIONS:
+                result.append((None, self.call("define_hidden", *target, Global(self.library_function(name)))))
+            elif name == "globalThis":
+                result.append((None, self.call("define_hidden", *target, target[0])))
+            else:
+                result.append((None, self.call("absent_global", *target, text_of(name))))
+        return result
 
     # Tables that depend on the names in the program.
 

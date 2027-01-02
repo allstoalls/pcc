@@ -59,6 +59,11 @@ class ExpressionLowering(VariableLowering):
         return self.read(node)
 
     def lower_globalname(self, node):
+        if node.name == "globalThis":
+            self.program.need("global_object")
+            return Value(Global("global_object"))
+        if self.is_program_global(node):
+            return self.let(self.runtime("get_member" if node.member else "get_global", self.key(node.name)))
         if node.name in builtins.VALUES:
             return number_of(builtins.VALUES[node.name])
         if node.name in builtins.CLASSES:
@@ -66,6 +71,11 @@ class ExpressionLowering(VariableLowering):
         if node.name in builtins.FUNCTIONS:
             return Value(Global(self.program.library_function(node.name)))
         raise unsupported(node.position, "global", f"the global '{node.name}'")
+
+    def is_program_global(self, node):
+        """Whether the value is a property of the global object that only the running program knows."""
+        name = node.name
+        return name in self.program.globals or name not in builtins.KNOWN and name not in builtins.HOST
 
     def lower_this(self, node):
         return self.this
@@ -116,8 +126,9 @@ class ExpressionLowering(VariableLowering):
         if operator == "!":
             return Value(negated(self.test(node.operand)), "condition")
         if operator == "typeof":
-            if isinstance(node.operand, tree.GlobalName) and node.operand.name not in builtins.KNOWN:
-                raise unsupported(node.position, "global", f"the global '{node.operand.name}'")
+            if isinstance(node.operand, tree.GlobalName) and self.is_program_global(node.operand):
+                return self.let(self.runtime("type_name", self.runtime("get_member", self.key(node.operand.name))),
+                                "string")
             return self.let(self.runtime("type_name", self.term(node.operand)), "string")
         if operator == "void":
             self.effect(node.operand)
@@ -149,7 +160,8 @@ class ExpressionLowering(VariableLowering):
             key = self.atom(self.expression(node.left))
             return self.let(self.runtime("has_property", self.term(node.right), self.runtime(
                 "to_key", key.term)), "condition")
-        if operator == "instanceof" and isinstance(node.right, tree.GlobalName):
+        if operator == "instanceof" and isinstance(node.right, tree.GlobalName) and \
+                not self.is_program_global(node.right):
             return self.builtin_instance(node)
         left = self.expression(node.left)
         if not is_atom(left.term):
@@ -196,12 +208,16 @@ class ExpressionLowering(VariableLowering):
                 return holder, self.atom(self.expression(target.key)).term
             return holder, None
         if isinstance(target, tree.GlobalName):
-            raise unsupported(target.position, "global", f"an assignment to the global '{target.name}'")
+            if not self.is_program_global(target):
+                raise unsupported(target.position, "global", f"an assignment to the global '{target.name}'")
+            self.program.need("global_object")
         return None
 
     def read_place(self, target, place):
         if isinstance(target, Name):
             return self.atom(self.read(target))
+        if isinstance(target, tree.GlobalName):
+            return self.atom(self.expression(target))
         return self.let(self.get_term(target, *place))
 
     def write_place(self, target, place, value, source=None):
@@ -216,7 +232,10 @@ class ExpressionLowering(VariableLowering):
             else:
                 self.do(self.runtime("set", holder, self.key(target.key), value.term))
         elif isinstance(target, tree.GlobalName):
-            raise unsupported(target.position, "global", f"an assignment to the global '{target.name}'")
+            if target.member:
+                self.do(self.runtime("set", Global("global_object"), self.key(target.name), value.term))
+            else:
+                self.do(self.runtime("set_global", self.key(target.name), value.term))
         else:
             self.destructure(target, value, self.assign_target, source)
 

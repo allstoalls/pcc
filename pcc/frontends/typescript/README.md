@@ -104,7 +104,10 @@ A program does what the same text does as a module in Node.js 22, and `console.l
   `node_modules` needs no `allowJs`, and `tsconfig.json` does not change what it imports.
 - **The modules of Node** are not part of this frontend. A project names their sources in `paths`, for example
   `"node:*": ["./library/*.ts"]`, which also serves `require("http")`. Such a module gives `require` the value of
-  its export `"module.exports"`.
+  its export `"module.exports"`. If the project has a source for `node:globals`, that runs before all others, and what
+  it assigns to members of `globalThis`, for example `globalThis.setTimeout = ...`, every file sees by name.
+- **The global object**: `globalThis` as a value, names that the program gives it, and `ReferenceError` for names that
+  nobody has. A name that Node defines and nobody supplies is refused, so it never looks `undefined`.
 - **Regular expressions** with `test`, `exec` and `lastIndex` support literal characters, classes, anchors,
   alternation, word boundaries, greedy and lazy `*`, `+`, `?` and the flags `g`, `m`, `s`, `y`.
 - **Errors**: those of the language have the class and, with rare exceptions, the message of V8. An error that

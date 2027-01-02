@@ -607,4 +607,5 @@ def resolve_files(order):
     closes = "return" in defined or any(resolver.suspends for resolver in resolvers)
     promises = any(resolver.promises for resolver in resolvers)
     catches = closes or promises or any(resolver.catches for resolver in resolvers)
-    return modules, tree.Traits(defined, catches, closes, promises)
+    names = frozenset().union(*(file.globals for file in order if not isinstance(file, Start)))
+    return modules, tree.Traits(defined, catches, closes, promises, names)

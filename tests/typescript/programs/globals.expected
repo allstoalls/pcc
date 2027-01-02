@@ -1,0 +1,5 @@
+undefined undefined object undefined
+1 2 true 42 function true
+true undefined 12 true true
+ReferenceError: missing is not defined true
+8 10 undefined

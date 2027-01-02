@@ -34,6 +34,7 @@ class File:
         self.filename, self.node = filename, node
         self.require = None  # Of a CommonJS file: the syntax node of its parameter `require`.
         self.interop = "default"  # What an import from a CommonJS file gives, see `Project.interop`.
+        self.globals = global_names(node)
         self.captures = {}  # The name of a CommonJS file in an import -> the Binding of its exports
         self.links = {}  # What an import names -> the File, if there is one.
         self.exports = {}  # name -> a name at the top of this file, or (File, name) with "*" for a namespace
@@ -78,6 +79,26 @@ def read_import(specifier, filename):
     return project_imports(filename)(specifier, filename)
 
 
+def global_names(node):
+    """The names that a file gives the global object with `globalThis.name = value`."""
+    found, pending = set(), [node]
+    while pending:
+        node = pending.pop()
+        pending.extend(node.children)
+        if node.kind == "assignment" and node.value == "=" and node.children[0].kind == "member":
+            first, name = node.children[0].children[:2]
+            if is_global_object(first) and name.kind == "identifier":
+                found.add(name.value)
+    return found
+
+
+def is_global_object(node):
+    """Whether an expression is the name `globalThis`, also in `(globalThis as any)`."""
+    while node.kind in ("parenthesized", "as", "satisfies", "non_null"):
+        node = node.children[0]
+    return node.kind == "identifier" and node.value == "globalThis"
+
+
 def imports(node):
     """The texts after `from` in the statements of a file that exist without types."""
     for child in node.children:
@@ -90,6 +111,7 @@ def imports(node):
 def load_files(text, filename, load):
     """The Files of a program in the order in which they run. `load` is a function like `read_import`.
 
+    If the project has a source for the module `node:globals`, that runs before all others.
     The CommonJS files come first. They run where a Start stands or where another file requires them.
     """
     files, order, early, wrapped = {}, [], [], []
@@ -118,7 +140,10 @@ def load_files(text, filename, load):
         (wrapped if common else order).append(file)
         return file
 
-    entry = visit(text, filename)
+    prelude = load("node:globals", filename) if hasattr(load, "interop") else None
+    if prelude is not None:
+        visit(*prelude)
+    entry = files.get(os.path.normpath(filename)) or visit(text, filename)
     if entry.require is not None:
         order.append(Start(entry))
     # A cycle lets a file call functions of one that has not run, and through them those of all its imports.

@@ -253,6 +253,36 @@ function unsupported(what) {
   $stop("")
 }
 
+function get_member(key) {
+  // A name of the global object that may be missing.
+  return get(global_object, key)
+}
+
+function get_global(key) {
+  const entry = own_entry(global_object, key)
+  if (entry === MISSING) not_defined(key)
+  return property_get_plain(entry, global_object)
+}
+
+function set_global(key, value) {
+  if (own_entry(global_object, key) === MISSING) not_defined(key)
+  return set(global_object, key, value)
+}
+
+function not_defined(key) {
+  const text = concat(key_name(key), " is not defined")
+  if ($catches()) $raise(construct1($error("ReferenceError"), text))
+  report(concat("ReferenceError: ", text))
+}
+
+function absent_global(object, key, name) {
+  // A name that Node gives every program must not look undefined.
+  const stop = $make(FUNCTION, $code((self) => {
+    unsupported(join4("global: the global '", name, "'", ""))
+  }), 0, 0, undefined)
+  return define(object, key, $make(PROPERTY, stop, undefined, 3))
+}
+
 function set(value, key, element) {
   const tag = $tag_of(value)
   if (tag === OBJECT) return object_set(value, key, element, value)

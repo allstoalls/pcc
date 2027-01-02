@@ -164,6 +164,18 @@ INSTANCES = {"Array": "is_array_object", "Map": "is_map", "Set": "is_set", "Obje
              "Function": "is_function_object", "Promise": "is_promise"}
 NAMESPACES = ("Math", "Object", "Number", "String", "Array", "console", "JSON", "Reflect", "Symbol", "Promise",
               "Map", "Set", "Date", "Boolean", "Function", "globalThis", "process")
+# Names that Node.js 22 gives every program and that this library does not have. Sources of a project can, see
+# `modules.global_names`.
+HOST = frozenset("""AbortController AbortSignal ArrayBuffer Atomics BigInt BigInt64Array BigUint64Array Blob
+BroadcastChannel Buffer ByteLengthQueuingStrategy CompressionStream CountQueuingStrategy Crypto CryptoKey CustomEvent
+DOMException DataView DecompressionStream Event EventTarget File FinalizationRegistry Float32Array Float64Array FormData
+Headers Int16Array Int32Array Int8Array Intl Iterator MessageChannel MessageEvent MessagePort Navigator Performance
+PerformanceEntry PerformanceMark PerformanceMeasure PerformanceObserver Proxy ReadableStream Request Response
+SharedArrayBuffer SubtleCrypto TextDecoder TextDecoderStream TextEncoder TextEncoderStream TransformStream URL
+URLSearchParams Uint16Array Uint32Array Uint8Array Uint8ClampedArray WeakMap WeakRef WeakSet WebAssembly WebSocket
+WritableStream atob btoa clearImmediate clearInterval clearTimeout crypto decodeURI decodeURIComponent encodeURI
+encodeURIComponent escape eval fetch global navigator performance process queueMicrotask setImmediate setInterval
+setTimeout structuredClone unescape""".split())
 KNOWN = NAMESPACES + CLASSES + ("parseInt", "parseFloat", "isNaN", "isFinite", "NaN", "Infinity")
 
 

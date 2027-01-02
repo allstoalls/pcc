@@ -3,7 +3,7 @@ from ..source_tree import SourceError
 from . import tree
 from .commonjs import required_name
 from .module_paths import of_node
-from .modules import Required
+from .modules import Required, is_global_object
 from .names import CONSTANTS, ERASED, UNSUPPORTED, NameResolver, number_text, unsupported
 from .tree import UNDEFINED, Binding, Constant, Name, Parameter
 
@@ -204,6 +204,8 @@ class ExpressionResolver(NameResolver):
             return self.required_value(binding, node.position)
         if binding is not None:
             return self.use(binding, node.position)
+        if node.kind == "member" and is_global_object(first) and self.scope.find("globalThis") is None:
+            return tree.GlobalName(node.position, node.children[1].value, node.position)
         if first.kind == "super":
             if self.home is None or self.this_state == "missing":
                 raise unsupported(node.position, "super", "'super' outside of a class member")
@@ -294,6 +296,9 @@ class ExpressionResolver(NameResolver):
         if node.kind == "member" and self.namespace_member(node) is not None:
             raise unsupported(node.position, "import-assignment", "an assignment to an import")
         found = self.expression(node)
+        if isinstance(found, tree.GlobalName):
+            self.note_defined(found.name)
+            return found
         if not isinstance(found, tree.Property):
             raise unsupported(node.position, "super", "an assignment to a property of 'super'")
         self.note_defined(found.key)

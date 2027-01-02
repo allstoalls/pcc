@@ -56,6 +56,7 @@ class Name(Expression):
 @dataclass(eq=False)
 class GlobalName(Expression):
     name: str
+    member: object = None  # The position of `globalThis.name`, which is no error if the name is missing.
 
 
 @dataclass(eq=False)
@@ -387,3 +388,4 @@ class Traits:
     catches: bool  # Errors are values that a handler gets.
     closes: bool  # A loop that ends early can have to close its source.
     promises: bool  # Jobs can wait when the last statement has run.
+    globals: frozenset = frozenset()  # Names that the program gives the global object.
