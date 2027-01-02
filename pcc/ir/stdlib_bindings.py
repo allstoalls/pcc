@@ -67,6 +67,8 @@ def _providers():
     add("freestanding_text_units", "pcc_utf8_boundary", span + ("i64",), "i64")
     add("freestanding_text_units", "pcc_utf8_advance", span + ("i64", "i64"), "i64")
     add("freestanding_text_units", "pcc_utf8_rune_len", ("i64",), "i64")
+    add("freestanding_text_columns", "pcc_character_columns", ("i64",), "i64")
+    add("freestanding_text_columns", "pcc_units_columns", span, "i64")
     for name, args, result in (
         ("pcc_units_unit", ("borrowed_bytes", "i64"), "i64"),
         ("pcc_units_put", ("mutable_bytes", "i64", "i64"), "void"),

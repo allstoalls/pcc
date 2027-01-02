@@ -282,6 +282,12 @@ def _unit_search(name):
         return runtime.integer(builder, stdlib_bindings.call(runtime.module, builder, "pcc_units_" + name, args))
 
 
+@operation("units_columns", "b", "i")
+def _units_columns(runtime, builder, text):
+    arguments = [runtime.payload(builder, text), builder.lshr(runtime.length(builder, text), word(1))]
+    return runtime.integer(builder, stdlib_bindings.call(runtime.module, builder, "pcc_units_columns", arguments))
+
+
 _unit_search("find")
 _unit_search("rfind")
 

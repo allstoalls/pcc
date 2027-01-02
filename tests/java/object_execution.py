@@ -154,7 +154,8 @@ def provider_objects(module):
         return ()
     modules = {PROVIDERS[f.name].module for f in module.functions
                if f.is_declaration and f.name in PROVIDERS}
-    leaves = modules & {"freestanding_mem_str", "freestanding_bits", "freestanding_text_units"}
+    # The reference library supplies the mathematical functions.
+    leaves = {name for name in modules if name.startswith("freestanding_")} - {"freestanding_libc_numeric"}
     return tuple(_provider_object(name, HOST, os.environ.get("PCC_RUNTIME_ARCHIVE")) for name in sorted(leaves))
 
 

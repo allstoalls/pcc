@@ -503,21 +503,7 @@ function hexadecimal(digit, letter) {
 
 function width(text) {
   // The columns that the text takes in a terminal.
-  let found = 0
-  for (let i = 0; i < text.length / 2; i++) {
-    const unit = unit_at(text, i)
-    if (unit >= 32 && unit < 127 || unit > 160 && unit < 768 && unit !== 173 || unit >= 880 && unit < 1155)
-      found = found + 1
-    else if (is_wide(unit)) found = found + 2
-    else if (unit > 31) unsupported("console-width: the width of an unusual character in a terminal")
-  }
-  return found
-}
-
-function is_wide(unit) {
-  // Chinese, Japanese and Korean characters and their punctuation.
-  return unit >= 12353 && unit < 12439 || unit >= 12449 && unit < 12544 || unit >= 19968 && unit < 40960 ||
-    unit >= 44032 && unit < 55204 || unit >= 12289 && unit < 12310 || unit > 65280 && unit < 65377
+  return $units_columns(text)
 }
 
 function joined_parts(c, parts, base, open, array, level) {

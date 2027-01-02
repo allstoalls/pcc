@@ -162,6 +162,9 @@ class ProgramTerms:
                     if builtins.PROTOTYPES[kind] == name:
                         result.append((None, self.call("insert", Global(holder), Special(SYMBOL, 0), Global(
                             self.library_function(path)))))
+            if prefix == "Function.prototype" and 2 in self.symbols:
+                path = self.library_function("Function.prototype.[Symbol.hasInstance]")
+                result.append((None, self.call("insert", Global(holder), Special(SYMBOL, 2), Global(path))))
             if prefix == name:
                 for key, routines in ((BUILD, builtins.CONSTRUCTORS), (TEST, builtins.INSTANCES)):
                     if name in routines:
