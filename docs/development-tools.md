@@ -181,11 +181,16 @@ off in both stages. Each stage has a 1,800 s compile deadline. The full
 chain has a 3,600 s deadline and a 12 GiB tree cap.
 
 The guard asks Darwin for the cap plus an 8 GiB reserve of reclaimable
-memory before the launch, which a 16 GiB host never has. There, pass smaller
-limits such as `--tree-cap-gib 4 --reserve-gib 1.5`. The run records them in
-`limits.json` and in `pair.json`. The cap also bounds how many workers each
-stage admits, so the review refuses to mix observations taken under different
-limits, and such a pair does not continue a series measured under the defaults.
+memory before the launch. A host with less than 40 GiB installed cannot offer
+those 20 GiB, so there the driver takes a quarter of the installed memory as
+the cap and a sixteenth as the reserve: 4 GiB and 1 GiB of 16 GiB. The
+[guard](../scripts/run_process_tree_sample.py) derives both from the
+installed memory and not from what is free, so two runs on one host share
+their limits. `--tree-cap-gib` and `--reserve-gib` name smaller ones. A run
+under other limits than the defaults records them in `limits.json` and in
+`pair.json`. The cap also bounds how many workers each stage admits, so the
+review refuses to mix observations taken under different limits, and such a
+pair does not continue a series measured under the defaults.
 
 Read `pair-1/pair.json` with the phase profiles and the two compile guards
 under `pair-1/images`. Wall time includes the execution barrier, CPU and

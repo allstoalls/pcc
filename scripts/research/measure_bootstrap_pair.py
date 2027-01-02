@@ -28,6 +28,7 @@ from scripts.file_lock import exclusive_file_lock, performance_lock_path
 from scripts.pcc_optimization_opportunities import duration, require
 from scripts.pcc_optimization_trials import sha
 from scripts.research.compare_bootstrap_workers import compare
+from scripts.run_process_tree_sample import ProcessTreeSampleError, host_sized_memory_limits
 
 
 FILES = ("pcc", "scripts", "utils", ".python-version", "run.py", "pyproject.toml", "uv.lock", "hatch_build.py")
@@ -74,6 +75,12 @@ def freeze(directory):
     expected = json.loads((directory / "inputs.json").read_bytes())
     require(expected == dict(revision=revision, **_inputs(directory)), "frozen inputs changed")
     return expected
+
+
+def host_limits(physical=None):
+    """The limits this host can offer, which are the defaults on a large one."""
+    cap, reserve = host_sized_memory_limits(CAP, RESERVE, physical)
+    return dict(tree_cap_bytes=cap, reserve_bytes=reserve)
 
 
 def limits(run):
@@ -302,9 +309,14 @@ def review(directory):
                 median_delta_ms=median(r["delta_ms"] for r in valid) if valid else None)
 
 
-def measure(directory, sample, cap=CAP, reserve=RESERVE):
+def measure(directory, sample, cap=None, reserve=None):
+    """Measure under the host's own limits unless the caller names smaller ones."""
     directory = directory.resolve()
     require(not directory.is_relative_to(ROOT) and sample > 0, "use an external directory and positive sample")
+    if cap is None or reserve is None:
+        sized = host_limits()
+        cap = sized["tree_cap_bytes"] if cap is None else cap
+        reserve = sized["reserve_bytes"] if reserve is None else reserve
     chosen = dict(tree_cap_bytes=cap, reserve_bytes=reserve)
     require(type(cap) is int and type(reserve) is int and 0 < reserve <= RESERVE and 0 < cap <= CAP,
             "memory limits above the defaults are not allowed")
@@ -352,18 +364,22 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--sample", type=int, default=1)
     mode.add_argument("--review", action="store_true", help="audit all numbered observations offline")
-    parser.add_argument("--tree-cap-gib", type=float, default=CAP / (1 << 30),
-                        help="cap of the process tree, at most the default; it also bounds worker admission")
-    parser.add_argument("--reserve-gib", type=float, default=RESERVE / (1 << 30),
-                        help="reclaimable memory Darwin must have beyond the cap before the launch")
+    parser.add_argument("--tree-cap-gib", type=float,
+                        help="cap of the process tree, which also bounds worker admission. Default: "
+                             "12, or a quarter of the memory of a host with less than 40 GiB")
+    parser.add_argument("--reserve-gib", type=float,
+                        help="reclaimable memory Darwin must have beyond the cap before the launch. "
+                             "Default: 8, or a sixteenth of the memory of such a host")
     args = parser.parse_args()
     try:
         if args.review:
             print(json.dumps(review(args.directory), indent=2, sort_keys=True, allow_nan=False))
             return
-        report = measure(args.directory, args.sample, cap=round(args.tree_cap_gib * (1 << 30)),
-                         reserve=round(args.reserve_gib * (1 << 30)))
-    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError) as error:
+        chosen = [None if value is None else round(value * (1 << 30))
+                  for value in (args.tree_cap_gib, args.reserve_gib)]
+        report = measure(args.directory, args.sample, *chosen)
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError,
+            ProcessTreeSampleError) as error:
         parser.error(str(error))
     print(json.dumps({k: report[k] for k in ("stage1", "stage2", "wall_delta_ms", "cpu_delta_ms", "load")}))
 

@@ -507,3 +507,21 @@ def test_mac_ci_guard_preserves_exact_explicit_inherited_and_checkpoint_caps(tmp
     command = bootstrap._posix_guard_command(tmp_path / "guard", options, ["compiler"])
     assert "--auto-tree-rss-ceiling-bytes" not in command
     assert command[command.index("--max-tree-rss-bytes") + 1] == str(3 * GIB)
+
+
+def test_a_small_host_gets_limits_from_its_installed_memory():
+    gib = 1 << 30
+    assert guard.host_sized_memory_limits(12 * gib, 8 * gib, 40 * gib) == (12 * gib, 8 * gib)
+    assert guard.host_sized_memory_limits(12 * gib, 8 * gib, 40 * gib - 1) == (10 * gib - 1, 2 * gib + gib // 2 - 1)
+    assert guard.host_sized_memory_limits(12 * gib, 8 * gib, 16 * gib) == (4 * gib, gib)
+    # A request the host holds twice over is not scaled, and scaling never raises one.
+    assert guard.host_sized_memory_limits(2 * gib, gib // 2, 16 * gib) == (2 * gib, gib // 2)
+    assert guard.host_sized_memory_limits(3 * gib, 6 * gib, 16 * gib) == (3 * gib, gib)
+    for bad in ((0, gib, gib), (gib, 0, gib), (gib, gib, 0), (gib, gib, 1.5)):
+        with pytest.raises(guard.ProcessTreeSampleError):
+            guard.host_sized_memory_limits(*bad)
+
+
+@pytest.mark.skipif(guard.sys.platform == "win32", reason="the guard reads installed memory on Unix hosts")
+def test_the_installed_memory_of_this_host_is_readable():
+    assert guard.physical_memory_bytes() >= 1 << 30

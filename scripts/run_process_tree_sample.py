@@ -880,6 +880,46 @@ def _host_memory_observation() -> dict:
     raise ProcessTreeSampleError("automatic memory budget is unavailable on " + sys.platform)
 
 
+def physical_memory_bytes() -> int:
+    """The memory installed in this host. Load does not change it."""
+    try:
+        if sys.platform == "darwin":
+            found = subprocess.run(["/usr/sbin/sysctl", "-n", "hw.memsize"], capture_output=True,
+                                   text=True, timeout=30, check=True)
+            value = int(found.stdout.strip())
+        elif sys.platform.startswith("linux"):
+            match = re.search(r"^MemTotal:[ \t]*([0-9]{1,17})[ \t]+kB[ \t]*$",
+                              Path("/proc/meminfo").read_text(encoding="ascii"), re.M)
+            value = int(match.group(1)) * 1024 if match else 0
+        else:
+            raise ProcessTreeSampleError("installed memory is unknown on " + sys.platform)
+    except (OSError, ValueError, UnicodeError, subprocess.SubprocessError) as exc:
+        raise ProcessTreeSampleError("cannot read the installed memory: " + str(exc)) from exc
+    if value <= 0:
+        raise ProcessTreeSampleError("cannot read the installed memory")
+    return value
+
+
+def host_sized_memory_limits(cap: int, reserve: int, physical=None) -> tuple[int, int]:
+    """Fit a tree cap and its reserve to a host too small for both.
+
+    The preflight wants the cap plus the reserve as reclaimable memory. A host
+    with twice that sum installed keeps the requested pair. A smaller one gets a
+    quarter of its memory as the cap and a sixteenth as the reserve, 4 GiB and
+    1 GiB of 16 GiB, and never more than was asked for. Both come from the
+    installed memory and not from what is free at the moment, so two runs on one
+    host share their limits and stay comparable. The preflight still refuses a
+    launch when that much cannot be reclaimed.
+    """
+    if physical is None:
+        physical = physical_memory_bytes()
+    if any(type(value) is not int or value <= 0 for value in (cap, reserve, physical)):
+        raise ProcessTreeSampleError("invalid memory limits or installed memory")
+    if physical >= 2 * (cap + reserve):
+        return cap, reserve
+    return min(cap, physical // 4), min(reserve, physical // 16)
+
+
 def configured_host_memory_reserve_bytes(environment=None) -> int:
     """Parse the existing shared Bootstrap reserve without observing memory."""
     environment = os.environ if environment is None else environment

@@ -283,6 +283,48 @@ def test_review_keeps_observations_under_different_caps_apart(run):
 
 def test_limits_above_the_defaults_are_refused(tmp_path):
     with pytest.raises(ValueError, match="above the defaults"):
-        pair.measure(tmp_path / "outside", 1, cap=pair.CAP + 1)
+        pair.measure(tmp_path / "outside", 1, cap=pair.CAP + 1, reserve=pair.RESERVE)
     with pytest.raises(ValueError, match="above the defaults"):
-        pair.measure(tmp_path / "outside", 1, reserve=pair.RESERVE * 2)
+        pair.measure(tmp_path / "outside", 1, cap=pair.CAP, reserve=pair.RESERVE * 2)
+
+
+def test_a_host_gets_its_limits_from_the_memory_installed():
+    gib = 1 << 30
+    assert pair.host_limits(96 * gib) == pair.host_limits(40 * gib) == pair.DEFAULT_LIMITS
+    assert pair.host_limits(32 * gib) == dict(tree_cap_bytes=8 * gib, reserve_bytes=2 * gib)
+    assert pair.host_limits(16 * gib) == dict(tree_cap_bytes=4 * gib, reserve_bytes=gib)
+
+
+def test_a_small_host_measures_under_its_own_limits_without_options(tmp_path, monkeypatch):
+    """A 16 GiB host never has the 20 GiB the defaults ask the preflight for."""
+    gib = 1 << 30
+    launched = []
+
+    def launch(command, **kw):
+        launched.append((command, kw["env"]))
+        return SimpleNamespace(returncode=0, check_returncode=lambda: None)
+
+    small = pair.host_limits(16 * gib)
+    monkeypatch.setattr(pair, "host_limits", lambda: dict(small))
+    monkeypatch.setattr(pair.build_runtime_archive, "host_shortage", lambda: "")
+    monkeypatch.setattr(pair, "freeze", lambda directory: dict(revision="a" * 40))
+    monkeypatch.setattr(pair, "_admit_observation", lambda: [])
+    monkeypatch.setattr(pair, "_inputs", lambda directory: {})
+    monkeypatch.setattr(pair, "summarize", lambda run: dict(limits=pair.limits(run)))
+    monkeypatch.setattr(pair, "performance_lock_path", lambda root: tmp_path / "lock")
+    monkeypatch.setattr(pair.subprocess, "run", launch)
+    monkeypatch.setattr(pair.sys, "platform", "darwin")
+    directory = tmp_path / "work"
+    directory.mkdir()
+    report = pair.measure(directory, 1)
+    (command, env), = launched
+    assert command[command.index("--max-tree-rss-bytes") + 1] == str(4 * gib)
+    assert command[command.index("--darwin-preflight-reserve-bytes") + 1] == str(gib)
+    assert env["PCC_BOOTSTRAP_MAX_TREE_RSS_BYTES"] == str(4 * gib)
+    assert report["limits"] == pair.limits(directory / "pair-1") == dict(
+        tree_cap_bytes=4 * gib, reserve_bytes=gib)
+    # A large host keeps the defaults and writes no record of them.
+    monkeypatch.setattr(pair, "host_limits", lambda: dict(pair.DEFAULT_LIMITS))
+    pair.measure(directory, 2)
+    assert not (directory / "pair-2/limits.json").exists()
+    assert launched[1][0][launched[1][0].index("--max-tree-rss-bytes") + 1] == str(pair.CAP)
