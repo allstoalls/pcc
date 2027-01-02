@@ -98,6 +98,8 @@ def _production_generation():
         "fit_runtime_calls": fit_calls,
         "hoist_nested_funcdefs": operation("hoist", []),
         "emit_module_str_default_cells": operation("str_default_cells"),
+        "declare_default_cells": lambda host, class_name, statement: None,
+        "define_default_cells": lambda host: None,
         "compute_vthread_may_park_callables": operation("effects", (set(), set(), set(), set())),
         "classify_vthread_park_boundaries": operation("boundaries", {}),
         "compute_bounded_int_abi_function_names": operation("bounded_int", []),
