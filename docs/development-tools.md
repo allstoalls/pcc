@@ -528,8 +528,10 @@ attempt leaves its files in place. The next attempt uses a fresh directory.
   with a next step to finish. `profile` asks for a new one. Review the linked
   `history` first. A rejected idea stays closed until its own condition holds.
   Search by mechanism and path as well. Similar work can have other names.
-- On macOS the top three operations of the queue get an exact-process sample.
-  Set `--profiles N` to change this, or use zero for timing diagnostics alone.
+- The top three operations of the queue get an exact-process sample, on macOS
+  and on Linux x86-64. The survey checks that it may sample before it starts.
+  Set `--profiles N` to change the number, or use zero for timing diagnostics
+  alone. On Linux, time in the kernel shows as `[kernel]`.
   `shared.families` classifies each self sample once by leaf name.
   `shared.symbols` shows the same weights by function. Inspect caller paths
   in the folded stacks and verify the cause in source. Never sum the views.

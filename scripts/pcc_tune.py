@@ -264,6 +264,8 @@ def scan(args):
         raise ValueError("an initial survey also requires the preceding survey")
     if previous and initial["revision"] != previous["initial"]:
         raise ValueError("campaign origin changed")
+    if args.profiles:
+        tune_survey.check_sampler()
     args.out.mkdir()
     report = tune_survey.survey(args.root.resolve(), args.archive.resolve(), args.out.resolve(),
                                args.group or DEFAULT_GROUPS, args.batches, args.repeats)
@@ -287,8 +289,6 @@ def scan(args):
     selected = line[:args.profiles]
     if args.profiles and suspect:
         selected += [x for x in now["ranking"] if x["regression"]][:1]
-    if args.profiles and sys.platform != "darwin":
-        raise ValueError("native sampling needs macOS, use --profiles 0 elsewhere")
     profiles, now["profiles"] = {}, {}
     for row in selected:
         name = row["feature"]

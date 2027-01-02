@@ -70,6 +70,8 @@ The recorded study had neither rule. Its scan cost 0.24% to 0.61% of the
 backend CPU on the blind module of each round, so today it would stop before
 the first one. Audit still checks its receipt by the rules it ran with.
 
+The study times and runs the arm64 emitter's own code, so it does not run on
+Linux and says nothing about the x86-64 backend.
 Use CPython 3.15.3, Darwin arm64 and the coordinator's process-tree guard
 with `--no-performance-lock`. The study takes the shared lock itself.
 Use an unused output directory.

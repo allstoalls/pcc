@@ -44,7 +44,9 @@ unseen application domains.
    commutative syntax shape and by normalized polynomials under all
    argument permutations. Retain all B losses. A changed strategy needs
    a new experiment and new inputs. Replay checks even losing trials.
-5. Measure on Darwin arm64 with the self backend. Emit independent stock
+5. Measure on Darwin arm64 with the self backend. The programs are arm64
+   Mach-O images, so the experiment does not run on Linux and its result
+   says nothing about the x86-64 backend. Emit independent stock
    and fixed controls, require byte identity, then execute all five arms
    in rotating and reversed order. Each function checks its own sum. The
    native scoring function must agree with the host on every distinct

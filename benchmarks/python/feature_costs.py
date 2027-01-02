@@ -201,7 +201,8 @@ def invoke(command, env, directory, timeout):
     return run.stdout, wall
 
 
-def compile_program(directory, root, archive, driver, program, timeout, *, host, libraries=(), timed=False):
+def compile_program(directory, root, archive, driver, program, timeout, *, host, libraries=(), timed=False,
+                    symbols=False):
     """Compile the same input without borrowing a module or executable cache."""
     env = user.environment(directory, root, archive, host=host)
     env.update(PCC_MODULE_OBJECT_CACHE_DIR="off", PCC_LIBRARY_LINK_CACHE_DIR="off",
@@ -210,6 +211,10 @@ def compile_program(directory, root, archive, driver, program, timeout, *, host,
     if libraries:
         env["PCC_PACKAGE_SITE"] = str(libraries[1].parent)
     image = directory / "program"
+    if symbols and sys.platform == "linux" and platform.machine() == "x86_64":
+        # Same image, but its function names come in a file beside it. A
+        # Mach-O image carries its own.
+        env["PCC_OWNED_ELF_FUNCTION_MAP_FOR"] = str(image)
     command = [*driver, "--backend=self", "--no-cache", str(program), "-o", str(image)]
     if timed:
         metrics, (_, diagnostics) = user.measure(command, env, directory, "build", timeout)
@@ -222,7 +227,7 @@ def compile_program(directory, root, archive, driver, program, timeout, *, host,
 
 
 def compare(group, names, out, root, archive, drivers, *, size, batches, repeats, timeout,
-            extension_dirs=None):
+            extension_dirs=None, symbols=False):
     out.mkdir()
     if extension_dirs:
         from benchmarks.python.capi_features import measured_sources
@@ -243,7 +248,7 @@ def compare(group, names, out, root, archive, drivers, *, size, batches, repeats
     for label, driver in drivers.items():
         image, build[label] = compile_program(
             out / label, root, archive, driver, program, timeout,
-            host=label == "pcc0", libraries=libraries,
+            host=label == "pcc0", libraries=libraries, symbols=symbols,
         )
         inputs[str(image)] = sha256_path(image)
         commands[label] = [str(image)]

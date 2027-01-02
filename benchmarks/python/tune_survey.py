@@ -13,7 +13,7 @@ import sys
 
 from benchmarks import bench_pcc_user as user
 from benchmarks.python import feature_costs as costs, feature_report
-from scripts import pcc_instruction_ratchet as instructions, pcc_optimization_trials as trials
+from scripts import linux_program, pcc_instruction_ratchet as instructions, pcc_optimization_trials as trials
 
 
 def git(*args):
@@ -38,7 +38,7 @@ def survey(root, archive, out, groups, batches, repeats):
                   settings=settings, groups={})
     for group in groups:
         print("Checking", group, flush=True)
-        data = costs.compare(group, registry[group], out / group, root, archive, drivers, **settings)
+        data = costs.compare(group, registry[group], out / group, root, archive, drivers, symbols=True, **settings)
         report["groups"][group] = data
         trials._save(out / "costs.json", report)
     if inputs != costs.measurement_inputs(root, archive, drivers) or git("rev-parse", "HEAD") != revision:
@@ -54,10 +54,36 @@ def _answers(text, feature):
     return {str(count): answer for (_, count), (answer, _) in rows.items()}
 
 
-def profile(report, out, row, destination):
-    """Measure disjoint self samples on one verified executable and one operation."""
+def check_sampler():
+    """Ask before the survey. Afterwards its minutes are spent."""
+    if sys.platform == "linux" and platform.machine() == "x86_64":
+        linux_program.check_sampling()
+    elif sys.platform != "darwin":
+        raise ValueError("sampling needs macOS or Linux on x86-64, use --profiles 0 elsewhere")
+
+
+def _sampled(image, arguments, env, destination):
+    """One launch under this system's sampler: pid, output, raw evidence and folded stacks."""
+    if sys.platform == "linux":
+        sample = destination / "startup.sample"
+        command = [*linux_program.command("sample", sample), str(image), *arguments]
+        output, _ = costs.invoke(command, env, destination, 240)
+        pid, folded = linux_program.fold(sample.read_text(), linux_program.read_functions(image))
+        return pid, output, sample, folded
     from scripts import pcc_flamegraph, pcc_profile
 
+    pid, answer, sample = pcc_profile._capture_launch(image, destination, env, 240, arguments=arguments)
+    raw = sample.read_text(errors="replace")
+    base = pcc_profile._process_load(raw, pid, image.name, checked_launch=True)
+    symbols = pcc_profile._symbols(image)
+    if not symbols:
+        raise ValueError("missing image symbols")
+    folded = pcc_flamegraph._fold(raw, image.name, symbols, base - pcc_profile._text_vmaddr(image))
+    return pid, answer[0], sample, folded
+
+
+def profile(report, out, row, destination):
+    """Measure disjoint self samples on one verified executable and one operation."""
     feature, group = row["feature"], row["group"]
     folder = out / group
     image = (folder / "pcc0/program").resolve(strict=True)
@@ -73,15 +99,9 @@ def profile(report, out, row, destination):
     args = ["64", str(batches), feature]
     env = user._program_environment(destination)
     ref, _ = costs.invoke([*costs.reference_command(group, source), *args], env, destination, 240)
-    pid, answer, sample = pcc_profile._capture_launch(image, destination, env, 240, arguments=args)
-    if _answers(ref, feature) != _answers(answer[0], feature) or trials.sha(image) != data["inputs"][str(image)]:
+    pid, answer, sample, folded = _sampled(image, args, env, destination)
+    if _answers(ref, feature) != _answers(answer, feature) or trials.sha(image) != data["inputs"][str(image)]:
         raise ValueError("profile output or program changed")
-    raw = sample.read_text(errors="replace")
-    base = pcc_profile._process_load(raw, pid, image.name, checked_launch=True)
-    symbols = pcc_profile._symbols(image)
-    if not symbols:
-        raise ValueError("missing image symbols")
-    folded = pcc_flamegraph._fold(raw, image.name, symbols, base - pcc_profile._text_vmaddr(image))
     if not sum(folded.values()):
         raise ValueError("no CPU samples")
     stacks = destination / "stacks.folded"

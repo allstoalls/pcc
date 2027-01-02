@@ -525,6 +525,20 @@ def test_compile_trials_rotate_fresh_builds_and_require_the_same_images(tmp_path
         trials.timed_builds(tmp_path, 4, compile_one, expected)
 
 
+@pytest.mark.parametrize("system, machine, symbols, named", [
+    ("linux", "x86_64", True, True), ("linux", "x86_64", False, False),
+    ("linux", "aarch64", True, False), ("darwin", "arm64", True, False)])
+def test_function_names_are_requested_for_the_exact_linux_image(tmp_path, monkeypatch, system, machine, symbols, named):
+    seen = {}
+    monkeypatch.setattr(costs.sys, "platform", system)
+    monkeypatch.setattr(costs.platform, "machine", lambda: machine)
+    monkeypatch.setattr(costs, "invoke", lambda command, env, *a: (seen.update(env), (None, 1))[1])
+    monkeypatch.setattr(costs, "check_native_linkage", lambda image: [])
+    image, _ = costs.compile_program(tmp_path / "arm", tmp_path, tmp_path / "a", ["driver"], tmp_path / "p.py", 45,
+                                     host=True, symbols=symbols)
+    assert seen.get("PCC_OWNED_ELF_FUNCTION_MAP_FOR") == (str(image) if named else None)
+
+
 def test_timed_compilation_keeps_the_uncached_command_and_matching_archive(tmp_path, monkeypatch):
     source = tmp_path / "source"
     archive = tmp_path / "runtime.a"

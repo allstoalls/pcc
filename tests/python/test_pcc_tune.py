@@ -1,6 +1,7 @@
 """A campaign starts with no proposals and follows real measured identities."""
 from copy import deepcopy
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -474,8 +475,9 @@ def test_cumulative_requires_the_same_end_points_for_distinct_workloads(monkeypa
         tune.tune_trials.cumulative([first, second])
 
 
-def test_profile_uses_the_verified_image_and_matches_profiling_answers(tmp_path, monkeypatch):
-    from scripts import pcc_profile, pcc_flamegraph
+@pytest.mark.parametrize("system", ("darwin", "linux"))
+def test_profile_uses_the_verified_image_and_matches_profiling_answers(tmp_path, monkeypatch, system):
+    from scripts import linux_program, pcc_profile, pcc_flamegraph
 
     folder = tmp_path / "g"
     image = folder / "pcc0/program"
@@ -486,8 +488,22 @@ def test_profile_uses_the_verified_image_and_matches_profiling_answers(tmp_path,
     report = survey()
     report["groups"]["g"]["inputs"].update({str(path): tune.trials.sha(path) for path in (source, image)})
     expected = "core.first 64 42 100\ncore.first 256 77 130\ncore.first 1024 111 141"
-    monkeypatch.setattr(tune.costs, "invoke", lambda *a: (expected, 100))
     answer = [expected]
+
+    def invoke(command, env, directory, timeout):
+        if "sample" not in command:
+            return expected, 100
+        # The Linux sampler runs as a command in front of the same program.
+        assert command[-4:-2] == [str(image), "64"] and command[-1] == "core.first"
+        raw = directory / "startup.sample"
+        assert str(raw) in command
+        raw.write_text(json.dumps(dict(schema=linux_program.SAMPLES, pid=1, period_ns=1, clock_ns=3, samples=3,
+                                       other_processes=0)) + "\na1;b1 3\n")
+        return answer[0], 100
+
+    monkeypatch.setattr(tune.tune_survey.sys, "platform", system)
+    monkeypatch.setattr(tune.costs, "invoke", invoke)
+    monkeypatch.setattr(linux_program, "read_functions", lambda path: [(0xa0, 0xb0, "main"), (0xb0, 0xc0, "fn")])
 
     def sample(binary, directory, env, timeout, *, arguments):
         assert binary == image and arguments[2] == "core.first"
@@ -510,6 +526,26 @@ def test_profile_uses_the_verified_image_and_matches_profiling_answers(tmp_path,
     image.write_text("replacement")
     with pytest.raises(ValueError, match="program"):
         tune.tune_survey.profile(report, tmp_path, row, tmp_path/"third")
+
+
+def test_scan_asks_for_a_sampler_before_it_measures(tmp_path, monkeypatch):
+    survey_module = tune.tune_survey
+    monkeypatch.setattr(survey_module, "survey", lambda *a: pytest.fail("measured first"))
+    args = SimpleNamespace(out=tmp_path / "out", root=tmp_path, archive=tmp_path, previous=None, initial=None,
+                           group=["g"], batches=1, repeats=3, profiles=1)
+    monkeypatch.setattr(survey_module.sys, "platform", "win32")
+    with pytest.raises(ValueError, match="sampling needs macOS or Linux on x86-64"):
+        tune.scan(args)
+
+    def refuse(*a):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(survey_module.sys, "platform", "linux")
+    monkeypatch.setattr(survey_module.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(survey_module.linux_program.events, "open_event", refuse)
+    with pytest.raises(ValueError, match="perf_event_paranoid"):
+        tune.scan(args)
+    assert not args.out.exists()
 
 
 def test_seal_binds_runtime_to_frozen_source(tmp_path, monkeypatch):
