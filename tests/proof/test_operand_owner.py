@@ -78,6 +78,8 @@ def test_the_projection_reads_the_decisions(file, old, new, term, value):
     (RECEIVER, "if not isinstance(operand, PLAIN_OPERANDS) and _name_is_stored_in(operand, expr.ident):", "if _name_is_stored_in(operand, expr.ident):"),
     (RECEIVER, '        if (sources is None or sources[0][1]\n', '        if (sources is None\n'),
     (RECEIVER, '        self._slot_call_read_operands[id(sources[0][0])] = sources[0][0]\n', ''),
+    (RECEIVER, '                cells.give_back(taken, output)\n', '                cells.give_back(taken)\n'),
+    (RECEIVER, '            self._note_operand_end(slot)\n            emptied = operand_just_emptied(self, slot)\n', '            emptied = operand_just_emptied(self, slot)\n'),
     (RECEIVER, '            if self._value_is_never_gc_object(slot) or self._slot_call_only_reads(slot):\n                continue\n            _slot,',
      '            if self._value_is_never_gc_object(slot):\n                continue\n            _slot,'),
     (ARGUMENT, "        self._last_call_arg_owned_temp = True\n        return self._gc_retain(", "        return self._gc_retain("),

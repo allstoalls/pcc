@@ -5,7 +5,8 @@ decides for a module global and for a local. ``_emit_release_owned_local_if_
 flagged`` empties a slot before a borrowed value is stored there and answers
 whether the slot still owns its object. ``name_keeps_operand`` decides which
 name's own slot an operation reads its operand from. This translator reads the
-decisions and the three answers from the source. Digests cover the rest of these
+decisions and the three answers from the source. That the cell of an operand is its
+own until the operation has read it is ``operand_cells.py``. Digests cover the rest of these
 functions, the places that act on them and the runtime's calls of a descriptor and
 of special methods, which always hold their operands. After a change there, review the
 projection and run this module with ``--locks``.

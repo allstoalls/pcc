@@ -30,7 +30,9 @@ A slot that always owns its value has no flag: it takes a reference to the new
 object before it gives up the old one (pcc/proof/owned_cells.py).
 
 That the counts are those of the runtime, that no other thread rebinds the
-name meanwhile, and that raw addresses have no count are premises.
+name meanwhile, and that raw addresses have no count are premises. That the
+compiler gives the cell of an operand to no other one while it has its object
+is ``operand_cells.py``.
 """
 from __future__ import annotations
 
