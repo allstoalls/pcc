@@ -145,6 +145,40 @@ def test_a_cell_that_is_only_read_has_no_second_owner():
         operand_cells.check_reused_cell(Host, _Cell())
 
 
+def test_each_constant_has_a_place_of_its_own(tmp_path, monkeypatch):
+    once = _places(tmp_path, monkeypatch, "    f(*(1,), *(1,))\n")
+    assert _places(tmp_path, monkeypatch, "    f(*(1,), *(2, 3))\n") == once + 1
+
+
+CONSTANTS = '''
+def f(a, b=2, *items, c=3, **extras):
+    return a, b, items, c, extras
+
+
+class K:
+    def m(self, *items):
+        return items
+
+    def __getitem__(self, key):
+        return key
+
+    def __setitem__(self, key, value):
+        self.last = key, value
+
+
+def operations(k, d, less):
+    k[(1, 2)] = (3,)
+    d[(1,)] = (2, 3)
+    print(k.last, d, k[(1,)], d[(1,)], (1,) in d, (2, 3) in d)
+    print(less < (2, 3), (1,) < less, (1,) + less + (4, 5), less == (1, 2), (1, 2) == less)
+    print(f(*(1,), *(2, 4, 5), c=3, extra=6), f(*(1,), *(1,)), f(*("a", None), *(True, 1), *(1, True), *(1.5, -0.0), *(0.0,)))
+    print(k.m(*(1,), *(2, 3), *()), k.m((1,), (2, 3)), {**{(1,): (2,)}, **{(3,): (4, (5,))}})
+
+
+operations(K(), {}, (1, 2))
+'''
+
+
 PROGRAM = '''
 import collections, traceback
 
@@ -322,3 +356,9 @@ def test_values_leave_when_they_did(tmp_path, monkeypatch, python_program_compil
     monkeypatch.setenv("PCC_CHECK_OPERAND_CELLS", "1")
     printed = assert_same_as_cpython(tmp_path, {"main.py": PROGRAM}, python_program_compiler, pcc_runtime_archive)
     assert "name 'given' is not defined" in printed and "noisy" in printed
+
+
+@pytest.mark.integration
+def test_constant_operands_keep_their_values(tmp_path, python_program_compiler, pcc_runtime_archive):
+    printed = assert_same_as_cpython(tmp_path, {"main.py": CONSTANTS}, python_program_compiler, pcc_runtime_archive)
+    assert "(1, 2, (4, 5), 3, {'extra': 6})" in printed

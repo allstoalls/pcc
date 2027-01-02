@@ -42,7 +42,7 @@ from pcc.frontends.python.py_ast import (
 )
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.call_resolution_lowering import _static_default_literal
-from pcc.frontends.python.codegen.constant_tuples import constant_tuple
+from pcc.frontends.python.codegen.constant_tuples import constant_key, constant_tuple
 from pcc.frontends.python.codegen.class_body_scope import class_frame_follows
 from pcc.frontends.python.codegen.class_model_lowering import _class_type_like
 from pcc.frontends.python.codegen.name_lowering import check_class_bound
@@ -1458,9 +1458,7 @@ class CallObjectLoweringMixin:
             if constant is not None:
                 # The place of one constant never has another word, so all its
                 # uses in a function have that place.
-                slot = shared_place(
-                    self, (type(expr).__name__, getattr(expr, "value", None)), _CSTR, label + ".constant",
-                )
+                slot = shared_place(self, constant_key(self, expr), _CSTR, label + ".constant")
                 self.builder.store(constant, slot)
                 self._slot_call_read_operands[id(slot)] = slot
                 return slot
