@@ -382,6 +382,10 @@ def _align_to(value: int, alignment: int) -> int:
     return ((value + alignment - 1) // alignment) * alignment
 
 
+# The name of a literal struct type without padding, ``<{ ... }>``.
+PACKED_STRUCT = "<{}>"
+
+
 @dataclass(frozen=True)
 class TypeDesc:
     kind: str
@@ -410,8 +414,9 @@ class TypeDesc:
             size = _align_to(elem.slot_size, alignment) * self.count
             extended = int(elem.contains_storage_only_float)
         else:
+            packed = self.name == PACKED_STRUCT
             for member in self.fields:
-                member_align = member.align
+                member_align = 1 if packed else member.align
                 size = _align_to(size, member_align) + member.slot_size
                 if member_align > alignment:
                     alignment = member_align
@@ -583,8 +588,9 @@ class TypeDesc:
                 f"struct field index {index} out of range for {self.describe()}"
             )
         offset = 0
+        packed = self.name == PACKED_STRUCT
         for field_index, member in enumerate(self.fields):
-            offset = _align_to(offset, member.align)
+            offset = _align_to(offset, 1 if packed else member.align)
             if field_index == index:
                 return offset
             offset += member.slot_size

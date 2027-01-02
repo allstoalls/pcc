@@ -4,14 +4,16 @@ The mixin consumes type, layout, signedness, and conversion policy through the
 CCodeGenerator facade; it does not define those shared policies.
 """
 
-import struct
-
 from pcc.frontends.c.c_character_literals import c_string_units
+from pcc.backend.wide_float import llvm_float_literal
 from pcc.ir.compat import ir_c as ir
 
 from pcc.frontends.c.codegen.c_complex_lowering import ComplexInitializerError
 from pcc.frontends.c.codegen.c_declaration_state import CodegenError
+from pcc.frontends.c.codegen.c_float_constants import ConstFloatValue
 from pcc.frontends.c.codegen.c_layout import BitFieldRef
+from pcc.frontends.c.codegen.c_layout import floating_ir_width
+from pcc.frontends.c.codegen.c_layout import ir_body_align
 from pcc.frontends.c.codegen.c_layout import is_complex_ir_type
 from pcc.frontends.c.codegen.c_layout import is_struct_ir_type as _is_struct_ir_type
 from pcc.frontends.c.codegen.c_types import int8_t, int64_t, voidptr_t
@@ -42,6 +44,14 @@ class _PlacedInitList(c_ast.InitList):
 
 class _UnionMember(c_ast.Constant):
     """The index of the union member that a resolved initializer list sets."""
+
+
+class _AddressByte:
+    """One byte of an address in a static object. Only the linker knows its value."""
+
+    def __init__(self, address, index):
+        self.address = address
+        self.index = index
 
 
 class CInitializerLoweringMixin:
@@ -117,7 +127,7 @@ class CInitializerLoweringMixin:
             ir_type,
             self.module.get_unique_name("compoundlit"),
         )
-        gv.initializer = self._build_const_init(init_node, ir_type, gv)
+        self._define_static_initializer(gv, init_node, ir_type)
         gv.linkage = "internal"
         self._global_compound_literal_cache[cache_key] = gv
         return gv
@@ -531,6 +541,22 @@ class CInitializerLoweringMixin:
 
         return False
 
+    def _compound_literal_operand(self, node, ir_type):
+        """What a compound literal gives an object of ``ir_type`` that it initializes.
+
+        An aggregate takes over its list. A scalar takes the literal's value:
+        the address of an array's first element, or the converted initializer
+        of a scalar (C11 6.5.2.5, 6.3.2.1p3).
+        """
+        if not isinstance(node, c_ast.CompoundLiteral):
+            return node
+        if not isinstance(ir_type, (ir.IntType, ir.PointerType)) and not self._is_floating_ir_type(ir_type):
+            return node.init
+        if isinstance(self._compound_literal_ir_type(node.type.type, node.init), ir.ArrayType):
+            return node
+        scalar = self._scalar_init_node(node.init)
+        return node.init if scalar is None else c_ast.Cast(node.type, scalar, node.coord)
+
     def _normalize_initializer_for_type(self, init_node, ir_type):
         if self._is_array_string_initializer(init_node, ir_type):
             return init_node
@@ -538,7 +564,7 @@ class CInitializerLoweringMixin:
         if isinstance(init_node, c_ast.CompoundLiteral):
             if self._initializer_expr_matches_type(init_node, ir_type):
                 return init_node
-            init_node = init_node.init
+            init_node = self._compound_literal_operand(init_node, ir_type)
 
         if not isinstance(init_node, c_ast.InitList):
             if (
@@ -735,6 +761,7 @@ class CInitializerLoweringMixin:
             return None
 
     def _build_pointer_const(self, init_node, ir_type):
+        init_node = self._compound_literal_operand(init_node, ir_type)
         if isinstance(init_node, c_ast.InitList):
             if init_node.exprs:
                 return self._build_pointer_const(init_node.exprs[0], ir_type)
@@ -771,7 +798,7 @@ class CInitializerLoweringMixin:
                         return sym
                     return None
             if isinstance(sym, ir.GlobalVariable):
-                if isinstance(sym.value_type, ir.ArrayType):
+                if isinstance(sym.type.pointee, ir.ArrayType):
                     return self._const_pointer_to_first_elem(sym, ir_type)
                 if sym.type == ir_type:
                     return sym
@@ -824,41 +851,121 @@ class CInitializerLoweringMixin:
             )
         ]
 
-    def _split_int_constant_to_bytes(self, int_const, byte_width):
-        if byte_width <= 0:
-            return []
+    def _address_bytes(self, value):
+        """The bytes of a static pointer, or of an integer that holds an address."""
+        size = self._ir_type_size(value.type)
+        if isinstance(value, ir.Constant):
+            return self._zero_bytes(size)
+        if str(value).startswith("inttoptr (i64 "):
+            return self._const_int_to_bytes(int(str(value).split()[2]), size)
+        return [_AddressByte(value, index) for index in range(size)]
 
-        raw_const = getattr(int_const, "constant", None)
-        if isinstance(raw_const, int):
-            return self._const_int_to_bytes(raw_const, byte_width)
+    def _whole_address(self, piece):
+        """The address these bytes are, or None when they are not exactly one address."""
+        first = piece[0] if piece else None
+        if not isinstance(first, _AddressByte) or len(piece) != self._ir_type_size(first.address.type):
+            return None
+        for index, byte in enumerate(piece):
+            if not isinstance(byte, _AddressByte) or byte.address is not first.address or byte.index != index:
+                return None
+        return first.address
 
-        int_bits = byte_width * 8
-        if int_const.type.width != int_bits:
-            if int_const.type.width < int_bits:
-                int_const = int_const.zext(ir.IntType(int_bits))
-            else:
-                int_const = int_const.trunc(ir.IntType(int_bits))
+    def _bytes_constant(self, raw, ir_type):
+        """The constant of a union or byte-backed record that has these bytes.
 
-        byte_values = []
-        for i in range(byte_width):
-            shift_bits = 8 * (i if self._is_little_endian() else (byte_width - 1 - i))
-            part = int_const
-            if shift_bits:
-                part = part.lshr(ir.Constant(part.type, shift_bits))
-            if part.type.width != 8:
-                part = part.trunc(int8_t)
-            byte_values.append(part)
-        return byte_values
+        An address that fills a pointer-wide integer of the IR type is a
+        ``ptrtoint`` there. Any other address has no place in the type, so that
+        the constant gets a struct type of its own with the same layout.
+        """
+        values = []
+        offset = 0
+        for member_type in ir_type.elements:
+            size = self._ir_type_size(member_type)
+            piece = raw[offset : offset + size]
+            offset += size
+            if isinstance(member_type, ir.IntType):
+                address = self._whole_address(piece)
+                if address is not None:
+                    values.append(self._address_as_integer(address, member_type))
+                elif any(isinstance(byte, _AddressByte) for byte in piece):
+                    return self._address_image(raw)
+                else:
+                    values.append(self._bytes_to_int_constant(piece, member_type))
+                continue
+            if any(isinstance(byte, _AddressByte) for byte in piece):
+                return self._address_image(raw)
+            values.append(ir.Constant(member_type, piece))
+        return ir.Constant(ir_type, values)
 
-    def _pointer_const_to_bytes(self, ptr_const):
-        if (
-            isinstance(ptr_const, ir.Constant)
-            and getattr(ptr_const, "constant", None) is None
-        ):
-            return self._zero_bytes(self._ir_type_size(ptr_const.type))
-        return self._split_int_constant_to_bytes(
-            ptr_const.ptrtoint(int64_t), self._ir_type_size(ptr_const.type)
+    def _address_as_integer(self, address, int_type):
+        if address.type == int_type:
+            return address
+        return ir.Value(
+            int_type,
+            "ptrtoint (" + str(address.type) + " " + str(address) + " to " + str(int_type) + ")",
         )
+
+    def _address_image(self, raw):
+        """These bytes as a packed struct, with an element for every address in them."""
+        types, values = [], []
+        offset = 0
+        while offset < len(raw):
+            end = offset
+            while end < len(raw) and not isinstance(raw[end], _AddressByte):
+                end += 1
+            if end > offset:
+                data = bytearray(self._raw_bytes_to_unsigned_int([byte]) for byte in raw[offset:end])
+                types.append(ir.ArrayType(int8_t, end - offset))
+                values.append(ir.Constant(types[-1], data))
+                offset = end
+                continue
+            end = offset + self._ir_type_size(raw[offset].address.type)
+            address = self._whole_address(raw[offset:end])
+            if address is None:
+                raise ValueError("a static initializer holds a part of an address")
+            types.append(address.type)
+            values.append(address)
+            offset = end
+        return self._static_image(types, values)
+
+    def _static_image(self, types, values):
+        """A constant whose packed struct type states every offset and replaces a declared type."""
+        image_type = ir.LiteralStructType(types, packed=True)
+        image_type.static_image = True
+        return ir.Constant(image_type, values)
+
+    def _aggregate_constant(self, ir_type, values):
+        """The constant of an array or struct type with these element values.
+
+        An element that is an address image does not have its declared type.
+        The constant is then an image too, with the declared offsets.
+        """
+        if not any(getattr(value.type, "static_image", False) for value in values):
+            return ir.Constant(ir_type, values)
+        if isinstance(ir_type, ir.ArrayType):
+            element_types = [ir_type.element] * len(values)
+            shape = str(values[0].type)
+            if all(str(value.type) == shape for value in values):
+                image_type = ir.ArrayType(values[0].type, len(values))
+                image_type.static_image = True
+                return ir.Constant(image_type, values)
+        else:
+            element_types = ir_type.elements
+        types, placed = [], []
+        offset = 0
+        for element_type, value in zip(element_types, values):
+            start = self._align_up(offset, ir_body_align(element_type))
+            if start > offset:
+                types.append(ir.ArrayType(int8_t, start - offset))
+                placed.append(self._zero_initializer(types[-1]))
+            types.append(value.type)
+            placed.append(value)
+            offset = start + self._ir_type_size(element_type)
+        size = self._ir_type_size(ir_type)
+        if size > offset:
+            types.append(ir.ArrayType(int8_t, size - offset))
+            placed.append(self._zero_initializer(types[-1]))
+        return self._static_image(types, placed)
 
     def _bytes_to_int_constant(self, byte_values, int_type):
         byte_width = int_type.width // 8
@@ -869,9 +976,9 @@ class CInitializerLoweringMixin:
         result = 0
         for i, byte_val in enumerate(values):
             shift_bits = 8 * (i if self._is_little_endian() else (byte_width - 1 - i))
-            raw = getattr(byte_val, "constant", getattr(byte_val, "value", 0))
+            raw = getattr(byte_val, "constant", getattr(byte_val, "value", None))
             if not isinstance(raw, int):
-                raw = 0
+                raise ValueError("a static initializer holds a part of an address")
             result |= (raw & 0xFF) << shift_bits
 
         bits = int_type.width
@@ -887,9 +994,9 @@ class CInitializerLoweringMixin:
         width = len(byte_values)
         for i, byte_val in enumerate(byte_values):
             shift_bits = 8 * (i if self._is_little_endian() else (width - 1 - i))
-            raw = getattr(byte_val, "constant", getattr(byte_val, "value", 0))
+            raw = getattr(byte_val, "constant", getattr(byte_val, "value", None))
             if not isinstance(raw, int):
-                raw = 0
+                raise ValueError("a static initializer holds a part of an address")
             result |= (raw & 0xFF) << shift_bits
         return result
 
@@ -898,9 +1005,43 @@ class CInitializerLoweringMixin:
         value = self._eval_const_numeric(node)
         return int(value != 0 if ir_type.width == 1 else value)
 
+    def _exact_arithmetic_constant(self, node):
+        """An arithmetic constant at the precision of its own C type: an int or a ``ConstFloatValue``."""
+        if isinstance(node, c_ast.Constant) and node.type in ("float", "double", "long double"):
+            return ConstFloatValue.parse(
+                node.value.rstrip("fFlL"), floating_ir_width(self._float_literal_ir_type(node.value)))
+        if isinstance(node, c_ast.UnaryOp) and node.op in ("+", "-"):
+            value = self._exact_arithmetic_constant(node.expr)
+            if isinstance(value, ConstFloatValue):
+                return value if node.op == "+" else -value
+        elif isinstance(node, c_ast.BinaryOp) and node.op in ("+", "-", "*", "/"):
+            left = self._exact_arithmetic_constant(node.left)
+            right = self._exact_arithmetic_constant(node.right)
+            if isinstance(left, ConstFloatValue):
+                return left.binary(node.op, right)
+            if isinstance(right, ConstFloatValue):
+                return ConstFloatValue.convert(left, right.width).binary(node.op, right)
+        elif isinstance(node, c_ast.TernaryOp):
+            return self._exact_arithmetic_constant(
+                node.iftrue if self._eval_const_numeric(node.cond) else node.iffalse)
+        elif isinstance(node, c_ast.Cast):
+            target = self._resolve_ast_type(node.to_type.type)
+            if self._is_wide_floating_type(target):
+                return ConstFloatValue.convert(
+                    self._exact_arithmetic_constant(node.expr), floating_ir_width(target))
+        value = self._eval_const_numeric(node)
+        return ConstFloatValue.convert(value, 64) if isinstance(value, float) else value
+
+    @staticmethod
+    def _is_wide_floating_type(ir_type):
+        return str(ir_type) in ("x86_fp80", "fp128")
+
+    def _floating_constant_number(self, scalar_node, ir_type):
+        """A scalar initializer converted to the floating type it initializes."""
+        return ConstFloatValue.convert(self._exact_arithmetic_constant(scalar_node), floating_ir_width(ir_type))
+
     def _const_init_bytes(self, init_node, ir_type):
-        if isinstance(init_node, c_ast.CompoundLiteral):
-            init_node = init_node.init
+        init_node = self._compound_literal_operand(init_node, ir_type)
         size = self._ir_type_size(ir_type)
         if init_node is None:
             return self._zero_bytes(size)
@@ -925,38 +1066,31 @@ class CInitializerLoweringMixin:
         if isinstance(ir_type, ir.PointerType):
             ptr_const = self._build_pointer_const(init_node, ir_type)
             if ptr_const is None:
-                return self._zero_bytes(size)
-            return self._pointer_const_to_bytes(ptr_const)
+                raise ValueError("pointer initializer is not a compile-time constant")
+            return self._address_bytes(ptr_const)
 
         if is_complex_ir_type(ir_type):
             return self._const_complex_bytes(init_node, ir_type)
 
-        if self._is_floating_ir_type(ir_type):
-            try:
-                scalar_node = self._scalar_init_node(init_node)
-                if scalar_node is None:
-                    value = 0.0
-                elif isinstance(scalar_node, c_ast.Constant):
-                    try:
-                        value = self._parse_float_constant(scalar_node.value)
-                    except ValueError:
-                        value = float(self._eval_const_numeric(scalar_node))
-                else:
-                    value = float(self._eval_const_numeric(scalar_node))
-                fmt = "d" if isinstance(ir_type, ir.DoubleType) else "f"
-                packed = struct.pack(
-                    ("<" if self._is_little_endian() else ">") + fmt,
-                    value,
-                )
-                return [ir.Constant(int8_t, b) for b in packed]
-            except Exception:
+        if self._is_floating_ir_type(ir_type) or self._is_wide_floating_type(ir_type):
+            scalar_node = self._scalar_init_node(init_node)
+            if scalar_node is None:
                 return self._zero_bytes(size)
+            number = self._floating_constant_number(scalar_node, ir_type)
+            return self._const_int_to_bytes(number.bits, size)
 
         if isinstance(ir_type, ir.IntType):
             scalar_node = self._scalar_init_node(init_node)
             if scalar_node is None:
                 return self._zero_bytes(size)
-            return self._const_int_to_bytes(self._integer_constant_value(scalar_node, ir_type), size)
+            try:
+                value = self._integer_constant_value(scalar_node, ir_type)
+            except Exception:
+                address = self._int_address_const_init(scalar_node, ir_type)
+                if address is None:
+                    raise
+                return self._address_bytes(address)
+            return self._const_int_to_bytes(value, size)
 
         if isinstance(ir_type, ir.ArrayType):
             if isinstance(init_node, c_ast.InitList):
@@ -967,7 +1101,8 @@ class CInitializerLoweringMixin:
                     data.extend([0] * (ir_type.count - len(data)))
                 else:
                     data = data[: ir_type.count]
-                return [ir.Constant(ir_type.element, v) for v in data]
+                width = self._ir_type_size(ir_type.element)
+                return [byte for unit in data for byte in self._const_int_to_bytes(unit, width)]
 
             if isinstance(init_node, c_ast.InitList):
                 values = []
@@ -977,13 +1112,13 @@ class CInitializerLoweringMixin:
                     values.extend(self._const_init_bytes(expr, ir_type.element))
                 return values
 
-            return self._zero_bytes(size)
+            raise ValueError("array initializer is not a compile-time constant")
 
         if _is_struct_ir_type(ir_type):
             if getattr(ir_type, "has_custom_layout", False):
                 raw = self._zero_bytes(size)
                 if not isinstance(init_node, c_ast.InitList):
-                    return raw
+                    raise ValueError("record initializer is not a compile-time constant")
                 init_node = self._normalize_initializer_for_type(init_node, ir_type)
 
                 exprs = self._ordered_struct_init_exprs(init_node, ir_type)
@@ -996,10 +1131,7 @@ class CInitializerLoweringMixin:
                         scalar_node = self._scalar_init_node(expr)
                         if scalar_node is None:
                             continue
-                        try:
-                            field_value = self._integer_constant_value(scalar_node, layout.semantic_ir_type)
-                        except Exception:
-                            continue
+                        field_value = self._integer_constant_value(scalar_node, layout.semantic_ir_type)
                         storage_size = layout.storage_span or self._ir_type_size(layout.storage_ir_type)
                         start = layout.storage_byte_offset
                         current = self._raw_bytes_to_unsigned_int(
@@ -1025,7 +1157,7 @@ class CInitializerLoweringMixin:
 
             raw = self._zero_bytes(size)
             if not isinstance(init_node, c_ast.InitList):
-                return raw
+                raise ValueError("record initializer is not a compile-time constant")
             init_node = self._normalize_initializer_for_type(init_node, ir_type)
 
             exprs = self._ordered_struct_init_exprs(init_node, ir_type)
@@ -1040,56 +1172,7 @@ class CInitializerLoweringMixin:
                 offset += field_size
             return raw
 
-        scalar_node = self._scalar_init_node(init_node)
-        if scalar_node is None:
-            return self._zero_bytes(size)
-        try:
-            return self._const_int_to_bytes(self._integer_constant_value(scalar_node, ir_type), size)
-        except Exception:
-            return self._zero_bytes(size)
-
-    def _union_address_const_init(self, init_node, ir_type):
-        """A static union whose initialized member holds an address.
-
-        pcc gives a union the IR type {intN, [i8 x pad]}, and the byte path
-        below has no byte value for an address, so it stored 0 where C stores
-        the address (C11 6.7.9p10 and p17).  When the member is a pointer that
-        fills the integer head, the head becomes a ptrtoint of the address.
-        Returns None for every other initializer, which the byte path keeps.
-        """
-        elements = getattr(ir_type, "elements", None) or []
-        if not elements:
-            return None
-        head_type = elements[0]
-        if not isinstance(head_type, ir.IntType) or head_type.width != 64:
-            return None
-        try:
-            normalized = self._normalize_initializer_for_type(init_node, ir_type)
-            field_index, member_type, member_init = self._select_union_initializer(
-                normalized, ir_type
-            )
-        except Exception:
-            return None
-        if field_index is None or not isinstance(member_type, ir.PointerType):
-            return None
-        scalar = self._scalar_init_node(member_init)
-        if scalar is None:
-            return None
-        address = self._build_pointer_const(scalar, member_type)
-        if address is None or isinstance(address, ir.Constant):
-            # NULL, or an integer made a pointer: the byte path has its value.
-            return None
-        if not str(address).startswith(("@", "getelementptr", "bitcast")):
-            return None
-        head = ir.Value(
-            head_type,
-            "ptrtoint (" + str(address.type) + " " + str(address) + " to "
-            + str(head_type) + ")",
-        )
-        fields = [head]
-        for tail_type in elements[1:]:
-            fields.append(self._zero_initializer(tail_type))
-        return ir.Constant(ir_type, fields)
+        raise ValueError("a static object of type " + str(ir_type) + " has no byte form")
 
     def _int_address_operand(self, node):
         """(address, byte offset) for an integer expression made from an
@@ -1196,8 +1279,7 @@ class CInitializerLoweringMixin:
         if init_node is None:
             return self._zero_initializer(ir_type)
 
-        if isinstance(init_node, c_ast.CompoundLiteral):
-            init_node = init_node.init
+        init_node = self._compound_literal_operand(init_node, ir_type)
         if (isinstance(init_node, c_ast.FuncCall) and isinstance(init_node.name, c_ast.ID)
                 and init_node.name.name == "__builtin_pcc_initializer_address"):
             return self._initializer_address(storage, path, ir_type, init_node)
@@ -1206,28 +1288,7 @@ class CInitializerLoweringMixin:
             return self._const_complex_initializer(init_node, ir_type)
 
         if getattr(ir_type, "is_union", False):
-            address_init = self._union_address_const_init(init_node, ir_type)
-            if address_init is not None:
-                return address_init
-            try:
-                init_node = self._normalize_initializer_for_type(init_node, ir_type)
-                raw = self._const_init_bytes(init_node, ir_type)
-                fields = []
-                head_type = ir_type.elements[0]
-                if not isinstance(head_type, ir.IntType):
-                    return self._zero_initializer(ir_type)
-                head_size = self._ir_type_size(head_type)
-                fields.append(self._bytes_to_int_constant(raw[:head_size], head_type))
-                if len(ir_type.elements) > 1:
-                    tail_type = ir_type.elements[1]
-                    tail_size = self._ir_type_size(tail_type)
-                    tail_bytes = raw[head_size : head_size + tail_size]
-                    fields.append(ir.Constant(tail_type, tail_bytes))
-                return ir.Constant(ir_type, fields)
-            except (ComplexInitializerError, DesignatorError):
-                raise
-            except Exception:
-                return self._zero_initializer(ir_type)
+            return self._bytes_constant(self._const_init_bytes(init_node, ir_type), ir_type)
 
         if isinstance(ir_type, ir.PointerType):
             ptr_const = self._build_pointer_const(init_node, ir_type)
@@ -1235,16 +1296,15 @@ class CInitializerLoweringMixin:
                 return ptr_const
             raise ValueError("pointer initializer is not a compile-time constant")
 
-        if self._is_floating_ir_type(ir_type):
+        if self._is_floating_ir_type(ir_type) or self._is_wide_floating_type(ir_type):
             try:
                 scalar_node = self._scalar_init_node(init_node)
                 if scalar_node is None:
                     return self._zero_initializer(ir_type)
+                if self._is_wide_floating_type(ir_type):
+                    number = self._floating_constant_number(scalar_node, ir_type)
+                    return ir.Constant(ir_type, llvm_float_literal(number.bits, number.width))
                 if isinstance(scalar_node, c_ast.Constant):
-                    if (isinstance(ir_type, ir.X86FP80Type)
-                            and scalar_node.type in ("float", "double", "long double")
-                            and isinstance(self._float_literal_ir_type(scalar_node.value), ir.X86FP80Type)):
-                        return ir.Constant(ir_type, scalar_node.value)
                     try:
                         value = self._parse_float_constant(scalar_node.value)
                     except ValueError:
@@ -1266,14 +1326,11 @@ class CInitializerLoweringMixin:
                     data.extend([0] * (ir_type.count - len(data)))
                 else:
                     data = data[: ir_type.count]
-                try:
-                    if self._is_wide_string_constant(init_node):
-                        return ir.Constant(
-                            ir_type, [ir.Constant(ir_type.element, v) for v in data]
-                        )
-                    return ir.Constant(ir_type, data)
-                except Exception:
-                    return self._zero_initializer(ir_type)
+                if self._is_wide_string_constant(init_node):
+                    return ir.Constant(
+                        ir_type, [ir.Constant(ir_type.element, v) for v in data]
+                    )
+                return ir.Constant(ir_type, data)
 
             if isinstance(init_node, c_ast.InitList):
                 values = []
@@ -1281,109 +1338,26 @@ class CInitializerLoweringMixin:
                 for i in range(ir_type.count):
                     expr = ordered_exprs[i] if i < len(ordered_exprs) else None
                     values.append(self._build_const_init(expr, ir_type.element, storage, path + (i,)))
-                try:
-                    return ir.Constant(ir_type, values)
-                except Exception:
-                    return self._zero_initializer(ir_type)
+                return self._aggregate_constant(ir_type, values)
 
-            return self._zero_initializer(ir_type)
+            raise ValueError("array initializer is not a compile-time constant")
 
         if _is_struct_ir_type(ir_type):
-            if getattr(ir_type, "has_custom_layout", False):
-                try:
-                    if isinstance(init_node, c_ast.InitList):
-                        init_node = self._normalize_initializer_for_type(
-                            init_node, ir_type
-                        )
-                    storage_segments = getattr(ir_type, "storage_segments", None)
-                    if storage_segments is None:
-                        raw = self._const_init_bytes(init_node, ir_type)
-                        values = []
-                        offset = 0
-                        for member_type in ir_type.elements:
-                            field_size = self._ir_type_size(member_type)
-                            field_bytes = raw[offset : offset + field_size]
-                            if isinstance(member_type, ir.IntType):
-                                values.append(
-                                    self._bytes_to_int_constant(
-                                        field_bytes, member_type
-                                    )
-                                )
-                            elif (
-                                isinstance(member_type, ir.ArrayType)
-                                and isinstance(member_type.element, ir.IntType)
-                                and member_type.element.width == 8
-                            ):
-                                values.append(ir.Constant(member_type, field_bytes))
-                            else:
-                                values.append(self._zero_initializer(member_type))
-                            offset += field_size
-                        return ir.Constant(ir_type, values)
-                    values = []
-                    exprs = (
-                        self._ordered_struct_init_exprs(init_node, ir_type)
-                        if isinstance(init_node, c_ast.InitList)
-                        else []
-                    )
-                    field_layouts_by_index = getattr(
-                        ir_type, "field_layouts_by_index", None
-                    ) or []
-                    for segment in storage_segments:
-                        member_type = segment.ir_type
-                        if segment.kind == "padding":
-                            values.append(self._zero_initializer(member_type))
-                            continue
-                        if segment.kind == "field":
-                            expr = None
-                            if segment.field_index is not None and segment.field_index < len(exprs):
-                                expr = exprs[segment.field_index]
-                            values.append(self._build_const_init(
-                                expr, member_type, storage, path + (segment.field_index,),
-                            ))
-                            continue
-
-                        storage_size = self._ir_type_size(member_type)
-                        current = 0
-                        for field_index in segment.bitfield_indices:
-                            if field_index >= len(exprs):
-                                continue
-                            expr = exprs[field_index]
-                            if expr is None:
-                                continue
-                            scalar_node = self._scalar_init_node(expr)
-                            if scalar_node is None:
-                                continue
-                            layout = field_layouts_by_index[field_index]
-                            try:
-                                field_value = self._integer_constant_value(scalar_node, layout.semantic_ir_type)
-                            except Exception:
-                                continue
-                            # The field's own unit may start inside the segment.
-                            shift = (layout.storage_byte_offset - segment.byte_offset) * 8 + layout.bit_offset
-                            current |= (field_value & self._bitfield_mask(layout.bit_width)) << shift
-                        values.append(
-                            self._bytes_to_int_constant(
-                                self._const_int_to_bytes(current, storage_size),
-                                member_type,
-                            )
-                        )
-                    return ir.Constant(ir_type, values)
-                except (ComplexInitializerError, DesignatorError):
-                    raise
-                except Exception:
-                    return self._zero_initializer(ir_type)
-            if isinstance(init_node, c_ast.InitList):
-                init_node = self._normalize_initializer_for_type(init_node, ir_type)
-                exprs = self._ordered_struct_init_exprs(init_node, ir_type)
-                values = []
-                for i, member_type in enumerate(ir_type.elements):
-                    expr = exprs[i] if i < len(exprs) else None
-                    values.append(self._build_const_init(expr, member_type, storage, path + (i,)))
-                try:
-                    return ir.Constant(ir_type, values)
-                except Exception:
-                    return self._zero_initializer(ir_type)
-            return self._zero_initializer(ir_type)
+            if not isinstance(init_node, c_ast.InitList):
+                raise ValueError("record initializer is not a compile-time constant")
+            segments = getattr(ir_type, "storage_segments", None)
+            if segments is None and getattr(ir_type, "has_custom_layout", False):
+                return self._bytes_constant(self._const_init_bytes(init_node, ir_type), ir_type)
+            init_node = self._normalize_initializer_for_type(init_node, ir_type)
+            exprs = self._ordered_struct_init_exprs(init_node, ir_type)
+            if segments is not None:
+                values = [self._segment_constant(segment, exprs, ir_type, storage, path) for segment in segments]
+                return self._aggregate_constant(ir_type, values)
+            values = []
+            for i, member_type in enumerate(ir_type.elements):
+                expr = exprs[i] if i < len(exprs) else None
+                values.append(self._build_const_init(expr, member_type, storage, path + (i,)))
+            return self._aggregate_constant(ir_type, values)
 
         if isinstance(init_node, c_ast.InitList):
             if init_node.exprs:
@@ -1402,6 +1376,27 @@ class CInitializerLoweringMixin:
             raise ValueError(
                 "initializer is not a compile-time constant"
             ) from exc
+
+    def _segment_constant(self, segment, exprs, ir_type, storage, path):
+        """One storage segment of a record: padding, a field or a unit of bit-fields."""
+        if segment.kind == "padding":
+            return self._zero_initializer(segment.ir_type)
+        if segment.kind == "field":
+            index = segment.field_index
+            expr = exprs[index] if index < len(exprs) else None
+            return self._build_const_init(expr, segment.ir_type, storage, path + (index,))
+        unit = 0
+        for index in segment.bitfield_indices:
+            scalar_node = self._scalar_init_node(exprs[index]) if index < len(exprs) else None
+            if scalar_node is None:
+                continue
+            layout = ir_type.field_layouts_by_index[index]
+            value = self._integer_constant_value(scalar_node, layout.semantic_ir_type)
+            # The field's own unit may start inside the segment.
+            shift = (layout.storage_byte_offset - segment.byte_offset) * 8 + layout.bit_offset
+            unit |= (value & self._bitfield_mask(layout.bit_width)) << shift
+        size = self._ir_type_size(segment.ir_type)
+        return self._bytes_to_int_constant(self._const_int_to_bytes(unit, size), segment.ir_type)
 
     def _flexible_array_initializer(self, init_node, ir_type, storage):
         """A static object's initializer when it fills a flexible array member.
@@ -1443,22 +1438,26 @@ class CInitializerLoweringMixin:
         widened = ir.LiteralStructType(
             members[:-1] + [tail_type], packed=getattr(ir_type, "packed", False)
         )
-        return ir.Constant(widened, values)
+        return self._aggregate_constant(widened, values)
 
     def _define_static_initializer(self, gv, init_node, ir_type):
         """Set a static object's constant initializer.
 
-        An initializer that fills a flexible array member widens the object:
-        the global's storage type becomes the widened struct.  Its pointer
-        type and the name's binding keep the declared struct, whose members
-        sit at the same offsets.
+        An initializer that fills a flexible array member widens the object,
+        and one with an address inside a union or byte-backed record is an
+        image of it: the global's storage type becomes the type of the
+        constant.  Its pointer type and the name's binding keep the declared
+        type, whose members sit at the same offsets.
         """
-        widened = self._flexible_array_initializer(init_node, ir_type, gv)
-        if widened is None:
-            gv.initializer = self._build_const_init(init_node, ir_type, gv)
-            return
-        gv.value_type = widened.type
-        gv.initializer = widened
+        constant = self._flexible_array_initializer(init_node, ir_type, gv)
+        if constant is not None:
+            gv.value_type = constant.type
+        else:
+            constant = self._build_const_init(init_node, ir_type, gv)
+        if getattr(constant.type, "static_image", False):
+            gv.value_type = constant.type
+            gv.align = max(gv.align or 1, self._ir_type_align(ir_type))
+        gv.initializer = constant
 
     def _is_constant_table(self, init_node):
         """Whether a local array's initializer is a list of at least 16
@@ -1516,8 +1515,7 @@ class CInitializerLoweringMixin:
         if dest_ptr is None or init_node is None:
             return
 
-        if isinstance(init_node, c_ast.CompoundLiteral):
-            init_node = init_node.init
+        init_node = self._compound_literal_operand(init_node, target_type)
 
         if isinstance(target_type, ir.ArrayType):
             if isinstance(init_node, c_ast.InitList):

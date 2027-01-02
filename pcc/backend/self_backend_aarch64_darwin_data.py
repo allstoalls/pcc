@@ -13,6 +13,7 @@ from .macho_spec import ASM_BLOCK_SECTION, is_user_data_section
 from .self_backend_literals import (
     emit_byte_data,
     fp_bitcast_initializer_bits,
+    struct_literal,
     wide_int_quad_lines,
 )
 from .self_backend_float_bits import bits_to_float64, float32_to_bits
@@ -422,6 +423,7 @@ def emit_typed_initializer(
             lines.extend(emit_zero_fill(stride - ty.elem.slot_size))
         return lines
     if ty.is_struct:
+        init = struct_literal(init)
         if not (init.startswith("{") and init.endswith("}")):
             raise BackendUnavailable(
                 f"self backend expected struct initializer for {global_name!r}, got {init!r}"

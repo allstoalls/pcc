@@ -13,7 +13,7 @@ import re
 from . import BackendUnavailable
 from .definition_linkage import function_definition_linkage, has_weak_data_linkage
 from .self_backend_ir import GlobalDef, ParsedModule, TypeDesc, _align_to
-from .self_backend_literals import const_int_from_value, fp_bitcast_initializer_bits
+from .self_backend_literals import const_int_from_value, fp_bitcast_initializer_bits, struct_literal
 from .self_backend_parse import (
     decode_global_name, decode_llvm_c_string, decode_value_token, extract_leading_type_token,
     parse_constant_gep, parse_ir_type, split_top_level, strip_typed_initializer,
@@ -268,6 +268,7 @@ class ObjectBuilder:
                            offset + index * stride, owner)
             return
         if type_desc.is_struct:
+            value = struct_literal(value)
             if not value.startswith("{"):
                 raise BackendUnavailable("wasm64 self backend: record initializer " + value[:80] + " in @" + owner)
             body = value[1:-1].strip()

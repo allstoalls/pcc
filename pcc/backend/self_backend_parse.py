@@ -31,6 +31,7 @@ from .self_backend_literals import (
     is_float_literal,
     is_fp80_hex_literal,
     is_hex_literal,
+    struct_literal,
 )
 from .self_backend_ir import (
     ArgInfo,
@@ -41,6 +42,7 @@ from .self_backend_ir import (
     ParsedFunction,
     ParsedInstr,
     ParsedModule,
+    PACKED_STRUCT,
     PARSED_INSTRUCTION_KINDS,
     PhiIncoming,
     PhiInstr,
@@ -802,6 +804,12 @@ def _parse_ir_type_tokens(
         raise _ir_type_parse_error(text, "expected a type")
     token = token_info[1]
 
+    packed = token == "<" and _next_ir_type_token(text, index)[0][1] == "{"
+    if packed:
+        # ``<{ ... }>``: a struct type without padding.
+        token_info, index = _next_ir_type_token(text, index)
+        token = token_info[1]
+
     if token == "[" or token == "<":
         close = "]" if token == "[" else ">"
         count_info, index = _next_ir_type_token(text, index)
@@ -853,7 +861,11 @@ def _parse_ir_type_tokens(
                 field_info, _field_offset = _next_ir_type_token(text, index)
                 if field_info[0] == "eof" or field_info[1] == "}":
                     raise _ir_type_parse_error(text, "expected type after ','")
-        base = TypeDesc("struct", fields=tuple(fields))
+        if packed:
+            close_info, index = _next_ir_type_token(text, index)
+            if close_info[1] != ">":
+                raise _ir_type_parse_error(text, "expected closing '}>'")
+        base = TypeDesc("struct", name=PACKED_STRUCT if packed else "", fields=tuple(fields))
     elif token == "x86_fp80" and not declaration_only:
         base = _canonical_leaf_type(token, type_context=type_context)
     elif token in ("void", "ptr", "float", "double") or (
@@ -1671,6 +1683,7 @@ def aggregate_literal_to_bytes(value_type: TypeDesc, value: str, *, type_context
     if value_type.is_struct:
         if text in {"zeroinitializer", "poison", "undef"}:
             return bytes(value_type.slot_size)
+        text = struct_literal(text)
         if not (text.startswith("{") and text.endswith("}")):
             raise BackendUnavailable(
                 f"self backend expected struct aggregate literal for {value_type.describe()}, got {value!r}"

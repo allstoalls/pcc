@@ -816,7 +816,8 @@ class Constant(Value):
             for elem_ty, val in zip(ty.elements, value):
                 c = Constant(elem_ty, val)
                 parts.append(str(elem_ty) + " " + str(c._ref))
-            return "{ " + _join_text(parts, ", ") + " }"
+            body = _join_text(parts, ", ")
+            return "<{ " + body + " }>" if ty.packed else "{ " + body + " }"
         # Fallback: stringify the raw value
         return str(value)
 
@@ -1829,12 +1830,15 @@ class GlobalVariable(Value):
             idx_parts.append(str(v.type) + " " + str(v))
         idx_text = _join_text(idx_parts, ", ")
         inb = "inbounds " if inbounds else ""
-        result_pointee = _type_gep_result(self.value_type, indices_list[1:])
+        # The indices step through the declared type. An initializer can give
+        # the storage another type with the same layout.
+        declared_type = self.type.pointee
+        result_pointee = _type_gep_result(declared_type, indices_list[1:])
         expr = (
             "getelementptr "
             + inb
             + "("
-            + str(self.value_type)
+            + str(declared_type)
             + ", "
             + str(self.type)
             + " @"

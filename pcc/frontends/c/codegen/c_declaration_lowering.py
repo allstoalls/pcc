@@ -780,9 +780,7 @@ class CDeclarationLoweringMixin:
                 if self.in_global:
                     if write_initializer:
                         try:
-                            const_init = self._build_const_init(node.init, var_ir_type, var_addr)
-                            str(const_init)
-                            var_addr.initializer = const_init
+                            self._define_static_initializer(var_addr, node.init, var_ir_type)
                         except CodegenError:
                             raise
                         except Exception as exc:

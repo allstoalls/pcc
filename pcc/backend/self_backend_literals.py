@@ -95,6 +95,11 @@ def is_float_literal(value: str) -> bool:
     return _is_float_token(value) and not value.startswith(".")
 
 
+def struct_literal(value: str) -> str:
+    """A struct constant in its braces, without the angle brackets of a packed one."""
+    return value[1:-1] if value.startswith("<{") and value.endswith("}>") else value
+
+
 def is_aggregate_literal_value(value: str) -> bool:
     return value.startswith("{") or value.startswith("[") or value.startswith("<")
 
@@ -106,6 +111,7 @@ __all__ = [
     "is_float_literal",
     "is_fp80_hex_literal",
     "is_hex_literal",
+    "struct_literal",
 ]
 
 

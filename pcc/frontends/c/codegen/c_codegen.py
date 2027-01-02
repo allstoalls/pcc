@@ -2601,6 +2601,8 @@ class CCodeGenerator(
             raise CodegenError("complex component assignment requires an lvalue")
         if lv is None or rv is None:
             return ir.Constant(int64_t, 0), None
+        if lv_addr is None:
+            raise SemanticError("the left operand of '" + node.op + "' is not an lvalue (C11 6.5.16p2)")
         result = None
         is_bitfield = isinstance(lv_addr, BitFieldRef)
 
@@ -3868,13 +3870,7 @@ class CCodeGenerator(
         if self._volatile_slots and self._is_volatile_store(ptr):
             self.builder.store_volatile(value, ptr)
             return
-        if _is_complex_ir_type(value.type):
-            self.builder.store(value, ptr)
-            return
-        try:
-            self.builder.store(value, ptr)
-        except (TypeError, Exception):
-            pass
+        self.builder.store(value, ptr)
 
     def _implicit_convert(self, val, target_type, *, target_unsigned=None):
         """Convert val to target_type if needed (implicit C promotion/truncation)."""

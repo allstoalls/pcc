@@ -300,7 +300,8 @@ entry:
         "{ i64, [2 x i8]",
         "{ i64,, i8 }",
         "[two x i8]",
-        "<{ i64, i64 }>",
+        "<{ i64, i64 }",
+        "<{ i64, i64 >",
         "ptr addrspace(1)",
         "i64 (i32)*",
     ],
@@ -308,6 +309,17 @@ entry:
 def test_type_parser_rejects_unsupported_or_malformed_shapes(type_text: str) -> None:
     with pytest.raises(BackendUnavailable):
         parse_ir_type(type_text)
+
+
+def test_a_packed_struct_has_no_padding() -> None:
+    packed = parse_ir_type("<{ i8, i64, [3 x i8], ptr }>")
+    assert (packed.slot_size, packed.align) == (20, 1)
+    assert [packed.field_offset(index) for index in range(4)] == [0, 1, 9, 12]
+    plain = parse_ir_type("{ i8, i64, [3 x i8], ptr }")
+    assert [plain.field_offset(index) for index in range(4)] == [0, 8, 16, 24]
+    assert packed != plain
+    nested = parse_ir_type("[2 x <{ i8, i64 }>]")
+    assert nested.slot_size == 18
 
 
 @pytest.mark.parametrize(
