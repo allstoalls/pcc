@@ -2,11 +2,29 @@
 import os.path
 
 from ..source_tree import SourceError
-from .module_paths import project_imports
+from . import commonjs
+from .module_paths import is_commonjs, project_imports
 from .statements import parse_source
 
 
 AMBIGUOUS = "ambiguous"  # Two files of `export * from` have different exports with one name.
+
+
+class Start:
+    """The place in the order where a CommonJS file runs because a module imports it."""
+
+    def __init__(self, file):
+        self.file = file
+
+
+class Required:
+    """An import from a CommonJS file: a property of its `module.exports`, which `binding` holds.
+
+    The name `*` stands for the namespace and `=` for the value itself.
+    """
+
+    def __init__(self, binding, name, interop):
+        self.binding, self.name, self.interop = binding, name, interop
 
 
 class File:
@@ -14,6 +32,9 @@ class File:
 
     def __init__(self, filename, node):
         self.filename, self.node = filename, node
+        self.require = None  # Of a CommonJS file: the syntax node of its parameter `require`.
+        self.interop = "default"  # What an import from a CommonJS file gives, see `Project.interop`.
+        self.captures = {}  # The name of a CommonJS file in an import -> the Binding of its exports
         self.links = {}  # What an import names -> the File, if there is one.
         self.exports = {}  # name -> a name at the top of this file, or (File, name) with "*" for a namespace
         self.stars = []  # The files of `export * from`.
@@ -24,6 +45,8 @@ class File:
     def exported(self, name, visited=()):
         """The Binding of an export, a File for a namespace, AMBIGUOUS or None."""
         found = self.exports.get(name)
+        if isinstance(found, Required):
+            return found
         if isinstance(found, tuple):
             file, name = found
             return file if name == "*" else file.exported(name)
@@ -38,12 +61,14 @@ class File:
         return found
 
     def follow(self, binding):
-        """What an imported name stands for: a Binding, a File, or None for a type or an unknown file."""
+        """What an imported name stands for: a Binding, a File, a Required, or None for a type or an unknown file."""
         if binding is None or binding.kind != "import":
             return binding
         specifier, name = binding.origin
         file = self.links.get(specifier)
-        if file is None or name == "*":
+        if file is not None and file.require is not None:
+            return Required(self.captures[specifier], name, self.interop)
+        if file is None or name in ("*", "="):
             return file
         return file.exported(name)
 
@@ -58,39 +83,66 @@ def imports(node):
     for child in node.children:
         if child.kind in ("import", "export") and child.value != "type":
             yield from (part.value for part in child.children if part.kind == "string")
+        elif child.kind == "import_equals" and child.value != "type" and child.children[-1].kind == "external_module":
+            yield child.children[-1].children[0].value
 
 
 def load_files(text, filename, load):
-    """The Files of a program in the order in which they run. `load` is a function like `read_import`."""
-    files, order, early = {}, [], []
+    """The Files of a program in the order in which they run. `load` is a function like `read_import`.
+
+    The CommonJS files come first. They run where a Start stands or where another file requires them.
+    """
+    files, order, early, wrapped = {}, [], [], []
     if load is read_import:
         filename = os.path.realpath(filename)
         load = project_imports(filename)
 
     def visit(text, filename):
-        file = files[os.path.normpath(filename)] = File(filename, parse_source(text, filename))
-        for specifier in imports(file.node) if load is not None else ():
+        file = files[os.path.normpath(filename)] = read_file(text, filename)
+        file.interop = getattr(load, "interop", lambda _: "default")(filename)
+        common = file.require is not None
+        names = commonjs.required(file.node) if common else imports(file.node)
+        for specifier in names if load is not None else ():
             found = load(specifier, filename)
             if found is None:
                 continue
             other = files.get(os.path.normpath(found[1]))
             if other is None:
                 other = visit(*found)
-            elif other.active:
+            elif other.active and other.require is None:
                 early.append(other)
             file.links[specifier] = other
+            if other.require is not None and not common:
+                order.append(Start(other))
         file.active = False
-        order.append(file)
+        (wrapped if common else order).append(file)
         return file
 
-    visit(text, filename)
+    entry = visit(text, filename)
+    if entry.require is not None:
+        order.append(Start(entry))
     # A cycle lets a file call functions of one that has not run, and through them those of all its imports.
     while early:
         file = early.pop()
         if not file.shared:
             file.shared = True
             early.extend(file.links.values())
-    return order
+    return wrapped + order
+
+
+def read_file(text, filename):
+    """The File of a text. One without imports and exports is CommonJS if its name says so."""
+    if filename.endswith(".json"):
+        node = commonjs.json_module(text, filename)
+    else:
+        common = is_commonjs(filename)
+        node = parse_source(text, filename, returns=common)
+        if node.value == "module" or not common:
+            return File(filename, node)
+    node, parameter = commonjs.wrap(node, filename)
+    file = File(filename, node)
+    file.require = parameter
+    return file
 
 
 def declared_names(node, pattern_names):
@@ -111,8 +163,8 @@ def declared_names(node, pattern_names):
 DEFAULT = "*default*"  # The name of a default export that has none.
 
 
-def note_exports(file, pattern_names):
-    """Fill the table of exports from the syntax of the file."""
+def note_exports(file, pattern_names, capture):
+    """Fill the table of exports from the syntax of the file. `capture` gives the Binding of a CommonJS file."""
     for node in file.node.children:
         file.exports.update(declared_names(node, pattern_names))
         if node.kind == "export_default":
@@ -121,6 +173,7 @@ def note_exports(file, pattern_names):
             continue
         specifier = next((child.value for child in node.children if child.kind == "string"), None)
         source = file.links.get(specifier)
+        common = source is not None and source.require is not None
         first = node.children[0]
         if first.kind == "named_exports":
             for child in first.children:
@@ -128,8 +181,15 @@ def note_exports(file, pattern_names):
                     name, seen = child.children[0].value, child.children[-1].value
                     if specifier is None:
                         file.exports[seen] = name
+                    elif common:
+                        file.exports[seen] = Required(capture(specifier), name, file.interop)
                     elif source is not None:
                         file.exports[seen] = (source, name)
+        elif common:
+            if not first.children:
+                raise SourceError(node.position, "'export *' of a CommonJS file cannot be compiled yet",
+                                  code="typescript.unsupported.import")
+            file.exports[first.children[0].value] = Required(capture(specifier), "*", file.interop)
         elif source is not None and first.children:
             file.exports[first.children[0].value] = (source, "*")
         elif source is not None:

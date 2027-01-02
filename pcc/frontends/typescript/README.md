@@ -18,6 +18,7 @@ with a type error compiles and runs. Use `pcc FILE.ts -o OUT` to load a local pr
 | `declarations.py` | Variables, functions, classes, interfaces, enums, namespaces, imports and exports |
 | `statements.py` | Statements, the whole file and `parse_source` |
 | `modules.py` | The files of a program, their order and their exports |
+| `commonjs.py` | The function around a CommonJS file, which `require` calls |
 | `module_paths.py` | Local project configuration, source paths and package entry points |
 | `runtime_regexp.py` | Matching regular expressions against UTF-16 strings |
 | `tree.py` | The program without types, with every name bound |
@@ -93,6 +94,14 @@ A program does what the same text does as a module in Node.js 22, and `console.l
   name, and cycles. The nearest `tsconfig.json` supplies `baseUrl`, `paths`, local `extends`, `allowJs` and
   module resolution settings. A `.js` import can resolve to a `.ts` file. Local `node_modules` packages can
   supply entry points through `main` and conditional `exports`. Declaration files never supply executable code.
+- **CommonJS**: a `.js` or `.cjs` file without imports and exports runs when `require` first asks for it, with
+  `exports`, `require`, `module`, `__filename`, `__dirname` and `this`. `require` of a text finds files, directories,
+  packages and `.json` files as Node does, also in cycles. A module can import from such a file: the default import
+  is `module.exports`, or what `esModuleInterop` makes of it in a project with `module` `commonjs`. JavaScript in
+  `node_modules` needs no `allowJs`, and `tsconfig.json` does not change what it imports.
+- **The modules of Node** are not part of this frontend. A project names their sources in `paths`, for example
+  `"node:*": ["./library/*.ts"]`, which also serves `require("http")`. Such a module gives `require` the value of
+  its export `"module.exports"`.
 - **Regular expressions** with `test`, `exec` and `lastIndex` support literal characters, classes, anchors,
   alternation, word boundaries, greedy and lazy `*`, `+`, `?` and the flags `g`, `m`, `s`, `y`.
 - **Errors**: those of the language have the class and, with rare exceptions, the message of V8. An error that
@@ -121,6 +130,7 @@ the last reference goes. Objects that refer to each other in a cycle are left to
 | `decorator`, `accessor`, `using`, `namespace` | Decorators, `accessor` fields, `using`, namespaces with values |
 | `arguments`, `meta-property` | `arguments` without an enclosing binding, `new.target`, `import.meta` |
 | `import` | An import of a value that `load` does not find, a dynamic import, `export =` |
+| `node-module` | `require` of a module of Node that the project has no source for |
 | `import-assignment`, `namespace-object` | An assignment to an import, an imported namespace as a value |
 | `global`, `builtin`, `builtin-method` | A name, a member or a method of the standard library that is not in `builtins.py` |
 | `enum-value` | A member of an enum whose value needs a computation |
@@ -140,6 +150,10 @@ no `catch` sees them:
 - `console-object`, `console-format`, `json-cycle`, `json-replacer`, `json-reviver`, `iterator-return`,
   `sparse-array`, `prototype`, `computed-constructor`, `class-name`, `class-parent`, `builtin`,
   `builtin-method`, `builtin-property`, `builtin-receiver`: values and methods that the runtime does not know.
+
+CommonJS files are strict code too, so `this` is `undefined` in a plain call. `require` of a name that the program
+computes throws `MODULE_NOT_FOUND`, and so does a text for which there is no file. An import of a name that a CommonJS
+file does not have is `undefined`, where a module that Node runs does not start.
 
 What differs without a message: `**` and the functions of `Math` that JavaScript leaves to the implementation come
 from the platform's mathematical library, whose last digit is not always that of V8. A recursion that is too deep ends the process instead of raising a `RangeError`, and a sort of 64 or more values may order them differently if the comparison contradicts itself.

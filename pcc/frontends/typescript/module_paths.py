@@ -1,7 +1,21 @@
 """Resolve local TypeScript sources for one program. No package installation or code execution."""
 
+import itertools
 import json
 import os
+
+
+# The modules of Node, which win over packages with these names.
+NODE_MODULES = frozenset("""assert assert/strict async_hooks buffer child_process cluster console constants crypto
+dgram diagnostics_channel dns dns/promises domain events fs fs/promises http http2 https inspector inspector/promises
+module net os path path/posix path/win32 perf_hooks process punycode querystring readline readline/promises repl
+stream stream/consumers stream/promises stream/web string_decoder sys timers timers/promises tls trace_events tty url
+util util/types v8 vm wasi worker_threads zlib""".split())
+
+
+def of_node(specifier):
+    """Whether Node itself has the module."""
+    return specifier.startswith("node:") or specifier in NODE_MODULES
 
 
 def _nearest(directory, name):
@@ -81,10 +95,11 @@ def _options(path, ancestors=()):
     local = config.get("compilerOptions", {})
     if not isinstance(local, dict):
         raise ProjectError(f"{path}: expected an object for compilerOptions")
-    if "allowJs" in local:
-        if not isinstance(local["allowJs"], bool):
-            raise ProjectError(f"{path}: expected a boolean for allowJs")
-        options["allowJs"] = local["allowJs"]
+    for key in ("allowJs", "esModuleInterop"):
+        if key in local:
+            if not isinstance(local[key], bool):
+                raise ProjectError(f"{path}: expected a boolean for {key}")
+            options[key] = local[key]
     for key in ("baseUrl", "module", "moduleResolution"):
         if key in local:
             if not isinstance(local[key], str):
@@ -133,6 +148,11 @@ def _node_esm(filename):
         return filename.endswith((".mts", ".mjs"))
     package = _nearest(os.path.dirname(filename), "package.json")
     return bool(package and _object(package).get("type") == "module")
+
+
+def is_commonjs(filename):
+    """Whether a file without imports and exports is CommonJS: JavaScript in a package of no other type."""
+    return filename.endswith((".js", ".cjs", ".jsx")) and not _node_esm(os.path.abspath(filename))
 
 
 def _source_names(path, allow_js, implicit):
@@ -243,15 +263,47 @@ def _package_paths(specifier, directory, condition):
         directory = parent
 
 
+def _is_javascript(filename):
+    return filename.endswith((".js", ".cjs", ".mjs", ".jsx"))
+
+
+def _node_names(path, implicit):
+    """The files that Node tries for a path, in its order."""
+    yield path
+    if implicit:
+        yield path + ".js"
+        yield path + ".json"
+        manifest = os.path.join(path, "package.json")
+        main = _object(manifest).get("main") if os.path.isfile(manifest) else None
+        if isinstance(main, str) and main:
+            main = os.path.normpath(os.path.join(path, main))
+            yield from (main, main + ".js", main + ".json", os.path.join(main, "index.js"))
+        yield os.path.join(path, "index.js")
+        yield os.path.join(path, "index.json")
+
+
 def _candidates(specifier, filename, options):
     directory = os.path.dirname(filename)
+    if of_node(specifier):
+        for name in (specifier, "node:" + specifier.removeprefix("node:")):
+            for target in _mapped(name, options.get("paths", {})):
+                yield os.path.join(options.get("baseUrl", options.get("pathsRoot")), target), True
+        return
+    if _is_javascript(filename):
+        # Node runs these files and knows no tsconfig.json.
+        implicit = not _node_esm(filename)
+        if specifier.startswith(("./", "../")) or specifier in (".", ".."):
+            yield os.path.join(directory, specifier), implicit
+        else:
+            yield from _package_paths(specifier, directory, "require" if implicit else "import")
+        return
     mode = options.get("moduleResolution", options.get("module"))
     node = mode in ("node16", "node18", "node20", "nodenext")
     implicit = not node or not _node_esm(filename)
     if specifier.startswith(("./", "../")):
         yield os.path.join(directory, specifier), implicit
         return
-    if not specifier or os.path.isabs(specifier) or specifier.startswith("node:"):
+    if not specifier or os.path.isabs(specifier):
         return
     root = options.get("baseUrl", options.get("pathsRoot"))
     for name in _mapped(specifier, options.get("paths", {})):
@@ -266,7 +318,15 @@ def _candidates(specifier, filename, options):
 
 
 def project_imports(entry):
-    """Bind config once per compilation, including imports reached through a re-export."""
+    """Bind config once per compilation, including imports reached through a re-export.
+
+    The result has an attribute `interop`, a function that tells how a module sees
+    the value of `module.exports` of a CommonJS file that it imports:
+
+        "node"     the default import is the value, as in a module that Node runs
+        "default"  it is the property `default` of a value with a true `__esModule`, else the value
+        "none"     it is the property `default` of any value
+    """
     config = _nearest(os.path.dirname(os.path.abspath(entry)), "tsconfig.json")
     options = _options(config) if config else {}
 
@@ -274,9 +334,14 @@ def project_imports(entry):
         for candidate, implicit in _candidates(
             specifier, os.path.abspath(filename), options
         ):
-            for path in _source_names(
-                os.path.normpath(candidate), options.get("allowJs"), implicit
-            ):
+            path = os.path.normpath(candidate)
+            names = []
+            packaged = "node_modules" in path.split(os.sep)
+            if packaged or _is_javascript(filename) and not of_node(specifier):
+                names.append(_node_names(path, implicit))
+            if packaged or not _is_javascript(filename) or of_node(specifier):
+                names.append(_source_names(path, options.get("allowJs"), implicit))
+            for path in itertools.chain(*names):
                 if not path.endswith((".d.ts", ".d.mts", ".d.cts")) and os.path.isfile(
                     path
                 ):
@@ -284,4 +349,12 @@ def project_imports(entry):
                         return stream.read(), os.path.realpath(path)
         return None
 
+    def interop(filename):
+        filename = os.path.abspath(filename)
+        if _is_javascript(filename) or _node_esm(filename):
+            return "node"
+        node = options.get("module") in ("node16", "node18", "node20", "nodenext")
+        return "default" if options.get("esModuleInterop", node) else "none"
+
+    load.interop = interop
     return load

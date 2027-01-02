@@ -291,9 +291,10 @@ class Parser(DeclarationParser):
         return node
 
 
-def read_file(text, filename, module_await):
+def read_file(text, filename, module_await, returns):
     """The parser, and either the tree or the first error."""
     parser = Parser(text, filename, module_await=module_await)
+    parser.returns = returns
     try:
         return parser, parser.parse_file(), None
     except SourceError as error:
@@ -305,16 +306,16 @@ def read_file(text, filename, module_await):
                                          code="typescript.unsupported.nesting-depth")
 
 
-def parse_source(text, filename):
-    """The syntax tree of a TypeScript file.
+def parse_source(text, filename, returns=False):
+    """The syntax tree of a TypeScript file. `returns` allows `return` outside of functions, as in CommonJS.
 
     Whether `await` is an operator at the top level depends on the file being a
     module, which an import or export anywhere in it decides. The file is read
     again if it is one and `await` was read as a name.
     """
-    parser, tree, failure = read_file(text, filename, False)
+    parser, tree, failure = read_file(text, filename, False, returns)
     if parser.await_name and (parser.module or failure is not None):
-        module, module_tree, module_failure = read_file(text, filename, True)
+        module, module_tree, module_failure = read_file(text, filename, True, False)
         if parser.module or module.module:
             tree, failure = module_tree, module_failure
     if failure is not None:

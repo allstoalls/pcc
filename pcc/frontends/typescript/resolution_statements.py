@@ -1,7 +1,7 @@
 """Remove the types and bind every name: statements, blocks and the module."""
 from ..source_tree import Node, SourceError
 from . import tree
-from .modules import DEFAULT, note_exports
+from .modules import DEFAULT, Start, note_exports
 from .names import ERASED, Scope, unsupported
 from .resolution_functions import FunctionResolver
 from .tree import Function, Name
@@ -45,11 +45,24 @@ class Resolver(FunctionResolver):
         self.declare_block(node.children, False)
         if self.file is not None:
             self.file.names = self.scope.names
-            note_exports(self.file, self.pattern_names)
+            note_exports(self.file, self.pattern_names, self.capture)
+
+    def capture(self, specifier):
+        """The variable that holds `module.exports` of a CommonJS file."""
+        known = self.file.captures
+        if specifier not in known:
+            position = self.file.node.position
+            known[specifier] = self.declare(f"*{specifier}*", "const", position)
+        return known[specifier]
 
     def module(self, node):
         """The statements of a file, as a Block."""
-        statements = self.statements(node.children)
+        captures = []
+        for specifier, binding in self.file.captures.items() if self.file is not None else ():
+            value = self.load_call(self.file.links[specifier], node.position)
+            binding.ready = True
+            captures.append(tree.Declare(node.position, Name(node.position, binding), value))
+        statements = captures + self.statements(node.children)
         return tree.Block(node.position, statements, [
             binding for binding in self.scope.names.values() if binding.kind != "import"])
 
@@ -75,8 +88,15 @@ class Resolver(FunctionResolver):
             elif node.kind == "import" and node.value != "type":
                 self.declare_imports(node)
             elif node.kind == "import_equals" and node.value != "type":
-                name = name_of(node)
-                self.declare(name.value, "import", node.position).origin = (name.value, "*")
+                name, target = name_of(node), node.children[-1]
+                source = target.children[0].value if target.kind == "external_module" else name.value
+                self.declare(name.value, "import", node.position).origin = (source, "=")
+                self.note_import(source)
+
+    def note_import(self, source):
+        file = self.file.links.get(source) if self.file is not None else None
+        if file is not None and file.require is not None:
+            self.capture(source)
 
     def declare_names(self, pattern, kind):
         for name in self.pattern_names(pattern):
@@ -88,6 +108,8 @@ class Resolver(FunctionResolver):
         source = next(child.value for child in node.children if child.kind == "string")
         if not named and (self.file is None or source not in self.file.links):
             raise unsupported(node.position, "import", f"an import of '{source}' for its effects")
+        if named:
+            self.note_import(source)
         for child in named:
             specifiers = child.children if child.kind == "named_imports" else [child]
             for specifier in specifiers:
@@ -560,16 +582,23 @@ def resolve(node):
     return resolver.module(node)
 
 
-def resolve_files(files):
+def resolve_files(order):
     """(modules, Traits) of a whole program."""
-    resolvers = [Resolver(file) for file in files]
-    for file, resolver in zip(files, resolvers):
+    resolvers = {file: Resolver(file) for file in order if not isinstance(file, Start)}
+    for file, resolver in resolvers.items():
         resolver.declare_module(file.node)
     modules, serial = [], 0
-    for file, resolver in zip(files, resolvers):
+    for file in order:
+        if isinstance(file, Start):
+            position = file.file.node.position
+            load = resolvers[file.file].load_call(file.file, position)
+            modules.append(tree.Block(position, [tree.Evaluate(position, load)], []))
+            continue
+        resolver = resolvers[file]
         resolver.serial = serial
         modules.append(resolver.module(file.node))
         serial = resolver.serial
+    resolvers = list(resolvers.values())
     for resolver in resolvers:
         for binding, position in resolver.space_calls:
             if binding.code is not None and binding.code.uses_this:

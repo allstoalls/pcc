@@ -7,7 +7,7 @@ whenever that function runs, and needs neither a cell nor a check.
 """
 from ..source_tree import SourceError
 from . import tree
-from .modules import AMBIGUOUS, missing_export
+from .modules import AMBIGUOUS, File, Required, missing_export
 from .tree import UNDEFINED, Binding, Constant, Name
 
 ERASED = ("as", "satisfies", "non_null", "instantiation", "parenthesized")
@@ -123,7 +123,30 @@ class NameResolver:
             return tree.GlobalName(node.position, node.value)
         if binding.kind == "import":
             binding = self.imported(binding)
+            if isinstance(binding, Required):
+                if assigned:
+                    raise unsupported(node.position, "import-assignment", "an assignment to an import")
+                return self.required_value(binding, node.position, called)
         return self.use(binding, node.position, called, assigned)
+
+    def load_call(self, file, position):
+        """The call that runs a CommonJS file unless it has started, and gives its `module.exports`."""
+        return tree.Call(position, self.use(file.names["*load*"], position, called=True), [])
+
+    def required_value(self, found, position, called=False):
+        """The expression for an import from a CommonJS file."""
+        value = self.use(found.binding, position)
+        if found.name == "=" or found.name == "default" and found.interop == "node":
+            return value
+        if found.name == "*":
+            raise unsupported(position, "namespace-object", "a namespace as a value")
+        self.defined.add(found.name)
+        part = tree.Property(position, value, found.name)
+        if found.name == "default" and found.interop == "default":
+            marked = tree.Chain(position, tree.Property(position, value, "__esModule", True))
+            return tree.Conditional(position, marked, part, value)
+        # The call of an import has no receiver.
+        return tree.Sequence(position, [Constant(position, None), part]) if called else part
 
     def imported(self, binding):
         """The variable of another file that an import names."""
@@ -133,26 +156,28 @@ class NameResolver:
         found = self.file.follow(binding)
         if found is None or found is AMBIGUOUS:
             raise missing_export(binding.position, specifier, export)
-        if not isinstance(found, Binding):
+        if isinstance(found, File):
             raise unsupported(binding.position, "namespace-object", "a namespace as a value")
         return found
 
     def namespace_member(self, node):
         """The variable that `space.name` stands for if `space` names all exports of a file, or None.
 
-        It is `undefined` for a name that the file does not export.
+        It is `undefined` for a name that the file does not export, and a Required for a CommonJS file.
         """
         first, key = node.children[0], node.children[1]
         binding = self.scope.find(first.value) if first.kind == "identifier" else None
         if node.kind != "member" or binding is None or binding.kind != "import" or self.file is None:
             return None
         file = self.file.follow(binding)
-        if file is None or isinstance(file, Binding):
+        if isinstance(file, Required) and file.name == "*":
+            return Required(file.binding, key.value, file.interop)
+        if not isinstance(file, File):
             return None
         found = file.exported(key.value)
         if found is None or found is AMBIGUOUS:
             return UNDEFINED
-        if not isinstance(found, Binding):
+        if isinstance(found, File):
             raise unsupported(key.position, "namespace-object", "a namespace as a value")
         return found
 

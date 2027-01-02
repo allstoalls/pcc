@@ -51,6 +51,16 @@
       "id": "ecma.async",
       "title": "Async function objects",
       "url": "https://tc39.es/ecma262/multipage/control-abstraction-objects.html#sec-async-function-objects"
+    },
+    {
+      "id": "node.commonjs",
+      "title": "CommonJS modules",
+      "url": "https://nodejs.org/docs/latest-v22.x/api/modules.html"
+    },
+    {
+      "id": "node.esm",
+      "title": "Interoperability with CommonJS",
+      "url": "https://nodejs.org/docs/latest-v22.x/api/esm.html#interoperability-with-commonjs"
     }
   ],
   "features": [
@@ -117,19 +127,19 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:a4141145654dd15d7256c6ac64954e7d258bbc5cab55b79b4a4b60c9f18fe61e",
+        "source_revision": "sha256:ec919b7a037b3302e8ec7fdd3c99ff261f9df540ccb9f4c411aff22d2c45c356",
         "sources": [
           {
             "path": "pcc/frontends/typescript/module_paths.py",
-            "sha256": "ab8d626b4c2e0841a13e4307da96713f0d451c61c0fd97dfe5a015c1b1936c85"
+            "sha256": "f7c06edadb77b6599d98eca667697e973655219a8e0b3ec0d9300dbafe26934f"
           },
           {
             "path": "pcc/frontends/typescript/modules.py",
-            "sha256": "8a8df082dd57be964cbcad0d132b80fd6dd6de2fad72d3652e58be0c3fb1b472"
+            "sha256": "b67852640f098332b60c4605e151f8ca18c79dc579a4b847ea46559f1700a6ff"
           },
           {
             "path": "pcc/frontends/typescript/statements.py",
-            "sha256": "66a3fdfe29599aaf1233e0c8ead9d0c840ae0498602b64e20c74972034b62f78"
+            "sha256": "0082238eb89b03ff4eab886f242238e0a91310edcc0d8d0b3ae8c907a2cc710f"
           }
         ]
       },
@@ -150,7 +160,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:24628e32b394c02bb41ffcc0700f075f66064910ca27fccccd1b54c6769df9c1",
+        "source_revision": "sha256:b62420f5e08f8ccd7cfa4062b0a90e24b63e3d637be22dbcd6d096342c182890",
         "sources": [
           {
             "path": "pcc/frontends/typescript/builtins.py",
@@ -158,11 +168,11 @@
           },
           {
             "path": "pcc/frontends/typescript/names.py",
-            "sha256": "8a5e187fc11fe75353b651d801c8e274c794e50842d433d3cfee7d2c092c3379"
+            "sha256": "ec66e7e26769f4c3c662649d7e5ad853895e4f743efc6e16020ee75d4eef110c"
           },
           {
             "path": "pcc/frontends/typescript/resolution.py",
-            "sha256": "c86c60b980a32dd1d17793c9bd7113ffda925bfbff059059c53ba14cf8b865cc"
+            "sha256": "bb9ed106a4cfffe7773df6d4f66975f1c8eccdcb5b0fd1e96dc4600da6f1b916"
           },
           {
             "path": "pcc/frontends/typescript/runtime.py",
@@ -191,7 +201,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:e41229aae5c0f968d69a19f93e4e8ecb408d2ea6a7c35b75181da0e9a23c673c",
+        "source_revision": "sha256:1f4dd02479b0027547d32162eb1adb60036726cfafce1bd1cf4c85326fcc63ab",
         "sources": [
           {
             "path": "pcc/frontends/typescript/call_lowering.py",
@@ -199,7 +209,7 @@
           },
           {
             "path": "pcc/frontends/typescript/names.py",
-            "sha256": "8a5e187fc11fe75353b651d801c8e274c794e50842d433d3cfee7d2c092c3379"
+            "sha256": "ec66e7e26769f4c3c662649d7e5ad853895e4f743efc6e16020ee75d4eef110c"
           },
           {
             "path": "pcc/frontends/typescript/runtime_arrays.py",
@@ -341,6 +351,54 @@
           {
             "path": "pcc/ir/functional/suspension.py",
             "sha256": "594272f24675a398005a15bda4bb619c7225afec2f551dcffd31fe8d388b63ef"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "typescript.modules.commonjs",
+      "title": "CommonJS files and packages",
+      "chapter_ids": [
+        "node.commonjs",
+        "node.esm"
+      ],
+      "scope": "Run a CommonJS file when require first asks for it, find the files of packages as Node does, read JSON, and give modules the exports of such files by the rules of Node or of esModuleInterop.",
+      "tests": [
+        "tests/typescript/test_commonjs.py::test_commonjs_packages_run_when_they_are_required",
+        "tests/typescript/test_commonjs.py::test_what_the_default_import_of_a_commonjs_file_is",
+        "tests/typescript/test_commonjs.py::test_files_of_packages_are_found_as_node_finds_them",
+        "tests/typescript/test_commonjs.py::test_a_module_gives_require_its_export_module_exports"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:20841f31727aeeb3a43dbe1ac75ca6d4d3a6a9b2872b5207be4226c38d5e7b7f",
+        "sources": [
+          {
+            "path": "pcc/frontends/typescript/commonjs.py",
+            "sha256": "cb164bad5bf34b9074d095e4376e2c67a35565d5632914bb646761b1f60ef25d"
+          },
+          {
+            "path": "pcc/frontends/typescript/module_paths.py",
+            "sha256": "f7c06edadb77b6599d98eca667697e973655219a8e0b3ec0d9300dbafe26934f"
+          },
+          {
+            "path": "pcc/frontends/typescript/modules.py",
+            "sha256": "b67852640f098332b60c4605e151f8ca18c79dc579a4b847ea46559f1700a6ff"
+          },
+          {
+            "path": "pcc/frontends/typescript/names.py",
+            "sha256": "ec66e7e26769f4c3c662649d7e5ad853895e4f743efc6e16020ee75d4eef110c"
+          },
+          {
+            "path": "pcc/frontends/typescript/resolution.py",
+            "sha256": "bb9ed106a4cfffe7773df6d4f66975f1c8eccdcb5b0fd1e96dc4600da6f1b916"
+          },
+          {
+            "path": "pcc/frontends/typescript/resolution_statements.py",
+            "sha256": "ecd203b2f7575aa09d94cbad0de28c84fdc52aa3b9819ae3978c0487bb2e137b"
           }
         ]
       },

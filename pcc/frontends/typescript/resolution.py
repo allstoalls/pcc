@@ -1,8 +1,11 @@
 """Remove the types and bind every name: expressions and the targets of assignments."""
 from ..source_tree import SourceError
 from . import tree
+from .commonjs import required_name
+from .module_paths import of_node
+from .modules import Required
 from .names import CONSTANTS, ERASED, UNSUPPORTED, NameResolver, number_text, unsupported
-from .tree import UNDEFINED, Constant, Name, Parameter
+from .tree import UNDEFINED, Binding, Constant, Name, Parameter
 
 
 class ExpressionResolver(NameResolver):
@@ -197,6 +200,8 @@ class ExpressionResolver(NameResolver):
         binding = self.namespace_member(node)
         if binding is UNDEFINED:
             return Constant(node.position, UNDEFINED)
+        if isinstance(binding, Required):
+            return self.required_value(binding, node.position)
         if binding is not None:
             return self.use(binding, node.position)
         if first.kind == "super":
@@ -227,11 +232,16 @@ class ExpressionResolver(NameResolver):
         inner = callee
         while inner.kind in ERASED:
             inner = inner.children[0]
+        found = self.require(node)
+        if found is not None:
+            return found
         if inner.kind == "identifier":
             function = self.reference(inner, called=True)
         elif callee.kind in ("member", "index", "call", "non_null"):
             binding = self.namespace_member(callee) if callee.kind == "member" else None
-            if binding is not None and binding is not UNDEFINED:
+            if isinstance(binding, Required):
+                function = self.required_value(binding, callee.position)
+            elif binding is not None and binding is not UNDEFINED:
                 self.space_calls.append((binding, callee.position))
                 function = self.use(binding, callee.position, called=True)
             else:
@@ -239,6 +249,26 @@ class ExpressionResolver(NameResolver):
         else:
             function = self.expression(callee)
         return tree.Call(node.position, function, self.items(arguments), optional)
+
+    def require(self, node):
+        """What `require` of a text stands for in a CommonJS file, or None for another call."""
+        name = required_name(node)
+        if name is None or self.file is None or self.file.require is None:
+            return None
+        binding = self.scope.find("require")
+        if binding is None or binding.position is not self.file.require.position:
+            return None
+        file = self.file.links.get(name)
+        if file is None:
+            if of_node(name):
+                raise unsupported(node.position, "node-module", f"the module '{name}' of Node")
+            return None
+        if file.require is not None:
+            return self.load_call(file, node.position)
+        found = file.exported("module.exports")
+        if not isinstance(found, Binding):
+            raise unsupported(node.position, "namespace-object", f"the module '{name}' as a value")
+        return self.use(found, node.position)
 
     def on_new(self, node):
         arguments = node.children[-1].children if node.children[-1].kind == "arguments" else []
