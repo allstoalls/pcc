@@ -252,22 +252,23 @@ function make_buffer(object, length) {
   return undefined
 }
 
-function buffer_bytes(value) {
+function buffer_bytes(value, name) {
   if ($is(value, OBJECT)) if (value[4] & 8192) return value[1][1]
-  type_error("Receiver is not an ArrayBuffer")
+  type_error(join4("Method ArrayBuffer.prototype.", name, " called on incompatible receiver ", receiver_text(value)))
 }
 
-function buffer_length(value) {
-  return buffer_bytes(value).length
+function buffer_length(value, name) {
+  return buffer_bytes(value, name).length
 }
 
 function buffer_part(made, source, start, count) {
-  $copy_text(buffer_bytes(made), 0, buffer_bytes(source), start, count)
+  $copy_text(buffer_bytes(made, "slice"), 0, buffer_bytes(source, "slice"), start, count)
   return made
 }
 
 function is_buffer(value) {
-  return $is(value, OBJECT) ? value[4] & 8192 ? true : false : false
+  // 1 or 0, which is no boolean of the program.
+  return $is(value, OBJECT) ? value[4] & 8192 ? 1 : 0 : 0
 }
 
 function is_view(value) {
@@ -276,14 +277,14 @@ function is_view(value) {
 
 function make_data_view(object, buffer, offset, length) {
   if (!is_buffer(buffer)) type_error("First argument to DataView constructor must be an ArrayBuffer")
-  const size = buffer_length(buffer)
+  const size = buffer_length(buffer, "byteLength")
   const start = offset === undefined ? 0 : to_integer(offset)
   if (!$is_integer(start) || start < 0 || start > size)
     range_error(join4("Start offset ", to_text(offset), " is outside the bounds of the buffer", ""))
   const count = length === undefined ? size - start : to_integer(length)
   if (!$is_integer(count) || count < 0 || start + count > size)
     range_error(concat("Invalid DataView length ", to_text(length)))
-  insert(object, DATA, [buffer_bytes(buffer), start, count, 1, buffer])
+  insert(object, DATA, [buffer_bytes(buffer, "slice"), start, count, 1, buffer])
   object[4] = object[4] | 16384
   return undefined
 }
@@ -527,13 +528,13 @@ class ArrayBuffer {
     $make_buffer(this, length)
   }
   static isView(value) { return $is_view(value) }
-  get byteLength() { return $buffer_length(this) }
-  get maxByteLength() { return $buffer_length(this) }
+  get byteLength() { return $buffer_length(this, "byteLength") }
+  get maxByteLength() { return $buffer_length(this, "maxByteLength") }
   get resizable() { return false }
   get detached() { return false }
   get [Symbol.toStringTag]() { return "ArrayBuffer" }
   slice(start, end) {
-    const count = this.byteLength
+    const count = $buffer_length(this, "slice")
     const place = (value, other) => {
       if (value === undefined) return other
       const index = Math.trunc(Number(value)) || 0

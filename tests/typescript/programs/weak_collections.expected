@@ -12,6 +12,7 @@ TypeError: Invalid value used as weak map key
 TypeError: Constructor WeakMap requires 'new'
 TypeError: Iterator value 1 is not an entry object
 TypeError: Method WeakMap.prototype.get called on incompatible receiver #<Object>
+TypeError: Method WeakMap.prototype.get called on incompatible receiver text
 true C {}
 5 -1 2 true Cache [WeakMap] { <items unknown>, hits: 2 } WeakMap { <items unknown> } WeakSet { <items unknown> } [object WeakMap] function [object WeakSet] WeakMap
 Ada p1,p2,p3

@@ -11,7 +11,7 @@ from .blocks import (
     FALSE, HOLE, MISSING, NOTHING, NULL, OBJECT, OBJECT_PROTOTYPE, TRUE, UNDEFINED, Value, is_atom, negated, number_of,
     primitive, text_of,
 )
-from .names import unsupported
+from .names import SYSTEM, unsupported
 from .tree import Constant, Name
 from .variable_lowering import VariableLowering
 
@@ -64,6 +64,8 @@ class ExpressionLowering(VariableLowering):
         if node.name == "globalThis":
             self.program.need("global_object")
             return Value(Global("global_object"))
+        if node.name.startswith(SYSTEM):
+            return self.system_value(node)
         if self.is_program_global(node):
             return self.let(self.runtime("get_member" if node.member else "get_global", self.key(node.name)))
         if node.name in builtins.VALUES:
@@ -75,6 +77,21 @@ class ExpressionLowering(VariableLowering):
         if node.name in builtins.FUNCTIONS:
             return Value(Global(self.program.library_function(node.name)))
         raise unsupported(node.position, "global", f"the global '{node.name}'")
+
+    def system_value(self, node):
+        """Something of `pcc:system` that is not called on the spot."""
+        name = node.name.removeprefix(SYSTEM + ".")
+        target = self.program.target
+        if name == "platform":
+            system = ("win32" if "windows" in target else "darwin" if "apple" in target or "darwin" in target
+                      else "linux" if "linux" in target else "unknown")
+            return Value(text_of(system), "string")
+        if name == "arch":
+            return Value(text_of("arm64" if target.startswith(("arm64", "aarch64")) else "x64"
+                                 if target.startswith("x86_64") else target.split("-")[0]), "string")
+        if name == "call":
+            raise unsupported(node.position, "system", "a use of 'call' other than a call")
+        return Value(Global(self.program.library_function(node.name)))
 
     def is_program_global(self, node):
         """Whether the value is a property of the global object that only the running program knows."""

@@ -19,7 +19,7 @@ function async_request(self, kind, value, name) {
   const state = $is(self, OBJECT) ? self[4] & 2048 ? self[1][1] : undefined : undefined
   if (state === undefined) {
     settle(promise, 2, construct1($error("TypeError"), join4("Method [AsyncGenerator].prototype.", name,
-      " called on incompatible receiver ", outline(self))))
+      " called on incompatible receiver ", receiver_text(self))))
     return promise
   }
   append(state[2], $make(TUPLE, kind, value, promise))

@@ -21,7 +21,7 @@ async function main() {
   const x: any = 5, o: any = {}
   await say(async () => { for await (const a of x) ; }); await say(async () => { for await (const a of o) ; }); await say(async () => { for await (const a of o.b) ; }); await say(async () => { for await (const a of { [Symbol.asyncIterator]() { return 1 } } as any) ; })
   await say(async () => { for await (const a of { [Symbol.asyncIterator]() { return { next() { return 1 } } } } as any) ; }); await say(async () => { for await (const a of { [Symbol.asyncIterator]() { return { next() { return { done: false } }, return() { return 2 } } } } as any) break })
-  await say(() => (count(1) as any).next.call({}))
+  await say(() => (count(1) as any).next.call({})); await say(() => (count(1) as any).return.call(5))
   async function* pipe(source: any) { for await (const a of source) { if (a % 2) yield a * 10 } } 
   for await (const a of pipe(pipe([1, 2, 3].map((n) => n)) )) log("none", a); for await (const a of pipe([1, 2, 3])) log(a)
   class Lines { constructor(public text: string) {} async *[Symbol.asyncIterator]() { for (const line of this.text.split("\n")) yield line } static async *of(...x: string[]) { yield x.length } }

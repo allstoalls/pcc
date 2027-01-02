@@ -38,10 +38,10 @@ class ManagedRuntime:
         self.failure_texts = {}
         self.helpers = {}
 
-    def external(self, name, result, arguments):
+    def external(self, name, result, arguments, *, var_arg=False):
         """The declaration of a runtime function, made once in this module."""
         known = self.module.globals.get(name)
-        return known if known is not None else ir.Function(self.module, ir.FunctionType(result, arguments), name)
+        return known if known is not None else ir.Function(self.module, ir.FunctionType(result, arguments, var_arg), name)
 
     def constant(self, name, dtype, value, *, writable=False):
         storage = ir.GlobalVariable(self.module, dtype, name)

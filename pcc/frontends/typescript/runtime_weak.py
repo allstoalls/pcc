@@ -14,7 +14,7 @@ function make_weak(object) {
 
 function weak_token(value, name) {
   if ($is(value, OBJECT)) if (value[4] & 32768) return value[1][1]
-  type_error(join4("Method ", name, " called on incompatible receiver ", outline(value)))
+  type_error(join4("Method ", name, " called on incompatible receiver ", receiver_text(value)))
 }
 
 function weak_holder(key) {

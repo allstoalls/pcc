@@ -1,0 +1,62 @@
+"""The module `pcc:system`, with which a library in TypeScript calls pcc's common runtime and other functions of C.
+
+    call(name, parameters, result, ...values)   a function of C; the first three are texts in the source
+    runJobs()                                   run what waits for promises that are settled
+    atEnd(f)                                    call `f` once the statements of the program and their jobs are done
+    platform, arch                              the target, with the names that Node.js gives them
+
+The parameters are kinds with commas between them: `i8` to `i64` and `u8` to `u32` for whole numbers, `f32`, `f64`,
+`address` for a number that is an address, and `bytes` for the first byte of a typed array, an ArrayBuffer or a
+DataView, or null. What follows `...` is passed as C passes it to a function with a variable number of arguments.
+"""
+
+SOURCE = r'''
+function system_run_jobs(self) {
+  return run_jobs()
+}
+
+function system_at_end(self, f) {
+  if (!$is(f, FUNCTION)) type_error(concat(brief(f), " is not a function"))
+  append(end_calls, f)
+  return undefined
+}
+
+function run_end() {
+  for (let i = 0; i < end_calls[1]; i++) {
+    call0(end_calls[0][i], undefined)
+    run_jobs()
+  }
+  return undefined
+}
+
+function system_whole(value) {
+  const found = to_integer(value)
+  if (!$is_integer(found)) if ($float_less(float_size(found), $float(4611686018427387904)))
+    return $integer_of_float(found)
+  if (!$is_integer(found)) range_error(concat("not a whole number for a function of C: ", to_text(value)))
+  return found
+}
+
+function system_float(value) {
+  return as_float(to_number(value))
+}
+
+function system_holder(value) {
+  // The text with the bytes, or 0.
+  if (is_nothing(value)) return 0
+  if (is_buffer(value)) return value[1][1]
+  if ($is(value, OBJECT)) if (value[4] & 20480) return value[1][1][0]
+  type_error(concat(brief(value), " has no bytes for a function of C"))
+}
+
+function system_keep(holder) {
+  // The bytes live at least until here.
+  if ($is_text(holder)) $keep(holder)
+  return undefined
+}
+
+function system_address(value, holder) {
+  if ($is_integer(holder)) return 0
+  return $text_address(holder) + (is_buffer(value) ? 0 : value[1][1][1])
+}
+'''

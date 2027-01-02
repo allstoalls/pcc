@@ -9,7 +9,7 @@ for (const key in b) console.log(key)
 const frozen = Object.freeze({ y: 1 }), two = new WeakMap(); m.set(frozen, "kept"); two.set(frozen, "other"); two.set(frozen, "again")
 console.log(m.get(frozen), two.get(frozen), frozen, Object.isFrozen(frozen), m.delete(frozen), m.has(frozen), two.get(frozen))
 const bare = Object.preventExtensions({}); m.set(bare, 1); console.log(Object.isFrozen(bare), m.get(bare), Object.keys(bare).length)
-for (const wrong of [() => m.set(1, 1), () => s.add("x" as any), () => m.set(null, 1), () => (WeakMap as any)(), () => new WeakMap([1] as any), () => WeakMap.prototype.get.call({} as any, a)]) try { wrong(); console.log("no error") } catch (error) { console.log(String(error)) }
+for (const wrong of [() => m.set(1, 1), () => s.add("x" as any), () => m.set(null, 1), () => (WeakMap as any)(), () => new WeakMap([1] as any), () => WeakMap.prototype.get.call({} as any, a), () => WeakMap.prototype.get.call("text" as any, a)]) try { wrong(); console.log("no error") } catch (error) { console.log(String(error)) }
 console.log(m.delete(c), c) // The value refers to its key, which counting alone does not free.
 class Cache extends WeakMap<object, number> { hits = 0; get(key: object) { this.hits++; return super.get(key) ?? -1 } }
 const cache = new Cache([[a, 5]]); console.log(cache.get(a), cache.get(b), cache.hits, cache instanceof WeakMap, cache, m, s, Object.prototype.toString.call(m), typeof WeakMap, String(s), WeakMap.name)

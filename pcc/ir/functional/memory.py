@@ -37,6 +37,19 @@ class Whole:
         return runtime.integer(builder, (builder.sext if self.signed else builder.zext)(number, I64))
 
 
+class Long:
+    """A whole number of 64 bits with a sign, of which a value holds 63."""
+    type, operand, result = I64, "i", "i"
+
+    @staticmethod
+    def machine(runtime, builder, value):
+        return runtime.native(builder, value)
+
+    @staticmethod
+    def value(runtime, builder, number):
+        return runtime.integer(builder, number)
+
+
 class Real:
     def __init__(self, type_):
         self.type, self.operand, self.result = type_, "b", "v"
@@ -73,7 +86,7 @@ class Contents:
 NUMBERS = {"u8": Whole(8, False), "u16": Whole(16, False), "u32": Whole(32, False), "u64": Whole(64, False),
            "i8": Whole(8, True), "i16": Whole(16, True), "i32": Whole(32, True), "f32": Real(SINGLE), "f64": Real(DOUBLE)}
 # What a function in C takes and gives. A smaller whole number is passed as one of 32 bits.
-PASSED = {**NUMBERS, "address": Address, "text": Contents}
+PASSED = {**NUMBERS, "i64": Long, "address": Address, "text": Contents}
 BLOCKS = {"text": Contents, "memory": Address}  # Where bytes are.
 
 
@@ -304,11 +317,15 @@ def _single_of_bits(runtime, builder, value):
 # Functions written in C.
 
 def c_function(symbol, parameters, result):
-    """The operation that calls a function. The kinds are those of `PASSED`; a result can also be None."""
+    """The operation that calls a function. The kinds are those of `PASSED`; a result can also be None.
+
+    The arguments after a parameter "..." go the way of C for a function that takes any number of them.
+    """
     name = f"c {symbol}({','.join(parameters)}){result or ''}"
     if name in OPERATIONS:
         return name
-    given = [PASSED[item] for item in parameters]
+    fixed = parameters.index("...") if "..." in parameters else None
+    given = [PASSED[item] for item in parameters if item != "..."]
     found = None if result is None else PASSED[result]
 
     def passed(item):
@@ -317,7 +334,8 @@ def c_function(symbol, parameters, result):
 
     @operation(name, "".join(item.operand for item in given), "i" if found is None else found.result)
     def emit(runtime, builder, *values):
-        function = runtime.external(symbol, ir.VoidType() if found is None else passed(found), list(map(passed, given)))
+        function = runtime.external(symbol, ir.VoidType() if found is None else passed(found),
+                                    list(map(passed, given[:fixed])), var_arg=fixed is not None)
         arguments = []
         for item, value in zip(given, values):
             number = item.machine(runtime, builder, value)

@@ -701,6 +701,10 @@ function delete_property(value, name) {
   return 1
 }
 
+function receiver_text(value) {
+  return is_object(value) && !is_symbol(value) ? outline(value) : to_text(value)
+}
+
 function not_deletable(key, object) {
   type_error(join4("Cannot delete property '", key_name(key), "' of ", outline(object)))
 }

@@ -61,6 +61,7 @@ TypeError: Result of the Symbol.asyncIterator method is not an object
 TypeError: Iterator result 1 is not an object
 TypeError: Iterator result 2 is not an object
 TypeError: Method [AsyncGenerator].prototype.next called on incompatible receiver #<Object>
+TypeError: Method [AsyncGenerator].prototype.return called on incompatible receiver 5
 10
 30
 a

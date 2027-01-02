@@ -88,7 +88,7 @@ class ProgramTerms:
                 self.library.append((name, Make(CELL, (Int(0),) * 4)))
             elif name == "global_object":
                 self.library.append((name, self.call("new_object", OBJECT_PROTOTYPE)))
-            elif name == "symbol_registry":
+            elif name in ("symbol_registry", "end_calls"):
                 self.library.append((name, self.call("new_list")))
             elif name == "job_queue":
                 self.library.append((name, Make(TUPLE, (self.call("new_list"), Int(0), self.call("new_list")))))
@@ -379,6 +379,8 @@ def lower_source(text, filename, load=None, target=""):
         lowering.run_module(module)
     if traits.promises:
         program.define(None, program.call("run_jobs"))
+    if program.known & {"system_at_end", "pcc:system.atEnd"}:
+        program.define(None, program.call("run_end"))
     return Program(tuple(program.finish()), failure_status=1, uncaught="uncaught" if traits.catches else None)
 
 

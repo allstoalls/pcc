@@ -36,6 +36,12 @@ RangeError: offset is out of bounds
 RangeError: Offset is outside the bounds of the DataView
 TypeError: Constructor Uint8Array requires 'new'
 Uint8Array(2) [ 1, 2 ] Uint16Array(2) [ 1, 2 ] Uint8Array(2) [ 1, 2 ] Uint8Array(2) [ 5, 0 ] Hi
+TypeError: First argument to DataView constructor must be an ArrayBuffer
+TypeError: First argument to DataView constructor must be an ArrayBuffer
+TypeError: First argument to DataView constructor must be an ArrayBuffer
+TypeError: First argument to DataView constructor must be an ArrayBuffer
+true false
+TypeError: Method ArrayBuffer.prototype.slice called on incompatible receiver 5
 Uint8Array(2) [ 0, 0, tag: 'x' ] [ '0', '1', 'tag' ] Uint8Array(120) [
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,

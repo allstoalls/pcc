@@ -10,6 +10,9 @@ from . import tree
 from .modules import AMBIGUOUS, File, Required, missing_export
 from .tree import UNDEFINED, Binding, Constant, Name
 
+SYSTEM = "pcc:system"  # The module for functions of the system. `runtime_system.py` describes it.
+SYSTEM_NAMES = ("call", "runJobs", "atEnd", "platform", "arch")
+
 ERASED = ("as", "satisfies", "non_null", "instantiation", "parenthesized")
 LEXICAL = ("let", "const", "class", "parameter", "enum")
 CONSTANTS = {"null": None, "true": True, "false": False}
@@ -122,12 +125,26 @@ class NameResolver:
                 return Constant(node.position, UNDEFINED)
             return tree.GlobalName(node.position, node.value)
         if binding.kind == "import":
+            if binding.origin[0] == SYSTEM:
+                return self.system_value(binding, node.position, assigned)
             binding = self.imported(binding)
             if isinstance(binding, Required):
                 if assigned:
                     raise unsupported(node.position, "import-assignment", "an assignment to an import")
                 return self.required_value(binding, node.position, called)
         return self.use(binding, node.position, called, assigned)
+
+    def system_value(self, binding, position, assigned):
+        """What a program imports from the module for functions of the system."""
+        name = binding.origin[1]
+        if name == "*":
+            raise unsupported(position, "namespace-object", "a namespace as a value")
+        if name not in SYSTEM_NAMES:
+            raise missing_export(binding.position, SYSTEM, name)
+        if assigned:
+            raise unsupported(position, "import-assignment", "an assignment to an import")
+        self.promises = self.promises or name in ("runJobs", "atEnd")
+        return tree.GlobalName(position, f"{SYSTEM}.{name}")
 
     def load_call(self, file, position):
         """The call that runs a CommonJS file unless it has started, and gives its `module.exports`."""

@@ -1,11 +1,16 @@
 """Calls, chains with `?.` and the standard library as terms of the functional layer."""
 from pcc.ir.functional import Call, Global, If, Int, Special, Switch
+from pcc.ir.functional.memory import c_function
 
+from ..source_tree import SourceError
 from . import builtins, tree
-from .blocks import CLASS, FALSE, FUNCTION, NOTHING, PACKED, REGISTERS, SYMBOL, UNDEFINED, Value, number_of, text_of
+from .blocks import CLASS, FALSE, FUNCTION, NOTHING, PACKED, REGISTERS, SYMBOL, UNDEFINED, Value, number_of, primitive, text_of
 from .expression_lowering import ExpressionLowering
-from .names import number_text, unsupported
+from .names import SYSTEM, number_text, unsupported
 from .tree import Constant, Name
+
+SYSTEM_CALL = SYSTEM + ".call"
+SYSTEM_KINDS = ("i8", "i16", "i32", "i64", "u8", "u16", "u32", "f32", "f64", "address")
 
 
 class CallLowering(ExpressionLowering):
@@ -160,7 +165,7 @@ class CallLowering(ExpressionLowering):
         names.append(node.name)
         names.reverse()
         path = ".".join(names)
-        if path in builtins.VALUES or path in builtins.SYMBOLS or builtins.function(path) is not None or \
+        if path == SYSTEM_CALL or path in builtins.VALUES or path in builtins.SYMBOLS or builtins.function(path) is not None or \
                 self.library and path.startswith("$"):
             return path
         for count in range(2, len(names)):
@@ -186,6 +191,8 @@ class CallLowering(ExpressionLowering):
     def builtin_call(self, node, path):
         if path.startswith("$"):
             return self.let(self.runtime(path[1:], *self.atoms(node.arguments)))
+        if path == SYSTEM_CALL:
+            return self.system_call(node)
         if path not in builtins.FUNCTIONS:
             raise unsupported(node.position, "builtin", f"a call of '{path}'")
         routine, kind, result = builtins.FUNCTIONS[path]
@@ -196,6 +203,36 @@ class CallLowering(ExpressionLowering):
         if atoms is None:
             atoms = [self.let(self.runtime("argument", packed, Int(index))).term for index in range(kind)]
         return self.let(self.runtime(routine, UNDEFINED, *(atoms + [UNDEFINED] * kind)[:kind]), result)
+
+    def system_call(self, node):
+        """A call of a function of C. The kinds of its parameters and its result are texts in the source."""
+        texts = [item.value if isinstance(item, Constant) else None for item in node.arguments[:3]]
+        if len(texts) < 3 or not all(isinstance(text, str) for text in texts):
+            raise SourceError(node.position, "the name and the kinds of a function of C must be texts")
+        if any(system in self.program.target for system in ("windows", "wasm")):
+            raise unsupported(node.position, "system", f"'{texts[0]}' of the C library on this system")
+        kinds = tuple(texts[1].split(",")) if texts[1] else ()
+        for kind in (*kinds, *([texts[2]] if texts[2] else [])):
+            if kind not in SYSTEM_KINDS and (kind not in ("bytes", "...") or kind == texts[2]):
+                raise SourceError(node.position, f"a function of C has no '{kind}'")
+        passed, values = [kind for kind in kinds if kind != "..."], node.arguments[3:]
+        if len(passed) != len(values) or any(isinstance(value, tree.Spread) for value in values):
+            raise SourceError(node.position, f"'{texts[0]}' takes {len(passed)} values")
+        atoms, holders = [], []
+        given = [self.plain(self.expression(value)).term for value in values]
+        for kind, value in zip(passed, given):
+            if kind == "bytes":
+                holders.append(self.let(self.runtime("system_holder", value)).term)
+                atoms.append(self.let(self.runtime("system_address", value, holders[-1])).term)
+            else:
+                atoms.append(self.let(self.runtime("system_float" if kind in ("f32", "f64") else "system_whole", value)).term)
+        operation = c_function(texts[0], tuple("address" if kind == "bytes" else kind for kind in kinds), texts[2] or None)
+        found = self.let(primitive(operation, *atoms))
+        for holder in holders:
+            self.do(self.runtime("system_keep", holder))
+        if not texts[2]:
+            return NOTHING
+        return self.let(self.runtime("number" if texts[2] in ("f32", "f64") else "from_integer", found.term), "number")
 
     def builtin_new(self, node):
         name = node.callee.name

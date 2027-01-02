@@ -79,6 +79,8 @@ FUNCTIONS = {
     "console.warn": ("console_error", PACKED, "undefined"),
 }
 
+FUNCTIONS["pcc:system.runJobs"] = ("system_run_jobs", 0, None)
+FUNCTIONS["pcc:system.atEnd"] = ("system_at_end", 1, None)
 FUNCTIONS.update({
     "Promise.resolve": ("promise_resolve", 1, None), "Promise.reject": ("promise_reject", 1, None),
     "Promise.all": ("promise_all", 1, None), "Promise.allSettled": ("promise_all_settled", 1, None),

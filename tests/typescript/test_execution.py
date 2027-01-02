@@ -13,7 +13,7 @@ import pytest
 from pcc.frontends.source_tree import SourceError
 from pcc.frontends.typescript.lowering import compile_source
 from pcc.frontends.typescript.modules import read_import
-from tests.functional.execution import HOST, NO_LIBRARY, UNAVAILABLE, execute, programs
+from tests.functional.execution import HOST, NO_LIBRARY, UNAVAILABLE, c_object, execute, programs
 
 PROGRAMS = Path(__file__).with_name("programs")
 # Their objects refer to each other, which counting alone does not free.
@@ -193,6 +193,71 @@ def test_a_program_prints_what_node_prints(tmp_path, name, monkeypatch):
     expected = (PROGRAMS / (name + ".expected")).read_text()
     assert (outcome.output, outcome.errors, outcome.status) == (expected * 2, "", 0)
     assert name in CYCLIC or outcome.growth == (0, 0)
+
+
+@native
+def test_functions_of_c_take_numbers_and_bytes(tmp_path):
+    """Every kind of parameter and result, arguments after `...`, and what runs after the last statement."""
+    library = c_object("library.c", "library.c", """
+    #include <stdarg.h>
+    signed char narrow(unsigned char a, signed char b, unsigned short c) { return a == 255 && b == -1 && c == 65535 ? -5 : 1; }
+    long wide(long a, unsigned b, int c) { return a * 2 + b + c; }
+    double half(float a, double b) { return (a + b) / 2; }
+    int total(const unsigned char *bytes, long count) {
+        int found = 0;
+        while (bytes && count-- > 0) found += *bytes++;
+        return found;
+    }
+    void fill(unsigned char *bytes, int value) { *bytes = value; }
+    unsigned char kept[3] = {7, 8, 9};
+    unsigned char *place(void) { return kept; }
+    double mixed(int count, ...) {
+        va_list rest;
+        double found = 0;
+        va_start(rest, count);
+        while (count-- > 0) { found = found * 10 + va_arg(rest, int); found += va_arg(rest, double); }
+        va_end(rest);
+        return found;
+    }
+    """)
+    module = compile_source("""
+import { atEnd, call, platform, runJobs } from "pcc:system"
+const bytes = new Uint8Array([1, 2, 3, 4])
+console.log(call("narrow", "u8,i8,u16", "i8", 255, -1, 65535), call("wide", "i64,u32,i32", "i64", -(2 ** 50), 4294967295, -1),
+  call("wide", "i64,u32,i32", "i64", 2 ** 53, 0, 0) === 2 ** 54, call("half", "f32,f64", "f64", 1.5, 2))
+console.log(call("total", "bytes,i64", "i32", bytes, 4), call("total", "bytes,i64", "i32", bytes.subarray(1, 3), 2),
+  call("total", "bytes,i64", "i32", null, 4), call("total", "bytes,i64", "i32", new DataView(bytes.buffer, 3), 1))
+call("fill", "bytes,i32", "", bytes.subarray(2), 200); console.log(bytes, call("total", "address,i64", "i32", call("place", "", "address") + 1, 2))
+console.log(call("mixed", "i32,...,i32,f64,i32,f64", "f64", 2, 1, 0.5, 2, 0.25), ["darwin", "linux", "win32"].includes(platform))
+for (const wrong of [() => call("total", "bytes,i64", "i32", 5, 1), () => call("labs", "i64", "i64", 1e300), () => atEnd(1 as any)])
+  try { wrong() } catch (error) { console.log(String(error)) }
+atEnd(() => { Promise.resolve().then(() => console.log("inside")); runJobs(); console.log("last") })
+Promise.resolve().then(() => console.log("job"))
+console.log("main")
+""", "a.ts", HOST)
+    outcome = execute(module, tmp_path, 1, objects=(library,))
+    assert (outcome.output, outcome.errors, outcome.status) == ("""-5 -2251795518717954 true 1.75
+10 5 0 4
+Uint8Array(4) [ 1, 2, 200, 4 ] 17
+17.25 true
+TypeError: number 5 has no bytes for a function of C
+RangeError: not a whole number for a function of C: 1e+300
+TypeError: number 1 is not a function
+main
+job
+inside
+last
+""", "", 0)
+    assert outcome.growth == (0, 0)
+
+
+@pytest.mark.parametrize("source", [
+    'import { call } from "pcc:system"; const name: any = "f"; call(name, "", "")',
+    'import { call } from "pcc:system"; call("f", "i32", "")', 'import { call } from "pcc:system"; call("f", "i33", "", 1)',
+    'import { call } from "pcc:system"; call("f", "", "bytes")', 'import { calls } from "pcc:system"; calls()'])
+def test_a_wrong_call_of_c_is_an_error_in_the_source(source):
+    with pytest.raises(SourceError):
+        compile_source(source, "a.ts", TARGETS[0])
 
 
 @native
