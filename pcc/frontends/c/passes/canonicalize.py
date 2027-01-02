@@ -111,7 +111,7 @@ class _Canonicalizer(ASTTransformer):
     def _try_fold_binary_int(self, node):
         lv = get_safe_int_value(node.left)
         rv = get_safe_int_value(node.right)
-        if lv is None or rv is None:
+        if lv is None or rv is None or max(lv, rv) > LARGEST_INT:
             return None
         fn = _INT_OPS.get(node.op)
         if fn is None:
@@ -120,7 +120,7 @@ class _Canonicalizer(ASTTransformer):
         if result is None:
             return None
         # The result is an int too: `1 << 31` is negative, and a larger literal is a long.
-        if max(lv, rv, abs(result)) > LARGEST_INT:
+        if abs(result) > LARGEST_INT:
             return None
         self._mark("const_fold", node)
         return make_int_constant(result, coord=node.coord)
@@ -320,13 +320,13 @@ class _Canonicalizer(ASTTransformer):
         if not isinstance(node.left, c_ast.BinaryOp) or node.left.op != node.op:
             return None
         inner_rv = get_safe_int_value(node.left.right)
-        if inner_rv is None or not self._is_integer(node.left.left):
+        if inner_rv is None or max(inner_rv, rv) > LARGEST_INT or not self._is_integer(node.left.left):
             return None
         fn = _INT_OPS.get(node.op)
         if fn is None:
             return None
         combined = fn(inner_rv, rv)
-        if combined is None or max(inner_rv, rv, combined) > LARGEST_INT:
+        if combined is None or combined > LARGEST_INT:
             return None
         self._mark("associativity", node)
         return c_ast.BinaryOp(

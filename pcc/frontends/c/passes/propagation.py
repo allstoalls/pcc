@@ -333,6 +333,8 @@ class _ExpressionReassociator(ASTTransformer):
                 result ^= value
             else:
                 return None
+            if result > LARGEST_INT:
+                break  # No use for it, and the next product may not fit pcc1's 64 bits.
         return result
 
     @staticmethod

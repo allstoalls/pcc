@@ -8,7 +8,7 @@ and a long `n` wraps in the first sum, and a floating sum rounds in each step.
 from __future__ import annotations
 
 from pcc.frontends.c.ast import c_ast
-from pcc.frontends.c.passes.ast_utils import is_plain_decimal_int_constant
+from pcc.frontends.c.passes.ast_utils import get_safe_int_value
 
 _WORDS = frozenset(("char", "short", "int", "long", "signed", "unsigned"))
 # Reserved for integer types, which the standard headers define alike everywhere.
@@ -83,7 +83,8 @@ class IntegerTypes:
     def of(self, node) -> str | None:
         """The type that arithmetic on `node` has, or None where that is not certain."""
         if isinstance(node, c_ast.Constant):
-            return "int" if is_plain_decimal_int_constant(node) and int(node.value) <= LARGEST_INT else None
+            value = get_safe_int_value(node)
+            return "int" if value is not None and value <= LARGEST_INT else None
         if isinstance(node, c_ast.BinaryOp):
             if node.op in ("==", "!=", "<", ">", "<=", ">=", "&&", "||"):
                 return "int"
