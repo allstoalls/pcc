@@ -129,11 +129,7 @@ class CoercionLoweringMixin:
     def _object_to_double(self, value):
         """The machine number of an object that need not be a number: that
         raises TypeError here, and an int beyond the float range OverflowError."""
-        converted = marshal.marshal_from_object(
-            self.builder, self.module, self.runtime, value, FloatType(name="float"), expected=True,
-        )
-        self._emit_post_call_err_check(None)
-        return converted
+        return self._unbox_expected_scalar(value, FloatType(name="float"), None, False)
 
     def _to_double(self, v: ir.Value, ty: Type) -> ir.Value:
         if isinstance(ty, FloatType):

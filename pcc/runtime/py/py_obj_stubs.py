@@ -372,20 +372,25 @@ def py_float_to_f64_checked(o) -> float:
     """py_float_to_f64 for a value whose type is not proven: an int, float or
     bool, or a subclass of int or float, converts as py_float_to_f64 reads
     it; any other object raises PyFloat_AsDouble's TypeError ("must be real
-    number, not str") and answers 0.0, where py_float_to_f64 answered 0.0
-    silently. NULL keeps the error its producer raised.
+    number, not str"). NULL keeps the error its producer raised. With an error
+    the answer is 0.0, whatever it was that went wrong, so a caller asks for
+    the error only after a zero: pcc/proof/checked_float.py.
     """
     if ptr_is_null(o):
         return 0.0
     if is_tagged_int(o):
-        return py_float_to_f64(o)
+        return float(untag_int(o))
     tag: int = load_i32(o, 8)
-    if tag == PY_TYPE_FLOAT or tag == PY_TYPE_INT or tag == PY_TYPE_BOOL:
-        return py_float_to_f64(o)
-    if not ptr_is_null(py_number_payload(o)) or not ptr_is_null(pcc_capi_cext_type_for_object(o)):
-        return py_float_to_f64(o)
-    py_raise_type_named_error(cstr("must be real number, not "), o, cstr(""))
-    return 0.0
+    if tag == PY_TYPE_FLOAT:
+        return load_f64(o, 16)
+    if tag != PY_TYPE_INT and tag != PY_TYPE_BOOL:
+        if ptr_is_null(py_number_payload(o)) and ptr_is_null(pcc_capi_cext_type_for_object(o)):
+            py_raise_type_named_error(cstr("must be real number, not "), o, cstr(""))
+            return 0.0
+    value: float = py_float_to_f64(o)
+    if py_err_occurred() != 0:
+        return 0.0
+    return value
 
 
 @c_abi_export("py_real_number")

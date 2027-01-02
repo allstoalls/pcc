@@ -880,6 +880,8 @@ class SubscriptLoweringMixin:
                 # Exact-container public getitem helpers return a NEW object
                 # reference.  Native scalar coercion consumes only its value,
                 # so balance the original owner after the synchronous unbox.
+                if isinstance(elem_ty, FloatType):
+                    return self._unbox_expected_scalar(got, elem_ty, getattr(expr, "span", None), True)
                 coerced = self._coerce_from_object(got, elem_ty)
                 self._gc_release(
                     got,

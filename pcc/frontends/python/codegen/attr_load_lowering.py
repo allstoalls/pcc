@@ -2065,7 +2065,8 @@ class AttrLoadLoweringMixin:
         )
         if owned:
             self._gc_release(value, self._release_context_label("expected.scalar"))
-        # A failed conversion answers zero, so only a zero asks for the error.
+        # A failed conversion answers zero, so only a zero asks for the error:
+        # pcc/proof/checked_float.py.
         zero = ir.Constant(result.type, 0.0 if isinstance(scalar_ty, FloatType) else 0)
         compare = (self.builder.fcmp_ordered if isinstance(scalar_ty, FloatType)
                    else self.builder.icmp_signed)
