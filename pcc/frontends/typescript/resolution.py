@@ -239,14 +239,14 @@ class ExpressionResolver(NameResolver):
         if found is not None:
             return found
         if inner.kind == "identifier":
-            function = self.reference(inner, called=True)
+            function = self.reference(inner, called=not optional)
         elif callee.kind in ("member", "index", "call", "non_null"):
             binding = self.namespace_member(callee) if callee.kind == "member" else None
             if isinstance(binding, Required):
                 function = self.required_value(binding, callee.position)
             elif binding is not None and binding is not UNDEFINED:
                 self.space_calls.append((binding, callee.position))
-                function = self.use(binding, callee.position, called=True)
+                function = self.use(binding, callee.position, called=not optional)
             else:
                 function = self.link(callee, links)
         else:

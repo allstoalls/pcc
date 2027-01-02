@@ -1,0 +1,4 @@
+A undefined [ 7, 5 ] undefined 8 undefined
+called undefined undefined [ 'A', [ 7, 1 ], 7, undefined ] [ undefined, undefined, undefined, undefined ]
+1 2 2.0 BC 2 true 1
+{ name: 'A', next: { f: [Function: f], v: 7 } } 0 7

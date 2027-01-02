@@ -23,8 +23,13 @@ class CallLowering(ExpressionLowering):
             links.append(base)
             base = base.object if isinstance(base, tree.Property) else base.callee
         links.reverse()
-        first = self.atom(self.expression(base))
-        return self.links(links, first, NOTHING)
+        # What is before the first `?.` is an expression like any other. A call needs the object of its method too.
+        start = next(index for index, link in enumerate(links) if link.optional)
+        if start and isinstance(links[start], tree.Call) and isinstance(links[start - 1], tree.Property):
+            start -= 1
+        link = links[start]
+        first = self.atom(self.expression(link.object if isinstance(link, tree.Property) else link.callee))
+        return self.links(links[start:], first, NOTHING)
 
     def links(self, links, value, receiver):
         """The rest of a chain from an evaluated value, which was read from `receiver`."""
