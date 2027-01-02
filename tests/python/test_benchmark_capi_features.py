@@ -22,6 +22,8 @@ def test_capi_feature_coverage_and_counted_calls():
         "python.capi-module-state": "link",
         "python.capi-exception-exports": "link",
         "python.capi-mutex": "runtime",
+        "python.capi-fork": "runtime",
+        "python.capi-capsule-modules": "compile",
     }
     for feature, case in cases.items():
         assert case.source_file in {test.split("::")[0] for test in rows[feature]["tests"]}
@@ -36,7 +38,8 @@ def test_capi_feature_coverage_and_counted_calls():
         owner = importlib.import_module(case.source_file[:-3].replace("/", "."))
         texts = {text for text in vars(owner).values() if isinstance(text, str)}
         texts.update(path.read_text() for path in (capi.ROOT / "tests/python").glob("capi_*_probe.c"))
-        source, = [text for text in texts if f"PyInit_{case.module}(" in text]
+        source, = [text for text in texts
+                   if f"PyInit_{case.module}(" in text or f"PyModExport_{case.module}(" in text]
         assert case.source_sha256 == hashlib.sha256(source.encode()).hexdigest()
         assert case.symbols and all(s.startswith("_") for s in case.symbols)
         if case.program is None:

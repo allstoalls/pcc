@@ -14,6 +14,7 @@ import importlib
 import json
 import os
 from pathlib import Path
+import re
 from textwrap import dedent, indent
 
 from tests.python import capi_extension_probe as probe
@@ -247,11 +248,104 @@ _OPERATIONS = {
 
         keyed = counts.Keyed()
     """),
+    "contexts-and-names": _loop(15, """
+        items = [3, 1, 2]
+        total += capinames.sort(items) + items[2] + capinames.reverse(items) + items[2]
+        context = capinames.copy(saved)
+        capinames.enter(context)
+        total += color.get() == "red"
+        color.set("green")
+        capinames.leave(context)
+        total += color.get() == "blue"
+        total += len(capinames.encode("name")) + len(capinames.decode(b"name")[0])
+        total += capinames.fspath("name") == "name"
+    """, """
+        import contextvars
+
+        color = contextvars.ContextVar("color")
+        color.set("red")
+        saved = capinames.current()
+        color.set("blue")
+    """),
     "sys-attributes": _loop(7, """
         total += sysvalues.value("version_info")[0]
         total += sysvalues.value("modules")["sysvalues"] is sysvalues
         total += sysvalues.value("no_such_name") is NotImplemented
         total += sysvalues.pending()
+    """),
+    "slots": _loop(41, """
+        inner = slotprobe.inner(spec, 0)
+        total += slotprobe.module_facts(inner)[0] + len(inner.hello())
+        total += slotprobe.by_token(Sub)[0] + len(slotprobe.constants())
+    """, """
+        import types
+
+        class Sub(slotprobe.Box):
+            pass
+
+        spec = types.SimpleNamespace(name="inner")
+    """),
+    "critical-sections": _loop(24, """
+        before = sections.total()
+        sections.nested(left, right, 8)
+        sections.both(right, left, 8)
+        sections.locked(8)
+        total += sections.total() - before
+    """, "left, right = [], []"),
+    "extension-lock": _loop(17, """
+        before = gilguard.total()
+        total += gilguard.turn(8) + gilguard.call(work)
+        total += gilguard.total() - before
+    """, """
+        def work():
+            return gilguard.turn(8) + 1
+    """),
+    "integer-layout": _loop(16, """
+        wide = (1 << 70) + i
+        needed, data = intlayout.native(wide, 16, 1)
+        total += needed + (intlayout.fromnative(data[:16], 1, 0) == wide)
+        total += (intlayout.export(wide)[2] == wide) + intlayout.writer(0, 2)
+    """),
+    "memory-views": _loop(43, """
+        view = mv.view(20)
+        mv.fill(b"hello world, a buffer")
+        total += len(view) + view.nbytes + bytes(view[:5]).count(b"l")
+        view[0:2] = b"xy"
+        total += bytes(mv.view(2)) == b"xy"
+    """),
+    "error-results": _loop(43, """
+        total += sum(error is not None for name, value, error in er.probe(plain))
+    """, """
+        class Plain:
+            pass
+
+        plain = Plain()
+    """),
+    "native-subclasses": _loop(30, """
+        copied = copy.copy(slotted)
+        total += copied.value + len(copied.a)
+        copied = copy.copy(extended)
+        total += copied.value + copied.x + Extended(5).value + nativesub.WithArgs(6).value
+    """, """
+        import copy
+
+        class Slotted(nativesub.WithArgs):
+            __slots__ = ("a",)
+
+        class Extended(nativesub.WithArgs):
+            pass
+
+        slotted, extended = Slotted(8), Extended(7)
+        slotted.a, extended.x = "a", 3
+    """),
+    "type-dict": _loop(6, """
+        total += typedict.find(Plain, "count")[1] + typedict.find(typedict.C, "c_method")[0]
+        total += typedict.size(table)
+    """, """
+        class Plain:
+            count = 3
+
+        table = {"a": 1, "b": 2}
     """),
 }
 
@@ -268,6 +362,14 @@ _SEPARATE = {
     "module-state": ("link", "The standalone C probe links PCC-private module and GC root operations."),
     "exception-exports": ("link", "PyInit_excexports publishes the exceptions once during import."),
     "mutex": ("runtime", "The contention probe sleeps twice for 30 ms per call. Check correctness only."),
+    "fork": ("runtime", "Each call waits for a process, whose cost is the kernel's. Check correctness only."),
+    "capsule-modules": ("compile", "The compiler reads the names from the extension. The program does no work for it."),
+}
+# Features without an extension of their own, and the test that covers them.
+_COVERED_BY = {
+    "module-state": "tests/python/test_capi_module_state_publication.py",
+    "visit-pointer-slot": "tests/c/test_c_fail_closed.py",
+    "capsule-modules": "tests/python/test_native_extension_module_discovery.py",
 }
 
 
@@ -290,7 +392,7 @@ def _producer(source_file, feature):
         source, program, expected = owner.sources(row)
     else:
         (name, source, program, expected, symbols), = [case for case in owner.CASES if case[0] == row]
-    if not symbols or source.count("PyInit_" + name + "(") != 1:
+    if not symbols or len(re.findall(rf"\bPy(?:Init|ModExport)_{name}\(", source)) != 1:
         raise ValueError(f"unrecognized C API probe for {source_file}")
     return name, tuple(sorted(symbols)), hashlib.sha256(source.encode()).hexdigest(), source, program, expected
 
@@ -318,11 +420,10 @@ def cases() -> dict[str, Case]:
             result[feature] = _extension(feature, sources[0], _OPERATIONS[key])
         else:
             phase, reason = _SEPARATE[key]
-            if key in ("mutex", "exception-exports"):
+            source = _COVERED_BY.get(key)
+            if source is None:
                 result[feature] = _extension(feature, sources[0], None, phase, reason)
             else:
-                source = ("tests/python/test_capi_module_state_publication.py"
-                          if key == "module-state" else "tests/c/test_c_fail_closed.py")
                 if source not in sources:
                     raise ValueError(f"missing C API evidence for {feature}")
                 result[feature] = Case(feature, phase, source, reason=reason)

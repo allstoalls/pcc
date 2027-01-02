@@ -24,6 +24,9 @@ CONTRIBUTIONS = {
     "python.typing.structural-imports": (3, 1),
     "python.typing.class-values-and-container-aliases": (1, 11),
     "python.typing.private-names": (1, 4),
+    "python.typing.decorators": (1, 3),
+    "python.typing.type-checking-in-class-code": (1, 3),
+    "python.typing.names-in-modules": (1, 3),
 }
 
 
@@ -40,10 +43,11 @@ def test_annotation_cases_match_the_supported_inventory(workload, capsys, monkey
         and (row["id"].startswith("python.typing.") or row["id"] == "python.types.generic-alias-and-union")
     }
     monkeypatch.syspath_prepend(str(PROGRAM.parent))
-    declarations = runpy.run_path(str(PROGRAM.with_name("declarations.py")))["CASES"]
     cases = dict(workload["CASES"])
-    assert cases.keys().isdisjoint(declarations)
-    cases.update((key, value) for key, value in declarations.items() if key.startswith("python.typing."))
+    for group in ("declarations", "class_namespaces"):
+        others = runpy.run_path(str(PROGRAM.with_name(group + ".py")))["CASES"]
+        assert cases.keys().isdisjoint(others)
+        cases.update((key, value) for key, value in others.items() if key.startswith("python.typing."))
     assert set(cases) == set(CONTRIBUTIONS) == supported
     assert len({op for op, expected in cases.values()}) == len(cases)
     for feature, (operation, expected) in cases.items():

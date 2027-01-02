@@ -8,6 +8,7 @@ mapping. It excludes parsing, type checking and evaluating annotations.
 import typing
 from typing import (
     TYPE_CHECKING, Callable, Dict, FrozenSet, Generic, List, NamedTuple, Protocol, Sequence, Set, Tuple, TypeVar, cast,
+    final, overload,
 )
 
 
@@ -264,6 +265,46 @@ def private_names(count: int) -> int:
     return total
 
 
+@overload
+def pending(value: int) -> int: ...
+
+
+def kept_decorators(count: int) -> int:
+    """Run the two decorators on definitions that no other one replaces."""
+    total = 0
+    for i in range(count):
+        @final
+        def step(value):
+            return value + 1
+
+        total += step(i) + step.__final__
+        try:
+            pending(i)
+        except NotImplementedError:
+            total += 1
+    return total
+
+
+def made(base):
+    class Made(base):
+        if TYPE_CHECKING:
+            missing = 1
+        else:
+            selected = 2
+        if typing.TYPE_CHECKING:
+            selected = 5
+
+    return Made
+
+
+def guarded_class_code(count: int) -> int:
+    total = 0
+    for i in range(count):
+        row = made(Structural if i % 2 else Window)
+        total += i + row.selected + (not hasattr(row, "missing"))
+    return total
+
+
 CASES = {
     "python.typing.static-declarations": (static_declarations, 6176),
     "python.typing.protocol-annotations": (protocol_annotations, 6368),
@@ -276,4 +317,6 @@ CASES = {
     "python.typing.structural-imports": (structural_imports, 6112),
     "python.typing.class-values-and-container-aliases": (class_values, 2720),
     "python.typing.private-names": (private_names, 2272),
+    "python.typing.decorators": (kept_decorators, 2208),
+    "python.typing.type-checking-in-class-code": (guarded_class_code, 2208),
 }

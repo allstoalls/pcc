@@ -1,9 +1,12 @@
 """Deterministic operations for Python library and binding features."""
+from array import array
+import bisect
 import copy
 import copyreg
 from copyreg import dispatch_table
 from contextlib import closing, contextmanager
-from io import StringIO
+from functools import _CacheInfo, _make_key
+from io import BytesIO, StringIO
 import math
 import string
 
@@ -270,6 +273,96 @@ def copy_registration(count: int) -> int:
     return total
 
 
+def _score(row):
+    return row[0]
+
+
+def keyed_bisect(count: int) -> int:
+    total = 0
+    for i in range(count):
+        n = i % 8
+        rows = [(2 * k, "row") for k in range(8)]
+        new = (2 * n, "new")
+        bisect.insort_left(rows, new, key=_score)
+        total += bisect.bisect_right(rows, 2 * n, key=_score) + bisect.bisect_left(rows, 2 * n + 1, key=_score)
+        total += rows[n] is new
+    return total
+
+
+def cache_parts(count: int) -> int:
+    total = 0
+    for i in range(count):
+        n = i % 8
+        key = _make_key((n, "x"), {"b": n}, n % 2 == 1)
+        again = _make_key((n, "x"), {"b": n}, n % 2 == 1)
+        info = _CacheInfo(hits=n, misses=1, maxsize=None, currsize=2)
+        total += (key == again) + (hash(key) == hash(again)) + len(key)
+        total += info.hits + info._replace(misses=3).misses + len(info)
+    return total
+
+
+def numeric_functions(count: int) -> int:
+    total = 0
+    for i in range(count):
+        n = i % 8 + 1
+        total += round(math.sqrt(n * n)) + round(math.log2(math.exp2(n)))
+        total += round(math.sin(n) ** 2 + math.cos(n) ** 2) + round(4 * math.atan2(n, n) / math.pi)
+        total += int(math.fmod(17.0, n)) + int(math.ldexp(n, 2))
+    return total
+
+
+_WORDS = tuple("ab" * n + "cd" for n in range(1, 9))
+_BYTES = tuple(text.encode() for text in _WORDS)
+
+
+def text_search(count: int) -> int:
+    total = 0
+    for i in range(count):
+        text, data = _WORDS[i % 8], _BYTES[i % 8]
+        total += text.find("cd") + text.rfind("ab") + text.count("ab")
+        total += data.find(b"cd") + data.rfind(b"ab") + data.count(b"ab")
+    return total
+
+
+def buffer_growth(count: int) -> int:
+    total = 0
+    for i in range(count):
+        n = i % 8 + 1
+        stream = BytesIO(b"ab" * n)
+        whole = stream.getbuffer()
+        part = whole[1:]
+        whole.release()
+        try:
+            stream.write(b"x" * 64)
+        except BufferError:
+            total += 1  # the part still pins the stream
+        part.release()
+        total += stream.write(b"x" * 64)
+        joined = bytearray(b",").join([bytearray(b"a,b"), b"c" * n])
+        total += len(joined) + len(joined.split(b",")) + len(joined.replace(b"c", b"dd"))
+        total += type(joined * 2) is bytearray
+    return total
+
+
+def shared_buffers(count: int) -> int:
+    total = 0
+    for i in range(count):
+        n = i % 8 + 1
+        numbers = array("i", range(n, n + 6))
+        view = memoryview(numbers)
+        back = view[::-2]
+        total += back[0] + len(back)
+        numbers.reverse()
+        total += view[0] + sum(numbers[1::2])
+        numbers.byteswap()
+        total += view[0] != n + 5
+        stream = BytesIO(bytes(range(16)))
+        data = stream.getbuffer()
+        stream.seek(1)
+        total += stream.readinto(data[8:12]) + data[11]
+    return total
+
+
 CASES = {
     "python.stdlib.math": (math_protocols, 4752),
     "python.stdlib.utility-templates": (utility_templates, 480),
@@ -280,4 +373,10 @@ CASES = {
     "python.copy.deepcopy-memo": (deepcopy_memo, 800),
     "python.imports.local-shadow": (local_shadow, 864),
     "python.stdlib.copyreg": (copy_registration, 832),
+    "python.stdlib.bisect.keys": (keyed_bisect, 768),
+    "python.stdlib.functools-cache-parts": (cache_parts, 1216),
+    "python.stdlib.shared-numeric": (numeric_functions, 1976),
+    "python.stdlib.shared-text-words": (text_search, 2624),
+    "python.stdlib.buffer-growth": (buffer_growth, 5792),
+    "python.stdlib.shared-buffers": (shared_buffers, 3232),
 }

@@ -36,7 +36,24 @@ ROUND = {
     "python.super.unpack": lambda i: (i + 6) + (i + 8) + 2,
     "python.calls.keyword-only-methods": lambda i: i + 2 + 2 * i + 3 * i,
     "python.calls.new-owner": lambda i: i + 1,
+    # class_members
+    "python.classes.nested-names": lambda i: (i + 1) + (i + 2) + (i + 3) + 1,
+    "python.super.inherited-initializers": lambda i: i + i + 2,
+    "python.classes.definitions-in-blocks": lambda i: i + 3 + 2 * 2 + 4 + 1,
+    "python.classes.dataclass-run-time-options": lambda i: i + 1 + 1 + 1,
+    "python.dataclasses.runtime-bases": lambda i: i + 5 + 1 + 3 + 2 + 1,
+    "python.classes.exception-reduction": lambda i: i + len("late") + 1 + 3 + len("module"),
+    "python.classes.super-captured-receiver": lambda i: (i + 1 + 2) + (i + 1 + 2),
+    "python.classes.builtin-generic-members": lambda i: i + 3,
+    "python.classes.class-getitem-bases": lambda i: i + 1 + 2 + 1,
+    # class_namespaces
+    "python.classes.typing-bases-at-run-time": lambda i: (i + 2) + 1 + 1 + 1 + 1,
+    "python.classes.implicit-static-methods": lambda i: i + (i + 3) + 1 + 1,
+    "python.classes.body-names": lambda i: i + 2 + 1 + 1,
+    "python.classes.postponed-annotations": lambda i: i + len("Maybe[str]") + 1 + 1,
 }
+# The groups that own the class features. Two of them need programs of their own.
+GROUPS = ("classes", "class_members", "class_namespaces")
 
 
 @pytest.fixture
@@ -45,7 +62,7 @@ def workload(monkeypatch):
     return runpy.run_path(str(FEATURES / "classes.py"))
 
 
-def test_class_case_inventory_and_results(workload, capsys):
+def test_class_case_inventory_and_results(monkeypatch, capsys):
     inventory = json.loads((ROOT / "specs/features/python.json").read_text())
     prefixes = ("python.classes.", "python.abc.", "python.dataclasses.", "python.super.")
     supported = {
@@ -55,7 +72,12 @@ def test_class_case_inventory_and_results(workload, capsys):
             "python.calls.new-owner", "python.calls.keyword-only-methods",
         })
     }
-    cases = workload["CASES"]
+    monkeypatch.syspath_prepend(str(FEATURES))
+    cases = {}
+    for group in GROUPS:
+        owned = runpy.run_path(str(FEATURES / (group + ".py")))["CASES"]
+        assert list(owned) == feature_costs.groups()[group]
+        cases.update((name, case) for name, case in owned.items() if not name.startswith("python.typing."))
     # The bytearray subclass benchmark is deliberately owned by mutable_binary
     # so it can be compared directly with plain bytearray and writable views.
     bytearray_feature = "python.classes.builtin-container-bases"
