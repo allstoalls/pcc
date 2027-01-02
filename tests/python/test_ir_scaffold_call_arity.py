@@ -123,3 +123,51 @@ def test_unpacked_display_can_exceed_the_last_fixed_provider(tmp_path, monkeypat
 def test_wider_literal_call_fails_at_compile_time(tmp_path, monkeypatch):
     with pytest.raises(ScaffoldUnsupportedError, match="IRBuilder_call0..IRBuilder_call%d" % _MAX):
         _scaffold_ir(tmp_path, monkeypatch, _MAX + 1)
+
+
+_FUNCTION_TYPES = """
+def probe(table, lhs, flag: bool):
+    ir.FunctionType(lhs, table, %s)
+    ir.FunctionType(lhs, [lhs, lhs], %s)
+    ir.FunctionType(lhs, [lhs], %s)
+    return ir.FunctionType(lhs, (lhs, *table), %s)
+"""
+
+
+def test_a_positional_var_arg_means_what_the_keyword_means(tmp_path, monkeypatch):
+    """``pcc.ir.managed`` wrote ``ir.FunctionType(result, arguments, var_arg)``
+    and Stage1 stopped on it: every host test passed, because none of them
+    compiles the compiler."""
+    def providers(*flags):
+        text = _source_ir(tmp_path, monkeypatch, _FUNCTION_TYPES % flags)
+        return re.findall(r"\bcall ptr [^\n]*?@user_pcc_ir_ir_(FunctionType_[A-Za-z_0-9]+)(\([^\n]*)", text)
+
+    positional = providers("flag", "True", "flag", "flag")
+    assert [name for name, _operands in positional] == [
+        "FunctionType___init___dyn", "FunctionType___init__2_varargs",
+        "FunctionType___init__1_dyn_va", "FunctionType___init___dyn",
+    ]
+    assert positional == providers("var_arg=flag", "var_arg=True", "var_arg=flag", "var_arg=flag")
+
+
+@pytest.mark.parametrize("arguments", ["lhs, table, flag, var_arg=flag", "lhs, table, flag, flag", "lhs"])
+def test_a_function_type_with_other_arguments_fails_at_compile_time(tmp_path, monkeypatch, arguments):
+    with pytest.raises(ScaffoldUnsupportedError, match="var_arg given once"):
+        _source_ir(tmp_path, monkeypatch,
+                   "def probe(table, lhs, flag: bool):\n    return ir.FunctionType(" + arguments + ")\n")
+
+
+def test_compiler_source_gives_a_function_type_what_the_scaffold_takes():
+    wrong = []
+    for path in sorted((repo_root() / "pcc").rglob("*.py")):
+        if "stdlib" in path.parts:
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "FunctionType" and isinstance(node.func.value, ast.Name)
+                    and node.func.value.id == "ir"):
+                named = [keyword.arg for keyword in node.keywords]
+                if (not 2 <= len(node.args) + named.count("var_arg") <= 3 or len(node.args) < 2
+                        or set(named) - {"var_arg", "name"}):
+                    wrong.append(f"{path.relative_to(repo_root())}:{node.lineno}")
+    assert wrong == []

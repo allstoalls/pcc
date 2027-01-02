@@ -2283,9 +2283,10 @@ class IrScaffoldLoweringMixin:
     def _emit_scaffold_function_type_ctor(self, expr: Call) -> ir.Value:
         """``ir.FunctionType(return_ty, [param_tys...], var_arg=False)``.
 
-        Variadic param-types tuple plus an optional ``var_arg`` boolean
-        kwarg. Folds at codegen time when ``var_arg`` is a literal
-        True/False; emits per-arity ``__init__<N>[_varargs]`` variants.
+        Variadic param-types tuple plus an optional ``var_arg`` boolean,
+        by keyword or as the third positional argument. Folds at codegen
+        time when ``var_arg`` is a literal True/False; emits per-arity
+        ``__init__<N>[_varargs]`` variants.
         """
         var_arg_expr = None
         var_arg_lit = None
@@ -2304,9 +2305,17 @@ class IrScaffoldLoweringMixin:
                 f"ir.FunctionType(...) scaffold accepts only 'name' / "
                 f"'var_arg' kwargs; got {key!r}"
             )
-        if len(expr.args) != 2:
+        if len(expr.args) == 3 and var_arg_expr is None and var_arg_lit is None:
+            # ``var_arg`` is an ordinary parameter: the third positional
+            # argument means what the keyword means.
+            if isinstance(expr.args[2], BoolLit):
+                var_arg_lit = bool(expr.args[2].value)
+            else:
+                var_arg_expr = expr.args[2]
+        elif len(expr.args) != 2:
             raise ScaffoldUnsupportedError(
-                f"ir.FunctionType expects (return_ty, params); got " f"{len(expr.args)}"
+                f"ir.FunctionType expects (return_ty, params[, var_arg]) "
+                f"with var_arg given once; got {len(expr.args)} positional"
             )
         params_arg = expr.args[1]
         if _scaffold_display_expands(self, params_arg):
