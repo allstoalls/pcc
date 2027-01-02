@@ -166,13 +166,13 @@ def probe(values: {annotation}) -> None:
     ("annotation", "index", "runtime_symbol", "unbox_symbol"),
     (
         ("tuple[int, ...]", "0", "py_tuple_getitem", "py_int_to_i64"),
-        ("tuple[float, ...]", "0", "py_tuple_getitem", "py_float_to_f64"),
+        ("tuple[float, ...]", "0", "py_tuple_getitem", "py_float_to_f64_checked"),
         ("tuple[bool, ...]", "0", "py_tuple_getitem", "py_obj_truthy"),
         ("list[int]", "0", "py_list_getitem", "py_int_to_i64"),
-        ("list[float]", "0", "py_list_getitem", "py_float_to_f64"),
+        ("list[float]", "0", "py_list_getitem", "py_float_to_f64_checked"),
         ("list[bool]", "0", "py_list_getitem", "py_obj_truthy"),
         ("dict[str, int]", '"key"', "py_dict_getitem", "py_int_to_i64"),
-        ("dict[str, float]", '"key"', "py_dict_getitem", "py_float_to_f64"),
+        ("dict[str, float]", '"key"', "py_dict_getitem", "py_float_to_f64_checked"),
         ("dict[str, bool]", '"key"', "py_dict_getitem", "py_obj_truthy"),
     ),
 )
@@ -219,7 +219,7 @@ def probe() -> None:
     normal = re.search(rf"@pcc_gc_release(?:_known)?\(ptr {receiver}\)", body[getitem.end():])
     assert normal is not None, body
     receiver_release = getitem.end() + normal.start()
-    unbox = body.index(f"@py_float_to_f64(ptr {got})")
+    unbox = body.index(f"@py_float_to_f64_checked(ptr {got})")
     result_release = body.index(f"@pcc_gc_release(ptr {got})")
     assert getitem.start() < receiver_release < unbox < result_release
     # The subscript's error path releases the receiver too.

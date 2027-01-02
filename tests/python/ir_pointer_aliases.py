@@ -59,11 +59,12 @@ def tagged_word_slot(body, pointer):
     """
     if not re.search(re.escape(pointer) + r' = alloca ptr\b', body):
         return False
-    stored = re.findall(r'store ptr (%[\w.$]+), ptr ' + re.escape(pointer) + r'\b', body)
-    if not stored:
+    stored = re.findall(r'store ptr (%[\w.$]+|inttoptr \(i64 -?\d+ to ptr\)), ptr ' + re.escape(pointer) + r'\b', body)
+    if not stored or len(stored) != len(re.findall(r', ptr ' + re.escape(pointer) + r'$', body, re.M)):
         return False
     for value in stored:
-        constant = re.search(re.escape(value) + r' = inttoptr i64 (-?\d+) to ptr', body)
+        constant = re.search(r'\(i64 (-?\d+) to ptr\)', value) or re.search(
+            re.escape(value) + r' = inttoptr i64 (-?\d+) to ptr', body)
         if constant is None or int(constant[1]) & 1 == 0:
             return False
     return True
