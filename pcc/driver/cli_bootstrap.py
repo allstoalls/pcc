@@ -4065,8 +4065,14 @@ def _native_extension_abi_ok(
     return True
 
 
+def _refuse_package_argument(command: str, arg: str) -> int:
+    """A misspelled option must not look like a run that did what it says."""
+    _write_text("pcc.package " + command + ": error: unrecognized argument: " + arg, err=True)
+    return 2
+
+
 def _run_native_package_inspect_from_pcc1(module_args) -> int:
-    name = "package"
+    name = ""
     path = None
     emit_json = False
     i = 0
@@ -4080,13 +4086,17 @@ def _run_native_package_inspect_from_pcc1(module_args) -> int:
                 return 2
             path = module_args[i + 1]
             i += 1
-        elif not arg.startswith("-"):
+        elif arg.startswith("--path="):
+            path = arg.split("=", 1)[1]
+        elif name == "" and not arg.startswith("-"):
             name = arg
+        else:
+            return _refuse_package_argument("inspect", arg)
         i += 1
     import json
     from pcc.package.inspect import inspect_package
 
-    report = inspect_package(name, path).as_dict()
+    report = inspect_package(name or "package", path).as_dict()
     if emit_json:
         _write_text(json.dumps(report, indent=2, sort_keys=True))
     else:
@@ -4096,23 +4106,25 @@ def _run_native_package_inspect_from_pcc1(module_args) -> int:
 
 
 def _run_native_package_build_plan_from_pcc1(module_args) -> int:
-    name = "package"
+    name = ""
     path = None
     i = 0
     while i < len(module_args):
         arg = module_args[i]
-        if arg == "--json":
-            pass
-        elif arg == "--path":
+        if arg == "--path":
             if i + 1 >= len(module_args):
                 _write_text("Error: --path requires a value", err=True)
                 return 2
             path = module_args[i + 1]
             i += 1
-        elif not arg.startswith("-"):
+        elif arg.startswith("--path="):
+            path = arg.split("=", 1)[1]
+        elif name == "" and not arg.startswith("-"):
             name = arg
+        elif arg != "--json":
+            return _refuse_package_argument("build-plan", arg)
         i += 1
-    _write_text(_native_build_plan_json(name, path))
+    _write_text(_native_build_plan_json(name or "package", path))
     return 0
 
 
@@ -4284,8 +4296,8 @@ def _run_native_package_ext_abi_from_pcc1(module_args) -> int:
             require_memoryview = True
         elif arg == "--require-numpy-capi":
             require_numpy_capi = True
-        elif arg == "--json":
-            pass
+        elif arg != "--json":
+            return _refuse_package_argument("ext-abi", arg)
         i += 1
     _write_text(
         _native_extension_abi_json(
@@ -4617,8 +4629,8 @@ def _run_native_package_campaign_from_pcc1(module_args) -> int:
             i += 1
         elif arg.startswith("--out="):
             out_path = arg.split("=", 1)[1]
-        elif arg == "--json":
-            pass
+        elif arg != "--json":
+            return _refuse_package_argument("campaign", arg)
         i += 1
     if root is None:
         _write_text('{"error": "missing --root", "ok": false}')
@@ -4990,8 +5002,8 @@ def _run_native_package_toolchain_from_pcc1(module_args) -> int:
             i += 1
         elif arg.startswith("--min-cython-version="):
             min_cython_version = arg.split("=", 1)[1]
-        elif arg == "--json":
-            pass
+        elif arg != "--json":
+            return _refuse_package_argument("toolchain", arg)
         i += 1
     report = _native_toolchain_json(
         search_paths,
@@ -5770,9 +5782,7 @@ def _run_native_package_wheel_repo_from_pcc1(module_args) -> int:
     i = 0
     while i < len(module_args):
         arg = module_args[i]
-        if arg == "--json":
-            pass
-        elif arg == "--root":
+        if arg == "--root":
             if i + 1 >= len(module_args):
                 _write_text("Error: --root requires a value", err=True)
                 return 2
@@ -5798,6 +5808,8 @@ def _run_native_package_wheel_repo_from_pcc1(module_args) -> int:
             abi_mode = arg.split("=", 1)[1]
         elif arg == "--write-manifest":
             write_manifest = True
+        elif arg != "--json":
+            return _refuse_package_argument("wheel-repo", arg)
         i += 1
     if root is None:
         _write_text('{"error": "missing repository root", "ok": false}')
@@ -5849,8 +5861,8 @@ def _run_native_package_linkage_from_pcc1(module_args) -> int:
             i += 1
         elif arg.startswith("--abi="):
             abi_mode = arg.split("=", 1)[1]
-        elif arg == "--json":
-            pass
+        elif arg != "--json":
+            return _refuse_package_argument("linkage", arg)
         i += 1
     report = _native_linkage_json(artifacts, roots, commands, abi_mode)
     _write_text(report)
@@ -9022,6 +9034,10 @@ def _run_native_package_install_from_pcc1(module_args) -> int:
                 return 2
             target_dir = module_args[i + 1]
             i += 1
+        elif arg.startswith("--target=") or arg.startswith("--target-dir="):
+            target_dir = arg.split("=", 1)[1]
+        elif arg.startswith("--cache-dir="):
+            cache_dir = arg.split("=", 1)[1]
         elif arg == "--cache-dir":
             if i + 1 >= len(module_args):
                 _write_text("Error: --cache-dir requires a value", err=True)
@@ -9072,8 +9088,10 @@ def _run_native_package_install_from_pcc1(module_args) -> int:
             build_mode = arg.split("=", 1)[1]
         elif arg == "--force":
             force = True
-        elif arg != "--json" and not arg.startswith("-"):
+        elif spec == "" and not arg.startswith("-"):
             spec = arg
+        elif arg != "--json":
+            return _refuse_package_argument("install", arg)
         i += 1
     if spec == "":
         _write_text('{"error": "missing package spec", "ok": false}')
