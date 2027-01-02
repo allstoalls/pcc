@@ -194,9 +194,9 @@ class X86MIRFunction:
 
 class X86MIRAllocation:
     """Private typed machine record, immutable under its function owner."""
-    __slots__ = ('registers', 'live_in', 'live_out', 'saved', 'instruction_live_after', 'block_body_live', 'exit_live')
+    __slots__ = ('registers', 'live_in', 'live_out', 'saved', 'instruction_live_after', 'block_body_live', 'exit_live', 'apart')
 
-    def __init__(self, registers: tuple[int, ...], live_in: tuple[int, ...], live_out: tuple[int, ...], saved: tuple[int, ...], instruction_live_after: tuple[tuple[int | None, ...], ...], block_body_live: tuple[int, ...], exit_live: tuple[tuple[int, ...], ...] = ()) -> None:
+    def __init__(self, registers: tuple[int, ...], live_in: tuple[int, ...], live_out: tuple[int, ...], saved: tuple[int, ...], instruction_live_after: tuple[tuple[int | None, ...], ...], block_body_live: tuple[int, ...], exit_live: tuple[tuple[int, ...], ...] = (), apart: tuple[tuple[int, int], ...] | None = ()) -> None:
         self.registers = registers
         self.live_in = live_in
         self.live_out = live_out
@@ -205,6 +205,8 @@ class X86MIRAllocation:
         self.block_body_live = block_body_live
         # What is live after each exit of a block that is not taken.
         self.exit_live = exit_live
+        # (value, number of the new home) of the spilled values that cannot stay in their own.
+        self.apart = apart
 
 
 def _scalar_width(kernel: IndexedFunctionKernel, type_id: int) -> int:
@@ -803,6 +805,48 @@ def _first_free(registers, choices: int, held: list[int], points: int) -> int:
     return -1
 
 
+def _values_apart(mir: X86MIRFunction, registers, points_of) -> tuple[tuple[int, int], ...] | None:
+    """The spilled values that need a home of their own; None if a pinned one does.
+
+    The frame let two values share a home where the order of the source keeps
+    them apart. An extension that is done by its load defines its value
+    earlier, and an operand that an address or a comparison took in is read
+    later. So a home is given out as a register is: no point holds two of its
+    values (pcc/proof/live_points.py).
+    """
+    held: dict[int, int] = {}
+    spilled: list[X86MIRValue] = []
+    pinned = set(mir.pinned)
+    pairs = set(mir.pair_values)
+    for value in mir.values:
+        if (registers[value.value_id] >= 0 or value.place >= 0 or value.home < value.width
+                or value.value_id in pairs):
+            continue
+        if value.value_id not in pinned:
+            spilled.append(value)
+            continue
+        points = points_of(value.value_id)
+        if held.get(value.home, 0) & points:
+            return None
+        held[value.home] = held.get(value.home, 0) | points
+    apart: list[tuple[int, int]] = []
+    added: list[tuple[int, int]] = []
+    for value in spilled:
+        points = points_of(value.value_id)
+        taken = held.get(value.home, 0)
+        if not taken & points:
+            held[value.home] = taken | points
+            continue
+        number = 0
+        while number < len(added) and (added[number][0] != value.width or added[number][1] & points):
+            number += 1
+        if number == len(added):
+            added.append((value.width, 0))
+        added[number] = (value.width, added[number][1] | points)
+        apart.append((value.value_id, number))
+    return tuple(apart)
+
+
 def allocate_x86_mir(mir: X86MIRFunction, *, keep_diagnostics: bool = True) -> X86MIRAllocation:
     """Color virtual SSA by actual CFG interference and machine clobbers.
 
@@ -948,10 +992,15 @@ def allocate_x86_mir(mir: X86MIRFunction, *, keep_diagnostics: bool = True) -> X
     order.sort()
     returned = set(mir.returned)
     registers = [-1] * count
-    for _weight, _length, value in order:
+
+    def points_of(value: int) -> int:
         points = 0
         for begin, end in runs[value]:
             points |= ((1 << (end - begin)) - 1) << begin
+        return points
+
+    for _weight, _length, value in order:
+        points = points_of(value)
         choices = allowed[value]
         # A returned value computed in RAX needs no final move.
         register = _first_free((0,), choices, held, points) if value in returned else -1
@@ -968,4 +1017,5 @@ def allocate_x86_mir(mir: X86MIRFunction, *, keep_diagnostics: bool = True) -> X
     return X86MIRAllocation(tuple(registers), tuple(live_in) if keep_diagnostics else (), tuple(live_out), saved,
                             tuple(tuple(row) for row in instruction_live_after),
                             tuple(block_body_live),
-                            tuple(tuple(row) for row in exit_live))
+                            tuple(tuple(row) for row in exit_live),
+                            _values_apart(mir, registers, points_of))

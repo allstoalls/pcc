@@ -65,9 +65,10 @@ def plan_x86_mir_frame(func,plan,mir:X86MIRFunction,allocation:X86MIRAllocation,
     old_allocas=[]
     spans=[]
     ephemeral=set(mir.pair_values)
-    def keep(offset,size,alignment):
+    apart={value_id for value_id,_number in allocation.apart or ()}
+    def keep(offset,size,alignment,limit=func.frame_size):
         if size==0:return
-        if size<0 or offset<size or offset>func.frame_size or alignment<=0:
+        if size<0 or offset<size or offset>limit or alignment<=0:
             raise BackendUnavailable("invalid typed x64 MIR physical frame span")
         spans.append((offset-size,offset,alignment))
     for value in mir.values:
@@ -84,7 +85,8 @@ def plan_x86_mir_frame(func,plan,mir:X86MIRFunction,allocation:X86MIRAllocation,
         if (slot_id>=0 and allocation.registers[value_id]<0
                 and value.place<0 and value_id not in ephemeral):
             slot_layout=kernel.type_layout(kernel.slot_type_id(slot_id))
-            keep(value.home,slot_layout.first,slot_layout.second)
+            keep(value.home,slot_layout.first,slot_layout.second,
+                 value.home if value_id in apart else func.frame_size)
     if kernel.hidden_sret_slot_id>=0:
         keep(kernel.slot_offset(kernel.hidden_sret_slot_id),8,8)
     for offset in mir.root_offsets:
@@ -118,6 +120,28 @@ def plan_x86_mir_frame(func,plan,mir:X86MIRFunction,allocation:X86MIRAllocation,
 
 # How far below the frame pointer an instruction reaches with one byte.
 _NEAR = 128
+
+
+def homes_apart(func,mir:X86MIRFunction,allocation:X86MIRAllocation)->tuple[X86MIRFunction,int]:
+    """Give a value its own home where two would hold one at once.
+
+    The new homes are below the nominal frame. Returns the size with them."""
+    size=func.frame_size
+    if not allocation.apart:return mir,size
+    numbers=dict(allocation.apart)
+    homes:dict[int,int]={}
+    values=[]
+    for value in mir.values:
+        number=numbers.get(value.value_id)
+        if number is None:values.append(value);continue
+        if number not in homes:
+            size=_align_to(size+value.width,8)
+            homes[number]=size
+        values.append(X86MIRValue(value.value_id,value.type_id,value.width,value.pointer,homes[number],
+                                  value.addressable,value.used,value.place,value.displacement))
+    return X86MIRFunction(tuple(values),mir.blocks,mir.arguments,mir.edge_uses,mir.edge_copies,
+                          mir.pinned,mir.pair_extracts,mir.pair_values,mir.root_offsets,
+                          mir.selection,mir.returned,mir.abi),_align_to(size,16)
 
 
 def _nearest_first(kernel: IndexedFunctionKernel,mir:X86MIRFunction,allocation:X86MIRAllocation,groups:list)->list:

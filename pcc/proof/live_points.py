@@ -5,7 +5,8 @@ counts the definitions and the clobbering instructions that it meets; each is a
 point. A value is held at a point if it is live there or defined there. The
 walk keeps for each value the runs of points that hold it, and a register the
 points that hold its values, the clobbering ones from the start. A value may
-have a register when none of its points is held already.
+have a register when none of its points is held already. ``_values_apart``
+gives the values without a register their homes in the frame in the same way.
 
 ``rows_hold`` reads the walk from one value: the rows it is left with hold a
 point exactly when the value is live or defined there. ``never_two``: whatever

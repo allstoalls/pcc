@@ -1796,8 +1796,15 @@ def emit_x86_mir_function(func,plan,diagnostic_out=None):
     if mir is None:
         if diagnostic_out is not None:diagnostic_out["reason"]="admission"
         return None
+    from .self_backend_x86_mir_frame import homes_apart
     allocation=allocate_x86_mir(mir,keep_diagnostics=False)
-    return _emit_lowered(func,plan,mir,allocation,diagnostic_out=diagnostic_out)
+    if allocation.apart is None:
+        if diagnostic_out is not None:diagnostic_out["reason"]="pinned values at one home"
+        return None
+    frame_size=func.frame_size
+    mir,func.frame_size=homes_apart(func,mir,allocation)
+    try:return _emit_lowered(func,plan,mir,allocation,diagnostic_out=diagnostic_out)
+    finally:func.frame_size=frame_size
 
 
 def emit_x86_mir_compacted(func,plan,globals_,globals_index,diagnostic_out=None,published=True):
@@ -1827,7 +1834,8 @@ def emit_x86_mir_compacted(func,plan,globals_,globals_index,diagnostic_out=None,
 
 def _emit_x86_mir_compacted(func,plan,globals_,globals_index,diagnostic_out=None):
     from .self_backend_x86_mir_frame import (
-        compact_x86_mir_frame,plan_x86_mir_frame,remapped_mir_values,stack_map_remap_is_exact,remap_plain_stack_map,
+        compact_x86_mir_frame,homes_apart,plan_x86_mir_frame,remapped_mir_values,stack_map_remap_is_exact,
+        remap_plain_stack_map,
     )
     from .self_backend_precise_stackmaps import build_function_stack_map_plan
     mir=build_x86_mir(func,plan,WIN64_ABI if x64._WINDOWS_ABI else SYSV_ABI)
@@ -1835,6 +1843,10 @@ def _emit_x86_mir_compacted(func,plan,globals_,globals_index,diagnostic_out=None
         if diagnostic_out is not None:diagnostic_out["reason"]="admission"
         return None
     allocation=allocate_x86_mir(mir,keep_diagnostics=False)
+    if allocation.apart is None:
+        if diagnostic_out is not None:diagnostic_out["reason"]="pinned values at one home"
+        return None
+    mir,_nominal=homes_apart(func,mir,allocation)
     pure_layout=plan_x86_mir_frame(func,plan,mir,allocation)
     pure_plan=remap_plain_stack_map(plan,pure_layout)
     if pure_plan is not None:
