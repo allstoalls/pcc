@@ -45,6 +45,7 @@ from pcc.frontends.python.codegen.call_resolution_lowering import _static_defaul
 from pcc.frontends.python.codegen.constant_tuples import constant_key, constant_tuple
 from pcc.frontends.python.codegen.class_body_scope import class_frame_follows
 from pcc.frontends.python.codegen.class_model_lowering import _class_type_like
+from pcc.frontends.python.codegen.class_override_index import makes_plain_instances
 from pcc.frontends.python.codegen.name_lowering import check_class_bound
 from pcc.frontends.python.codegen.builtin_exceptions import (
     BUILTIN_EXC_TAG as _BUILTIN_EXC_TAG,
@@ -3586,6 +3587,32 @@ class CallObjectLoweringMixin:
             self._resolve_call_kwargs(expr.args, expr.kwargs, fd.args)
         except L1CodegenError:
             return None
+        return self._emit_slot_call_two_ways(
+            expr, name, fn, fd, adapter_name, payload_ty=payload_ty, payload_arguments=payload_arguments)
+
+    def _emit_slot_call_imported_class(self, expr, label, class_name):
+        """Make the instance directly while ``expr.func``, a live import
+        binding or an attribute of an imported module, has the class
+        ``class_name`` of another module. Return None where the class object
+        must make it."""
+        if not self._names_class(class_name) or self._has_unpacked_operands(expr.args, expr.kwargs):
+            return None
+        info = self.class_lowering.classes[class_name]
+        if (getattr(info, "valueclass", False) or not info.owning_module
+                or not makes_plain_instances(
+                    self._native_module_exports or {}, info.owning_module, info.export_class_name or info.name)
+                or self._class_call_needs_runtime(expr, class_name, info)):
+            return None
+        owner = self._resolve_method_mro(class_name, "__init__")
+        if owner is not None and not self._static_import_call_abi(owner.methods["__init__"]):
+            return None
+        return self._emit_slot_call_two_ways(expr, label, None, None, None, constructed=class_name)
+
+    def _emit_slot_call_two_ways(self, expr, name, fn, fd, adapter_name, *, payload_ty=None,
+                                 payload_arguments=None, constructed=None):
+        """Evaluate the callable and then the operands once, each into a root.
+        Call the body ``fn`` of ``fd`` where the callable has it, or make an
+        instance of the class ``constructed`` where it is that class."""
         lexical_context = None
         previous_lexical = False
         lexical_state = 0
@@ -3696,30 +3723,48 @@ class CallObjectLoweringMixin:
                     else:
                         keywords.append((keyword, operand))
                         keyword_roots.append((keyword, root))
-            adapter = self.module.globals.get(adapter_name)
-            if not isinstance(adapter, ir.Function):
-                adapter = ir.Function(
-                    self.module, ir.FunctionType(_CSTR, [_CSTR, _CSTR]), name=adapter_name,
+            if constructed is not None:
+                static_condition = self.builder.icmp_unsigned(
+                    "==", self.builder.load(callable_root),
+                    self.builder.load(self.class_lowering.classes[constructed].global_var),
+                    name=self._fresh(label + ".is.class"),
                 )
-            is_static = self.builder.call(
-                self.runtime["py_func_slot_has_native_entry"],
-                [self._as_gc_ptr(callable_root), self.builder.bitcast(adapter, _CSTR)],
-                name=self._fresh(label + ".is.static"),
-            )
+            else:
+                adapter = self.module.globals.get(adapter_name)
+                if not isinstance(adapter, ir.Function):
+                    adapter = ir.Function(
+                        self.module, ir.FunctionType(_CSTR, [_CSTR, _CSTR]), name=adapter_name,
+                    )
+                is_static = self.builder.call(
+                    self.runtime["py_func_slot_has_native_entry"],
+                    [self._as_gc_ptr(callable_root), self.builder.bitcast(adapter, _CSTR)],
+                    name=self._fresh(label + ".is.static"),
+                )
+                static_condition = self.builder.icmp_signed("!=", is_static, ir.Constant(_I64, 0))
             function = self.current_function
             direct_bb = function.append_basic_block(self._fresh(label + ".direct"))
             dynamic_bb = self._append_unlikely_block(label + ".dynamic")
             done_bb = function.append_basic_block(self._fresh(label + ".done"))
-            static_condition = self.builder.icmp_signed("!=", is_static, ir.Constant(_I64, 0))
             self.builder.cbranch(static_condition, direct_bb, dynamic_bb)
             if not hasattr(self, "_slot_call_result_sinks"):
                 self._slot_call_result_sinks = []
             # Ordinary calls join one object owner; a typed pointer-free
             # result keeps its raw payload while the fallback uses the sink.
             self.builder.position_at_end(direct_bb)
-            direct = Call(span=span, ty=expr.ty, func=expr.func,
+            callee = expr.func if constructed is None else Name(
+                span=expr.func.span, ty=DynType(name="dyn"), ident=constructed)
+            direct = Call(span=span, ty=expr.ty, func=callee,
                           args=tuple(positional), kwargs=tuple(keywords))
-            if payload_ty is not None:
+            if constructed is not None:
+                # _emit_call knows by this node that the name is the class.
+                saved_exact = self._exact_class_call
+                self._exact_class_call = direct
+                try:
+                    made = self._emit_call(direct)
+                finally:
+                    self._exact_class_call = saved_exact
+                self._publish_slot_call_owned(output, made, label="direct class call")
+            elif payload_ty is not None:
                 # The synthetic direct Call is not an object-sink consumer.
                 # Keep its native result and its ordinary call error edge.
                 raw = self._emit_static_user_function_call(direct, name, fn, fd)

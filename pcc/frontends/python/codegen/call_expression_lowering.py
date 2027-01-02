@@ -1041,6 +1041,47 @@ class CallExpressionLoweringMixin:
                 return True
         return False
 
+    def _class_call_needs_runtime(self, expr: Call, class_name: str, class_info) -> bool:
+        """Whether ``expr`` must call the class object ``class_name``, for an
+        instance that this module allocates and initializes could differ."""
+        owner = self._resolve_method_mro(class_name, "__init__")
+        initializer = self._native_class_method_def(owner, "__init__")
+        if (not getattr(class_info, "valueclass", False)
+                and not (self._freestanding_module or self._runtime_port_module or self._module_has_c_abi_export)
+                and (self._ordinary_call_needs_runtime_binding(expr, initializer, True)
+                     or initializer is None and bool(expr.args or expr.kwargs))):
+            return True
+        if (self._has_starred_unpack(expr.args) or self._split_starstar_kwargs_unpack(expr.args) is not None
+                or any(key == "**" for key, _value in expr.kwargs)):
+            return True
+        classes = self.class_lowering
+        return (
+            # A closure method of a function-local class (its __init__ among
+            # them) takes its captures from the function object that the class
+            # statement published.
+            classes.class_has_closure_methods(class_name)
+            or getattr(class_info, "metaclass_name", None) is not None
+            or classes.may_have_unseen_metaclass(class_info)
+            # BaseException.__new__ keeps the positional arguments as ``args``
+            # before __init__ runs, so an __init__ that never calls
+            # super().__init__ still leaves them. The runtime class call owns
+            # that protocol for every exception class.
+            or classes._class_subclasses_exception(class_info)
+            # A class whose bases only the execution of its statement knows,
+            # and its subclasses, may inherit __new__ or __init__ from them.
+            or getattr(class_info, "dynamic_layout", False)
+            # The class body binds __init__ or __new__ by assignment or
+            # through a decorator, or something replaces it later.
+            or classes.class_binds_constructor_attribute(class_name)
+            or classes.constructor_may_be_replaced(class_info)
+            # An instance allocated here would hold no value.
+            or classes.class_holds_builtin_value(class_info)
+            # Calling a metaclass makes a class (type.__new__), which only the
+            # runtime class call builds.
+            or classes.class_derives_builtin_type(class_info)
+            or self._new_and_init_need_class_call(expr, class_info)
+        )
+
     def _checked_class_call_fits(self, expr: Call) -> bool:
         """Whether the operands of ``expr`` may be lowered in both arms."""
         return (not self._live_method_dispatch
@@ -1551,7 +1592,7 @@ class CallExpressionLoweringMixin:
             and self._import_call_uses_raw_pointer_abi(name)
         )
         if (not expr.builtin_callee and live_import_name_slot(self, name) is not None
-                and not raw_pointer_import):
+                and not raw_pointer_import and self._exact_class_call is not expr):
             own = self._emit_imported_threading_call(expr, name)
             if own is not None:
                 return own
@@ -1559,6 +1600,8 @@ class CallExpressionLoweringMixin:
             if parked is not None:
                 return parked
             direct = self._emit_slot_call_static_import(expr, name)
+            if direct is None:
+                direct = self._emit_slot_call_imported_class(expr, name, self._resolve_class_alias(name))
             if direct is not None:
                 return direct
             return self._emit_slot_call_object(expr, name + ".obj.call")
@@ -2542,55 +2585,8 @@ class CallExpressionLoweringMixin:
             and (classmethod_receiver or not self._local_hides_class(name))
         ):
             class_info = self.class_lowering.classes.get(class_name)
-            binding_owner = self._resolve_method_mro(class_name, "__init__")
-            binding_fd = self._native_class_method_def(binding_owner, "__init__")
-            ordinary_constructor_binding = (
-                not getattr(class_info, "valueclass", False)
-                and not (self._freestanding_module or self._runtime_port_module
-                         or self._module_has_c_abi_export)
-                and (self._ordinary_call_needs_runtime_binding(expr, binding_fd, True)
-                     or binding_fd is None and bool(expr.args or expr.kwargs))
-            )
             constructor_kw_unpack = self._split_starstar_kwargs_unpack(expr.args)
-            # A closure method of a function-local class (its __init__ among
-            # them) takes its captures from the function object the class
-            # statement published, so construction goes through the class,
-            # as it does when the class body binds __init__ or __new__ by
-            # assignment or through a decorator.
-            # BaseException.__new__ keeps the positional arguments as ``args``
-            # before __init__ runs, so an __init__ that never calls
-            # super().__init__ still leaves them; the runtime class call owns
-            # that protocol for every exception class. A class whose bases
-            # only its class statement's execution knows (dynamic_layout,
-            # inherited by its subclasses) may inherit __new__ or __init__
-            # from them, so the runtime class call resolves both along the
-            # MRO the statement built.
-            constructor_unpacks = (
-                ordinary_constructor_binding
-                or self.class_lowering.class_has_closure_methods(class_name)
-                or getattr(class_info, "metaclass_name", None) is not None
-                or (class_info is not None
-                    and self.class_lowering.may_have_unseen_metaclass(class_info))
-                or self._has_starred_unpack(expr.args)
-                or constructor_kw_unpack is not None
-                or any(key == "**" for key, _value in expr.kwargs)
-                or (class_info is not None
-                    and self.class_lowering._class_subclasses_exception(class_info))
-                or getattr(class_info, "dynamic_layout", False)
-                # __init__ or __new__ is whatever the class statement bound.
-                or self.class_lowering.class_binds_constructor_attribute(class_name)
-                or (class_info is not None
-                    and self.class_lowering.constructor_may_be_replaced(class_info))
-                # An instance allocated here would hold no value.
-                or (class_info is not None
-                    and self.class_lowering.class_holds_builtin_value(class_info))
-                # Calling a metaclass makes a class (type.__new__), which
-                # only the runtime class call builds.
-                or (class_info is not None
-                    and self.class_lowering.class_derives_builtin_type(class_info))
-                or (class_info is not None
-                    and self._new_and_init_need_class_call(expr, class_info))
-            )
+            constructor_unpacks = self._class_call_needs_runtime(expr, class_name, class_info)
             if (classmethod_constructor and not constructor_unpacks
                     and not getattr(class_info, "valueclass", False)
                     and self._checked_class_call_fits(expr)):

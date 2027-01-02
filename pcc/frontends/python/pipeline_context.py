@@ -15,8 +15,10 @@ from pcc.frontends.python.symbol_names import set_program_modules
 from pcc.frontends.python.codegen.default_cells import functions_with_cells, is_factory
 from pcc.frontends.python.codegen.class_override_index import (
     CLASS_ATTRIBUTE_NAMES,
+    PLAIN_CONSTRUCTOR,
     annotate_descendant_class_facts,
     class_attribute_names,
+    class_statement_makes_plain_instances,
     own_class_descendant_facts,
 )
 from pcc.frontends.python.codegen.host_contract import L1_CODEGEN_HOST_ATTRS
@@ -52,6 +54,7 @@ from pcc.frontends.python.pipeline_exports import (
     runtime_base_flags,
     class_is_joined_at_run_time,
     joins_classes_at_run_time,
+    scope_binding_counts,
 )
 from pcc.frontends.python.pipeline_dependency_closure import _native_stdlib_root_for_path
 from pcc.frontends.python.pipeline_exports import export_default_cell, _export_func_has_python_int_signature, _export_void_managed_parameter_abi
@@ -336,6 +339,7 @@ def build_closed_world_context(
                 if _class_is_valueclass(stmt):
                     top_level_valueclass_names.add(class_name)
         module_def_counts = _closed_world_module_def_counts(ast_body)
+        binding_counts = scope_binding_counts(ast_body)
         module_value_names = module_value_binding_names(ast_body)
         import_origins = module_import_origins(ast_body)
         rebound_names = module_value_names | top_level_class_names
@@ -1317,6 +1321,8 @@ def build_closed_world_context(
                 "valueclass": class_is_valueclass,
                 "box_int_abi": module_box_int_abi,
             }
+            if full_lift and class_statement_makes_plain_instances(stmt, class_is_dataclass, binding_counts, raw_writes):
+                exports[stmt_name][PLAIN_CONSTRUCTOR] = True
             if stmt_name in module_record_names:
                 exports[stmt_name]["typed_dict"] = True
             builtin_base = builtin_annotation_base(stmt, annotation_modules, rebound_bases)

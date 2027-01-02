@@ -10,7 +10,7 @@ import json
 from pcc.frontends.python import pipeline_ast_wire as _pipeline_ast_wire
 from pcc.frontends.python import pipeline_exports as _pipeline_exports
 from pcc.driver import paths as _pipeline_paths
-from pcc.frontends.python.codegen.class_override_index import ASSIGNED_METHODS
+from pcc.frontends.python.codegen.class_override_index import ASSIGNED_METHODS, CONSTRUCTOR_NAMES, PLAIN_CONSTRUCTOR
 from pcc.frontends.python.assigned_bases import BASES
 from pcc.frontends.python.inner_subclasses import ANY, subclass_rows
 from pcc.frontends.python.library_imports import is_settled, library_imports
@@ -1339,6 +1339,11 @@ def _closed_world_publish_assigned_methods(native_exports, attribute_writes) -> 
     names = {name for path, name in attribute_writes if path not in native_exports}
     if not names:
         return
+    for path, name in attribute_writes:
+        module, _separator, class_name = path.rpartition(".")
+        written = native_exports.get(module, {}).get(class_name) if name in CONSTRUCTOR_NAMES else None
+        if isinstance(written, dict):
+            written.pop(PLAIN_CONSTRUCTOR, None)
     for exports in native_exports.values():
         for info in exports.values():
             if isinstance(info, dict) and info.get("kind") == "class":

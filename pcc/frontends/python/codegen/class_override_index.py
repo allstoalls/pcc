@@ -143,12 +143,51 @@ ASSIGNED_METHODS = "assigned_methods"
 # Among DESCENDANT_METHODS: those that no class replaces, only assignments.
 REASSIGNED_METHODS = "reassigned_methods"
 CLASS_ATTRIBUTE_NAMES = "attribute_names"
+# The text of the class and of its bases alone says how it makes an instance.
+PLAIN_CONSTRUCTOR = "plain_constructor"
+CONSTRUCTOR_NAMES = ("__new__", "__init__")
 BASE_MODULES = "base_modules"
 # What the subclasses that no module exports bind and move (inner_subclasses).
 INNER_SUBCLASS_NAMES = "inner_subclass_names"
 INNER_MOVED_FIELDS = "inner_moved_fields"
 # Among the names: one of those subclasses may keep any field elsewhere.
 FIELDS_MOVE = "."
+
+
+def class_statement_makes_plain_instances(statement, is_dataclass, binding_counts, module_writes) -> bool:
+    """Whether the name of a class always has the class of this statement, and
+    nothing that runs after the class body gives that class another
+    constructor: no decorator, metaclass or ``__init_subclass__`` hook of its
+    own, and no store in this module. ``module_writes`` are the writes to
+    attributes of _closed_world_raw_module_attribute_writes."""
+    if (statement.keywords or binding_counts.get(statement.name) != 1
+            or len(statement.decorators) != (1 if is_dataclass else 0)):
+        return False
+    for _path, name in module_writes:
+        if name in CONSTRUCTOR_NAMES:
+            return False
+    return not any(isinstance(item, FuncDef) and item.name == "__init_subclass__" for item in statement.body)
+
+
+def makes_plain_instances(native_exports, owner, name) -> bool:
+    """Whether the class ``name`` of the module ``owner`` and all its bases
+    are such classes."""
+    from pcc.frontends.python.pipeline_closed_world import resolve_class_base_export
+
+    pending = [(owner, name)]
+    seen = set()
+    while pending:
+        found = resolve_class_base_export(native_exports, *pending.pop())
+        if found is None or not found[1].get(PLAIN_CONSTRUCTOR, False):
+            return False
+        module, record = found
+        module = record.get("owning_module") or module
+        key = (module, record.get("class_name"))
+        if key in seen:
+            continue
+        seen.add(key)
+        pending.extend((module, base) for base in record.get("base_names", ()) if base != "object")
+    return True
 
 
 def value_binding_names(stmt):

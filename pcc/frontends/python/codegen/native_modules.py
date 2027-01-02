@@ -16,7 +16,7 @@ from pcc.frontends.python.module_inputs import note_function_object
 from pcc.frontends.python.pipeline_import_policy import (
     THREADING_DISPATCH_OWNED, compile_time_export, native_builtin_dispatch_owns, native_import_binds_value,
 )
-from pcc.frontends.python.py_ast import Attr, BoolType, Call, DynType, Expr, FloatType, FuncDef, ImportFrom, IntType, Name, NoneType, SourceSpan, StrLit
+from pcc.frontends.python.py_ast import Attr, BoolType, Call, ClassType, DynType, Expr, FloatType, FuncDef, ImportFrom, IntType, Name, NoneType, SourceSpan, StrLit
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.builtin_exceptions import is_builtin_name
 from pcc.frontends.python.codegen.errors import L1CodegenError
@@ -3245,6 +3245,14 @@ class NativeModuleAliasMixin:
                         expr, module_name + "." + attr.name, fn, fd,
                         fn.name + "_native_adapter",
                     )
+                    if direct is not None:
+                        return self._dynamic_export_call_value(expr, direct)
+                if info.get("kind") == "class":
+                    known = self._ensure_class_type_registered(ClassType(
+                        name=info.get("class_name", attr.name), module=info.get("owning_module") or module_name,
+                        fields=(), bases=()))
+                    direct = known and self._emit_slot_call_imported_class(
+                        expr, module_name + "." + attr.name, known)
                     if direct is not None:
                         return self._dynamic_export_call_value(expr, direct)
             # The IR provider publishes through Class.method(builder, ...).
