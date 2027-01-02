@@ -8,18 +8,18 @@ from types import SimpleNamespace
 
 import pytest
 
-from pcc.frontends.python.codegen.tagged_int_words import emit_operation, note_literal
+from pcc.frontends.python.codegen.tagged_int_words import emit_operation, has_word_form, note_literal
 from pcc.ir.compat import ir
 from pcc.proof.session import Session
 
 CLAIMS = '''
-from pcc.proof.lists import append, length
+from pcc.proof.lists import append, dropped, length
 from pcc.proof.prelude import Eq
 from pcc.proof.runtime import Bool, Int, Nat, nonneg
 from pcc.proof.small_int_words import (
     adds, and_word, below, both, checked, difference_or_not, differ, either, in_order, in_strict_order, low_bits,
-    masked_word, multiplies, number, ones, or_word, packed, product_or_not, same_word, sum_or_not, times, twice, word,
-    xor_word, zeros)
+    masked_word, multiplies, number, ones, or_word, packed, product_or_not, same_word, shift_or_not, shifted_word,
+    small_quotient, sum_or_not, times, twice, word, xor_word, zeros)
 
 
 def a_sum(x: Int, y: Int, half: Nat) -> Eq[checked(word(x) + twice(y), 0, half), packed(x + y, half)]:
@@ -81,12 +81,27 @@ def a_small_one(low: list[Bool]) -> Eq[
     nonneg(0) <= number(low, False) and number(low, False) < times(length(low), nonneg(1)), True,
 ]:
     return below(low)
+
+
+def a_shift(x: Int, n: Nat, half: Nat) -> Eq[checked(twice(x) * times(n, nonneg(1)), 1, half), packed(times(n, x), half)]:
+    return shift_or_not(x, n, half)
+
+
+def a_shift_to_the_right(low: list[Bool], high: list[Bool], sign: Bool) -> Eq[
+    number(either(dropped([True, *append(low, high)], length(low)), [True, *zeros(high)]), sign),
+    word(number(high, sign)),
+]:
+    return shifted_word(low, high, sign)
+
+
+def a_quotient(n: Nat, d: Nat, half: Nat, some: Eq[0 < d, True], small: Eq[n < half, True]) -> Eq[n * 1 // d < half, True]:
+    return small_quotient(n, d, half, some, small)
 '''
 I64 = ir.IntType(64)
 POINTER = ir.IntType(8).as_pointer()
 HALF = 1 << 62
 OPERATIONS = {"+": operator.add, "-": operator.sub, "*": operator.mul, "%": operator.mod, "&": operator.and_,
-              "|": operator.or_, "^": operator.xor}
+              "|": operator.or_, "^": operator.xor, "<<": operator.lshift, ">>": operator.rshift}
 AT_THE_EDGES = (0, 1, 2, 3, 7, 8, 1 << 31, (1 << 31) + 1, HALF // 2 - 1, HALF // 2, HALF - 2, HALF - 1)
 NUMBERS = sorted({sign * number for number in AT_THE_EDGES for sign in (1, -1)} | {-HALF, -HALF + 1})
 
@@ -151,11 +166,12 @@ def _run(text, left, right):
             elif "@remainder" in text or "@\"remainder" in text:
                 values[name] = read(words[-2]) % read(words[-1])
             elif text.startswith("icmp"):
-                compare = {"ne": operator.ne, "slt": operator.lt, "eq": operator.eq}[text.split()[1]]
+                compare = {"ne": operator.ne, "slt": operator.lt, "eq": operator.eq,
+                           "ult": lambda x, y: x % (1 << 64) < y % (1 << 64)}[text.split()[1]]
                 values[name] = int(compare(*map(read, words[-2:])))
             else:
                 step = {"and": operator.and_, "or": operator.or_, "xor": operator.xor, "sub": operator.sub,
-                        "shl": operator.lshift, "ashr": operator.rshift}[text.split()[0]]
+                        "shl": operator.lshift, "ashr": operator.rshift, "udiv": operator.floordiv}[text.split()[0]]
                 values[name] = _signed(step(*map(read, words[-2:])))
         else:
             raise AssertionError("a block has no end")
@@ -175,6 +191,8 @@ def _emitted(op, left=None, right=None):
 
 
 def _expected(op, x, y):
+    if op in ("<<", ">>") and not 0 <= y <= 62:
+        return None
     result = OPERATIONS[op](x, y)
     return 2 * result + 1 if -HALF <= result < HALF else None
 
@@ -193,7 +211,7 @@ def test_small_ints_and_other_objects(op):
 @pytest.mark.parametrize("op", OPERATIONS)
 def test_a_literal_operand(op):
     for number in NUMBERS:
-        if op != "%" or number:
+        if (op != "%" or number) and (op not in ("<<", ">>") or 0 <= number <= 62):
             text = _emitted(op, right=number)
             assert text.count("icmp") == 1
             for x in NUMBERS:
@@ -212,3 +230,35 @@ def test_the_remainder_for_a_power_of_two_is_a_mask():
         assert "remainder" not in text
         assert all(_run(text, 2 * x + 1, 0) == 2 * (x % (1 << power)) + 1 for x in NUMBERS)
 
+
+def test_the_places_of_a_shift():
+    numbers = (*NUMBERS, 5, -5)
+    for op in ("<<", ">>"):
+        text = _emitted(op)
+        for places in range(-2, 70):
+            known = _emitted(op, right=places) if 0 <= places <= 62 else text
+            for x in numbers:
+                wanted = _expected(op, x, places)
+                assert _run(text, 2 * x + 1, 2 * places + 1) == _run(known, 2 * x + 1, 2 * places + 1) == wanted
+
+
+def test_a_quotient_by_a_positive_literal():
+    for divisor in (1, 2, 3, 7, 10, 64, 1000, 1 << 61, HALF - 1):
+        text = _emitted("//", right=divisor)
+        for x in (*NUMBERS, 999, -999, 1000, -1000, 1001, -1001):
+            assert _run(text, 2 * x + 1, 0) == 2 * (x // divisor) + 1
+        assert _run(text, 4096, 0) is None
+
+
+def test_which_operations_have_a_word_form():
+    def form(op, number):
+        operand = ir.Constant(I64, 0)
+        if number is not None:
+            note_literal(host, operand, number)
+        return has_word_form(host, op, operand)
+
+    host = _Host()
+    assert all(form(op, None) for op in OPERATIONS)
+    assert [number for number in (-1, 0, 1, 62, 63) if form("<<", number) and form(">>", number)] == [0, 1, 62]
+    assert [number for number in (None, -3, 0, 1, 10) if form("//", number)] == [1, 10]
+    assert not form("**", 2)

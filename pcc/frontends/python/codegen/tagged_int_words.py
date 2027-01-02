@@ -8,6 +8,7 @@ where x+y is no small int. pcc/proof/small_int_words.py has each operation.
 """
 from __future__ import annotations
 
+from pcc.frontends.python.codegen.expr_helper_lowering import emit_python_floordiv_i64_unchecked
 from pcc.frontends.python.py_ast import IntLit
 from pcc.ir.compat import ir
 
@@ -17,6 +18,8 @@ _CSTR = ir.IntType(8).as_pointer()
 _ONE = ir.Constant(_I64, 1)
 _ZERO = ir.Constant(_I64, 0)
 _OVERFLOWS = {"+": "sadd", "-": "ssub", "*": "smul"}
+# 1 << 62 is the highest power of two in a signed word.
+_MOST_PLACES = 62
 # Operations that give the same with their operands turned round.
 EITHER_WAY = ("+", "*", "&", "|", "^")
 
@@ -99,12 +102,36 @@ def _checked(host, op: str, left, right, slow, label: str):
     return result
 
 
+def has_word_form(host, op: str, right=None, right_expr=None) -> bool:
+    """Whether ``emit_operation`` has ``op`` for two small ints, the right one
+    being that which the program spells in ``right_expr`` or ``right``."""
+    if op in ("+", "-", "*", "%", "&", "|", "^"):
+        return True
+    known = number_of(host, right, right_expr)
+    if op == "//":
+        return known is not None and known > 0
+    return op in ("<<", ">>") and (known is None or 0 <= known <= _MOST_PLACES)
+
+
+def _shift_count(host, bits, known: int | None, slow):
+    """The number of places, which goes on only if it is from 0 to 62."""
+    if known is not None:
+        return ir.Constant(_I64, known)
+    builder = host.builder
+    # As an unsigned word, that of a negative number is a large one.
+    few = builder.icmp_unsigned("<", bits, ir.Constant(_I64, 2 * _MOST_PLACES + 2), name=host._fresh("tag.few"))
+    near = _block_before(host, "int.tag.near", slow)
+    builder.cbranch(few, near, slow)
+    builder.position_at_end(near)
+    return _number(host, bits, None)
+
+
 def emit_operation(host, op: str, left, right, slow, right_expr=None):
     """The object ``left <op> right`` for two small ints whose result is one.
 
-    Every other pair goes to ``slow``. ``op`` is one of ``+ - * % & | ^``. If
-    ``right_expr`` is an int literal, it is the right operand. The builder is
-    left at the end of the last block, which is open.
+    Every other pair goes to ``slow``. ``op`` has a word form
+    (``has_word_form``). If ``right_expr`` is an int literal, it is the right
+    operand. The builder is left at the end of the last block, which is open.
     """
     builder = host.builder
     known = number_of(host, left), number_of(host, right, right_expr)
@@ -127,6 +154,19 @@ def emit_operation(host, op: str, left, right, slow, right_expr=None):
             number = host._python_mod_i64(_number(host, first, known[0]), _number(host, second, divisor or None))
             twice = builder.shl(number, _ONE, name=host._fresh("tag.shift"))
             word = builder.or_(twice, _ONE, name=host._fresh("tag.bits"))
+    elif op == "//":
+        number = emit_python_floordiv_i64_unchecked(
+            builder, _number(host, first, known[0]), ir.Constant(_I64, known[1]), host._fresh("tag.div"))
+        twice = builder.shl(number, _ONE, name=host._fresh("tag.shift"))
+        word = builder.or_(twice, _ONE, name=host._fresh("tag.bits"))
+    elif op == ">>":
+        count = _shift_count(host, second, known[1], slow)
+        word = builder.or_(builder.ashr(first, count, name=host._fresh("tag.shr")), _ONE, name=host._fresh("tag.bits"))
+    elif op == "<<":
+        count = _shift_count(host, second, known[1], slow)
+        power = builder.shl(_ONE, count, name=host._fresh("tag.power"))
+        product = _checked(host, "*", _without_tag(host, first, known[0]), power, slow, "tag.shl")
+        word = builder.or_(product, _ONE, name=host._fresh("tag.bits"))
     elif op == "&":
         word = builder.and_(first, second, name=host._fresh("tag.and"))
     elif op == "|":

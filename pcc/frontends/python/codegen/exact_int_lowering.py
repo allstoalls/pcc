@@ -974,7 +974,7 @@ class ExactIntLoweringMixin:
             # Both operands are exact-int objects here whether or not the
             # enclosing function boxes every int local, so the tagged fast
             # path applies to planned exact-int locals in plain functions too.
-            inline_capable = expr.op in ("+", "-", "*", "&", "|", "^")
+            inline_capable = expr.op in self._INLINE_TAGGED_BINOPS
             # With an inline fast path, pins are deferred into the slow block;
             # otherwise the runtime call is unconditional and pins wrap it.
             slow_pins: tuple[ir.Value, ...] = ()

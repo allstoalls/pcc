@@ -33,7 +33,7 @@ from pcc.frontends.python.codegen.call_object_lowering import (
     set_frame_operand_modes,
 )
 from pcc.frontends.python.codegen.errors import L1CodegenError
-from pcc.frontends.python.codegen.tagged_int_words import EITHER_WAY, emit_operation
+from pcc.frontends.python.codegen.tagged_int_words import EITHER_WAY, emit_operation, has_word_form
 
 
 _I1 = ir.IntType(1)
@@ -80,11 +80,14 @@ _SLOT_TAGGED_FAST_OPS = {
     "py_obj_and": "&",
     "py_obj_or": "|",
     "py_obj_xor": "^",
+    "py_obj_lshift": "<<",
+    "py_obj_rshift": ">>",
+    "py_obj_floordiv": "//",
 }
 
 
 class BinaryOpLoweringMixin:
-    _INLINE_TAGGED_BINOPS = ("+", "-", "*", "&", "|", "^")
+    _INLINE_TAGGED_BINOPS = ("+", "-", "*", "&", "|", "^", "<<", ">>")
 
     def _slot_call_binary_runtime(self, expr, object_boundary=False):
         """Select an object protocol, never an annotation-derived int kernel.
@@ -334,7 +337,7 @@ class BinaryOpLoweringMixin:
                 )
             # The word of a small int is not null.
             current = self.builder.load(output, name=self._fresh("binary.inplace.result"))
-            if runtime_name == "py_obj_mod":
+            if runtime_name in ("py_obj_mod", "py_obj_floordiv"):
                 self._emit_zero_division_if_null(current, "division by zero")
             else:
                 self._guard_cpy_value_not_null(current)
@@ -392,6 +395,7 @@ class BinaryOpLoweringMixin:
         local operands of a tagged-int-capable operator are read in place.
         """
         if (_SLOT_TAGGED_FAST_OPS.get(runtime_name) == expr.op
+                and has_word_form(self, expr.op, None, expr.rhs)
                 and self.current_function is not None
                 and all(isinstance(ty, (DynType, IntType, BoolType))
                         for ty in (expr.lhs.ty, expr.rhs.ty))
@@ -431,6 +435,7 @@ class BinaryOpLoweringMixin:
             self._cpy_operand_cleanup_block = self._try_err_block
             join = None
             if (_SLOT_TAGGED_FAST_OPS.get(runtime_name) == expr.op
+                    and has_word_form(self, expr.op, None, expr.rhs)
                     and self.current_function is not None
                     and all(isinstance(ty, (DynType, IntType, BoolType))
                             for ty in (expr.lhs.ty, expr.rhs.ty))):
@@ -1777,23 +1782,24 @@ class BinaryOpLoweringMixin:
         join-side check and the unconditional pins were part of a 1288
         instruction loop iteration (CPython: 718).
         """
-        if op not in ("+", "-", "*", "&", "|", "^"):
+        if op not in self._INLINE_TAGGED_BINOPS:
             return None
         fn = self.current_function
         if fn is None:
             return None
-        if fn_name.startswith("py_int_"):
-            slow_bb = self._append_unlikely_block("int.tag.slow")
-        else:
-            slow_bb = fn.append_basic_block(name=self._fresh("int.tag.slow"))
-        join_bb = fn.append_basic_block(
-            name=self._fresh("int.tag.join"),
-        )
-        fast_result = self._emit_tagged_int_fast_path(op, lhs_obj, rhs_obj, slow_bb)
-        fast_exit = self.builder._block
-        self.builder.branch(join_bb)
-
-        self.builder.position_at_end(slow_bb)
+        inline = has_word_form(self, op, rhs_obj)
+        if inline:
+            if fn_name.startswith("py_int_"):
+                slow_bb = self._append_unlikely_block("int.tag.slow")
+            else:
+                slow_bb = fn.append_basic_block(name=self._fresh("int.tag.slow"))
+            join_bb = fn.append_basic_block(
+                name=self._fresh("int.tag.join"),
+            )
+            fast_result = self._emit_tagged_int_fast_path(op, lhs_obj, rhs_obj, slow_bb)
+            fast_exit = self.builder._block
+            self.builder.branch(join_bb)
+            self.builder.position_at_end(slow_bb)
         if inplace_code is not None:
             slow_result = self.builder.call(
                 self.runtime["py_obj_inplace_op"],
@@ -1815,6 +1821,8 @@ class BinaryOpLoweringMixin:
                 slow_result,
                 pinned_pcc_on_error=slow_err_cleanup,
             )
+        if not inline:
+            return slow_result
         slow_exit = self.builder._block
         self.builder.branch(join_bb)
 
@@ -1836,8 +1844,8 @@ class BinaryOpLoweringMixin:
         ``op`` result is again a tagged int; otherwise compute it inline.
 
         Returns the tagged result with the builder at the end of the
-        (unterminated) fast block. ``op`` is one of ``+ - * % & | ^``. An int
-        literal ``rhs_expr`` stands for the right operand.
+        (unterminated) fast block. ``op`` is one that ``has_word_form``. An
+        int literal ``rhs_expr`` stands for the right operand.
         """
         return emit_operation(self, op, lhs_obj, rhs_obj, slow_bb, rhs_expr)
 

@@ -18,13 +18,22 @@ three operations, and ``masked_word`` the remainder for a power of two: the
 low bits of any number, negative ones included, are what is left when a
 multiple of that power is taken away (``low_bits``), and they are less than it
 (``below``).
+
+``x << n`` is the product of x and the machine's ``1 << n`` (``shift_or_not``).
+The machine's shift of a word to the right drops its lowest bits, the tag among
+them; what was the lowest bit of the result's number lies above the place of
+the tag then, which is set again (``shifted_word``). The bits that are left are
+the quotient, rounded down: ``low_bits`` and ``below`` again. A quotient by a
+constant is taken from a number that is not negative (constant_division.py) and
+is not more than it (``small_quotient``).
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from pcc.proof.integer import int_ext, mul_balance, neg, pos
-from pcc.proof.lists import append, length
+from pcc.proof.constant_division import at_most_all
+from pcc.proof.integer import int_ext, int_mul_comm, mul_balance, neg, pos
+from pcc.proof.lists import append, dropped, length
 from pcc.proof.loops import known
 from pcc.proof.prelude import Eq, Inl, Inr, Refl, cong, sym, trans
 from pcc.proof.runtime import Bool, Data, Fn, Int, Nat, linear, negsuc, nonneg, rewrite
@@ -312,3 +321,71 @@ def masked_word(low: list[Bool], high: list[Bool], sign: Bool) -> Eq[
         cong(lambda x: times(length(low), x), nothing(high)), none_times(length(low)))
     alone: Eq[number(append(low, zeros(high)), False), number(low, False)] = linear(low_bits(low, zeros(high), False), rest)
     return rewrite(no_sign(sign), rewrite(kept(low, high), linear(alone)))
+
+
+# -- shifts and quotients ----------------------------------------------------------
+
+def powered(n: Nat, x: Int) -> Eq[times(n, x), x * times(n, nonneg(1))]:
+    match n:
+        case 0:
+            return linear()
+        case _:
+            power: Int = times(n - 1, nonneg(1))
+            return trans(
+                cong(lambda y: twice(y), trans(powered(n - 1, x), int_mul_comm(x, power))),
+                trans(sym(multiplies(power, x)), int_mul_comm(twice(power), x)))
+
+
+def shift_or_not(x: Int, n: Nat, half: Nat) -> Eq[checked(twice(x) * times(n, nonneg(1)), 1, half), packed(times(n, x), half)]:
+    return rewrite(powered(n, x), product_or_not(x, times(n, nonneg(1)), half))
+
+
+def above(tag: Bool, low: list[Bool]) -> Bool:
+    """The highest of the bits ``low`` and the tag below them."""
+    match low:
+        case []:
+            return tag
+        case [bit, *rest]:
+            return above(bit, rest)
+
+
+def dropped_word(tag: Bool, low: list[Bool], high: list[Bool]) -> Eq[dropped([tag, *append(low, high)], length(low)), [above(tag, low), *high]]:
+    match low:
+        case []:
+            return Refl()
+        case [bit, *rest]:
+            return dropped_word(bit, rest, high)
+
+
+def unchanged(high: list[Bool]) -> Eq[either(high, zeros(high)), high]:
+    match high:
+        case []:
+            return Refl()
+        case [bit, *rest]:
+            match bit:
+                case True:
+                    return cong(lambda more: [True, *more], unchanged(rest))
+                case False:
+                    return cong(lambda more: [False, *more], unchanged(rest))
+
+
+def with_tag(bit: Bool, high: list[Bool]) -> Eq[either([bit, *high], [True, *zeros(high)]), [True, *high]]:
+    match bit:
+        case True:
+            return cong(lambda more: [True, *more], unchanged(high))
+        case False:
+            return cong(lambda more: [True, *more], unchanged(high))
+
+
+def shifted_word(low: list[Bool], high: list[Bool], sign: Bool) -> Eq[
+    number(either(dropped([True, *append(low, high)], length(low)), [True, *zeros(high)]), sign),
+    word(number(high, sign)),
+]:
+    """The word of ``low + 2**k * high``, shifted by k places, with its tag."""
+    bits: Eq[either(dropped([True, *append(low, high)], length(low)), [True, *zeros(high)]), [True, *high]] = trans(
+        cong(lambda left: either(left, [True, *zeros(high)]), dropped_word(True, low, high)), with_tag(above(True, low), high))
+    return trans(cong(lambda found: number(found, sign), bits), tagged(high, sign))
+
+
+def small_quotient(n: Nat, divisor: Nat, half: Nat, some: Eq[0 < divisor, True], small: Eq[n < half, True]) -> Eq[n * 1 // divisor < half, True]:
+    return linear(at_most_all(n, 1, divisor, linear(some), some), small)
