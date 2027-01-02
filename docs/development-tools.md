@@ -867,6 +867,13 @@ measurements are ineligible. A PIDX replay alone cannot establish this.
 
 ## Choosing a compiler measurement
 
+For [IR analysis costs](design/pcc-self-optimization.md#measure-ir-analysis-work),
+run `python -m scripts.pcc_verifier_edges` under the process-tree guard with
+the performance lock. With no arguments it checks three switch widths with
+and without PHIs. Pass one or more frozen `.direct.pidx` paths to inspect
+compiler modules. Each JSON line counts reads inside verification separately
+from the graph walk that measures the input. Use uninstrumented runs for timing.
+
 Record the entry point along with the printed pass policy, target, module
 counts, cache hits and fallback counts. These entry points exercise different
 parts of the compiler.

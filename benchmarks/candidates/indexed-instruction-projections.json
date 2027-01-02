@@ -1,0 +1,19 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "mechanism": {
+  "metric": "diagnostic instruction materializations per indexed emission",
+  "direction": "decrease",
+  "probe": "the same module through direct and parsed input. Inspect parsed_module_instruction_arena_profile before and after verification and emission, with a diagnostic that requires a projection as a control."
+ },
+ "hypothesis": "Consumers that only need operand IDs may be materializing instruction objects or rebuilding use information already recorded by direct capture. Restricting those projections to consumers that need them could save allocations.",
+ "issue": 415,
+ "paths": [
+  "pcc/backend/self_backend_ir.py",
+  "pcc/backend/self_backend_kernel.py",
+  "pcc/ir/direct_indexed_kernel.py"
+ ],
+ "commits": [],
+ "status": "open",
+ "attempts": [],
+ "next": "Find a measured consumer before changing storage. Keep fused forward operands, last-use positions and indirect callee order. Check on-demand reverse uses separately and stop if there are no redundant projections."
+}

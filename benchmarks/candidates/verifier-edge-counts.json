@@ -1,0 +1,30 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "mechanism": {
+  "metric": "successor ID reads during CFG construction and PHI verification",
+  "direction": "decrease",
+  "probe": "python -m scripts.pcc_verifier_edges with and without indexed inputs. Check the 16, 64 and 256 target switches against the controls without PHIs. Repeat with equal parallel edges, a missing input and conflicting values."
+ },
+ "hypothesis": "The verifier scans the growing successor list to deduplicate targets. For each PHI destination it reads the source edges again. Counting edges once for wide branches could reduce both costs while retaining first-seen order and multiplicity.",
+ "issue": 415,
+ "paths": [
+  "pcc/backend/self_backend_verify.py"
+ ],
+ "commits": [],
+ "status": "open",
+ "attempts": [
+  {
+   "date": "2027-01-02",
+   "base": "1476617ec7ec979f790cf43b91a34f087b8a23a3",
+   "trial": "bdc24854b333792f6d6c309a3d286fc86d2f8a31",
+   "workload": "self_backend_precise_stackmaps, frozen and relocated indexed inputs on macOS arm64",
+   "metric": "verifier successor ID reads",
+   "before": 53568,
+   "after": 53568,
+   "verdict": "ineligible",
+   "evidence": "docs/design/pcc-self-optimization.md",
+   "note": "Input check only. The same host verifier read both files. The relocated worker added pcc_process_foreign because it could not identify its source as part of PCC. Restoring the package root reproduced the original bytes."
+  }
+ ],
+ "next": "Prototype counting edges once. The four verified modules needed 161482 reads for 151413 edges with passes off. Check mem2reg and sroa too. Preserve first-edge order, missing-target errors and PHI multiplicities including inline exceptions. Compare host and native compiler costs separately."
+}

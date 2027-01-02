@@ -163,6 +163,48 @@ another cohort. A rejected challenger leaves the parent intact.
 
 ## Independent ways to improve the compiler
 
+### Measure IR analysis work
+
+[Issue #415](https://github.com/allstoalls/pcc/issues/415) tracks four open
+experiments. Start with [successor reads](../../benchmarks/candidates/verifier-edge-counts.json).
+Dominance needs the unique predecessors of each block. A PHI needs the
+multiplicity of every incoming edge, including parallel branches. Check
+both before sharing any counts between the two consumers.
+
+The [host probe](../../scripts/pcc_verifier_edges.py) ran on macOS arm64
+with CPython 3.15.3 at `bdc24854b3`. For switches with 16, 64 and 256
+distinct targets, the verifier read 16, 64 and 256 successor IDs without
+PHIs. With one PHI in every target it read 272, 4,160 and 65,792.
+The second series follows `n + n²`. The counter excludes comparisons
+inside the successor list and says nothing about elapsed time.
+
+For a real input, host pcc0 replayed four single-module workers from
+[#410](https://github.com/allstoalls/pcc/issues/410) with the Python IR
+passes off. The selected sources matched `1476617ec7`. Keeping the original
+source paths and recognizing the compiler package root reproduced all four
+indexed modules byte for byte with zero direct fallbacks.
+
+| Compiler module | Edges including repeats | Most distinct targets from one block | Successor reads |
+| --- | ---: | ---: | ---: |
+| `pcc.backend.self_backend_verify` | 12,169 | 55 | 13,315 |
+| `pcc.ir.direct_indexed_kernel` | 16,222 | 44 | 17,104 |
+| `pcc.backend.self_backend_precise_stackmaps` | 49,679 | 36 | 53,568 |
+| `pcc.frontends.python.codegen.class_gen` | 73,343 | 162 | 77,495 |
+
+Across 2,533 functions the verifier read 10,069 more IDs than one pass
+over 151,413 edges. Check whether avoiding those reads justifies extra
+storage on ordinary branches. Repeat with the application tier and
+compare uninstrumented pcc0 and pcc1 separately on matched inputs.
+Require identical output and diagnostics, zero fallback, paired timings
+and peak process-tree RSS before adopting a change.
+
+The remaining candidates ask how often
+[dominator trees go unused](../../benchmarks/candidates/verifier-lazy-dominators.json),
+whether [promotion and verification see identical graphs](../../benchmarks/candidates/indexed-cfg-reuse.json)
+and which [instruction projections](../../benchmarks/candidates/indexed-instruction-projections.json)
+still allocate. Check the [earlier packed verifier experiment](../investigations/pcc1-stage2-emit-throughput-and-memory.md#packed-verifier-cfgdominator-scratch-denied)
+before changing containers. Its accessor costs exceeded its savings.
+
 ### Reduce generated code
 
 Run the [two IR examples](../development-tools.md#refine-a-compiler-policy-over-several-rounds)

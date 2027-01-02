@@ -1,0 +1,17 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "mechanism": {
+  "metric": "dominator trees built per verified module",
+  "direction": "decrease",
+  "probe": "a single block, a multi-block function with only local uses, a cross-block use, a loop PHI and an inline exception handler. Count actual dominance queries as well as builds."
+ },
+ "hypothesis": "The verifier builds dominator intervals before checking any use. Functions whose checks only compare positions within one block may finish without needing the tree.",
+ "issue": 415,
+ "paths": [
+  "pcc/backend/self_backend_verify.py"
+ ],
+ "commits": [],
+ "status": "open",
+ "attempts": [],
+ "next": "Measure the share of trees never queried on real inputs. If material, defer construction only inside one verification. Preserve the first error, rejection of non-dominating uses and checks on repeated verification after mutation."
+}

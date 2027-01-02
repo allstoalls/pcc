@@ -1,0 +1,20 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "mechanism": {
+  "metric": "duplicate CFG constructions on identical graphs per compiler module",
+  "direction": "decrease",
+  "probe": "an indexed mem2reg diamond with unchanged edges, then variants with jump threading, pruned blocks, parallel edges and an inline error exit. Compare the full edge sequence and block mapping at both consumers."
+ },
+ "hypothesis": "Slot promotion and verification both analyze control flow. When they observe the same edges and block IDs, one immutable graph could avoid repeated construction.",
+ "issue": 415,
+ "paths": [
+  "pcc/ir/direct_indexed_kernel.py",
+  "pcc/ir/optimization/indexed_slots.py",
+  "pcc/backend/self_backend_kernel.py",
+  "pcc/backend/self_backend_verify.py"
+ ],
+ "commits": [],
+ "status": "open",
+ "attempts": [],
+ "next": "Count exact matches with mem2reg and sroa enabled. Use passes off as a control. Reject stale facts after a rewrite or renumbering. Preserve independent target validation and account for the memory retained until verification."
+}
