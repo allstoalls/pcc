@@ -157,6 +157,9 @@ The [optimizer evolution experiment](pcc-tune-evolution.md) learns an
 executable factor-ranking program from alternative decisions on frozen
 IR. It holds the transformation and proof checker fixed, compares with a
 handwritten ranking, and opens independent Python inputs after selection.
+The [ten-generation experiment](pcc-tune-generations.md) instead compares
+each challenger to its actual parent, then checks two frozen endpoints on
+another cohort. A rejected challenger leaves the parent intact.
 
 ## Independent ways to improve the compiler
 

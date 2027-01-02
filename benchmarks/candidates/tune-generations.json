@@ -1,0 +1,20 @@
+{
+  "schema": "pcc.improvement_candidate.v1",
+  "issue": 409,
+  "hypothesis": "Feedback from independent signed-factor tournaments can improve the tenth retained optimizer over the first on a new Python cohort.",
+  "mechanism": {
+    "metric": "retired instructions at 16n with the first generation as the endpoint control",
+    "direction": "decrease",
+    "probe": "Check whole-path reuse against fresh evaluation and then count the sealed parent, independent parent control and challenger on ten unseen cohorts and a separate endpoint."
+  },
+  "paths": [
+    "scripts/tune_evolution",
+    "scripts/pcc_expression_trials.py"
+  ],
+  "commits": [
+    "a992ef612f904b25209f4294e0ae093ff4d556dd"
+  ],
+  "attempts": [],
+  "status": "open",
+  "next": "Run the ten sealed generations, reconstruct the retained policies, compare endpoints on fresh programs and qualify elapsed time separately."
+}

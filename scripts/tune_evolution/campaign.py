@@ -211,8 +211,11 @@ def _run(args):
 
 
 def register(commands):
+    from . import generations
+
     cmd = commands.add_parser("evolve", help="learn a checked optimizer on a sealed corpus")
     actions = cmd.add_subparsers(dest="action_name", required=True)
+    generations.register(actions)
     for name in ("train", "judge", "replay", "apply", "refine", "measure", "audit", "reproduce"):
         sub = actions.add_parser(name)
         sub.add_argument("folder", type=Path)

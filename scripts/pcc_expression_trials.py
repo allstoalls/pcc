@@ -107,6 +107,12 @@ def measure(args, text, fn, rules):
     trials.check_outer_lock()
     inputs, binaries = prepare(args, text, fn, rules)
     args.case, args.workers, args.factor, args.replay = "expression", 1, args.function, None
+    return measure_images(args, inputs, binaries)
+
+
+def measure_images(args, inputs, binaries):
+    """Run self-checking images with the ordinary paired timing admission."""
+    trials.check_outer_lock()
     with tempfile.TemporaryDirectory(prefix="pcc-tune-grid-") as tmp:
         paths = {}
         for arm, group in binaries.items():
