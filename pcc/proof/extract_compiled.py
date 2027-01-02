@@ -106,12 +106,13 @@ def generated(kind=CountedObjects):
     """The functions as a program gets them from this class."""
     module = ir.Module("counted")
     objects = kind(module, PREFIX, {"allocation": b"no memory"})
-    program = ir.Function(module, ir.FunctionType(ir.VoidType(), [I64]), "program")
+    # Two values: a release of the one that was just retained writes no code (taken_back.py).
+    program = ir.Function(module, ir.FunctionType(ir.VoidType(), [I64, I64]), "program")
     builder = ir.IRBuilder(program.append_basic_block("entry"))
-    value, = program.args
+    value, other = program.args
     objects.discard(builder, value)
     objects.retain(builder, value)
-    objects.release(builder, value)
+    objects.release(builder, other)
     for words in range(POOLED + 1):
         objects.fixed(builder, 1, 0, words)
     builder.ret_void()

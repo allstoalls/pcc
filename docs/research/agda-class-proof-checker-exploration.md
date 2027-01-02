@@ -1962,6 +1962,7 @@ shape:
 | `end` | [`it_ends`](../../pcc/proof/collector_counted_ends.py) | The loop comes to an end and has ended what the model ends, cycles included |
 | `discard` | [`lets_go_of`](../../pcc/proof/collector_counted_letting.py) | An object without slots goes to the pool of its size or back to the runtime |
 | `fixed_0` to `fixed_16` | [`reuses`](../../pcc/proof/collector_counted_reuse.py) | A pool gives out a live object with one owner, and never gives it out twice |
+| no code for a `retain` and a `release` | [`same_counts`, `stays_alive`, `no_trace`](../../pcc/proof/taken_back.py) | `take_back` leaves the two out when the code between them only reads or retains: every count, owner and word of memory is as with them, and the release would not have ended the object |
 
 After each of them memory shows the heap of the model again, so they can follow
 one another in any order. [The tests](../../tests/proof/test_collector_counted_code.py)
@@ -1972,7 +1973,9 @@ beside its translation on random heaps.
 Not proved yet: the generated `take`, `discard` for a size that the compiler
 knows, and the opening and closing of the pools; that a gate of the allocator
 leaves memory that shows a heap; and that a language's compiler places these
-operations rightly and fills each new object. Tests with an observer check them.
+operations rightly and fills each new object, including the values that
+[`emission.py`](../../pcc/ir/functional/emission.py) does not count because an
+operation reads them as integers. Tests with an observer check them.
 The start of the collector's thread is not translated. The protocol covers it by
 letting a start happen at any time.
 
