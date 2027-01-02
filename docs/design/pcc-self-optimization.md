@@ -323,6 +323,57 @@ dependency scans, fewer input bytes and fewer queries as separate
 hypotheses. Compare the same inputs with an independent second base build
 before adopting a change. Then repeat the cold run.
 
+## Techniques read in FTLC
+
+[FTLC 0.6.3](../../projects/ftlc-0.6.3/PCC-README.md) compiles C and C++ far
+faster than GCC and Clang. Its published ratios run its own threads against
+one thread of the others, and it compiles a whole program at once from its
+own library. The techniques below are in its source and need neither. Each
+row names where PCC stands and the [candidate record](../../benchmarks/candidates)
+that carries the measurement.
+
+| FTLC | Source | PCC today | Record |
+| --- | --- | --- | --- |
+| One process compiles everything. Threads start once and a work estimate for each loop decides how many run | [`parallel.h`](../../projects/ftlc-0.6.3/src/support/parallel.h), [`support.cpp`](../../projects/ftlc-0.6.3/src/support/support.cpp) | A process for each module, two in Stage2. A template that workers copy exists for native Linux outside a memory guard | `worker-process-floor` |
+| The library is lexed ahead into an image. A name the parser misses loads its declarations | [`libimage.cpp`](../../projects/ftlc-0.6.3/src/front/libimage.cpp) | Each worker decodes the exports its module sees. From 32 workers on they share one decoded table | `smaller-export-view-input` |
+| A fact from one scan skips a pass. A switch runs every skipped pass and fails if it changes anything. A checked build fails a pass that changed code and reported none | [`pipeline.cpp`](../../projects/ftlc-0.6.3/src/ir/pipeline.cpp) | A mask of necessary opcodes skips four rare peephole windows | `checked-pass-gates` |
+| Machine code of library functions is stored under a hash of their IR, and identical functions are compiled once | [`codegen.cpp`](../../projects/ftlc-0.6.3/src/arch/x64/codegen.cpp), [`pipeline.cpp`](../../projects/ftlc-0.6.3/src/ir/pipeline.cpp) | Measured on 60 Stage1 objects: 0.03% of the text repeats with its targets | `identical-function-bodies-once` |
+| No text, object file or link between the phases | [`main.cpp`](../../projects/ftlc-0.6.3/src/driver/main.cpp) | Stage2 writes the IR of a module for a second process to decode | `packed-native-worker` |
+| The process leaves with `_exit` once the output is written | [`main.cpp`](../../projects/ftlc-0.6.3/src/driver/main.cpp) | A worker ends as any program does | `worker-exit-without-teardown` |
+| Scratch containers belong to the thread and return to it. A generation stamp replaces clearing | [`common.h`](../../projects/ftlc-0.6.3/src/support/common.h) | Decided for each pass from its profile | none |
+
+Every shortcut in FTLC has a switch that does the full work and compares:
+`FTLC_VERIFY_MEMO` for skipped passes and memos, `FTLC_DEMAND_ALL` for the
+library image, `FTLC_RTMEMO_VERIFY` and `FTLC_CACHE_VERIFY` for stored code.
+Its three-stage self build compares the last two stages byte for byte. A
+shortcut taken into PCC brings its switch with it, and the switch runs in a test.
+
+### One stage under CPython
+
+`python -m scripts.pcc_tune stages --log FILE` reads the worker log of one
+stage. At 8d69ad995 on a 16 GiB M1 Pro under a 4 GiB tree cap, Stage1
+compiled 1,452 modules in 1,452 worker processes, which ran 2,557 s within
+492 s. 30 workers were stopped for memory and started again. Stage2 did not
+run: the Stage1 link asked for a budget of 5.74 GB and the cap left 3.76 GB.
+This is one busy observation and shows where the time is, not a gain.
+
+| Part of the time the workers ran | Seconds | Share |
+| --- | ---: | ---: |
+| `frontend_generate` | 763.8 | 29.9% |
+| Outside every timed phase | 633.4 | 24.8% |
+| `function_emit_inclusive` | 448.1 | 17.5% |
+| `backend_finalize`, 368.0 s of it in the peephole passes and their publication | 414.9 | 16.2% |
+| `prepare_verify` | 115.9 | 4.5% |
+| `export_view` | 58.1 | 2.3% |
+| `prepare_layout` | 48.7 | 1.9% |
+
+A worker spends 436 ms on average outside the phases. The tenth percentile
+is 248 ms: what a process pays to start the interpreter, import the compiler
+and end, however small its module. That floor is 360 s, 14.1% of the time
+the workers ran. Half of the processes ran under one second, and those spent
+47% of it outside the phases. Importing the 304 modules of the worker
+entry from bytecode takes 113 ms when timed alone.
+
 ## What would establish self-improvement
 
 For code generation, rotate the base, a byte-identical independent build

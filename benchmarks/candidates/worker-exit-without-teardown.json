@@ -1,0 +1,18 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "mechanism": {
+  "metric": "ms between the last timed phase and the end of a worker process",
+  "direction": "decrease",
+  "probe": "one large and one small module replayed as single workers"
+ },
+ "hypothesis": "A worker has written and closed its output when its last phase ends. FTLC leaves with _exit at that point. A worker that ends as any program does releases its whole heap first, which grows with the module.",
+ "issue": 392,
+ "paths": [
+  "pcc/driver/cli_bootstrap.py",
+  "pcc/frontends/python/pipeline_frontend_worker_execution.py"
+ ],
+ "commits": [],
+ "status": "open",
+ "attempts": [],
+ "next": "Split the 270 s that Stage1 workers spent above their 248 ms floor into reading inputs, late imports and the end of the process, for CPython and for native workers. Keep every report a worker writes at its end, and no object with a finalizer may be skipped."
+}

@@ -1,0 +1,19 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "hypothesis": "FTLC compiles identical functions once and reuses stored machine code of its library. Emitting one copy of each repeated function body would shrink the objects and the link.",
+ "issue": 392,
+ "paths": [
+  "pcc/backend/native_object.py"
+ ],
+ "commits": [],
+ "status": "rejected",
+ "attempts": [],
+ "ceiling": {
+  "workload": "text bytes of 60 sampled Stage1 objects with 5,249 functions, relocation targets left free",
+  "share_pct": 3.2,
+  "removable_pct": 100,
+  "evidence": "docs/design/pcc-self-optimization.md"
+ },
+ "reason": "With the same relocation targets 16 functions and 0.03% of the text repeat. With the targets left free 3.2% repeat, as adapters of 28 to 196 bytes. Stored code from an earlier stage would make Stage2 skip work that Stage1 does and is no measure of the compiler.",
+ "reopen_when": "Adapters are emitted once for each signature, or the text that repeats with free targets passes 10%."
+}

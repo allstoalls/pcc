@@ -1,0 +1,24 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "mechanism": {
+  "metric": "ms outside the timed phases of a worker process, tenth percentile",
+  "direction": "decrease",
+  "probe": "python -m scripts.pcc_tune stages --log on the worker log of one stage"
+ },
+ "hypothesis": "Every module is compiled by a process that starts the compiler anew, and two processes in Stage2. FTLC starts once and compiles everything in one address space. Workers that are copies of one prepared process, or that take several small modules, pay the start once.",
+ "issue": 392,
+ "paths": [
+  "pcc/frontends/python/worker_process_pool.py",
+  "pcc/frontends/python/worker_process_template.py"
+ ],
+ "commits": [],
+ "status": "open",
+ "attempts": [],
+ "ceiling": {
+  "workload": "time the 1,452 Stage1 workers ran under CPython 3.15, macOS arm64 M1 Pro, 4 GiB tree cap, 8d69ad995",
+  "share_pct": 14.1,
+  "removable_pct": 90,
+  "evidence": "docs/design/pcc-self-optimization.md"
+ },
+ "next": "Measure the same floor for the two native processes of a Stage2 module. The template of abef3eb73 runs on Linux outside a memory guard only: time it under the guard of a bootstrap and on macOS before any new mechanism."
+}

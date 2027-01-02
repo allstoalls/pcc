@@ -1,0 +1,18 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "mechanism": {
+  "metric": "ms of peephole passes on modules they leave unchanged",
+  "direction": "decrease",
+  "probe": "the pass receipts of one stage, joined with whether each pass rewrote anything"
+ },
+ "hypothesis": "FTLC skips a pass by a fact from one scan, and a switch runs each skipped pass and fails when it changes anything. The AArch64 peephole passes walk every module. A mask of necessary opcodes already skips four rare windows. The same mask extended to the common passes skips each where its first opcode is absent.",
+ "issue": 392,
+ "paths": [
+  "pcc/backend/self_backend_aarch64_typed_peepholes.py",
+  "pcc/backend/self_backend_aarch64_window_mask.py"
+ ],
+ "commits": [],
+ "status": "open",
+ "attempts": [],
+ "next": "Count for each pass the modules it leaves unchanged. The passes and their publication took 368 s of the 2,557 s that Stage1 workers ran, and the share that finds nothing is not known. A gate is written only with its check: the skipped pass runs and the objects match."
+}
