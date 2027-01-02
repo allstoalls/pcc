@@ -18,12 +18,34 @@ def policy_cost(scorer):
     return len(scorer.operations) - len(FEATURES)
 
 
-def _batch(programs, scorer):
+def _unchanged(trace, scorer):
+    """Identical choices keep the entire checked DAG, including its proof."""
+    updated = []
+    for step in trace:
+        options = [(i, values, score(scorer, values)) for i, values, _ in step["options"]]
+        chosen = max(options, key=lambda item: item[2])[0]
+        if chosen != step["choice"]:
+            return None
+        updated.append(dict(choice=chosen, options=options))
+    return updated
+
+
+def _batch(programs, scorer, previous=None):
     rows = []
-    for case in programs:
+    reused = 0
+    for index, case in enumerate(programs):
+        # The previous rows are local to this search over immutable snapshots.
+        # Never take a shortcut from a receipt or match only the first action.
+        if previous is not None:
+            row = previous[index]
+            trace = _unchanged(row["trace"], scorer)
+            if trace is not None:
+                rows.append(dict(row, trace=trace))
+                reused += 1
+                continue
         result, info = choose(case.state, scorer)
         rows.append(dict(name=case.name, output=digest(asdict(result)), **info))
-    return rows
+    return rows, reused
 
 
 def _lessons(programs, scorer, rows):
@@ -86,17 +108,19 @@ def learn(programs, target, rounds, *, initial=SECOND, replay=None):
     scorers = {}
     learning = []
     incumbent = compile_score(initial)
+    previous = None
 
     def evaluate(tree):
         scorer, receipt = improve_scorer(tree, incumbent, target)
-        rows = _batch(programs, scorer)
+        rows, reused = _batch(programs, scorer, previous)
         scorers[feedback.canonical(tree)] = scorer
         return feedback.Trial(sum(row["cost"] for row in rows), dict(
-            rows=rows, self_check=receipt, scorer=asdict(scorer)), scorer)
+            rows=rows, reused=reused, self_check=receipt, scorer=asdict(scorer)), scorer)
 
     def propose(parent, evidence):
-        nonlocal incumbent
+        nonlocal incumbent, previous
         incumbent = scorers[feedback.canonical(parent)]
+        previous = evidence["rows"]
         examples = _lessons(programs, incumbent, evidence["rows"])
         shortlist = _shortlist(parent, examples) if examples else []
         learning.append(dict(parent=parent, observations=examples, proposals=shortlist))
@@ -128,9 +152,9 @@ def policy_text(scorer):
     return "\n".join([*lines, "    return " + values[scorer.result], ""])
 
 
-def compare(programs, scorer):
+def compare(programs, scorer, *, opponent=None):
     """Use the same snapshot and partition cap for both search policies."""
-    fixed = compile_score(SECOND)
+    fixed = compile_score(SECOND) if opponent is None else opponent
     rows = []
     outputs = {key: [] for key in ("stock", "fixed", "learned")}
     for case in programs:

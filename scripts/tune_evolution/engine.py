@@ -50,6 +50,7 @@ class Snapshot:
         require(check(fn, stock, witness), "invalid incumbent certificate")
         return cls(fn, stock, witness, target)
 
+    @lru_cache(maxsize=4096)
     def verify_choice(self, candidate):
         if not admitted(candidate):
             return self.incumbent, "outside budget"
@@ -85,6 +86,11 @@ def compile_score(tree):
 
 
 def score(fn, features):
+    return _score(fn, tuple(features))
+
+
+@lru_cache(maxsize=16384)
+def _score(fn, features):
     bits = execute(fn, features)
     return bits - (1 << 64) if bits >= 1 << 63 else bits
 

@@ -114,6 +114,12 @@ def load(directory, target, *, exclude=()):
     return tuple(cases)
 
 
+@dataclass(frozen=True)
+class Fingerprint:
+    shape: str
+    polynomial: str
+
+
 def generate(folder, seed, count, *, holdout=False, exclude=()):
     """Discovery uses serial sums. Evaluation uses balanced sums of products,
     including some products of affine forms. Exclude by syntax and semantics
@@ -121,7 +127,9 @@ def generate(folder, seed, count, *, holdout=False, exclude=()):
     """
     require(1 <= count <= 128, "invalid batch size")
     rng = random.Random(seed)
-    folder.mkdir()
+    if folder is not None:
+        folder.mkdir()
+    identities = []
     seen = {p.shape for p in exclude}
     equivalent = {p.polynomial for p in exclude}
 
@@ -164,10 +172,12 @@ def generate(folder, seed, count, *, holdout=False, exclude=()):
         polynomial = _polynomial(certificate(fn).terms)
         if polynomial in equivalent:
             continue
-        (folder / f"program_{written:03d}.py").write_text(source)
+        if folder is not None:
+            (folder / f"program_{written:03d}.py").write_text(source)
+        identities.append(Fingerprint(shape, polynomial))
         seen.add(shape)
         equivalent.add(polynomial)
         written += 1
         if written == count:
-            return
+            return identities
     raise ValueError("no more distinct inputs")
