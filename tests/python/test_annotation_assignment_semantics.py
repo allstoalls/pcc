@@ -543,7 +543,8 @@ def test_imported_dataclass_defaults_reach_owned_objects(tmp_path):
     text = output.read_text()
     caller = re.search(r'define[^\n]*@user_defaults_consumer_main\([^\n]*\) \{(.*?)\n\}', text, re.S).group(1)
     assert '@user_defaults_provider_make(' not in caller
-    assert '@user_defaults_provider_Shared___init__(' not in caller
+    # The defaults come from the provider's globals, and its __init__ is called directly.
+    assert '@user_defaults_provider_Shared___init__(' in caller
     assert 'name.dynamic.__pcc_dataclass_factory_default' not in caller
     for name in ('_pcc_py_module_top_defaults_provider',):
         body = re.search(r'define[^\n]*@' + name + r'\([^\n]*\) \{(.*?)\n\}', text, re.S).group(1)
