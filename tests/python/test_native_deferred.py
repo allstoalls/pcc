@@ -32,6 +32,53 @@ def _codegen_manifest(tmp_path, index, count):
     return manifest, result
 
 
+@pytest.mark.parametrize("stdlib", [True, False])
+def test_deferred_codegen_preserves_late_extension_imports(tmp_path, monkeypatch, stdlib):
+    from pcc.frontends.python import pipeline, pipeline_frontend_workers, pipeline_targets
+
+    monkeypatch.setattr(pipeline_targets, "host_target_triple", lambda: "arm64-apple-darwin")
+    monkeypatch.delenv("PCC_MACHO_SEMANTIC_LAYOUT", raising=False)
+    # The process also inherits the v1 link plan path. Only the codegen
+    # continuation has a module table from which it can recover the loader.
+    monkeypatch.setenv("PCC_DEFER_SELF_LINK_PLAN", str(tmp_path / "unused.plan"))
+    loader = pipeline._locate_native_stdlib_module_source("_imp")
+    assert loader
+    if not stdlib:
+        loader = tmp_path / "_imp.py"
+        loader.write_text("value = 1\n")
+    worker = str(tmp_path / "worker")
+    pipeline_frontend_workers.write_worker_manifest(
+        worker, str(tmp_path / "result"), str(tmp_path), "", str(tmp_path),
+        [str(tmp_path / "main.py"), str(loader)], ["main", "_imp"], [0],
+        entry_module="main", sibling_inits=[], ir_scaffold_mode="on", verbose=False,
+    )
+    output = tmp_path / "output"
+    calls = []
+
+    def verified_link(cmd, asm, out, archive, extras, verbose, **kwargs):
+        assert kwargs["needs_native_extension_exports"]
+        calls.append(("verified", out, archive, kwargs["pcc_internal_input_manifest"]))
+        output.write_bytes(b"executable")
+        output.chmod(0o755)
+
+    def plain_link(out, manifest, archive, extras):
+        calls.append(("plain", out, archive, manifest))
+
+    monkeypatch.setattr(pipeline, "_run_self_link_command", verified_link)
+    monkeypatch.setattr(driver, "_link", plain_link)
+    driver._link_codegen(str(output), "objects", "runtime.a", worker)
+    assert calls == [("verified" if stdlib else "plain", str(output), "runtime.a", "objects")]
+
+    if stdlib:
+        def reject(*args, **kwargs):
+            raise pipeline.PyPipelineError("invalid C-API inventory")
+
+        monkeypatch.setattr(pipeline, "_run_self_link_command", reject)
+        with pytest.raises(pipeline.PyPipelineError, match="invalid C-API inventory"):
+            driver._link_codegen(str(output), "objects", "runtime.a", worker)
+        assert len(calls) == 1
+
+
 def test_native_entry_rejects_host_python():
     with pytest.raises(RuntimeError, match="host Python is not supported"):
         driver.main()

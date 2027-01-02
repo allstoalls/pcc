@@ -73,6 +73,32 @@ def _link(output, manifest, runtime, extras):
         raise ValueError("native deferred link produced no executable")
 
 
+def _link_codegen(output, manifest, runtime, worker_manifest):
+    """Recover the program's loader requirement from the frozen v4 closure."""
+    from pcc.frontends.python.pipeline import (
+        _links_dynamic_extension_loader,
+        _run_self_link_command,
+    )
+    from pcc.frontends.python.pipeline_frontend_workers import read_worker_manifest
+
+    # Every singleton manifest carries the whole module table. The worker
+    # result only describes explicit imports, not later imports through _imp.
+    program = read_worker_manifest(worker_manifest)
+    if not _links_dynamic_extension_loader(program["src_paths"], program["module_names"], None):
+        _link(output, manifest, runtime, [])
+        return
+    # Use the ordinary verified archive inventory and owned link admission.
+    # A missing or invalid inventory must fail before publishing an image.
+    _run_self_link_command(
+        [], None, output, runtime, (), False,
+        needs_native_extension_exports=True,
+        pcc_internal_input_manifest=manifest,
+        coordinator_timing=_manifest_timing(manifest),
+    )
+    if not os.path.isfile(output) or not os.access(output, os.X_OK):
+        raise ValueError("native deferred link produced no executable")
+
+
 def _validated_worker_sidecar(result, index, expected, artifacts):
     rows = _lines(_file(result, "worker result"))
     if len(rows) != 1:
@@ -242,7 +268,7 @@ def _codegen(lines):
     if timing is not None:
         timing.complete("deferred_manifest_write", manifest_started)
         link_started = timing.begin("deferred_link_call")
-    _link(output, manifest, runtime, [])
+    _link_codegen(output, manifest, runtime, manifests[0])
     if timing is not None:
         timing.complete("deferred_link_call", link_started)
 
