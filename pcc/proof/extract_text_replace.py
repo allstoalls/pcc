@@ -7,7 +7,8 @@ the replacement loop in the PCC Python runtime and prints
 This translator is trusted. The adapter, search and replacement loop must have the statements below. A
 search from ``read`` has ``s_len - read - old_len + 1`` starts, none if that is
 negative: ``monus(size, w)`` for the ``size`` bytes that are left and an
-``old`` of ``w + 1`` bytes.
+``old`` of ``w + 1`` bytes. The question with which the search turns away bad
+bounds is written as it stands; ``never_turned_away`` answers it for these calls.
 """
 from __future__ import annotations
 
@@ -22,6 +23,8 @@ SEARCH = "freestanding_mem_str.py"
 # UTF-16 searches is unreachable with these fixed adapter arguments.
 ADAPTER = "return _find(hay, n, part, m, 0, 1)"
 FIND = """
+if start < 0 or start > size or width < 0 or (step != 1 and step != 2):
+    return -1
 if width == 0:
     return start
 last: i64 = size - width
@@ -115,7 +118,12 @@ from __future__ import annotations
 
 from pcc.proof.lists import append
 from pcc.proof.prelude import monus
-from pcc.proof.runtime import Bool, Fn, Nat, suc
+from pcc.proof.runtime import Bool, Fn, Int, Nat, suc
+
+
+def turned_away(start: Int, size: Int, width: Int, step: Int) -> Bool:
+    """What ``_find`` asks before it reads a byte."""
+    return start < 0 or start > size or width < 0 or (step != 1 and step != 2)
 
 
 def first(hit: Fn[Nat, Bool], at: Nat, places: Nat) -> Nat:

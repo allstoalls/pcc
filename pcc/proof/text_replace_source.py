@@ -7,7 +7,12 @@ from __future__ import annotations
 
 from pcc.proof.lists import append
 from pcc.proof.prelude import monus
-from pcc.proof.runtime import Bool, Fn, Nat, suc
+from pcc.proof.runtime import Bool, Fn, Int, Nat, suc
+
+
+def turned_away(start: Int, size: Int, width: Int, step: Int) -> Bool:
+    """What ``_find`` asks before it reads a byte."""
+    return start < 0 or start > size or width < 0 or (step != 1 and step != 2)
 
 
 def first(hit: Fn[Nat, Bool], at: Nat, places: Nat) -> Nat:

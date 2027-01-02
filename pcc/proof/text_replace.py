@@ -10,6 +10,9 @@ it stops by itself, as a limit of as many matches as there are bytes is none.
 
 ``found_first``: the search goes from one first letter of ``old`` to the next
 and compares the rest there, which finds the first place of the whole.
+``never_turned_away``: the search asks first whether its bounds are good, and
+they are in every call that ``str.replace`` makes, as ``left_behind`` says that
+the bytes behind a place are never fewer than none.
 
 ``text_replace_source.py`` has the loops as the runtime runs them. That memchr
 finds the first byte, that memcmp compares bytes and that memmove copies them
@@ -21,8 +24,8 @@ from pcc.proof.arithmetic import monus_at_most, monus_back, suc_mul
 from pcc.proof.lists import append, length, length_append
 from pcc.proof.loops import known
 from pcc.proof.prelude import Eq, Inl, Inr, Refl, absurd, cong, monus, subst, sym, trans
-from pcc.proof.runtime import Bool, Fn, Nat, linear, rewrite, suc
-from pcc.proof.text_replace_source import copy, count, first, pieces, seek
+from pcc.proof.runtime import Bool, Fn, Nat, linear, nonneg, rewrite, suc
+from pcc.proof.text_replace_source import copy, count, first, pieces, seek, turned_away
 
 
 def walk(text: Fn[Nat, Nat], new: list[Nat], hit: Fn[Nat, Bool], w: Nat, fuel: Nat, left: Nat, at: Nat, size: Nat) -> list[Nat]:
@@ -183,6 +186,16 @@ def room(size: Nat, w: Nat, k: Nat, yes: Eq[k < monus(size, w), True]) -> Eq[k +
                     return linear(yes)
                 case _:
                     return linear(room(size - 1, w - 1, k, yes))
+
+
+def never_turned_away(size: Nat, w: Nat) -> Eq[turned_away(0, nonneg(size), nonneg(suc(w)), 1), False]:
+    return Refl()
+
+
+def left_behind(size: Nat, w: Nat, k: Nat, yes: Eq[k < monus(size, w), True]) -> Eq[
+        nonneg(size) - nonneg(k + suc(w)), nonneg(monus(size, k + suc(w)))]:
+    """What ``s_len - read`` is behind a place of ``old``: the number of the model, which is not negative."""
+    return linear(monus_back(size, k + suc(w), room(size, w, k, yes)))
 
 
 def second_pass(text: Fn[Nat, Nat], new: list[Nat], hit: Fn[Nat, Bool], w: Nat, left: Nat, at: Nat, size: Nat) -> Eq[

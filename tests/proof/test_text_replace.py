@@ -18,10 +18,10 @@ PROOF = Path(text_replace_source.__file__).parent
 #: The theorems as they are to be read, so a weaker one fails here.
 CLAIM = '''
 from pcc.proof.lists import append, length
-from pcc.proof.prelude import Eq, Refl, monus
-from pcc.proof.runtime import Bool, Fn, Nat, rewrite, suc
-from pcc.proof.text_replace import as_byte_by_byte, both_there, found_first, its_size, one_round_less, second_pass, walk
-from pcc.proof.text_replace_source import copy, count, first, pieces, seek
+from pcc.proof.prelude import And, Both, Eq, Refl, monus
+from pcc.proof.runtime import Bool, Fn, Nat, nonneg, rewrite, suc
+from pcc.proof.text_replace import as_byte_by_byte, both_there, found_first, its_size, left_behind, never_turned_away, one_round_less, second_pass, walk
+from pcc.proof.text_replace_source import copy, count, first, pieces, seek, turned_away
 
 
 def the_pieces_are_the_walk(text: Fn[Nat, Nat], new: list[Nat], hit: Fn[Nat, Bool], w: Nat, left: Nat, size: Nat, whole: Eq[size <= size, True]) -> Eq[
@@ -59,6 +59,11 @@ def no_limit(text: Fn[Nat, Nat], new: list[Nat], hit: Fn[Nat, Bool], w: Nat, lef
 def the_first_place(letter: Fn[Nat, Bool], rest: Fn[Nat, Bool], at: Nat, places: Nat, whole: Eq[places <= places, True]) -> Eq[
         seek(letter, rest, places, at, places), first(both_there(letter, rest), at, places)]:
     return found_first(letter, rest, places, at, places, whole)
+
+
+def every_search_has_good_bounds(size: Nat, w: Nat, k: Nat, yes: Eq[k < monus(size, w), True]) -> And[
+        Eq[turned_away(0, nonneg(size), nonneg(suc(w)), 1), False], Eq[nonneg(size) - nonneg(k + suc(w)), nonneg(monus(size, k + suc(w)))]]:
+    return Both(never_turned_away(size, w), left_behind(size, w, k, yes))
 '''
 
 
@@ -103,6 +108,7 @@ def test_the_walk_is_that_of_the_language():
     ("monus(size, first(hit, at, monus(size, w)) + suc(w)))))\n            return copy", "monus(size, first(hit, at, monus(size, w)) + w))))\n            return copy"),
     ("if first(hit, at, monus(size, w)) < monus(size, w):\n                return append", "if first(hit, at, size) < monus(size, w):\n                return append"),
     ("suc(at + first(letter, at, places)), monus", "suc(suc(at + first(letter, at, places))), monus"),
+    ("start < 0 or start > size", "start < 0 or start >= size"),
 ])
 def test_other_loops_are_not_proved(old, new):
     source = (PROOF / "text_replace_source.py").read_text("utf-8")
@@ -117,6 +123,7 @@ def test_other_loops_are_not_proved(old, new):
     ("        write = write + found + new_len\n", "        write = write + found\n"),
     ("pcc_memchr(ptr_add(hay, at), first, last - at + 1)", "pcc_memchr(ptr_add(hay, at), first, last - at)"),
     ("return _find(hay, n, part, m, 0, 1)", "return _find(hay, n, part, m, 0, 2)"),
+    ("if start < 0 or start > size or width < 0 or (step != 1 and step != 2):", "if start < 0 or start > size or width < 0 or step != 2:"),
 ])
 def test_another_runtime_is_not_read(tmp_path, old, new):
     changed = 0
