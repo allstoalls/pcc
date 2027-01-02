@@ -11,6 +11,7 @@ from benchmarks import bench_pcc_user as user
 from pcc.backend.target_objects import emit_indexed_assembly
 from pcc.ir import ir
 from pcc.ir.structured.cpu import emit_expression
+from scripts import paired_verdict
 from scripts import pcc_optimization_plan as plan
 from scripts import pcc_optimization_trials as trials
 from scripts.pcc_optimization_opportunities import require
@@ -173,7 +174,7 @@ def collect(directory, binaries, pairs):
     return samples
 
 
-def verdict(samples, pairs):
+def verdict(samples, pairs, policy=paired_verdict.POLICY):
     expected = {f"{label}-{k}" for label in ("training", "holdout") for k in SCALES}
     require(type(pairs) is int and pairs >= 5 and set(samples) == expected, "missing experiment")
     comparisons = {}
@@ -189,7 +190,7 @@ def verdict(samples, pairs):
             values = [dict(base=dict(n=s[base]), trial=dict(n=s["learned"]),
                            control=dict(n=s[base + "_control"])) for s in
                       (row["counts"] for row in rows[1:])]
-            comparisons[key][base] = trials._score(values, "n")
+            comparisons[key][base] = trials._score(values, "n", policy)
     # Count improvements alone never qualify wall time or update the compiler.
     passed = all(comparisons[f"{label}-16"][base]["verdict"] == "gain"
                  for label in ("training", "holdout") for base in ("stock", "fixed"))
@@ -211,11 +212,14 @@ def run(args, cohorts):
     if prior is None:
         plan._execute(executable)
     samples = prior["samples"] if prior is not None else collect(folder / "native", binaries, args.pairs)
-    result = verdict(samples, args.pairs)
+    rules = paired_verdict.POLICY if prior is None else paired_verdict.policy_of(prior)
+    result = verdict(samples, args.pairs, rules)
     evidence = dict(schema="pcc.optimizer.counts.v2", seal=args.seal, pairs=args.pairs,
                     holdout=trials.sha(folder / "holdout.json"), images=records,
                     iterations=args.iterations, samples=samples, scorer=policy, driver=trials.sha(user.__file__),
                     host=platform.platform())
+    if rules != paired_verdict.WORST_PAIR:
+        evidence["verdict_policy"] = rules
     report = dict(**evidence, result=result, evidence_sha256=trials.digest(evidence))
     if prior is not None:
         require(trials.canonical(report) == trials.canonical(prior), "native receipt differs")

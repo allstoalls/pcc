@@ -17,10 +17,36 @@ A framework change, profiling run or wait for the host counts as no optimization
 
 PCC Tune's default acceptance threshold for Python feature trials is a
 **10% reduction in median elapsed time** on the declared target at the
-largest size. An exact 10% qualifies. Require a gain above control noise,
-wins in at least four fifths of admitted pairs and no resolved losses on
-any measured operation or size. Use [verify](development-tools.md#find-and-revisit-python-bottlenecks)
+largest size. An exact 10% qualifies. Require a [resolved gain](#what-a-number-of-pairs-can-show)
+and no confirmed loss on any measured operation or size.
+Use [verify](development-tools.md#find-and-revisit-python-bottlenecks)
 to replay the evidence. Correctness and host-load checks still apply.
+
+## What a number of pairs can show
+
+[One rule](../scripts/paired_verdict.py) decides every paired comparison.
+A change counts when it lies outside the noise floor and enough pairs agree.
+
+- The floor is the largest change that the pairs of the unchanged control
+  still allow. Five pairs use the worst one. The chance that this misses the
+  control's true shift is 1/32 on each side. More pairs keep that risk and
+  read the interval from further inside the sorted pairs, so the floor narrows.
+- Four of five pairs have to agree, 7 of 10, 13 of 20 or 24 of 40. Each is as
+  unlikely by luck as four of five.
+
+In a simulation where each launch varies by 2%, a true gain of 5% is found
+in 62% of the trials with five pairs, 93% with ten and nearly all with twenty.
+Unchanged code is called faster in less than 1% of them at any number of pairs.
+Until January 2027 the floor was the worst pair of the whole series and four
+fifths had to agree. That found the same gain in 45% of the trials with ten
+pairs and 6% with forty. If a change is smaller than the floor, measure more
+pairs. A new report names its rule in `verdict_policy`. A report without the
+name is replayed by the old one, which decides the same at five pairs.
+
+A group of 29 operations at three sizes makes 87 comparisons. By luck alone
+about every second harmless change shows a loss somewhere. A suspected loss
+blocks the change until [fresh pairs](development-tools.md#find-and-revisit-python-bottlenecks)
+have looked at it again.
 
 ## Decide whether to measure
 
@@ -91,7 +117,8 @@ Agents change from one session to the next. The repository has to remember for t
   Microbenchmark uncertain mechanisms first.
 - Compare sealed same-input arms with at least five alternating pairs and an unchanged control
   (`--control-arm`, a second base build). Report medians, pair wins and control noise. Claim a gain or loss
-  only outside the noise floor. A difference within a floor of 5% or more is inconclusive. Revert a merged
+  only when it is [resolved](#what-a-number-of-pairs-can-show). A difference within a floor of 5% or more is
+  inconclusive. Take more pairs when the floor is wider than the change. Revert a merged
   candidate with no gain unless it independently improves correctness or simplicity. Use `table` to compare
   matching one- and four-worker asyncio baselines. Four workers slower than one is a defect.
   [Collector stopping rules](status.md#collector-measurement-rules)

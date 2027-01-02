@@ -194,7 +194,7 @@ The programs share one input directory. The two base builds must have
 identical source, archive and executable bytes. Every launch checks each
 answer against CPython. The first launch warms up the programs. Later
 launches alternate the base and trial and rotate the control and CPython.
-The [shared scoring rule](../../scripts/pcc_optimization_trials.py)
+The [shared scoring rule](../../docs/performance-workflow.md#what-a-number-of-pairs-can-show)
 compares each operation at each size with the no-change control. Keep
 the compiler identity with the report. A pcc0 result qualifies only the
 output of that driver.

@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if __package__ in (None, ""):
     sys.path.insert(0, str(ROOT))
 
-from scripts import pcc_perf as perf, perf_host_load as host
+from scripts import paired_verdict, pcc_perf as perf, perf_host_load as host
 from scripts.file_lock import exclusive_file_lock, performance_lock_path, try_exclusive_file_lock
 from scripts.pcc_optimization_opportunities import duration, require
 
@@ -84,27 +84,18 @@ def order(case, index):
     return names
 
 
-def _score(rows, metric):
+def _score(rows, metric, policy=paired_verdict.POLICY):
     base, trial, control = [[r[arm][metric] for r in rows] for arm in ARMS]
     b, t, c = map(median, (base, trial, control))
     delta = 100 * (t / b - 1)
-    # Match pcc_perf.apply_control, including the worst individual pair.
-    noise = max(abs(100 * (c / b - 1)), *(abs(100 * (z / x - 1)) for x, z in zip(base, control)))
+    noise = paired_verdict.noise_floor(
+        100 * (c / b - 1), [100 * (z / x - 1) for x, z in zip(base, control)], policy)
     sign = 1 if metric == "qps" else -1
     wins = sum(sign * (y - x) > 0 for x, y in zip(base, trial))
     losses = sum(sign * (y - x) < 0 for x, y in zip(base, trial))
-    verdict = "inconclusive"
-    if sign * delta > noise and wins >= required_wins(len(rows)):
-        verdict = "gain"
-    elif sign * delta < -noise and losses >= required_wins(len(rows)):
-        verdict = "loss"
     return dict(base=b, trial=t, control=c, change_pct=delta, control_noise_pct=noise,
-                wins=wins, losses=losses, verdict=verdict)
-
-
-def required_wins(pairs):
-    """Use the same exact four-fifths rule for admission and final scoring."""
-    return (4 * pairs + 4) // 5
+                wins=wins, losses=losses,
+                verdict=paired_verdict.decide(sign * delta, noise, len(rows), wins, losses, policy))
 
 
 def progress(rows, metric, pairs):
@@ -112,7 +103,7 @@ def progress(rows, metric, pairs):
     require(0 < len(rows) <= pairs, "invalid progress count")
     stats = _score(rows, metric)
     remaining = pairs - len(rows)
-    needed = required_wins(pairs)
+    needed = paired_verdict.required_wins(pairs)
     possible = stats["wins"] + remaining
     reason = None
     if remaining and possible < needed:
@@ -281,7 +272,8 @@ def evaluate(plan, attempts):
             require(item["order"] == expected, "incomplete pair")
             accepted.append(rows)
     require(len(accepted) == pairs, "insufficient clean pairs")
-    metrics = {key: _score(accepted, key) for key in METRICS[case]}
+    policy = paired_verdict.policy_of(plan)
+    metrics = {key: _score(accepted, key, policy) for key in METRICS[case]}
     losses = [key for key, value in metrics.items()
               if value["verdict"] == "loss" and key != "max_rss_bytes"]
     winner = metrics[METRICS[case][0]]["verdict"] == "gain" and not losses
@@ -449,7 +441,8 @@ def run(args, identity, measure, *, on_accepted=None, probe=None):
     plan = dict(case=args.case, factor=args.factor, pairs=args.pairs, rounds=args.rounds,
                 workers=args.workers, metrics=list(METRICS[args.case]), python=sys.version,
                 platform=platform.platform(), cpus=os.cpu_count(),
-                driver=[sha(__file__), sha(perf.__file__), sha(host.__file__)], **inputs)
+                driver=[sha(__file__), sha(perf.__file__), sha(host.__file__), sha(paired_verdict.__file__)],
+                verdict_policy=paired_verdict.POLICY, **inputs)
     if args.case in COMPILATIONS:
         plan["memory_policy"] = COMPILER_MEMORY_POLICY
     prior = None

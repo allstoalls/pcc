@@ -115,6 +115,7 @@ qualified:
 | `scripts/pcc_optimization_schedule.py` | [Model a Stage2 priority order](#model-a-stage2-priority-order) and check it against a separate chain without launching workers. |
 | `scripts/pcc_optimization_plan.py` | [Search and replay a mem2reg size plan](#search-and-replay-a-mem2reg-size-plan) or [refine a pass sequence](#refine-a-compiler-policy-over-several-rounds) on trusted Darwin arm64 input. |
 | `scripts/pcc_tune.py` | [Find and revisit Python bottlenecks](#find-and-revisit-python-bottlenecks), track shared costs and regressions, seal feature arms and recheck paired results. |
+| `scripts/paired_verdict.py` | The [noise floor and pair count](performance-workflow.md#what-a-number-of-pairs-can-show) that every paired comparison shares. |
 | `scripts/pcc_optimization_trials.py` | [Compare and replay performance trials](#compare-and-replay-performance-trials) for sealed handlers, HTTP servers and indexed emission. Check the full cold pair separately. |
 | `scripts/pcc_explain_cache.py` | Why a cache entry missed. First stop for "it rebuilt everything again". |
 | `scripts/pcc_explain_fallback.py` | Why a module needed the libpython fallback. |
@@ -403,9 +404,8 @@ uv run python scripts/pcc_optimization_calibration.py \
 
 The model multiplies the held-out baseline median by the trial to base
 ratio on the training modules. Inspect the signed prediction error and
-the actual held-out result. Control noise is the larger of the absolute
-median shift and the median absolute paired shift. A direction needs a
-change outside that noise and at least 80% of pairs in agreement.
+the actual held-out result. Control noise and the pairs that have to agree
+follow [the rule of every paired trial](performance-workflow.md#what-a-number-of-pairs-can-show).
 The paired error range describes the recorded samples only. Query one or
 more saved JSON records by target or `--module` to review earlier trials,
 including inconclusive results. Repeated copies of the same evidence and
@@ -559,8 +559,8 @@ uv run --frozen python -m scripts.pcc_tune freeze control
 uv run --frozen python -m scripts.pcc_tune freeze trial --archive "$TRIAL_ARCHIVE"
 arms="$PCC_PERF_HOME/arms"
 # Under the process-tree guard with --no-performance-lock
-uv run --frozen python -m benchmarks.python.feature_trials \\
-    --base "$arms/base" --control "$arms/control" --trial "$arms/trial" \\
+uv run --frozen python -m benchmarks.python.feature_trials \
+    --base "$arms/base" --control "$arms/control" --trial "$arms/trial" \
     --out "$RUN" --group "$GROUP" --feature "$FEATURE" --target "$FEATURE" --pairs 5
 uv run --frozen python -m scripts.pcc_tune verify "$RUN/report.json" --target "$FEATURE"
 ```
@@ -572,10 +572,29 @@ largest size, with a resolved gain and no resolved losses at any size, and
 2 for a completed comparison below that bar. Invalid evidence raises an error.
 The printed `attempt` fits the [candidate record](#record-a-performance-idea).
 Review semantics, proof, instruction checks and input identities separately.
-Keep partial results out of selection. To verify the cumulative effect,
+Keep partial results out of selection.
+
+A loss on another operation or size blocks the candidate. With many
+comparisons some losses are luck, so measure the suspects again before
+you look for a cause or give the candidate up.
+
+```sh
+uv run --frozen python -m benchmarks.python.feature_trials \
+    --base "$arms/base" --control "$arms/control" --trial "$arms/trial" \
+    --out "$AGAIN" --group "$GROUP" --recheck "$RUN/report.json"
+uv run --frozen python -m scripts.pcc_tune verify "$RUN/report.json" --target "$FEATURE" \
+    --recheck "$AGAIN/report.json"
+```
+
+The recheck takes the suspected operations from the report and measures them
+on at least twice the pairs, without an early stop. A loss that does not repeat
+is cleared and named in the printed `attempt`. It stands when it repeats, or
+when the floor of the recheck is too wide to see a loss of that size.
+
+To verify the cumulative effect,
 repeat with the original base and independent control against the latest
 arm, using the same workload. Give all the resulting `report.json` paths to
-`uv run --frozen python -m scripts.pcc_tune cumulative FILE ...`.
+`uv run --frozen python -m scripts.pcc_tune cumulative FILE ...`, each recheck with `--recheck`.
 It checks each series and requires common end points, compiler and runtime
 identities. It reports per-operation regressions and unresolved cases.
 The sum prices one iteration of each operation. It is a descriptive total
@@ -644,7 +663,7 @@ runs any arm. Programs, inputs and compiler paths come from the live
 command. Saved JSON supplies no commands. Use a fresh output directory.
 
 Read `progress.json` after each qualified pair. The driver stops when even
-winning all remaining pairs would miss the four-fifths requirement. Ties
+winning all remaining pairs would miss the [required wins](performance-workflow.md#what-a-number-of-pairs-can-show). Ties
 consume an opportunity. Busy attempts and warmups do not. A median change
 in the wrong direction exceeding both 10% and twice the control noise
 also pauses the trial for diagnosis. Neither condition establishes a loss.
@@ -830,10 +849,9 @@ appear in `study/runs` in calibration order. Each run starts from post-pass
 PIDX and checks every PCO. Elapsed seconds cover one batch. CPU and instruction
 counts sum over workers. RSS is the maximum for a single worker.
 
-After at least five alternating groups, selection requires the primary
-metric (higher QPS or lower batch time) to beat the larger of the median
-control shift and the largest individual control deviation. At least 80%
-of pairs must agree. A confirmed regression on another listed metric vetoes
+After at least five alternating groups, selection requires a
+[resolved gain](performance-workflow.md#what-a-number-of-pairs-can-show) in the primary
+metric (higher QPS or lower batch time). A confirmed regression on another listed metric vetoes
 the change. The independent reference ratio is reported separately.
 
 ```sh

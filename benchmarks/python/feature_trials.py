@@ -16,7 +16,7 @@ import sys
 
 from benchmarks import bench_pcc_user as user
 from benchmarks.python import feature_costs as costs, feature_resume
-from scripts import pcc_optimization_trials as trials, perf_host_load as host
+from scripts import paired_verdict, pcc_optimization_trials as trials, perf_host_load as host
 from scripts.file_lock import performance_lock_path, try_exclusive_file_lock
 
 ARMS = trials.ARMS
@@ -41,7 +41,7 @@ def check_independent_steps(roots):
         raise ValueError("base and control share a runtime step origin")
 
 
-def score(samples, batches):
+def score(samples, batches, policy=paired_verdict.POLICY):
     """Check all answers, including warmups, before calculating any gain."""
     if len(samples) < 6 or any(set(row) != {"cpython", *ARMS} for row in samples):
         raise ValueError("need a warmup and five complete pairs with CPython")
@@ -49,8 +49,23 @@ def score(samples, batches):
     for result in results:
         key = result["feature"], result["count"]
         rows = [{arm: {"elapsed_ns": row[arm][key][1]} for arm in ARMS} for row in samples[1:]]
-        result["comparison"] = trials._score(rows, "elapsed_ns")
+        result["comparison"] = trials._score(rows, "elapsed_ns", policy)
     return results
+
+
+def losses(results):
+    """Every operation and size that one trial calls slower."""
+    return [(row["feature"], row["count"]) for row in results if row["comparison"]["verdict"] == "loss"]
+
+
+def recheck_options(report, group, pairs):
+    """Measure only the suspected losses of a completed trial, on twice its pairs."""
+    suspected = {feature for feature, _ in losses(report["results"])}
+    if report["group"] != group or not suspected:
+        raise ValueError("a recheck needs the group of a completed trial with a suspected loss")
+    return dict(features=[name for name in costs.groups()[group] if name in suspected],
+                pairs=max(pairs, 2 * report["pairs"]), size=report["size"], batches=report["batches"],
+                rechecks=trials.digest(report))
 
 
 def selected_names(group, features):
@@ -142,6 +157,8 @@ def _execution_pairs(plan, out, names, timeout, wait_limit, saved=None):
                 samples.extend(prior)
                 launches.extend(times)
             continue
+        if plan.get("rechecks"):
+            continue  # a suspected loss has no win to wait for, every pair counts
         # A neighbouring control need not improve. With no named primary
         # stop only if no selected feature can still win at the largest size.
         states = {}
@@ -162,7 +179,7 @@ def _execution_pairs(plan, out, names, timeout, wait_limit, saved=None):
 
 
 def compare(roots, out, group, *, native=False, pairs=5, size=64, batches=128, timeout=420, features=(),
-            time_builds=False, target=None, wait_limit=1800, resume=None, queue=None):
+            time_builds=False, target=None, wait_limit=1800, resume=None, queue=None, rechecks=None):
     expected = feature_resume.check_queue(queue, resume)
     if resume and time_builds:
         raise ValueError("build measurements require new compiles")
@@ -189,7 +206,7 @@ def compare(roots, out, group, *, native=False, pairs=5, size=64, batches=128, t
         for compiler in compilers.values():
             costs.check_native_linkage(compiler)
     tools = [sys.executable, __file__, costs.__file__, user.__file__, trials.__file__,
-             host.__file__, feature_resume.__file__]
+             host.__file__, feature_resume.__file__, paired_verdict.__file__]
     paths = [*program.parent.rglob("*.py"), *tools, *archives.values(), *compilers.values()]
     for root in roots.values():
         paths.append(root / "revision")
@@ -221,7 +238,8 @@ def compare(roots, out, group, *, native=False, pairs=5, size=64, batches=128, t
     plan = dict(orders=orders, schema="pcc.python-feature-pairs.v1", group=group, revisions=revisions,
                 driver="pcc1" if native else "pcc0", inputs=inputs, builds=builds,
                 commands=commands, size=size, batches=batches, pairs=pairs, features=list(features),
-                target=target, wait_limit=min(wait_limit, trials.MAX_WAIT_SECONDS))
+                target=target, wait_limit=min(wait_limit, trials.MAX_WAIT_SECONDS),
+                rechecks=rechecks, verdict_policy=paired_verdict.POLICY)
     if saved:
         images = feature_resume.reuse(resume, saved, plan, out, tools)
         plan["resumed_from"] = saved["evidence_sha256"]
@@ -258,6 +276,8 @@ def main():
     parser.add_argument("--wait-limit", type=int, default=1800, help="quiet admission budget in seconds, at most 1800")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--resume", type=Path, help="continue a load-stopped execution in a new --out directory")
+    parser.add_argument("--recheck", type=Path, metavar="REPORT",
+                        help="measure the suspected losses of this report again, on twice its pairs")
     parser.add_argument("--queue", type=Path, default=performance_lock_path(trials.ROOT).parent,
                         help="directory for the shared timing pause (default: main checkout build directory)")
     parser.add_argument("--native", action="store_true")
@@ -267,13 +287,17 @@ def main():
     parser.add_argument("--batches", type=int, default=128)
     parser.add_argument("--size", type=int, default=64)
     args = parser.parse_args()
+    options = dict(features=args.feature, pairs=args.pairs, size=args.size, batches=args.batches)
+    if args.recheck:
+        if args.feature or args.target or args.time_builds:
+            parser.error("a recheck takes its features from the report and has no target")
+        options = recheck_options(json.loads(args.recheck.read_bytes()), args.group, args.pairs)
     roots = {arm: getattr(args, arm).resolve(strict=True) for arm in ARMS}
     queue = args.queue.resolve(strict=True) / ".pcc-feature-timing-paused.json"
     with try_exclusive_file_lock(queue.with_suffix(".lock")) as alone:
         if not alone:
             raise SystemExit("another feature trial of this queue is running")
-        report = compare(roots, args.out.resolve(), args.group, native=args.native,
-                         pairs=args.pairs, size=args.size, batches=args.batches, features=args.feature,
+        report = compare(roots, args.out.resolve(), args.group, native=args.native, **options,
                          time_builds=args.time_builds, target=args.target, wait_limit=args.wait_limit,
                          resume=args.resume.resolve(strict=True) if args.resume else None, queue=queue)
     if report["schema"] == trials.STOPPED:
@@ -285,13 +309,13 @@ def main():
             build = report["compile_trials"][key]
             print("compile", key, build["verdict"],
                   f"{build['change_pct']:+.1f}% control {build['control_noise_pct']:.1f}% "
-                  f"wins {build['wins']}/{args.pairs}")
+                  f"wins {build['wins']}/{report['pairs']}")
     for row in report["results"]:
-        if row["count"] == args.size * 16:
+        if row["count"] == report["size"] * 16:
             comparison = row["comparison"]
             print(row["feature"], comparison["verdict"],
                   f"{comparison['change_pct']:+.1f}% control {comparison['control_noise_pct']:.1f}% "
-                  f"wins {comparison['wins']}/{args.pairs}")
+                  f"wins {comparison['wins']}/{report['pairs']}")
 
 
 if __name__ == "__main__":

@@ -329,8 +329,8 @@ and packed object, zero fallback, the original semantic checks and a
 rejection case. For [controlled trials](../development-tools.md#compare-and-replay-performance-trials)
 replay the first 1, 4 and 16 training modules and 16 disjoint holdout
 modules. Recompute the selection from the original worker logs and the
-four trial reports. Both large sets must beat the independent control
-noise with at least four wins in five pairs. A measured regression in
+four trial reports. Both large sets must show a
+[resolved gain](../performance-workflow.md#what-a-number-of-pairs-can-show). A measured regression in
 time, CPU, instructions or peak process-tree RSS at any size keeps the
 incumbent. The largest individual process is diagnostic. Combining two
 workers can increase that peak even when the whole stage uses less memory.

@@ -269,6 +269,15 @@ def test_a_change_inside_a_noise_floor_of_five_percent_or_more_is_inconclusive()
     assert rows[0]["noise_percent"] == pytest.approx(18.0)
 
 
+def test_more_pairs_narrow_the_floor_and_still_have_to_agree():
+    quiet = [99, 101, 100, 102, 98, 100, 101, 99, 100, 130]
+    rows = [_controlled_row([100] * 10, [106] * 10, quiet),
+            _controlled_row([100] * 10, [106] * 6 + [90] * 4, quiet)]
+    PERF.apply_control(rows)
+    assert all(row["noise_percent"] < 5 for row in rows)
+    assert [row["verdict"] for row in rows] == ["gain", "inconclusive"]
+
+
 def test_fewer_than_five_pairs_stay_a_screen_whatever_the_control_says():
     rows = [_controlled_row([100] * 3, [150] * 3, [100] * 3)]
     PERF.apply_control(rows)

@@ -300,7 +300,7 @@ def test_a_trial_never_waits_for_the_lock_of_its_own_guard(performance_lock, act
 
 
 @pytest.mark.usefixtures("performance_lock")
-@pytest.mark.parametrize("scenario", ["target", "small", "wrong", "busy", "wait", "group", "late"])
+@pytest.mark.parametrize("scenario", ["target", "small", "wrong", "busy", "wait", "group", "late", "recheck"])
 def test_feature_pairs_stop_before_spending_another_opportunity(tmp_path, monkeypatch, scenario):
     from benchmarks.python import feature_trials as runner
 
@@ -309,7 +309,8 @@ def test_feature_pairs_stop_before_spending_another_opportunity(tmp_path, monkey
     names = ["target", "neighbour"]
     plan = dict(commands={k: [k] for k in ("cpython", *t.ARMS)}, size=64, batches=1,
                 pairs=5, features=names, target=None if scenario == "group" else "target",
-                orders=[t.order("python-features", i) for i in range(-1, 5)])
+                orders=[t.order("python-features", i) for i in range(-1, 5)],
+                rechecks="report" if scenario == "recheck" else None)
 
     def quiet(_):
         if scenario == "wait":
@@ -346,7 +347,7 @@ def test_feature_pairs_stop_before_spending_another_opportunity(tmp_path, monkey
         assert len(calls) == 8
         return
     report = runner._execution_pairs(plan, tmp_path, names, 60, 300)
-    if scenario in ("group", "late"):
+    if scenario in ("group", "late", "recheck"):
         assert len(calls) == 24 and len(report["results"]) == 6
         assert report["results"][-1]["comparison"]["wins"] == 5
         return
@@ -355,6 +356,25 @@ def test_feature_pairs_stop_before_spending_another_opportunity(tmp_path, monkey
     assert report["schema"] == t.STOPPED and report["result"]["reason"] == reason
     assert len(calls) == expected and not (tmp_path / "report.json").exists()
     assert len(report["attempts"]) == len(calls) // 4
+
+
+def test_a_recheck_measures_only_the_suspects_on_twice_the_pairs():
+    from benchmarks.python import feature_trials as runner
+
+    def report(*slower):
+        return dict(group="library", size=64, batches=8, pairs=7, results=[
+            dict(feature=name, count=n, comparison=dict(verdict="loss" if (name, n) in slower else "gain"))
+            for name in costs.groups()["library"] for n in (64, 256, 1024)])
+
+    first, second = costs.groups()["library"][:2]
+    data = report((second, 64), (second, 256), (first, 1024))
+    options = runner.recheck_options(data, "library", 5)
+    assert options == dict(features=[first, second], pairs=14, size=64, batches=8,
+                           rechecks=runner.trials.digest(data))
+    assert runner.recheck_options(data, "library", 40)["pairs"] == 40
+    for other, group in ((report(), "library"), (data, "operations")):
+        with pytest.raises(ValueError, match="suspected loss"):
+            runner.recheck_options(other, group, 5)
 
 
 @pytest.mark.parametrize("completed", [0, 1])

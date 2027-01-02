@@ -97,7 +97,6 @@ def test_win_budget_ignores_busy_and_reference_arms(tmp_path, monkeypatch):
     assert trials.audit(r)["selected"] == "trial"
     assert r["result"]["excluded"] == 2
     assert len(r["attempts"]) == 7
-    assert [trials.required_wins(n) for n in (5, 6, 9, 10, 11)] == [4, 5, 8, 8, 9]
 
 
 def make_run(tmp_path, monkeypatch, *, mode="handler", busy=False, name="first", replay=None):
@@ -175,6 +174,22 @@ def test_unknown_load_excludes_whole_pair_and_stops_at_missing_sample(tmp_path, 
     assert trials.evaluate(data["plan"], data["attempts"]) == data["result"]
     with pytest.raises(ValueError, match="evidence"):
         trials.audit(data)
+
+
+def test_a_report_without_a_policy_is_audited_by_the_worst_pair(tmp_path, monkeypatch):
+    report, _ = make_run(tmp_path, monkeypatch)
+    plan, attempts = report["plan"], report["attempts"]
+    plan["pairs"] = 12
+    for index in range(5, 12):
+        attempts.append(dict(deepcopy(attempts[index % 5]), pair=index, order=trials.order("handler", index),
+                             load=[dict(background_percent=5, case=arm) for arm in trials.order("handler", index)]))
+    attempts[6]["rows"]["control"]["qps"] = 140
+    assert trials.evaluate(plan, attempts)["selected"] == "trial"
+    del plan["verdict_policy"]
+    assert trials.evaluate(plan, attempts)["selected"] == "base"
+    plan["verdict_policy"] = "best-pair"
+    with pytest.raises(ValueError, match="verdict policy"):
+        trials.evaluate(plan, attempts)
 
 
 def test_noise_pair_direction_and_regression_veto(tmp_path, monkeypatch):

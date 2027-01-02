@@ -7,7 +7,7 @@ import math
 import re
 
 from benchmarks.python import feature_costs as costs, feature_trials as runner
-from scripts import pcc_optimization_trials as trials
+from scripts import paired_verdict, pcc_optimization_trials as trials
 
 DEFAULT_IMPROVEMENT_PCT = 10
 
@@ -82,12 +82,51 @@ def replay(report):
         peak = max(peak, cpu)
         samples.append(row)
     _require(len(samples) == pairs + 1, "incomplete admitted pairs")
-    results = runner.score(samples, batches)
+    results = runner.score(samples, batches, paired_verdict.policy_of(report))
     _require(results == report["results"], "recorded samples or verdicts differ")
     return results, peak
 
 
-def verdict(report, target, threshold=DEFAULT_IMPROVEMENT_PCT):
+def _identity(report):
+    """What two reports must share before their operations can be read together."""
+    # Require the same revision, compiler image and runtime archive per
+    # arm even when groups need different batch sizes. No replay paths
+    # are opened or executed.
+    files = report["inputs"]
+    archives = sorted(digest for path, digest in files.items()
+                      if path.endswith("/runtime/libpy_runtime_pcc_py.a"))
+    _require(len(archives) == 3, "missing archive identities")
+    engines = [files[report["commands"]["cpython"][0]]]
+    engines += [files[report["builds"][arm]["command"][0]] for arm in runner.ARMS]
+    return dict(revisions=report["revisions"], driver=report["driver"], engines=engines,
+                archives=archives, size=report["size"])
+
+
+def confirmed_losses(report, results, recheck=None):
+    """The losses that stand, and those that fresh pairs did not repeat.
+
+    Each comparison calls a loss by luck about once in a hundred. A whole
+    group makes up to 87 comparisons, so about every second harmless change
+    would be turned away. A suspected loss therefore blocks the change until
+    a second trial, declared for it beforehand on twice the pairs, has looked
+    again. It has to be able to see a loss of that size. Otherwise the
+    suspicion stands.
+    """
+    suspected = runner.losses(results)
+    if recheck is None:
+        return suspected, []
+    _require(recheck.get("rechecks") == trials.digest(report), "the recheck belongs to another report")
+    _require(_identity(recheck) == _identity(report) and recheck["pairs"] >= 2 * report["pairs"],
+             "a recheck needs the same arms and twice the pairs")
+    before, now = ({(row["feature"], row["count"]): row["comparison"] for row in rows}
+                   for rows in (results, replay(recheck)[0]))
+    _require(suspected and all(key in now for key in suspected), "the recheck misses a suspected loss")
+    cleared = [key for key in suspected if now[key]["verdict"] != "loss"
+               and now[key]["control_noise_pct"] < abs(before[key]["change_pct"])]
+    return [key for key in suspected if key not in cleared], cleared
+
+
+def verdict(report, target, threshold=DEFAULT_IMPROVEMENT_PCT, recheck=None):
     """A loss on another selected operation or size needs investigation."""
     results, peak = replay(report)
     _require(math.isfinite(threshold) and 0 <= threshold <= 100, "invalid improvement threshold")
@@ -96,13 +135,13 @@ def verdict(report, target, threshold=DEFAULT_IMPROVEMENT_PCT):
     _require(len(selected) == 1, "missing target")
     row = selected[0]
     primary = row["comparison"]
-    losses = [(x["feature"], x["count"]) for x in results if x["comparison"]["verdict"] == "loss"]
+    losses, cleared = confirmed_losses(report, results, recheck)
     # Compare the medians directly. For example, 100 * (1 - 90 / 100)
     # falls just below 10 even though the elapsed time fell by exactly 10%.
     saved = primary["base"] - primary["trial"]
     meets_target = 100 * saved >= threshold * primary["base"]
     passed = not losses and primary["verdict"] == "gain" and meets_target
-    return dict(passed=passed, losses=losses, maximum_background_percent=peak,
+    return dict(passed=passed, losses=losses, cleared_losses=cleared, maximum_background_percent=peak,
                 threshold=threshold, primary=primary, time=row["ns_per_iteration"])
 
 
@@ -119,29 +158,25 @@ def attempt(report, target, result, digest):
                       f'{stats["change_pct"]:+.2f}% elapsed, {stats["control_noise_pct"]:.2f}% control noise. '
                       f'Independent control {times["control"]:.2f} ns, CPython {times["cpython"]:.2f} ns. '
                       f'Peak admitted background CPU {result["maximum_background_percent"]:.2f}%. '
-                      f'Report SHA-256 {digest}.'))
+                      + "".join(f"The suspected loss of {name} at n={count} did not repeat on fresh pairs. "
+                                for name, count in result["cleared_losses"])
+                      + f'Report SHA-256 {digest}.'))
 
 
-def cumulative(reports):
+def cumulative(reports, rechecks=()):
     """Compare the same end points for every operation, with one iteration each."""
     identity = None
     rows = {}
+    regressions = []
+    rechecks = {recheck.get("rechecks"): recheck for recheck in rechecks}
     for report in reports:
         results, peak = replay(report)
-        # Require the same revision, compiler image and runtime archive per
-        # arm even when groups need different batch sizes. No replay paths
-        # are opened or executed.
-        files = report["inputs"]
-        archives = sorted(digest for path, digest in files.items()
-                          if path.endswith("/runtime/libpy_runtime_pcc_py.a"))
-        _require(len(archives) == 3, "missing archive identities")
-        engines = [files[report["commands"]["cpython"][0]]]
-        engines += [files[report["builds"][arm]["command"][0]] for arm in runner.ARMS]
-        key = dict(revisions=report["revisions"], driver=report["driver"], engines=engines,
-                   archives=archives, size=report["size"])
+        key = _identity(report)
         if identity is None:
             identity = key
         _require(key == identity, "mixed revisions, runtimes, engines or sizes")
+        losses, _ = confirmed_losses(report, results, rechecks.pop(trials.digest(report), None))
+        regressions += [name for name, count in losses if count == 16 * report["size"]]
         for row in results:
             if row["count"] != 16 * report["size"]:
                 continue
@@ -149,9 +184,9 @@ def cumulative(reports):
             _require(name not in rows, "duplicate cumulative operation")
             rows[name] = dict(times=row["ns_per_iteration"], comparison=row["comparison"],
                               pairs=report["pairs"], peak_background=peak)
-    _require(rows, "missing cumulative comparisons")
+    _require(rows and not rechecks, "missing cumulative comparisons or a recheck of another report")
     totals = {arm: sum(row["times"][arm] for row in rows.values()) for arm in runner.ARMS}
     return dict(identity=identity, rows=rows, equal_iteration_ns=totals,
                 change_pct=100 * (totals["trial"] / totals["base"] - 1),
-                regressions=[key for key, row in rows.items() if row["comparison"]["verdict"] == "loss"],
+                regressions=regressions,
                 inconclusive=[key for key, row in rows.items() if row["comparison"]["verdict"] == "inconclusive"])

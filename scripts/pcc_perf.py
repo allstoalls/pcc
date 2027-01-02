@@ -87,8 +87,9 @@ The loop this replaces took ten minutes per question. What makes it short:
 
 A result is a claim only with at least five pairs and an unchanged control:
 ``--control-arm`` names a second build of arm A, rotated with A and B. The
-control's largest deviation from 1.0 is the noise floor; ``ab``
-calls each row a gain or a loss only beyond it, and a change inside a floor
+largest change that the control's pairs still allow is the noise floor
+(scripts/paired_verdict.py); ``ab`` calls each row a gain or a loss only
+beyond it and when enough pairs agree, and a change inside a floor
 of 5% or more inconclusive. Every comparison goes to the ledger.
 Rates need idle cores. ``ab`` and ``topology`` measure background CPU before
 launch and across each run, including worker startup and shutdown. A busy
@@ -116,9 +117,10 @@ import time
 from pathlib import Path
 
 if __name__ == "__main__" and not __package__:
+    import paired_verdict
     import perf_host_load
 else:
-    from scripts import perf_host_load
+    from scripts import paired_verdict, perf_host_load
 
 
 REPO_ROOT = Path(__file__).absolute().parents[1]
@@ -1319,38 +1321,35 @@ def summarize_pairs(first: list[dict], second: list[dict],
 FREEZE_PERCENT = 5.0
 
 
-def verdict(change: float, noise: float | None, pairs: int,
+def verdict(change: float, noise: float | None, ratios: list[float],
             threshold: float = FREEZE_PERCENT) -> str:
     """What a change means against the noise floor its control measured."""
-    if pairs < 5:
+    if len(ratios) < 5:
         return "screen"
     if noise is None:
         return "no control"
-    if change > noise:
-        return "gain"
-    if change < -noise:
-        return "loss"
-    # A floor this wide cannot tell a real sub-threshold change from drift.
-    return "inconclusive" if noise >= threshold else "within noise"
+    result = paired_verdict.decide(change, noise, len(ratios),
+                                   sum(ratio > 1 for ratio in ratios), sum(ratio < 1 for ratio in ratios))
+    # Pairs that disagree, or a floor this wide, cannot tell a real
+    # sub-threshold change from drift.
+    if result == "inconclusive" and abs(change) <= noise < threshold:
+        return "within noise"
+    return result
 
 
 def apply_control(rows: list[dict], threshold: float = FREEZE_PERCENT) -> list[dict]:
     """Give every row its noise floor and verdict.
 
-    The floor is the largest deviation of the unchanged control from 1.0,
-    over its single pairs and its median. The control is the row's own
-    duplicate base arm (``ab --control-arm``); without one a row has no
-    floor and cannot count.
+    The control is the row's own duplicate base arm (``ab --control-arm``);
+    without one a row has no floor and cannot count.
     """
-    def floor(ratios, change):
-        return max([abs(ratio - 1.0) * 100.0 for ratio in ratios] + [abs(change)])
-
     for row in rows:
         noise = None
         if "control_ratios" in row:
-            noise = floor(row["control_ratios"], row["control_change_percent"])
+            noise = paired_verdict.noise_floor(
+                row["control_change_percent"], [(ratio - 1.0) * 100.0 for ratio in row["control_ratios"]])
         row["noise_percent"] = noise
-        row["verdict"] = verdict(row["change_percent"], noise, row["pairs"], threshold)
+        row["verdict"] = verdict(row["change_percent"], noise, row["ratios"], threshold)
         if "host_load" in row and row["host_load"]["status"] != "ok":
             row["verdict"] = "diagnostic (host load " + row["host_load"]["status"] + ")"
     return rows

@@ -218,6 +218,101 @@ def test_separate_score_and_admission_replay():
     assert attempt["after"] < attempt["before"] and DIGEST in attempt["note"]
 
 
+def paired_report(elapsed, *, pairs=5, rechecks=None, features=("core.builtin.input", "core.builtin.open")):
+    """A completed trial of several operations, elapsed(name, size, arm, pair) is each launch's time."""
+    from benchmarks.python import feature_trials
+    from scripts import paired_verdict
+
+    sizes = (64, 256, 1024)
+    orders = [tune.trials.order("python-features", i) for i in range(-1, pairs)]
+    attempts = [dict(pair=i, order=order, preflight=[1, 2, 3] if i >= 0 else [], load=dict(background_percent=5),
+                     values=[dict(feature=name, count=n, answer=n,
+                                  ns=dict(cpython=10, **{arm: elapsed(name, n, arm, i) for arm in feature_trials.ARMS}))
+                             for name in features for n in sizes])
+                for i, order in enumerate(orders, -1)]
+    report = dict(schema="pcc.python-feature-pairs.v1", driver="pcc0", target=None if rechecks else features[0],
+                  group="builtin_streams", size=64, pairs=pairs, batches=1, features=list(features), orders=orders,
+                  builds={arm: dict(command=["driver", "--backend=self", "--no-cache"], libraries=[])
+                          for arm in feature_trials.ARMS},
+                  revisions=dict(base="a"*40, control="a"*40, trial="b"*40),
+                  commands=dict(cpython=["driver"], **{arm: [arm] for arm in feature_trials.ARMS}),
+                  inputs=dict(base=DIGEST, control=DIGEST, trial="c"*64, driver=DIGEST,
+                              **{f"/{arm}/runtime/libpy_runtime_pcc_py.a": DIGEST for arm in feature_trials.ARMS}),
+                  attempts=attempts, rechecks=rechecks, verdict_policy=paired_verdict.POLICY)
+    return grade(report)
+
+
+def grade(report):
+    from benchmarks.python import feature_trials
+    from scripts import paired_verdict
+
+    keys = {(name, n) for name in report["features"] for n in (64, 256, 1024)}
+    rows = [tune.tune_trials._sample(item, keys) for item in report["attempts"]]
+    report["results"] = feature_trials.score(rows, 1, paired_verdict.policy_of(report))
+    return report
+
+
+def test_a_sealed_report_keeps_the_rules_it_was_decided_by():
+    def elapsed(name, size, arm, pair):
+        return 850 if arm == "trial" else 1300 if arm == "control" and pair == 3 else 1000 + pair
+
+    target = "core.builtin.input"
+    report = paired_report(elapsed, pairs=12)
+    assert tune.tune_trials.verdict(report, target)["passed"]
+    # The same observations, sealed before the policy had a name.
+    del report["verdict_policy"]
+    with pytest.raises(ValueError, match="verdicts differ"):
+        tune.tune_trials.verdict(report, target)
+    result = tune.tune_trials.verdict(grade(report), target)
+    assert result["primary"]["verdict"] == "inconclusive" and not result["passed"]
+
+
+def suspicious(name, size, arm, pair):
+    """The target gains 30%. One size of its neighbour was slower in this run."""
+    if arm != "trial":
+        return 1000 + pair % 3
+    return 700 if name == "core.builtin.input" else 1050 if size == 256 else 1001
+
+
+def test_a_suspected_loss_blocks_until_fresh_pairs_fail_to_repeat_it():
+    target, other = "core.builtin.input", "core.builtin.open"
+    report = paired_report(suspicious)
+    result = tune.tune_trials.verdict(report, target)
+    assert result["losses"] == [(other, 256)] and not result["passed"]
+    link = tune.trials.digest(report)
+
+    def recheck(elapsed, **options):
+        return paired_report(elapsed, **(dict(pairs=10, rechecks=link, features=(other,)) | options))
+
+    fresh = recheck(lambda name, size, arm, pair: 1000 + pair % 4)
+    result = tune.tune_trials.verdict(report, target, recheck=fresh)
+    assert result["passed"] and not result["losses"] and result["cleared_losses"] == [(other, 256)]
+    assert "core.builtin.open at n=256 did not repeat" in tune.tune_trials.attempt(report, target, result, DIGEST)["note"]
+    assert not tune.tune_trials.cumulative([report], [fresh])["regressions"]
+    # A loss that repeats stands, and so does one that the recheck was too noisy to see.
+    for elapsed in (suspicious, lambda name, size, arm, pair: 1000 + 40 * (pair % 4) * (arm == "control")):
+        result = tune.tune_trials.verdict(report, target, recheck=recheck(elapsed))
+        assert result["losses"] == [(other, 256)] and not result["passed"]
+
+
+@pytest.mark.parametrize("fault,message", [
+    ("link", "another report"), ("pairs", "twice the pairs"), ("arms", "same arms"), ("feature", "misses")])
+def test_a_recheck_is_declared_for_its_report_before_it_runs(fault, message):
+    report = paired_report(suspicious)
+    options = dict(pairs=10, rechecks=tune.trials.digest(report), features=("core.builtin.open",))
+    if fault == "link":
+        options["rechecks"] = DIGEST
+    elif fault == "pairs":
+        options["pairs"] = 9
+    elif fault == "feature":
+        options["features"] = ("core.builtin.input",)
+    fresh = paired_report(lambda *_: 1000, **options)
+    if fault == "arms":
+        fresh["revisions"]["trial"] = "d"*40
+    with pytest.raises(ValueError, match=message):
+        tune.tune_trials.verdict(report, "core.builtin.input", recheck=fresh)
+
+
 @pytest.mark.parametrize("fault", ["answer", "order", "outcome", "input", "warmup", "control", "host", "subset"])
 def test_never_use_admitted_outcome_without_its_evidence(fault):
     data = trial()

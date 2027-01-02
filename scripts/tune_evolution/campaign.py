@@ -8,6 +8,7 @@ import secrets
 
 from pcc.ir.eqsat.certificate import certificate, check
 from pcc.ir.structured.cpu import lower_cpu
+from scripts import paired_verdict
 from scripts import pcc_optimization_feedback as feedback
 from scripts import pcc_optimization_plan as plan
 from scripts import pcc_optimization_rules as rules
@@ -22,7 +23,7 @@ SCHEMA = "pcc.optimizer.evolution.v2"
 
 def implementation():
     return dict(compiler=plan._compiler_digest(), driver=feedback.sources(
-        trials.__file__, rules.__file__, plan.ROOT / "scripts/pcc_tune.py",
+        trials.__file__, paired_verdict.__file__, rules.__file__, plan.ROOT / "scripts/pcc_tune.py",
         *sorted(Path(__file__).parent.glob("*.py"))))
 
 

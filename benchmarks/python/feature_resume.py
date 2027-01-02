@@ -49,6 +49,8 @@ def reuse(directory, saved, plan, out, tools):
                 "pairs", "orders", "features", "target"):
         if plan[key] != old[key]:
             raise ValueError(f"changed feature trial {key}")
+    if plan.get("rechecks") != old.get("rechecks"):
+        raise ValueError("changed feature trial recheck")
     # A new controller may recover old builds with no measurements. A partial
     # series, however, must be completed with exactly the measuring code it used.
     old_inputs = dict(old["inputs"])
@@ -57,6 +59,8 @@ def reuse(directory, saved, plan, out, tools):
         matches = [p for p in old_inputs if p.endswith("/" + Path(path).name)]
         if legacy and not matches and Path(path).name in {"feature_resume.py", "perf_host_load.py"}:
             continue
+        if not matches and not saved["result"]["completed"] and Path(path).name == "paired_verdict.py":
+            continue  # nothing was decided yet, so the series takes the current rules
         if len(matches) != 1:
             raise ValueError(f"missing or ambiguous trial tool {path}")
         prior = old_inputs.pop(matches[0])

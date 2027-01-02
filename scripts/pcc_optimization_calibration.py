@@ -13,6 +13,7 @@ import sys
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from scripts.paired_verdict import decide, noise_floor
 from scripts.pcc_optimization_opportunities import duration, read_json, require
 
 
@@ -35,15 +36,11 @@ def summarize(base, trial, control):
     """All metrics are costs. Require both a signal above control noise and consistent pairs."""
     b, t, c = map(median, (base, trial, control))
     change = 100 * (t / b - 1)
-    noise = max(100 * abs(c / b - 1),
-                median(100 * abs(z / x - 1) for x, z in zip(base, control, strict=True)))
+    noise = noise_floor(100 * (c / b - 1), [100 * (z / x - 1) for x, z in zip(base, control, strict=True)])
     wins = sum(y < x for x, y in zip(base, trial, strict=True))
     losses = sum(y > x for x, y in zip(base, trial, strict=True))
-    verdict = "inconclusive"
-    if change < -noise and wins >= 0.8 * len(base):
-        verdict = "lower"
-    elif change > noise and losses >= 0.8 * len(base):
-        verdict = "higher"
+    verdict = decide(-change, noise, len(base), wins, losses)
+    verdict = {"gain": "lower", "loss": "higher"}.get(verdict, verdict)
     return {"base": b, "trial": t, "control": c, "change_pct": change,
             "control_noise_pct": noise, "pair_wins": wins, "pair_losses": losses, "verdict": verdict}
 

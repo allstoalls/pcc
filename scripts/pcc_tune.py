@@ -341,7 +341,8 @@ def advance(args):
 
 def verify(args):
     data = json.loads(args.report.read_text())
-    result = tune_trials.verdict(data, args.target)
+    recheck = json.loads(args.recheck.read_text()) if args.recheck else None
+    result = tune_trials.verdict(data, args.target, recheck=recheck)
     result["attempt"] = tune_trials.attempt(data, args.target, result, trials.sha(args.report))
     print(json.dumps(result, indent=2))
     if not result["passed"]:
@@ -349,7 +350,8 @@ def verify(args):
 
 
 def summarize(args):
-    result = tune_trials.cumulative(json.loads(path.read_text()) for path in args.reports)
+    result = tune_trials.cumulative(*([json.loads(path.read_text()) for path in paths]
+                                      for paths in (args.reports, args.recheck)))
     print(json.dumps(result, indent=2))
     if result["regressions"]:
         raise SystemExit(2)
@@ -391,9 +393,12 @@ def main(argv=None):
         "verify", help=f"replay an execution report against the {tune_trials.DEFAULT_IMPROVEMENT_PCT}%% target")
     check.add_argument("report", type=Path)
     check.add_argument("--target", required=True)
+    check.add_argument("--recheck", type=Path, help="fresh pairs of the suspected losses in this report")
     check.set_defaults(action=verify)
     total = commands.add_parser("cumulative", help="compare one baseline and one integrated revision")
     total.add_argument("reports", type=Path, nargs="+")
+    total.add_argument("--recheck", type=Path, action="append", default=[],
+                       help="fresh pairs of the suspected losses in one of the reports, repeatable")
     total.set_defaults(action=summarize)
     args = parser.parse_args(argv)
     args.action(args)

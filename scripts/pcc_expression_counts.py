@@ -16,6 +16,7 @@ from scripts import pcc_expression_trials as grid
 from scripts import pcc_instruction_ratchet as ratchet
 from scripts import pcc_optimization_feedback as feedback
 from scripts import pcc_optimization_rules as rules
+from scripts import paired_verdict
 from scripts import pcc_optimization_trials as trials
 from scripts.pcc_optimization_opportunities import require
 
@@ -83,7 +84,8 @@ def run(args):
         args.output, args.pairs, inputs, images)
     results = summarize(samples, args.pairs)
     evidence = dict(schema=SCHEMA, host=ratchet.host(), inputs=inputs,
-                    driver=feedback.sources(__file__, user.__file__, trials.__file__),
+                    driver=feedback.sources(__file__, user.__file__, trials.__file__,
+                                            paired_verdict.__file__),
                     rounds=args.rounds, pairs=args.pairs, samples=samples)
     report = dict(**evidence, evidence_sha256=trials.digest(evidence), results=results)
     if previous is not None:
