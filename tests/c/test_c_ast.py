@@ -9,8 +9,10 @@ sys.path.insert(0, '../pcc')
 
 
 from pcc.frontends.c.ast import c_ast
+from pcc.frontends.c.codegen.c_codegen import CCodeGenerator
 from pcc.frontends.c.parse.c_parser import CParser, Coord, ParseError
 from pcc.frontends.c.parse import plyparser
+from pcc.frontends.c.passes.ast_utils import ASTTransformer
 
 class Test_c_ast(unittest.TestCase):
     def test_BinaryOp(self):
@@ -98,6 +100,24 @@ class TestNodeVisitor(unittest.TestCase):
 
         self.assertEqual(cv.values,
             ['5.6', 't', '5.6', 't', 't', '5.6', 't'])
+
+    def test_looking_up_a_visitor_leaves_the_class_as_it_was(self):
+        # Units are compiled by several threads at once. One may read the class
+        # while another looks up its visitors, which must not add to it.
+        class Counter(ASTTransformer):
+            def visit_Constant(self, node):
+                self.found = node.value
+                return node
+
+        class Generator(CCodeGenerator):
+            pass
+
+        constant = c_ast.Constant(type='int', value='5')
+        for cls, use in ((self.ConstantVisitor, self.ConstantVisitor().visit), (Counter, Counter().visit),
+                         (Generator, Generator().codegen)):
+            before = dict(vars(cls))
+            use(constant)
+            self.assertEqual(dict(vars(cls)), before)
 
 
 if __name__ == '__main__':

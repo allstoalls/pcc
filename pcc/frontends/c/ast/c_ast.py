@@ -89,22 +89,26 @@ class Node(object):
                 _my_node_name=child_name)
 
 
-def _build_visitor_dispatch(cls):
-    """Collect ``visit_<ClassName>`` methods defined on any class in
-    ``cls``'s MRO, keyed by the ``<ClassName>`` tail. Called once per
-    concrete visitor subclass and cached on the class itself; no
-    dynamic ``getattr`` at lookup time."""
-    table: dict = {}
-    # Walk MRO child-first so overrides in subclasses win.
-    for base in cls.__mro__:
-        for name, fn in base.__dict__.items():
-            if not name.startswith("visit_"):
-                continue
-            if not callable(fn):
-                continue
-            key = name[len("visit_"):]
-            table.setdefault(key, fn)
+def methods_by_node_name(cls, prefix, tables):
+    """The methods of ``cls`` and its bases that begin with ``prefix``, by the rest of the name.
+
+    ``tables`` keeps the answer for each class. It is not an attribute of the
+    class: units are compiled by several threads at once, and another thread
+    may be reading the namespace that the new attribute would change.
+    """
+    table = tables.get(cls)
+    if table is None:
+        table = {}
+        # Walk MRO child-first so overrides in subclasses win.
+        for base in cls.__mro__:
+            for name, fn in base.__dict__.items():
+                if name.startswith(prefix) and callable(fn):
+                    table.setdefault(name[len(prefix):], fn)
+        tables[cls] = table
     return table
+
+
+_VISITORS: dict = {}
 
 
 class NodeVisitor(object):
@@ -143,12 +147,7 @@ class NodeVisitor(object):
     def visit(self, node):
         """ Visit a node.
         """
-        owner = type(self)
-        disp = owner.__dict__.get("_visit_dispatch")
-        if disp is None:
-            disp = _build_visitor_dispatch(owner)
-            owner._visit_dispatch = disp
-        fn = disp.get(type(node).__name__)
+        fn = methods_by_node_name(type(self), "visit_", _VISITORS).get(type(node).__name__)
         if fn is None:
             return self.generic_visit(node)
         return fn(self, node)

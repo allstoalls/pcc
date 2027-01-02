@@ -245,6 +245,9 @@ _AARCH64_BRANCH_PROTECTION_ATTRS = (
 )
 
 
+_GENERATORS: dict = {}
+
+
 class CCodeGenerator(
     CVolatileAccessMixin,
     CUnevaluatedTypeMixin,
@@ -2123,24 +2126,10 @@ class CCodeGenerator(
                 self.builder.position_at_end(current_block)
         return ret
 
-    _codegen_dispatch = None
-
     def codegen(self, node):
         if node is None:
             return None, None
-        owner = type(self)
-        disp = owner.__dict__.get("_codegen_dispatch")
-        if disp is None:
-            disp = {}
-            for base in owner.__mro__:
-                for name, fn in base.__dict__.items():
-                    if not name.startswith("codegen_"):
-                        continue
-                    if not callable(fn):
-                        continue
-                    disp.setdefault(name[len("codegen_"):], fn)
-            owner._codegen_dispatch = disp
-        fn = disp.get(type(node).__name__)
+        fn = c_ast.methods_by_node_name(type(self), "codegen_", _GENERATORS).get(type(node).__name__)
         if fn is None:
             return None, None
         if self._volatile_function and isinstance(node, LVALUE_NODES):

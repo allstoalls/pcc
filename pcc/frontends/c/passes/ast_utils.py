@@ -215,116 +215,50 @@ def _children_noop(t, n):
     return
 
 
-# Dispatch registry, keyed by concrete class. Populated lazily to keep
-# the import cycle shallow; callers go through ``_get_children_handler``
-# so ``None`` means "no registered recursion — treat as leaf".
-_CHILDREN_HANDLERS: dict[type, object] = {}
-
-# Explicit name → class lookup table used by ``_build_dispatch`` to
-# resolve ``visit_<ClassName>`` methods into concrete ``c_ast`` node
-# classes. Kept as an explicit dict so the self-host audit does not
-# flag a ``getattr(c_ast, dynamic_name)`` here.
-_NODE_NAME_TO_CLASS: dict[str, type] = {
-    "Alignas": c_ast.Alignas,
-    "ArrayDecl": c_ast.ArrayDecl,
-    "ArrayRef": c_ast.ArrayRef,
-    "Assignment": c_ast.Assignment,
-    "BinaryOp": c_ast.BinaryOp,
-    "Break": c_ast.Break,
-    "Case": c_ast.Case,
-    "Cast": c_ast.Cast,
-    "Compound": c_ast.Compound,
-    "CompoundLiteral": c_ast.CompoundLiteral,
-    "ComputedGoto": c_ast.ComputedGoto,
-    "Constant": c_ast.Constant,
-    "Continue": c_ast.Continue,
-    "Decl": c_ast.Decl,
-    "DeclList": c_ast.DeclList,
-    "Default": c_ast.Default,
-    "DoWhile": c_ast.DoWhile,
-    "EllipsisParam": c_ast.EllipsisParam,
-    "EmptyStatement": c_ast.EmptyStatement,
-    "Enum": c_ast.Enum,
-    "Enumerator": c_ast.Enumerator,
-    "EnumeratorList": c_ast.EnumeratorList,
-    "ExprList": c_ast.ExprList,
-    "FileAST": c_ast.FileAST,
-    "For": c_ast.For,
-    "FuncCall": c_ast.FuncCall,
-    "FuncDecl": c_ast.FuncDecl,
-    "FuncDef": c_ast.FuncDef,
-    "GenericAssociation": c_ast.GenericAssociation,
-    "GenericSelection": c_ast.GenericSelection,
-    "Goto": c_ast.Goto,
-    "ID": c_ast.ID,
-    "IdentifierType": c_ast.IdentifierType,
-    "If": c_ast.If,
-    "InitList": c_ast.InitList,
-    "Label": c_ast.Label,
-    "LabelAddress": c_ast.LabelAddress,
-    "NamedInitializer": c_ast.NamedInitializer,
-    "ParamList": c_ast.ParamList,
-    "PtrDecl": c_ast.PtrDecl,
-    "RangeDesignator": c_ast.RangeDesignator,
-    "Return": c_ast.Return,
-    "StaticAssert": c_ast.StaticAssert,
-    "StmtExpr": c_ast.StmtExpr,
-    "Struct": c_ast.Struct,
-    "StructRef": c_ast.StructRef,
-    "Switch": c_ast.Switch,
-    "TernaryOp": c_ast.TernaryOp,
-    "TypeDecl": c_ast.TypeDecl,
-    "Typedef": c_ast.Typedef,
-    "Typename": c_ast.Typename,
-    "UnaryOp": c_ast.UnaryOp,
-    "Union": c_ast.Union,
-    "While": c_ast.While,
+# By concrete class. A node class without an entry is a leaf.
+_CHILDREN_HANDLERS = {
+    c_ast.FileAST: _children_FileAST,
+    c_ast.Compound: _children_Compound,
+    c_ast.ParamList: _children_ParamList,
+    c_ast.ExprList: _children_ExprList,
+    c_ast.InitList: _children_InitList,
+    c_ast.DeclList: _children_DeclList,
+    c_ast.Case: _children_Case,
+    c_ast.Default: _children_Default,
+    c_ast.EnumeratorList: _children_EnumeratorList,
+    c_ast.BinaryOp: _children_BinaryOp,
+    c_ast.UnaryOp: _children_UnaryOp,
+    c_ast.Assignment: _children_Assignment,
+    c_ast.Decl: _children_Decl,
+    c_ast.If: _children_If,
+    c_ast.For: _children_For,
+    c_ast.While: _children_While,
+    c_ast.DoWhile: _children_DoWhile,
+    c_ast.Switch: _children_Switch,
+    c_ast.Return: _children_Return,
+    c_ast.FuncCall: _children_FuncCall,
+    c_ast.Cast: _children_Cast,
+    c_ast.TernaryOp: _children_TernaryOp,
+    c_ast.ArrayRef: _children_ArrayRef,
+    c_ast.StructRef: _children_StructRef,
+    c_ast.FuncDef: _children_FuncDef,
+    c_ast.TypeDecl: _children_TypeDecl,
+    c_ast.PtrDecl: _children_PtrDecl,
+    c_ast.ArrayDecl: _children_ArrayDecl,
+    c_ast.FuncDecl: _children_FuncDecl,
+    c_ast.Typename: _children_Typename,
+    c_ast.NamedInitializer: _children_NamedInitializer,
+    c_ast.Label: _children_Label,
+    c_ast.Alignas: _children_Alignas,
+    c_ast.StaticAssert: _children_StaticAssert,
+    c_ast.Goto: _children_noop,
+    c_ast.EmptyStatement: _children_noop,
+    c_ast.Continue: _children_noop,
+    c_ast.Break: _children_noop,
 }
 
 
-def _get_children_handler(node):
-    if not _CHILDREN_HANDLERS:
-        _CHILDREN_HANDLERS.update({
-            c_ast.FileAST: _children_FileAST,
-            c_ast.Compound: _children_Compound,
-            c_ast.ParamList: _children_ParamList,
-            c_ast.ExprList: _children_ExprList,
-            c_ast.InitList: _children_InitList,
-            c_ast.DeclList: _children_DeclList,
-            c_ast.Case: _children_Case,
-            c_ast.Default: _children_Default,
-            c_ast.EnumeratorList: _children_EnumeratorList,
-            c_ast.BinaryOp: _children_BinaryOp,
-            c_ast.UnaryOp: _children_UnaryOp,
-            c_ast.Assignment: _children_Assignment,
-            c_ast.Decl: _children_Decl,
-            c_ast.If: _children_If,
-            c_ast.For: _children_For,
-            c_ast.While: _children_While,
-            c_ast.DoWhile: _children_DoWhile,
-            c_ast.Switch: _children_Switch,
-            c_ast.Return: _children_Return,
-            c_ast.FuncCall: _children_FuncCall,
-            c_ast.Cast: _children_Cast,
-            c_ast.TernaryOp: _children_TernaryOp,
-            c_ast.ArrayRef: _children_ArrayRef,
-            c_ast.StructRef: _children_StructRef,
-            c_ast.FuncDef: _children_FuncDef,
-            c_ast.TypeDecl: _children_TypeDecl,
-            c_ast.PtrDecl: _children_PtrDecl,
-            c_ast.ArrayDecl: _children_ArrayDecl,
-            c_ast.FuncDecl: _children_FuncDecl,
-            c_ast.Typename: _children_Typename,
-            c_ast.NamedInitializer: _children_NamedInitializer,
-            c_ast.Label: _children_Label,
-            c_ast.Alignas: _children_Alignas,
-            c_ast.StaticAssert: _children_StaticAssert,
-            c_ast.Goto: _children_noop,
-            c_ast.EmptyStatement: _children_noop,
-            c_ast.Continue: _children_noop,
-            c_ast.Break: _children_noop,
-        })
-    return _CHILDREN_HANDLERS.get(type(node))
+_VISITORS: dict = {}
 
 
 class ASTTransformer:
@@ -353,40 +287,8 @@ class ASTTransformer:
 
     def _resolve_visitor(self, cls):
         owner = type(self)
-        disp = owner.__dict__.get("_dispatch")
-        if disp is None:
-            disp = owner._build_dispatch()
-            owner._dispatch = disp
-        fn = disp.get(cls)
-        if fn is None:
-            return self.generic_visit
-        return fn.__get__(self, owner)
-
-    @classmethod
-    def _build_dispatch(cls) -> dict[type, object]:
-        """Collect ``visit_<ConcreteClassName>`` methods into a dispatch map.
-
-        Walks the MRO so subclass overrides win. Matches concrete
-        ``c_ast`` node classes by exact name via ``_NODE_NAME_TO_CLASS``
-        — an explicit registry, so the self-host audit does not flag a
-        runtime ``getattr(c_ast, <dynamic_name>)`` here.
-        """
-        table: dict[type, object] = {}
-        seen: set[str] = set()
-        for klass in cls.__mro__:
-            for attr_name, attr_val in klass.__dict__.items():
-                if not attr_name.startswith("visit_"):
-                    continue
-                if not callable(attr_val):
-                    continue
-                node_name = attr_name[len("visit_"):]
-                if node_name in seen:
-                    continue
-                seen.add(node_name)
-                node_cls = _NODE_NAME_TO_CLASS.get(node_name)
-                if node_cls is not None:
-                    table[node_cls] = attr_val
-        return table
+        fn = c_ast.methods_by_node_name(owner, "visit_", _VISITORS).get(cls.__name__)
+        return self.generic_visit if fn is None else fn.__get__(self, owner)
 
     def visit_StaticAssert(self, node):
         # Assertions must reach semantic checking with their original operands.
@@ -631,7 +533,3 @@ def has_type_sensitive_introspection(funcdef) -> bool:
         return False
 
     return _walk(body)
-
-
-# Fill the child-handler table at import; _visit_children reads it directly.
-_get_children_handler(None)
