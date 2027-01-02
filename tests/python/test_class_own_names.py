@@ -1,5 +1,6 @@
-"""``__name__`` and ``__qualname__`` belong to the type and builtin types take
-no attributes, compared with CPython."""
+"""``__name__`` and ``__qualname__`` belong to the type, type.__new__ makes static
+and class methods of some functions, and builtin types take no attributes,
+compared with CPython."""
 
 from __future__ import annotations
 
@@ -132,6 +133,221 @@ for cls in (int, str, dict, object, type, ValueError, collections.Counter, E, P,
     attempt(cls.__name__, lambda: put(cls))
     attempt(cls.__name__, lambda: gone(cls))
 ''',
+    "qualified names": r"""
+import abc, dataclasses, gc, threading, typing
+
+
+def entries(cls):
+    return cls.__name__, cls.__qualname__, cls, sorted(name for name in vars(cls) if name[0] != "_" or "name" in name)
+
+
+class Outer:
+    class Inner:
+        seen = __qualname__
+        if True:
+            inside = __qualname__
+
+        def method(self):
+            return __class__.__qualname__
+
+
+def make(name=None):
+    class Plain:
+        pass
+
+    class Given:
+        __qualname__ = name or "own.Given"
+        seen = __qualname__
+
+    @dataclasses.dataclass
+    class Spot:
+        x: int = 1
+
+    class Sized(typing.Protocol):
+        size: int
+
+        def go(self): ...
+
+    class Abstract(abc.ABC):
+        class Inside:
+            pass
+
+    return Plain, Given, Spot, Sized, Abstract, Abstract.Inside
+
+
+print(*entries(Outer), *entries(Outer.Inner), Outer.Inner.seen, Outer.Inner.inside, Outer.Inner().method())
+for cls in make():
+    print(*entries(cls), "__qualname__" in dir(cls), hasattr(cls(), "__qualname__") if cls.__name__ != "Sized" else "")
+print(make()[2](), sorted(make()[3].__protocol_attrs__))
+try:
+    make(7)
+except TypeError as error:
+    print(error)
+
+# A class made from the namespace of another one has its own name.
+Plain = make()[0]
+print(*entries(type("Copy", (), dict(vars(Plain)))), *entries(type("Copy", (), {"__qualname__": "a.Copy"})))
+
+view = vars(Plain)
+for name, value in (("__qualname__", "a.b"), ("__name__", "New"), ("__qualname__", "x\0y"), ("__name__", "Other"), ("__qualname__", ""),
+                    ("__qualname__", "Other"), ("__name__", "Third"), ("__qualname__", "caf\u00e9.\U0001f600")):
+    setattr(Plain, name, value)
+    print(*entries(Plain))
+Plain.later = 1
+print(view["later"], "__qualname__" in view)
+
+# Readers find the two names of one assignment while another thread changes them.
+stop, seen = [], set()
+
+
+def read():
+    found = set()
+    while not stop:
+        found.add((Plain.__name__, Plain.__qualname__))
+    seen.update(found)
+
+
+Plain.__name__, Plain.__qualname__ = "a", "x"
+threads = [threading.Thread(target=read) for _ in range(2)]
+for thread in threads:
+    thread.start()
+for turn in range(4000):
+    Plain.__name__ = "abc"[turn % 3] * (turn % 50 + 1)
+    Plain.__qualname__ = "xyz"[turn % 3] * (turn % 70 + 1)
+stop.append(1)
+for thread in threads:
+    thread.join()
+print(all(len(set(text)) == 1 for names in seen for text in names), Plain.__name__, Plain.__qualname__)
+del Plain, view, cls
+gc.collect()
+""",
+    "implicit methods": r"""
+import dataclasses, enum, inspect, pickle
+
+SPECIAL = ("__new__", "__init_subclass__", "__class_getitem__")
+
+
+def kinds(cls):
+    return [type(vars(cls)[name]).__name__ for name in SPECIAL if name in vars(cls)]
+
+
+class Base:
+    def __new__(cls, *args):
+        made = object.__new__(cls)
+        made.args = args
+        return made
+
+    def __init_subclass__(cls, **keywords):
+        cls.hooked = keywords
+
+    def __class_getitem__(cls, item):
+        return cls.__name__, item
+
+
+class Child(Base, extra=1):
+    def __new__(cls, first):
+        return super().__new__(cls, first, first)
+
+
+print(kinds(Base), kinds(Child), Child(4).args, Child.hooked, Child[2])
+print(type(Base.__new__).__name__, Base.__new__ is vars(Base)["__new__"].__func__)
+print(vars(Child)["__new__"](Child, 9).args, vars(Child)["__new__"].__get__(None, Child)(Child, 8).args)
+print(Child.__new__(Child, 7).args, Base.__new__(Child, 7).args, [item.kind for item in inspect.classify_class_attrs(Base) if item.name in SPECIAL])
+
+
+def plain_new(cls, *args):
+    made = object.__new__(cls)
+    made.by = "plain"
+    return made
+
+
+def plain_hook(cls, **keywords):
+    cls.by = "hook"
+
+
+class Assigned:
+    __new__ = plain_new
+    __init_subclass__ = plain_hook
+    __class_getitem__ = lambda cls, item: (cls.__name__, item)
+
+
+class Under(Assigned):
+    pass
+
+
+class Conditional:
+    if Under:
+        def __new__(cls):
+            return plain_new(cls)
+
+
+class Static:
+    @staticmethod
+    def __new__(cls):
+        return plain_new(cls)
+
+
+class Later:
+    pass
+
+
+Later.__new__ = plain_new
+print(kinds(Assigned), Assigned().by, Under.by, Under[3], Assigned.__new__ is plain_new)
+print(kinds(Conditional), Conditional().by, kinds(Static), Static().by, kinds(Later), Later().by)
+
+
+class Meta(type):
+    def __new__(meta, name, bases, namespace):
+        return super().__new__(meta, name, bases, namespace)
+
+
+class Text(str):
+    def __new__(cls, value):
+        return super().__new__(cls, value.upper())
+
+
+class Number(int):
+    def __new__(cls, value):
+        return int.__new__(cls, value + 1)
+
+
+class Pair(tuple):
+    def __new__(cls, *items):
+        return tuple.__new__(cls, items)
+
+
+class Oops(Exception):
+    def __new__(cls, *args):
+        made = super().__new__(cls, *args)
+        made.extra = len(args)
+        return made
+
+
+print(Meta("M", (), {}).__name__, Text("a"), Number(4), Pair(1, 2), Oops(1, 2).extra, [kinds(cls) for cls in (Meta, Text, Number, Pair, Oops)])
+
+
+class Shade(enum.Enum):
+    RED = 1
+
+    def __new__(cls, value):
+        made = object.__new__(cls)
+        made._value_ = value * 2
+        return made
+
+
+@dataclasses.dataclass
+class Point:
+    x: int = 0
+
+    def __new__(cls, *args, **keywords):
+        return object.__new__(cls)
+
+    def __getnewargs__(self):
+        return (self.x,)
+
+
+print(Shade.RED.value, Shade(2) is Shade.RED, Point(3), kinds(Point), pickle.loads(pickle.dumps(Point(5))))
+""",
 }
 
 

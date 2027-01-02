@@ -1430,6 +1430,8 @@ def _runtime_signatures_part_31():
     "py_dict_setdefault_slots": (_I64, [_PTR, _PTR, _PTR, _PTR], False),
     "py_dict_get_default_slots": (_I64, [_PTR, _PTR, _PTR, _PTR], False),
     "py_class_setattr": (_I64, [_PYOBJ, _CSTR, _PYOBJ], False),
+    "py_class_set_qualname": (_I64, [_PYOBJ, _CSTR], False),
+    "py_class_settle_namespace": (_I64, [_PYOBJ], False),
     "py_class_setattr_raw": (_I64, [_PYOBJ, _CSTR, _PYOBJ], False),
     "py_class_bind_body_attr": (_I64, [_PYOBJ, _CSTR, _PYOBJ], False),
     "py_class_apply_namespace_dict": (_I64, [_PYOBJ, _PYOBJ], False),

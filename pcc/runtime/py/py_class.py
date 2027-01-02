@@ -97,6 +97,7 @@ from pcc.unsafe import (
     atomic_cas_i64,
     atomic_load_i32,
     atomic_load_i64,
+    atomic_store_i64,
     atomic_rmw_i32,
     atomic_rmw_i64,
     call_ptr2,
@@ -536,6 +537,7 @@ def _note_class_defines_del() -> None:
 # order of the fields, its _BASES_OPEN (4096) an assignment to ``__bases__``.
 # _ANSWERS_CLASS: the class itself defines ``__class__`` or
 # ``__getattribute__``, so an instance may claim another class than its own.
+# _KEEPS_QUALNAME (32768): _class_names_store gave the class its names.
 # The six bits from 16 on belong to isinstance (py_obj_ops_dispatch.py).
 #
 # A subclass takes the other bits from its bases when it is made. Both writers
@@ -3183,12 +3185,6 @@ def _class_attr_lookup_in_mro(cls, name):
         found = null()
     if owned != 0:
         py_decref(key)
-    if _strs_eq(name, cstr("__qualname__")) != 0 and _member_tag(found) == PY_TYPE_STR:
-        # type.__new__ takes it out of the namespace: _class_qualname reads it
-        # for the class itself, and neither a subclass nor an instance has it.
-        # A builtin descriptor class has a property of the name.
-        py_decref(found)
-        return null()
     if ptr_eq(found, global_load_ptr("py_None")) != 0 and _strs_eq(name, cstr("__doc__")) != 0:
         return _generated_doc(pcc_gc_load_ptr(cls, ptr_add(mro, (i - 1) * 8)), found)
     if _strs_eq(name, cstr("__dataclass_fields__")) != 0:
@@ -4462,20 +4458,171 @@ def _class_bases_tuple(cls):
     return result
 
 
+# The qualified name of a class is no entry of its namespace, as type.__new__
+# takes ``__qualname__`` out of it. A class with another qualified name than its
+# name has both in one block: the name with its NUL and, from the next multiple
+# of 8, the size of the qualified name, the block before this one, whether that
+# one has these fields too, and the bytes of the qualified name. Another thread
+# may be reading the block that a new one replaces, so the class keeps it until
+# its own end.
+_KEEPS_QUALNAME = 32768
+_CLASS_NAMES_PREVIOUS = 8
+_CLASS_NAMES_PREVIOUS_KEEPS = 16
+_CLASS_NAMES_QUALNAME = 24
+
+
+def _class_names_store(cls, name, size: int, qualname, qualname_size: int) -> int:
+    """Give ``cls`` a name of ``size`` bytes and a qualified name: 0, or -1
+    with MemoryError."""
+    fields: int = (size + 8) & -8
+    names = malloc(fields + _CLASS_NAMES_QUALNAME + qualname_size)
+    if ptr_is_null(names) != 0:
+        py_raise_owned(py_exc_new(19, cstr("")))
+        return -1
+    memcpy(names, name, size)
+    memset(ptr_add(names, size), 0, fields - size)
+    store_i64(names, fields, qualname_size)
+    memcpy(ptr_add(names, fields + _CLASS_NAMES_QUALNAME), qualname, qualname_size)
+    pcc_py_gc_minor_graph_lock()
+    keeps: int = load_i32(cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET) & _KEEPS_QUALNAME
+    store_ptr(names, fields + _CLASS_NAMES_PREVIOUS, load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET))
+    store_i64(names, fields + _CLASS_NAMES_PREVIOUS_KEEPS, keeps)
+    # A reader takes the bit first: once it is set, every name has the fields.
+    atomic_store_i64(cls, PYCLASSOBJECT_NAME_OFFSET, ptr_to_int(names), "release")
+    atomic_rmw_i32("or", cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET, _KEEPS_QUALNAME, "release")
+    pcc_py_gc_minor_graph_unlock()
+    return 0
+
+
+@c_abi_export("pcc_class_names_free")
+def _class_names_free(cls) -> None:
+    """Free every name that a dying class has had."""
+    names = load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET)
+    keeps: int = load_i32(cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET) & _KEEPS_QUALNAME
+    while ptr_is_null(names) == 0:
+        previous = null()
+        if keeps != 0:
+            fields = ptr_add(names, (strlen(names) + 8) & -8)
+            previous = load_ptr(fields, _CLASS_NAMES_PREVIOUS)
+            keeps = load_i64(fields, _CLASS_NAMES_PREVIOUS_KEEPS)
+        free(names)
+        names = previous
+
+
+@c_abi_export("pcc_class_kept_qualname")
+def _class_kept_qualname(cls):
+    """NEW str of the qualified name that ``cls`` keeps beside its name, or NULL
+    without an exception."""
+    if (atomic_load_i32(cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET, "acquire") & _KEEPS_QUALNAME) == 0:
+        return null()
+    names = int_to_ptr(atomic_load_i64(cls, PYCLASSOBJECT_NAME_OFFSET, "acquire"))
+    fields = ptr_add(names, (strlen(names) + 8) & -8)
+    return py_str_new(ptr_add(fields, _CLASS_NAMES_QUALNAME), load_i64(fields, 0))
+
+
 @c_abi_export("pcc_class_qualname")
 def _class_qualname(cls):
     """NEW str ``cls.__qualname__``: what the class statement or an assignment
     gave the class, else its name."""
-    attrs = py_class_attrs_dict(cls, 0)
-    if ptr_is_null(attrs) == 0:
-        key = py_str_new(cstr("__qualname__"), 12)
-        if ptr_is_null(key) != 0:
-            return null()
-        found = py_dict_get(attrs, key)
-        py_decref(key)
-        if ptr_is_null(found) == 0 or py_err_occurred() != 0:
-            return found
+    kept = _class_kept_qualname(cls)
+    if ptr_is_null(kept) == 0 or py_err_occurred() != 0:
+        return kept
     return py_class_lookup(cls, cstr("__name__"))
+
+
+@c_abi_export("py_class_set_qualname")
+def py_class_set_qualname(cls, qualname) -> int:
+    """The qualified name, a C string, that a class statement gives its class."""
+    name = load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET)
+    return _class_names_store(cls, name, strlen(name), qualname, strlen(qualname))
+
+
+@c_abi_export("py_class_settle_namespace")
+def py_class_settle_namespace(cls) -> int:
+    """What type.__new__ does with the special entries of the namespace that a
+    class body leaves: ``__qualname__`` becomes the qualified name, and a plain
+    function under ``__new__`` a static method, under ``__init_subclass__`` or
+    ``__class_getitem__`` a class method. 0, or -1 with an exception."""
+    attrs = py_class_attrs_dict(cls, 0)
+    if ptr_is_null(attrs) != 0:
+        return 0
+    if _class_take_qualname(cls, attrs) != 0:
+        return -1
+    if _class_wrap_function(cls, attrs, cstr("__new__"), 0) != 0:
+        return -1
+    if _class_wrap_function(cls, attrs, cstr("__init_subclass__"), 1) != 0:
+        return -1
+    return _class_wrap_function(cls, attrs, cstr("__class_getitem__"), 1)
+
+
+@c_abi_export("pcc_class_check_declared_qualname")
+def _class_check_declared_qualname(namespace) -> int:
+    """-1, with TypeError set, when ``namespace`` binds ``__qualname__`` to
+    something else than a str; 0 otherwise."""
+    key = py_str_new(cstr("__qualname__"), 12)
+    if ptr_is_null(key) != 0:
+        return -1
+    declared = py_dict_get(namespace, key)
+    py_decref(key)
+    if ptr_is_null(declared) != 0:
+        return -1 if py_err_occurred() != 0 else 0
+    if ptr_is_null(py_str_payload(declared)) == 0:
+        py_decref(declared)
+        return 0
+    shown = py_obj_type_name(declared)
+    py_decref(declared)
+    parts = stack_alloc(2 * C_POINTER_SIZE)
+    store_ptr(parts, 0, cstr("type __qualname__ must be a str, not "))
+    store_ptr(parts, C_POINTER_SIZE, py_str_utf8(shown))
+    _super_raise_message(3, parts, 2)
+    py_decref(shown)
+    return -1
+
+
+def _class_take_qualname(cls, attrs) -> int:
+    if _class_check_declared_qualname(attrs) != 0:
+        return -1
+    key = py_str_new(cstr("__qualname__"), 12)
+    if ptr_is_null(key) != 0:
+        return -1
+    declared = py_dict_get(attrs, key)
+    py_decref(key)
+    if ptr_is_null(declared) != 0:
+        return -1 if py_err_occurred() != 0 else 0
+    status: int = _class_store_qualname(cls, py_str_payload(declared))
+    py_decref(declared)
+    if status == 0:
+        displaced = stack_alloc(C_POINTER_SIZE)
+        status = _class_attr_exchange(cls, cstr("__qualname__"), null(), displaced, 0)
+        _class_attr_drop_displaced(load_ptr(displaced, 0))
+    return status
+
+
+def _class_store_qualname(cls, text) -> int:
+    """Make the str ``text`` the qualified name of ``cls``."""
+    name = load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET)
+    return _class_names_store(cls, name, strlen(name), py_str_utf8(text), load_i64(text, PYSTROBJECT_BYTE_LEN_OFFSET))
+
+
+def _class_wrap_function(cls, attrs, name, of_class: int) -> int:
+    """Make a plain function that ``cls`` has under ``name`` a static method,
+    or a class method."""
+    key = py_str_new(name, strlen(name))
+    if ptr_is_null(key) != 0:
+        return -1
+    value = py_dict_get(attrs, key)
+    py_decref(key)
+    if ptr_is_null(value) != 0:
+        return 0
+    status: int = 0
+    if _member_tag(value) == PY_TYPE_FUNC and py_func_kind(value) == 0:
+        wrapped = py_classmethod_new(value) if of_class != 0 else py_staticmethod_new(value)
+        status = -1
+        if ptr_is_null(wrapped) == 0:
+            status = py_class_setattr_raw(cls, name, wrapped)
+            py_decref(wrapped)
+    py_decref(value)
+    return status
 
 
 @c_abi_export("py_class_getattr")
@@ -4882,25 +5029,21 @@ def _class_set_own_name(cls, name, value) -> int:
         py_decref(shown)
         return -1
     if _cstr_is_dunder_name(name) == 0:
-        return _class_attr_bind(cls, name, value)
-    size: int = load_i64(text, PYSTROBJECT_BYTE_LEN_OFFSET)
-    if strlen(py_str_utf8(text)) != size:
-        py_raise_owned(py_exc_new(2, cstr("type name must not contain null characters")))
-        return -1
-    # The qualified name stays what it was, also where it was the name.
-    qualname = _class_qualname(cls)
-    if ptr_is_null(qualname) != 0:
-        return -1
-    status: int = py_class_setattr_raw(cls, cstr("__qualname__"), qualname)
-    py_decref(qualname)
-    own_name = malloc(size + 1)
-    if status != 0 or ptr_is_null(own_name) != 0:
-        return -1
-    memcpy(own_name, py_str_utf8(text), size + 1)
-    # Another thread may be reading the previous name, so it is not freed.
-    store_ptr(cls, PYCLASSOBJECT_NAME_OFFSET, own_name)
+        status: int = _class_store_qualname(cls, text)
+    else:
+        size: int = load_i64(text, PYSTROBJECT_BYTE_LEN_OFFSET)
+        if strlen(py_str_utf8(text)) != size:
+            py_raise_owned(py_exc_new(2, cstr("type name must not contain null characters")))
+            return -1
+        # The qualified name stays what it was, also where it was the name.
+        qualname = _class_qualname(cls)
+        if ptr_is_null(qualname) != 0:
+            return -1
+        status = _class_names_store(cls, py_str_utf8(text), size, py_str_utf8(qualname),
+                                    load_i64(qualname, PYSTROBJECT_BYTE_LEN_OFFSET))
+        py_decref(qualname)
     _bump_class_attr_cache_epoch()
-    return 0
+    return status
 
 
 @c_abi_export("py_class_setattr")

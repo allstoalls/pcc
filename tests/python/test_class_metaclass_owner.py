@@ -52,6 +52,7 @@ class RelationMemory:
             store_ptr=lambda owner, offset, value: self.words.__setitem__(owner + offset, value),
             store_i64=lambda owner, offset, value: self.words.__setitem__(owner + offset, value),
             pcc_gc_store_ptr=self.store,
+            _class_names_free=lambda owner: None,
             pcc_class_retire_metaclass=lambda owner: self.store(owner, owner + abi.PYCLASSOBJECT_METACLASS_OFFSET, 0),
             py_decref=self.release,
             free=lambda value: self.events.append(('free_payload', value)),

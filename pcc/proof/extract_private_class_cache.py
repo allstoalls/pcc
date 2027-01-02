@@ -22,7 +22,7 @@ PINS={
         "pcc_class_publish_cache_candidate":"5a4994cb9426982d632b90588e07390df1d2885cdb1ca693e16693ca9506c3d6",
         "_class_list_add":"6b27832a352d22b2f747e5f59417287007f86499a17efae25ecb9041b45a6394",
         "_class_list_remove":"b8c9dc1910dc98f77b5f38a391e7a2c43bb6d6856a83dfd3ba3dbe9f6242dc56",
-        "py_class_dealloc":"8311ea20ba534ca256ee0cc1e71abc7f86f3e86ba5c2be02b4582d0c88440ea9",
+        "py_class_dealloc":"38f9fef92354b32bee9fff66a6b3f06c86e9ff033a797bb668049c333090c0ec",
     },
     "py_compiled_module_runtime.py":{
         "_module_class_publish":"7e381e706d814f0928c17b1edf2ad3791f4802f84b7797d0f38b33ddc1daf5a5",

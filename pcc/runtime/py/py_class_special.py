@@ -3369,11 +3369,8 @@ def _dir_add_keys(slots, tokens, class_body: int) -> int:
         store_ptr(key, 0, py_list_get(load_ptr(keys, 0), index))
         if _dir_adopt(slots, tokens, _DIR_KEY) != 0:
             return -1
-        # The compiler keeps the type's qualified name in its own dictionary.
-        # CPython consumes that class-body entry into the type descriptor.
-        # Its private entries (__pcc_dataclass_fields__) are not members either.
-        if class_body == 0 or (_special_name_equal(load_ptr(key, 0), cstr("__qualname__"), 12) == 0
-                               and _special_name_private(load_ptr(key, 0)) == 0):
+        # The compiler's private entries (__pcc_dataclass_fields__) are no members.
+        if class_body == 0 or _special_name_private(load_ptr(key, 0)) == 0:
             py_dict_set(load_ptr(slots, _DIR_NAMESPACE * C_POINTER_SIZE),
                         load_ptr(key, 0), global_load_ptr("py_None"))
         _special_drop(slots, tokens, _DIR_KEY)

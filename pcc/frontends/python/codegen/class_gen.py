@@ -229,6 +229,7 @@ _VOID = ir.VoidType()
 _CSTR = _I8.as_pointer()  # i8*
 _PTR = _I8.as_pointer()  # also i8* (opaque)
 _METACLASS_CONFLICT = "__pcc_metaclass_conflict__"
+_TYPE_NEW_NAMES = ("__qualname__", "__new__", "__init_subclass__", "__class_getitem__")
 _NO_METACLASS_RETURN = "__pcc_no_metaclass_return__"
 _AMBIGUOUS_METACLASS_RETURN = "__pcc_ambiguous_metaclass_return__"
 _NATIVE_DEFAULT_FUNC_SENTINEL = "__pcc_native_default_func_ref__"
@@ -3016,6 +3017,21 @@ class ClassLowering:
                 name="py_class_mark_structseq")
         self.parent.builder.call(seal, [class_value])
         self.parent._emit_post_call_err_check()
+
+    def _emit_class_settle_namespace(self, cd: ClassDef, info: ClassInfo, class_root) -> None:
+        """Let the runtime treat the special names that the class body binds as
+        type.__new__ does. A ``def`` of ``__init_subclass__`` or
+        ``__class_getitem__`` is a class method already."""
+        if "__new__" not in info.methods and not any(
+                name in info.class_attrs for name in _TYPE_NEW_NAMES):
+            return
+        builder = self.parent.builder
+        status = builder.call(
+            self.parent.runtime["py_class_settle_namespace"],
+            [builder.load(class_root, name=self._fresh("settle.class.current"))],
+            name=self._fresh("settle.status"),
+        )
+        self.parent._slot_call_check_status(status, "class namespace", cd.span)
 
     def _emit_class_set_names(self, cd: ClassDef, class_root, abort_flag) -> None:
         """Call ``__set_name__`` of each value the class body bound.
@@ -7183,7 +7199,8 @@ class ClassLowering:
         # CPython's class body namespace starts with ``__module__`` and
         # ``__qualname__``; ``repr(cls)``, ``object.__repr__`` and pickling
         # read them.  The entry module is ``__main__`` as for ``__name__``.
-        # The class keeps a qualified name that differs from its name.
+        # type.__new__ takes the qualified name out of the namespace, so the
+        # class gets one that differs from its name without an entry.
         if "__module__" not in info.class_attr_values:
             builder.call(
                 runtime["py_class_setattr_raw"],
@@ -7196,14 +7213,12 @@ class ClassLowering:
             )
         if ("__qualname__" not in info.class_attr_values
                 and self._class_source_qualname(cd) != self._class_source_name(cd)):
-            builder.call(
-                runtime["py_class_setattr_raw"],
-                [
-                    cls_ptr,
-                    self._cname_ptr("__qualname__"),
-                    self.parent._emit_str_literal(self._class_source_qualname(cd)),
-                ],
+            status = builder.call(
+                runtime["py_class_set_qualname"],
+                [cls_ptr, self._cname_ptr(self._class_source_qualname(cd))],
+                name=self._fresh("class.qualname.status"),
             )
+            self.parent._slot_call_check_status(status, "class qualified name", cd.span)
 
         method_defs_by_name = {mname: fd for mname, fd in info.method_defs}
 
@@ -7415,6 +7430,7 @@ class ClassLowering:
                     self.parent.env.pop(attr_name, None)
                 else:
                     self.parent.env[attr_name] = old_env
+        self._emit_class_settle_namespace(cd, info, class_body_root)
         self._emit_class_cell_fill(
             cd, info, builder.load(class_body_root, name=self._fresh("class.cell.value")),
         )

@@ -287,8 +287,10 @@ _descriptor_is_data = extern("pcc_class_descriptor_is_data", (c_ptr,), c_bool)
 _metaclass = extern("pcc_class_metaclass", (c_ptr,), c_ptr)
 _object_allocator_supports_class = extern("pcc_class_object_allocator_supports_class", (c_ptr,), c_bool)
 py_class_getattr = extern("py_class_getattr", (c_ptr, c_ptr), c_ptr)
-py_classmethod_new = extern("py_classmethod_new", (c_ptr,), c_ptr)
-py_staticmethod_new = extern("py_staticmethod_new", (c_ptr,), c_ptr)
+_class_check_declared_qualname = extern("pcc_class_check_declared_qualname", (c_ptr,), c_int64)
+_class_names_free = extern("pcc_class_names_free", (c_ptr,), c_void)
+pcc_class_qualname = extern("pcc_class_qualname", (c_ptr,), c_ptr)
+py_class_settle_namespace = extern("py_class_settle_namespace", (c_ptr,), c_int64)
 py_class_setattr_raw = extern("py_class_setattr_raw", (c_ptr, c_ptr, c_ptr), c_int64)
 _class_method_alias_index = extern("pcc_class_method_alias_index", (c_ptr, c_ptr), c_int64)
 py_class_add_method = extern("py_class_add_method", (c_ptr, c_ptr, c_ptr), c_void)
@@ -468,9 +470,7 @@ def py_class_dealloc(o) -> None:
         free(field_names)
     # py_class_new copies the name; the static-named builtin object class is
     # immortal and never reaches here.
-    name = load_ptr(o, PYCLASSOBJECT_NAME_OFFSET)
-    if ptr_is_null(name) == 0:
-        free(name)
+    _class_names_free(o)
     # Attribute outcomes are keyed by this address; retire them before a new
     # class can be allocated there or relation cleanup can reenter lookup.
     # The counted relation stays in its authoritative slot across this call.
@@ -1149,6 +1149,15 @@ def py_class_finish_native_bases(cls):
     # py_dict_get handed over an owned reference.
     py_dict_del(attrs, key)
     py_decref(key)
+    # The C type is made of a namespace, where CPython's has the qualified name.
+    qualname = pcc_class_qualname(cls)
+    status: int = -1
+    if ptr_is_null(qualname) == 0:
+        status = py_class_setattr_raw(cls, cstr("__qualname__"), qualname)
+        py_decref(qualname)
+    if status != 0:
+        py_decref(every)
+        return null()
     result = pcc_capi_type_from_namespace(load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET), every, attrs)
     py_decref(every)
     return result
@@ -1729,51 +1738,6 @@ def _class_declared_slots(slots: c_ptr, tokens: c_ptr) -> int:
     return status
 
 
-def _class_drop_plain_qualname(cls) -> None:
-    """type.__new__ takes ``__qualname__`` out of the namespace. The class
-    keeps it there only when it differs from the name."""
-    attrs = py_class_attrs_dict(cls, 0)
-    key = py_str_new(cstr("__qualname__"), 12)
-    if ptr_is_null(attrs) != 0 or ptr_is_null(key) != 0:
-        return
-    declared = py_dict_get(attrs, key)
-    py_decref(key)
-    if ptr_is_null(declared) != 0:
-        return
-    text = py_str_payload(declared)
-    plain: int = 0
-    if ptr_is_null(text) == 0:
-        plain = _strs_eq(py_str_utf8(text), load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET))
-    py_decref(declared)
-    if plain != 0:
-        displaced = stack_alloc(C_POINTER_SIZE)
-        _class_attr_exchange(cls, cstr("__qualname__"), null(), displaced, 0)
-        _class_attr_drop_displaced(load_ptr(displaced, 0))
-
-
-def _class_check_declared_qualname(namespace) -> int:
-    """-1, with TypeError set, when ``namespace`` binds ``__qualname__`` to
-    something else than a str; 0 otherwise."""
-    key = py_str_new(cstr("__qualname__"), 12)
-    if ptr_is_null(key) != 0:
-        return -1
-    declared = py_dict_get(namespace, key)
-    py_decref(key)
-    if ptr_is_null(declared) != 0:
-        return -1 if py_err_occurred() != 0 else 0
-    if ptr_is_null(py_str_payload(declared)) == 0:
-        py_decref(declared)
-        return 0
-    shown = py_obj_type_name(declared)
-    py_decref(declared)
-    parts = stack_alloc(2 * C_POINTER_SIZE)
-    store_ptr(parts, 0, cstr("type __qualname__ must be a str, not "))
-    store_ptr(parts, C_POINTER_SIZE, py_str_utf8(shown))
-    _super_raise_message(3, parts, 2)
-    py_decref(shown)
-    return -1
-
-
 @c_abi_export("pcc_class_slot_field")
 def _class_slot_field(class_name, slot):
     """A malloc'd copy of a ``__slots__`` name, private names mangled with
@@ -1916,34 +1880,6 @@ def _class_new_clear_hash(cls) -> int:
     return py_class_setattr_raw(cls, cstr("__hash__"), global_load_ptr("py_None"))
 
 
-def _class_new_implicit_method(cls, name, of_class: int) -> int:
-    """A plain function under one of the names type.__new__ treats specially
-    becomes a static method, or a class method."""
-    attrs = py_class_attrs_dict(cls, 0)
-    if ptr_is_null(attrs) != 0:
-        return 0
-    key = py_str_new(name, strlen(name))
-    if ptr_is_null(key) != 0:
-        return -1
-    value = py_dict_get(attrs, key)
-    py_decref(key)
-    if ptr_is_null(value) != 0:
-        return 0
-    status: int = 0
-    if (is_tagged_int(value) == 0 and load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC
-            and py_func_kind(value) == 0):
-        if of_class != 0:
-            wrapped = py_classmethod_new(value)
-        else:
-            wrapped = py_staticmethod_new(value)
-        status = -1
-        if ptr_is_null(wrapped) == 0:
-            status = py_class_setattr_raw(cls, name, wrapped)
-            py_decref(wrapped)
-    py_decref(value)
-    return status
-
-
 def _class_new_from_objects_body(slots: c_ptr, tokens: c_ptr) -> int:
     name_obj = load_ptr(slots, _CLASS_OBJECTS_NAME * C_POINTER_SIZE)
     if not _ptr_can_have_header(name_obj) or load_i32(name_obj, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_STR:
@@ -2030,14 +1966,9 @@ def _class_new_from_objects_body(slots: c_ptr, tokens: c_ptr) -> int:
         status = _class_new_default_module(slots, tokens)
     if status == 0:
         made = load_ptr(slots, _CLASS_OBJECTS_RESULT * C_POINTER_SIZE)
-        _class_drop_plain_qualname(made)
         status = _class_new_clear_hash(made)
         if status == 0:
-            status = _class_new_implicit_method(made, cstr("__new__"), 0)
-        if status == 0:
-            status = _class_new_implicit_method(made, cstr("__init_subclass__"), 1)
-        if status == 0:
-            status = _class_new_implicit_method(made, cstr("__class_getitem__"), 1)
+            status = py_class_settle_namespace(made)
     if status == 0:
         status = _class_fill_cell(load_ptr(slots, _CLASS_OBJECTS_RESULT * C_POINTER_SIZE))
     if status != 0:

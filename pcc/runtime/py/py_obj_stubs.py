@@ -171,6 +171,7 @@ pcc_capi_cext_object_str = extern("pcc_capi_cext_object_str", (c_ptr,), c_ptr)
 pcc_capi_type_object_repr = extern("pcc_capi_type_object_repr", (c_ptr,), c_ptr)
 pcc_capi_cext_object_type_name = extern("pcc_capi_cext_object_type_name", (c_ptr,), c_ptr)
 py_user_repr_dispatch = extern("py_user_repr_dispatch", (c_ptr,), c_ptr)
+pcc_class_kept_qualname = extern("pcc_class_kept_qualname", (c_ptr,), c_ptr)
 py_class_attrs_dict = extern("py_class_attrs_dict", (c_ptr, c_int64), c_ptr)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
 py_type_builtin = extern("py_type_builtin", (c_ptr,), c_ptr)
@@ -5400,7 +5401,7 @@ def _str_is(s, text) -> int:
 
 def _class_display_name(cls):
     """NEW str ``module.qualname`` as type.__repr__ shows it; builtins bare."""
-    qual = _class_own_str_attr(cls, cstr("__qualname__"))
+    qual = pcc_class_kept_qualname(cls)
     if ptr_is_null(qual):
         name = load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET)
         if ptr_is_null(name):

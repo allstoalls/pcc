@@ -80,11 +80,9 @@ class NamespaceMemory(DictMemory):
             # None of them defines __eq__, which would clear __hash__.
             '_class_new_clear_hash': lambda cls: 0,
             # No namespace here binds __qualname__, which type.__new__ would
-            # check and take out.
+            # check and take out, nor one of the methods that it would wrap.
             '_class_check_declared_qualname': lambda namespace: 0,
-            '_class_drop_plain_qualname': lambda cls: None,
-            # Nor one of the methods that type.__new__ would wrap.
-            '_class_new_implicit_method': lambda cls, name, of_class: 0,
+            'py_class_settle_namespace': lambda cls: 0,
         })
         for file, prefixes, names in (
             ('py_protocol_runtime.py', (), {'py_dict_storage_slots'}),

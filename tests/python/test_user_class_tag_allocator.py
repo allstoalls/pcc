@@ -184,11 +184,32 @@ def test_exhausted_constructor_uses_actual_partial_owner_cleanup(allocation):
     assert counter.value == LIMIT + 1
 
 
-def test_class_dealloc_frees_the_owned_name():
+@pytest.mark.parametrize('renames', (0, 1, 3))
+def test_class_dealloc_frees_every_name_it_had(renames):
     memory = {1024 + abi.PYCLASSOBJECT_NAME_OFFSET: NAME}
+    sizes = {NAME: len('Example')}
+    blocks = [NAME]
     events = []
+
+    def malloc(size):
+        blocks.append(blocks[-1] + 4096)
+        return blocks[-1]
+
+    def mark(op, base, offset, value, order):
+        memory[base + offset] = memory.get(base + offset, 0) | value
+
     env = {name: value for name, value in vars(abi).items() if name.isupper()}
+    for node in ast.parse(CLASS_SOURCE.read_text()).body:
+        if isinstance(node, ast.Assign) and node.targets[0].id.startswith(('_KEEPS_QUALNAME', '_CLASS_NAMES_')):
+            env[node.targets[0].id] = node.value.value
     env.update(
+        malloc=malloc, strlen=sizes.__getitem__, memcpy=lambda target, source, size: sizes.__setitem__(target, size),
+        memset=lambda target, value, size: None, ptr_to_int=int,
+        load_i32=lambda base, offset: memory.get(base + offset, 0),
+        load_i64=lambda base, offset: memory[base + offset],
+        store_i64=lambda base, offset, value: memory.__setitem__(base + offset, value),
+        atomic_store_i64=lambda base, offset, value, order: memory.__setitem__(base + offset, value),
+        atomic_rmw_i32=mark, pcc_py_gc_minor_graph_lock=lambda: None, pcc_py_gc_minor_graph_unlock=lambda: None,
         null=lambda: 0, ptr_is_null=lambda value: value == 0,
         ptr_add=lambda value, offset: value + offset,
         load_ptr=lambda base, offset: memory.get(base + offset, 0),
@@ -201,8 +222,11 @@ def test_class_dealloc_frees_the_owned_name():
         _class_list_remove=lambda value: events.append(('unlist', value)),
         pcc_gc_free_object_memory=lambda value: events.append(('object', value)),
     )
-    _load(CLASS_SOURCE, ('py_class_dealloc',), env)
+    _load(CLASS_SOURCE, ('py_class_dealloc', '_class_names_free', '_class_names_store'), env)
+    for turn in range(renames):
+        # Names of 7, 8 and 9 bytes: the fields follow at 8, 16 and 16.
+        assert env['_class_names_store'](1024, 1, 7 + turn, 2, 5) == 0
     env['py_class_dealloc'](1024)
     assert events[0] == ('unlist', 1024)
-    assert events.count(('free', NAME)) == 1
+    assert sorted(address for event, address in events if event == 'free') == blocks
     assert events[-1] == ('object', 1024)
