@@ -12,3 +12,12 @@ false:8:even,odd true:5:even,odd
 3628800 me
 undefined object number undefined 6,7 undefined
 9 21 5
+7 { value: 7, writable: false, enumerable: false, configurable: true }
+9 other {
+  value: 'other',
+  writable: false,
+  enumerable: false,
+  configurable: true
+}
+[ 'length', 'name', 'prototype', 'extra' ] [ 'length', 'name' ] [ 'length', 'name', 'prototype', 'act', 'own' ] [ 'length', 'name', 'prototype', 'extra' ]
+undefined undefined {}

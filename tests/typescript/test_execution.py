@@ -290,6 +290,35 @@ def test_a_wrong_call_of_c_is_an_error_in_the_source(source):
 
 
 @native
+def test_the_context_goes_along_with_what_waits_for_a_promise(tmp_path):
+    """What the program sets while a function waits is not what the function finds afterwards."""
+    outcome = run("""
+import { context, setContext } from "pcc:system"
+const log: string[] = []
+const note = (place: string) => log.push(place + "=" + context())
+async function work(name: string) {
+  note(name + 1)
+  await null
+  note(name + 2)
+  setContext(name + "'s own")
+  await { then(done: (value: number) => void) { note(name + 3); Promise.resolve(1).then(done) } }
+  note(name + 4)
+}
+function within(value: string, action: () => any) { const before = setContext(value); const found = action(); setContext(before); return found }
+const both = Promise.all([within("A", () => work("a")), within("B", () => work("b"))])
+let open = (value: number) => {}
+const gate = new Promise<number>(resolve => { open = resolve })
+within("C", () => gate.then(() => note("then")))
+within("D", () => open(1))
+setContext("main")
+both.then(() => { note("all"); console.log(log.join(" ")) })
+""", tmp_path)
+    assert outcome.errors == ""
+    assert outcome.output == (
+        "a1=A b1=B a2=A b2=B then=C a3=a's own b3=b's own a4=a's own b4=b's own all=main\n")
+
+
+@native
 @pytest.mark.parametrize("collection, status", [("WeakMap", 0), ("Map", 99)])
 def test_an_entry_of_a_weak_map_ends_with_its_key(tmp_path, monkeypatch, collection, status):
     """The memory of the observer is too small for all of these entries at once. That of the runtime is not."""

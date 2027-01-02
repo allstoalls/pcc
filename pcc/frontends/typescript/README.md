@@ -136,7 +136,8 @@ A program does what the same text does as a module in Node.js 22, and `console.l
   takes the name and the kinds of the parameters and the result as texts, and the values. Typed arrays pass the
   address of their bytes, a text that of its units, and `textOf` makes a text of units. `inspect`
   and `format` give the texts of `console.log`. `runJobs` runs the jobs of promises, and `atEnd` gives a function that runs after the last
-  statement, for example an event loop. `runtime_system.py` describes the module.
+  statement, for example an event loop. `setContext` sets a value that goes along with async functions and the
+  callbacks of promises, and `context` reads it. `runtime_system.py` describes the module.
 - **Weak collections**: `WeakMap` and `WeakSet`. Each entry is kept in its key, so it ends with the key. Keys are
   objects, arrays, functions and classes; a symbol, `Map`, `Set` or promise as a key is refused (`weak-key`).
 - **Dates**: the class `Date` in the time zone of the system. `Date.parse` reads the format of the specification and

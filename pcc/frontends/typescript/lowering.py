@@ -92,7 +92,7 @@ class ProgramTerms:
             elif name in ("symbol_registry", "end_calls"):
                 self.library.append((name, self.call("new_list")))
             elif name == "job_queue":
-                self.library.append((name, Make(TUPLE, (self.call("new_list"), Int(0), self.call("new_list")))))
+                self.library.append((name, Make(TUPLE, (self.call("new_list"), Int(0), self.call("new_list"), UNDEFINED))))
             elif name not in runtime.GENERATED:
                 self.pending.append(name)
 

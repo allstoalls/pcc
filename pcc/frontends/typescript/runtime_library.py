@@ -176,7 +176,11 @@ function visit_own(value, kind) {
     if (kind === 3) append(found, "length")
   }
   const callable = tag === FUNCTION || tag === CLASS
-  if (kind === 3 && callable) unsupported("builtin: Object.getOwnPropertyNames of a function")
+  if (kind === 3 && callable) {
+    append(found, "length")
+    append(found, "name")
+    if (own_property(value, $key("prototype")) !== MISSING) append(found, "prototype")
+  }
   const object = tag === OBJECT ? value : tag === ARRAY ? value[2] : callable ? value[3] : undefined
   if (object === undefined) return found
   let i = 0
@@ -185,7 +189,8 @@ function visit_own(value, kind) {
     const entry = object[1][i * 2 + 1]
     if (key === NAME && kind === 3 && tag === OBJECT) append(found, "constructor")
     const linked = key === constructor_key && own_entry(object, NAME) !== MISSING
-    if (is_name(key) && (kind === 3 ? !linked : enumerable(object, entry)))
+    const first = kind === 3 && callable && (key === $key("length") || key === $key("name") || key === $key("prototype"))
+    if (is_name(key) && (kind === 3 ? !linked && !first : enumerable(object, entry)))
       append(found, visited(key, kind === 0 || kind === 3 ? undefined : property_get_plain(entry, value), kind))
     i = i + 1
   }
@@ -517,7 +522,7 @@ function holder_of(target, key) {
     if (target[2] === undefined) target[2] = new_object(null)
     return target[2]
   }
-  if (!is_function_object(target) || key === $key("length") || $is(target, CLASS) && key === $key("prototype"))
+  if (!is_function_object(target) || $is(target, CLASS) && key === $key("prototype"))
     unsupported("builtin: Object.defineProperty of this kind of object")
   if (key === $key("prototype")) function_prototype(target)
   return properties_of(target)
@@ -548,7 +553,9 @@ function define_described(target, key, descriptor) {
   if (!is_object(descriptor)) type_error(concat("Property description must be an object: ", to_text(descriptor)))
   const holder = holder_of(target, key)
   const entry = own_entry(holder, key)
-  const old = entry === MISSING ? 13 : entry_flags(holder, entry)
+  let old = entry === MISSING ? 13 : entry_flags(holder, entry)
+  // The name and the length that a function has from its declaration can be replaced.
+  if (entry === MISSING && is_function_object(target) && (key === $key("name") || key === $key("length"))) old = 5
   const accessor = describes(descriptor, $key("get")) || describes(descriptor, $key("set"))
   const plain = describes(descriptor, $key("value")) || describes(descriptor, $key("writable"))
   if (accessor && plain)

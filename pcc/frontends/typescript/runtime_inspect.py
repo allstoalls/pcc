@@ -61,12 +61,12 @@ function is_format(unit) {
 
 function formatted(unit, value) {
   if (unit === 99) return ""
-  if (unit === 79) return inspect(value, 2)
+  if (unit === 79 || unit === 111 && !is_object(value)) return inspect(value, 2)
   if (unit === 100) return number_shown(is_symbol(value) ? NAN : to_number(value))
   if (unit === 105) return number_shown(is_symbol(value) ? NAN : global_parse_int(undefined, value, undefined))
   if (unit === 102) return number_shown(is_symbol(value) ? NAN : global_parse_float(undefined, value))
   if (unit === 106) return to_text(json_stringify(undefined, value, undefined, undefined))
-  if (unit !== 115) unsupported("console-format: the format %o in console.log")
+  if (unit !== 115) unsupported("console-format: the format %o of an object in console.log")
   if ($is_text(value)) return value
   if ($is(value, OBJECT)) if (own_text(value)) return to_text(value)
   return is_function_object(value) ? to_text(value) : inspect(value, 0)

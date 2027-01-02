@@ -78,7 +78,7 @@ function async_go(state, code, sent) {
 
 function async_wait(value, state, code) {
   return add_reaction(promise_from(value),
-    $make(TUPLE, 0, new_promise(), async_resume(state, code, 1), async_resume(state, code, 2)))
+    $make(TUPLE, 0, new_promise(), async_resume(state, code, 1), async_resume(state, code, 2), job_queue[3]))
 }
 
 function async_resume(state, code, how) {

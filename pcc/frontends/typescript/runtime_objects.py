@@ -249,6 +249,7 @@ function function_get(value, key, self) {
       if (key === $key("prototype")) if (function_constructs(holder[2] / 256)) return function_prototype(holder)
       const above = others === undefined ? null : others[0]
       if (above === null) {
+        if (key === $key("prototype")) return undefined
         if (key === constructor_key) if (!text_equal(function_kind(holder[2] / 256), "Function"))
           unsupported("builtin: the constructor of async functions and generators")
         return function_member(key)
@@ -595,7 +596,8 @@ function properties_of(value) {
 }
 
 function function_set(value, key, element) {
-  if (key === $key("name") || key === $key("length")) read_only(key, value)
+  if (key === $key("name") || key === $key("length"))
+    if (value[3] === undefined || own_entry(value[3], key) === MISSING) read_only(key, value)
   if (key === $key("__proto__")) return literal_prototype(value, element)
   if (key === $key("prototype")) {
     if ($is(value, CLASS)) read_only(key, value)

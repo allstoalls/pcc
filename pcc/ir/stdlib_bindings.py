@@ -81,6 +81,10 @@ def _providers():
     for name in ("request", "response"):
         add("freestanding_http1", "pcc_http1_" + name, span + writable, "i64", "negative for bad input")
     add("freestanding_http1", "pcc_http1_chunk", span + ("mutable_bytes",), "i64", "negative for bad input")
+    add("freestanding_platform_files", "pcc_platform_path_status", ("borrowed_bytes", "i64", "mutable_bytes"), "i64",
+        "the negative number of an error of the system")
+    add("freestanding_platform_files", "pcc_platform_file_status", ("i64", "mutable_bytes"), "i64",
+        "the negative number of an error of the system")
     for name in ("encode", "decode"):
         add("freestanding_uri", "pcc_percent_" + name, ("mutable_bytes",) + span + ("i64",), "i64")
     add("freestanding_uri", "pcc_path_normalize", ("mutable_bytes",) + span + ("i64", "i64"), "i64")

@@ -11,7 +11,7 @@ from .modules import AMBIGUOUS, File, Required, missing_export
 from .tree import UNDEFINED, Binding, Constant, Name
 
 SYSTEM = "pcc:system"  # The module for functions of the system. `runtime_system.py` describes it.
-SYSTEM_NAMES = ("call", "textOf", "argumentBytes", "inspect", "format", "runJobs", "atEnd", "platform", "arch")
+SYSTEM_NAMES = ("call", "textOf", "argumentBytes", "inspect", "format", "runJobs", "atEnd", "context", "setContext", "platform", "arch")
 
 ERASED = ("as", "satisfies", "non_null", "instantiation", "parenthesized")
 LEXICAL = ("let", "const", "class", "parameter", "enum")
@@ -143,7 +143,7 @@ class NameResolver:
             raise missing_export(binding.position, SYSTEM, name)
         if assigned:
             raise unsupported(position, "import-assignment", "an assignment to an import")
-        self.promises = self.promises or name in ("runJobs", "atEnd")
+        self.promises = self.promises or name in ("runJobs", "atEnd", "context", "setContext")
         return tree.GlobalName(position, f"{SYSTEM}.{name}")
 
     def load_call(self, file, position):

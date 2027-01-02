@@ -6,16 +6,20 @@ The state is 0 while nothing is known, 1 with a value and 2 with an error. The
 reactions are a list until the promise settles. `handled` is 1 once anything
 waits for it.
 
-A reaction is a TUPLE of a kind and three fields:
+A reaction is a TUPLE of a kind, three fields and the context in which it was made:
 
     0  target, f, g            what `then` was given; `target` is the promise that it returned
     1  promise, code           an async function that goes on with `code` and then settles `promise`
     2  collector, index        one element of `Promise.all` and its relatives
 
 The global `job_queue` is a TUPLE of the list of jobs, the place of the first
-one and the promises that failed while nothing waited for them. A job is a
-TUPLE too: a reaction, the state and the value that it reacts to, or UNREADY,
-a promise, an object and its method `then`, which the promise follows.
+one, the promises that failed while nothing waited for them, and the context.
+A job is a TUPLE too: a reaction, the state and the value that it reacts to,
+or UNREADY, a promise, an object and its method `then`, which the promise
+follows, and the context.
+
+The context is a value of the program. Each job runs with the one that its
+reaction was made in, so it goes along with an async function.
 """
 
 SOURCE = r'''
@@ -35,6 +39,7 @@ function add_job(job) {
 function run_jobs() {
   // What the program does after its last statement.
   const list = job_queue[0]
+  const context = job_queue[3]
   while (job_queue[1] < list[1]) {
     const at = job_queue[1]
     const job = list[0][at]
@@ -44,9 +49,15 @@ function run_jobs() {
       job_queue[1] = 0
       list[1] = 0
     } else if (at >= 1000 && at * 2 > list[1]) drop_jobs(list, at + 1)
-    if (job[0] === UNREADY) follow_object(job[1], job[2], job[3])
-    else react(job[0], job[1], job[2])
+    if (job[0] === UNREADY) {
+      job_queue[3] = job[4]
+      follow_object(job[1], job[2], job[3])
+    } else {
+      job_queue[3] = job[0][4]
+      react(job[0], job[1], job[2])
+    }
   }
+  job_queue[3] = context
   const failed = job_queue[2]
   for (let i = 0; i < failed[1]; i++) if (!failed[0][i][3]) uncaught(failed[0][i][1])
   failed[0] = $new_array(4, HOLE)
@@ -89,7 +100,7 @@ function resolve_promise(promise, value) {
   // Settle the promise with a value, or let it follow an object that has a method `then`.
   if ($is(value, PROMISE)) {
     if ($identical(value, promise)) return fail_with_cycle(promise)
-    return add_job($make(TUPLE, UNREADY, promise, value, undefined))
+    return add_job($make(TUPLE, UNREADY, promise, value, undefined, job_queue[3]))
   }
   if (!is_object(value)) return settle(promise, 1, value)
   let then = undefined
@@ -99,7 +110,7 @@ function resolve_promise(promise, value) {
     return settle(promise, 2, error)
   }
   if (!$is(then, FUNCTION)) return settle(promise, 1, value)
-  return add_job($make(TUPLE, UNREADY, promise, value, then))
+  return add_job($make(TUPLE, UNREADY, promise, value, then, job_queue[3]))
 }
 
 function fail_with_cycle(promise) {
@@ -112,7 +123,7 @@ function fail_with_cycle(promise) {
 }
 
 function follow_object(promise, object, then) {
-  if (then === undefined) return add_reaction(object, $make(TUPLE, 0, promise, undefined, undefined))
+  if (then === undefined) return add_reaction(object, $make(TUPLE, 0, promise, undefined, undefined, job_queue[3]))
   const once = $make(CELL, 0)
   try {
     call2(then, object, resolver(promise, once), rejecter(promise, once))
@@ -181,7 +192,7 @@ function async_step(promise, code, sent) {
     return settle(promise, 2, error)
   }
   if ($is(step, FINISHED)) return resolve_promise(promise, step[0])
-  const later = $make(TUPLE, 1, promise, step[1], undefined)
+  const later = $make(TUPLE, 1, promise, step[1], undefined, job_queue[3])
   return add_reaction(promise_from(step[0]), later)
 }
 
@@ -208,7 +219,7 @@ function need_promise(value, name) {
 function promise_then(self, f, g) {
   need_promise(self, "then")
   const target = new_promise()
-  add_reaction(self, $make(TUPLE, 0, target, f, g))
+  add_reaction(self, $make(TUPLE, 0, target, f, g, job_queue[3]))
   return target
 }
 
@@ -279,7 +290,7 @@ function collected(source, mode) {
       const part = promise_from(next_item(items, i))
       append(parts, undefined)
       collector[3] = collector[3] + 1
-      add_reaction(part, $make(TUPLE, 2, collector, i, undefined))
+      add_reaction(part, $make(TUPLE, 2, collector, i, undefined, job_queue[3]))
       i = i + 1
     }
   } catch (error) {

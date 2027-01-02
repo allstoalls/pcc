@@ -56,4 +56,15 @@ function self() { return typeof this }
 const object = { n: 5, method() { return [1, 2].map(x => x + this.n).join() }, self, arrow: () => typeof this }
 console.log(self(), object.self(), self.call(1), object.arrow(), object.method(), (0, object.self)())
 console.log(Math.max.apply(null, [3, 9, 4]), many.bind(null, 1, 2, 3)(4, 5, 6), many.bind(null, 1).length)
+function counted(a, b) {}
+Object.defineProperty(counted, "length", { value: 7 })
+console.log(counted.length, Object.getOwnPropertyDescriptor(counted, "length"))
+Object.defineProperty(counted, "length", { value: 8, writable: true })
+counted.length = 9
+Object.defineProperty(counted, "name", { value: "other" })
+console.log(counted.length, counted.name, Object.getOwnPropertyDescriptor(counted, "name"))
+class Named { static own = 1; static act() {} }
+counted.extra = 1
+console.log(Object.getOwnPropertyNames(counted), Object.getOwnPropertyNames(() => 1), Object.getOwnPropertyNames(Named), Reflect.ownKeys(counted))
+console.log((() => 1).prototype, ({ method() {} }).method.prototype, counted.prototype)
 export {}

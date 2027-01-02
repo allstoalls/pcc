@@ -9,6 +9,8 @@
     runJobs()                                   run what waits for promises that are settled
     atEnd(f)                                    call `f` once the statements of the program and their jobs are done,
                                                 or after the statements alone if its first file is CommonJS
+    context(), setContext(value)                a value that what waits for a promise, such as the rest of an async function,
+                                                finds again when it runs; `setContext` returns the one before
     platform, arch                              the target, with the names that Node.js gives them
 
 The parameters are kinds with commas between them: `i8` to `i64` and `u8` to `u32` for whole numbers, `f32`, `f64`,
@@ -20,6 +22,16 @@ functions `pcc_units_*` of the runtime turn it into others. What follows `...` i
 SOURCE = r'''
 function system_run_jobs(self) {
   return run_jobs()
+}
+
+function system_context(self) {
+  return job_queue[3]
+}
+
+function system_set_context(self, value) {
+  const before = job_queue[3]
+  job_queue[3] = value
+  return before
 }
 
 function system_at_end(self, f) {

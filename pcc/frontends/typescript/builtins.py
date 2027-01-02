@@ -86,6 +86,8 @@ FUNCTIONS["pcc:system.format"] = ("format_text", PACKED, "string")
 FUNCTIONS["pcc:system.stylize"] = ("plain_style", 1, "string")
 FUNCTIONS["pcc:system.runJobs"] = ("system_run_jobs", 0, None)
 FUNCTIONS["pcc:system.atEnd"] = ("system_at_end", 1, None)
+FUNCTIONS["pcc:system.context"] = ("system_context", 0, None)
+FUNCTIONS["pcc:system.setContext"] = ("system_set_context", 1, None)
 FUNCTIONS.update({
     "Promise.resolve": ("promise_resolve", 1, None), "Promise.reject": ("promise_reject", 1, None),
     "Promise.all": ("promise_all", 1, None), "Promise.allSettled": ("promise_all_settled", 1, None),
