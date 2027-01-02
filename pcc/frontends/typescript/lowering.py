@@ -40,7 +40,7 @@ class ProgramTerms:
         self.codes = {}        # Binding of a known function inside of another -> the term that names its code
         self.names = {}        # Binding at the top of the module -> the name of its global
         self.keys = {}         # name of a property -> its number
-        self.iterates = False  # The program mentions `Symbol.iterator`.
+        self.symbols = set()   # Numbers of the symbols of the language that the program mentions.
         self.infos = {}        # (name, length, kind) of a function -> its number
         self.privates = {}     # number of a private name -> its spelling
         self.definitions = []  # Of the module being lowered.
@@ -82,6 +82,8 @@ class ProgramTerms:
                 self.library.append((name, Make(CELL, (Int(0),))))
             elif name == "global_object":
                 self.library.append((name, self.call("new_object", OBJECT_PROTOTYPE)))
+            elif name == "symbol_registry":
+                self.library.append((name, self.call("new_list")))
             elif name == "job_queue":
                 self.library.append((name, Make(TUPLE, (self.call("new_list"), Int(0), self.call("new_list")))))
             elif name not in runtime.GENERATED:
@@ -170,7 +172,10 @@ class ProgramTerms:
                     if member in members:
                         path = f"{builtins.PROTOTYPES[kind]}.prototype.{member}"
                         cases.append((("special", KEY, self.keys[member]), Global(self.library_function(path))))
-                if self.iterates and kind in builtins.ITERATION:
+                if kind == "function" and 2 in self.symbols:
+                    path = self.library_function("Function.prototype.[Symbol.hasInstance]")
+                    cases.append((("special", SYMBOL, 2), Global(path)))
+                if 0 in self.symbols and kind in builtins.ITERATION:
                     path = self.library_function(builtins.ITERATION[kind])
                     cases.append((("special", SYMBOL, 0), Global(path)))
             # The other names that JavaScript defines here must not look undefined.

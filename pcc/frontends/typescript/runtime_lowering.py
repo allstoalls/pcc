@@ -25,7 +25,8 @@ OPERATORS = {
 }
 LAYOUT = {name: Int(getattr(blocks, name)) for name in (
     "CELL", "OBJECT", "ARRAY", "FUNCTION", "CLASS", "PROPERTY", "MAP", "ITERATOR", "PACKED", "KEY", "SYMBOL",
-    "PRIVATE", "SAFE", "SUSPENDED", "FINISHED", "THROWN", "RETURNED", "TUPLE", "PROMISE")}
+    "PRIVATE", "SAFE", "SUSPENDED", "FINISHED", "THROWN", "RETURNED", "TUPLE", "PROMISE",
+    "NAMED")}
 LAYOUT.update({name: getattr(blocks, name) for name in ("UNREADY", "OBJECT_PROTOTYPE", "MISSING", "HOLE", "NAME")})
 LAYOUT.update(TEXT=Int(-2), FLOAT=Int(-3), NAN=Float(float("nan")), INFINITY=Float(float("inf")),
               MINUS_INFINITY=Float(float("-inf")), MINUS_ZERO=Float(-0.0))
@@ -208,6 +209,10 @@ class RuntimeLowering(FrameLowering):
     def special_catches(self, arguments):
         """Whether the program can handle errors. If not, one ends it at once."""
         return Value(Int(1 if self.program.catches else 0))
+
+    def special_mentions(self, arguments):
+        """Whether the program has this symbol of the language, so that its objects can have such a property."""
+        return Value(Int(1 if int(arguments[0].value) in self.program.symbols else 0))
 
     def special_info(self, arguments):
         """`$info(name, length)` of a function that a routine makes."""

@@ -358,7 +358,7 @@ function iterate_keys(source) {
     while ($is(holder, OBJECT)) {
       for (let i = 0; i < holder[2]; i++) {
         const key = holder[1][i * 2]
-        if ($special_kind(key) < SYMBOL && enumerable(holder, holder[1][i * 2 + 1])) {
+        if (is_name(key) && enumerable(holder, holder[1][i * 2 + 1])) {
           const name = key_name(key)
           if (own_entry(source, key) === MISSING && !includes_text(found, name)) append(found, name)
         }

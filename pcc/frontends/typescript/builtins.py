@@ -14,7 +14,9 @@ VALUES = {
     "Math.SQRT2": 1.4142135623730951, "Math.SQRT1_2": 0.7071067811865476,
 }
 
-SYMBOLS = {"Symbol.iterator": 0}  # path -> number of the constant
+# path -> number of the constant
+SYMBOLS = {"Symbol.iterator": 0, "Symbol.asyncIterator": 1, "Symbol.hasInstance": 2, "Symbol.toPrimitive": 3,
+           "Symbol.toStringTag": 4}
 # What each kind of value has under `Symbol.iterator`.
 ITERATION = {"array": "Array.prototype.values", "text": "String.prototype.[Symbol.iterator]",
              "map": "Map.prototype.entries", "set": "Set.prototype.values",
@@ -57,6 +59,9 @@ FUNCTIONS = {
     "Object.getOwnPropertyDescriptor": ("object_own_descriptor", 2, None),
     "Object.getOwnPropertyDescriptors": ("object_own_descriptors", 1, None),
     "Object.setPrototypeOf": ("object_set_prototype_of", 2, None),
+    "Object.getOwnPropertySymbols": ("object_symbols", 1, None),
+    "Symbol": ("global_symbol", 1, None), "Symbol.for": ("symbol_for", 1, None),
+    "Symbol.keyFor": ("symbol_key_for", 1, None),
     "JSON.stringify": ("json_stringify", 3, None), "JSON.parse": ("json_parse", 2, None),
     "console.log": ("console_log", PACKED, "undefined"), "console.info": ("console_log", PACKED, "undefined"),
     "console.debug": ("console_log", PACKED, "undefined"), "console.error": ("console_error", PACKED, "undefined"),
@@ -112,7 +117,7 @@ SET_METHODS["add"] = ("set_add", 1, 1)
 
 PROTOTYPES = {"array": "Array", "text": "String", "number": "Number", "boolean": "Boolean", "object": "Object",
               "function": "Function", "map": "Map", "set": "Set", "iterator": "Iterator",
-              "generator": "Generator", "promise": "Promise"}
+              "generator": "Generator", "promise": "Promise", "symbol": "Symbol"}
 MEMBERS = {
     "array": {**OBJECT_METHODS, **ARRAY_METHODS}, "text": {**OBJECT_METHODS, **TEXT_METHODS},
     "number": {**OBJECT_METHODS, "toString": ("number_to_text", 1, 1), "valueOf": ("number_value_of", 0, 0),
@@ -127,6 +132,7 @@ MEMBERS = {
                   "throw": ("generator_throw", 1, 1)},
     "promise": {**OBJECT_METHODS, "then": ("promise_then", 2, 2), "catch": ("promise_catch", 1, 1),
                 "finally": ("promise_finally", 1, 1)},
+    "symbol": {**OBJECT_METHODS, "toString": ("symbol_to_text", 0, 0), "valueOf": ("symbol_value_of", 0, 0)},
 }
 
 # The names that JavaScript defines on each prototype, with those that only V8 or old programs use.
@@ -151,11 +157,12 @@ symmetricDifference isSubsetOf isSupersetOf isDisjointFrom""".split(),
 find return""".split(),
 }
 STANDARD_MEMBERS["promise"] = OBJECT_NAMES + ["then", "catch", "finally"]
+STANDARD_MEMBERS["symbol"] = OBJECT_NAMES + ["description"]
 STANDARD_MEMBERS["generator"] = STANDARD_MEMBERS["iterator"] + ["throw"]
 
 # Methods that no object of the runtime has. A program that uses one must define it itself.
 MISSING_MEMBERS = frozenset(name for kind, names in STANDARD_MEMBERS.items() for name in names) - frozenset(
-    name for members in MEMBERS.values() for name in members) - {"constructor", "prototype", "size", "return"}
+    name for members in MEMBERS.values() for name in members) - {"constructor", "prototype", "size", "return", "description"}
 
 CLASSES = ("Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "EvalError", "URIError", "AggregateError",
            "RegExp")
@@ -181,6 +188,8 @@ KNOWN = NAMESPACES + CLASSES + ("parseInt", "parseFloat", "isNaN", "isFinite", "
 
 def function(path):
     """(routine, how it takes its arguments, `length`) of a function, or of a method as Array.prototype.map, or None."""
+    if path == "Function.prototype.[Symbol.hasInstance]":
+        return "ordinary_instance", 1, 1
     if path in ITERATION.values() and path.endswith("]"):
         return "text_iterator" if path.startswith("String") else "iterator_self", 0, 0
     names = path.split(".")

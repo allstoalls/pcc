@@ -169,7 +169,7 @@ class CallLowering(ExpressionLowering):
         if path in builtins.VALUES:
             return number_of(builtins.VALUES[path])
         if path in builtins.SYMBOLS:
-            self.program.iterates = True
+            self.program.symbols.add(builtins.SYMBOLS[path])
             return Value(Special(SYMBOL, builtins.SYMBOLS[path]))
         return Value(Global(self.program.library_function(path)))
 

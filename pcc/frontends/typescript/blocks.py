@@ -20,6 +20,7 @@ NAME = Special(PRIVATE, 0)  # In a prototype, the name of its class.
 
 CELL, OBJECT, ARRAY, FUNCTION, CLASS, PROPERTY, MAP, ITERATOR = range(1, 9)
 SUSPENDED, FINISHED, PROMISE = 10, 11, 12  # The first two are one step of a generator or an async function.
+NAMED = 13  # A symbol that the program makes: its description. Those of the language are constants.
 TUPLE, RETURNED, THROWN, LEFT = 20, 21, 22, 23  # What a loop or `try` gives back; LEFT and up name jumps out of it.
 
 PACKED = -1  # The kind of a function that takes its arguments in one array.

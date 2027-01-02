@@ -101,16 +101,16 @@ function index_of_text(text) {
 function to_key(value) {
   if ($is_integer(value) && $below(value, 4294967295)) return value
   if ($is_text(value)) return key_of_text(value)
-  if ($special_kind(value) === SYMBOL) return value
+  if (is_symbol(value)) return value
   const found = to_primitive(value, 1)
-  if ($special_kind(found) === SYMBOL) return found
+  if (is_symbol(found)) return found
   return key_of_text(to_text(found))
 }
 
 function key_name(key) {
   if ($is_integer(key)) return integer_text(key)
   if ($is_text(key)) return key
-  if ($special_kind(key) === SYMBOL) return symbol_name(key)
+  if (is_symbol(key)) return symbol_name(key)
   return key_text($special_payload(key))
 }
 
@@ -119,7 +119,25 @@ function symbol_name(symbol) {
 }
 
 function symbol_text(symbol) {
-  return "Symbol.iterator"
+  const found = symbol_description(symbol)
+  return found === undefined ? "" : found
+}
+
+function symbol_description(symbol) {
+  if ($is(symbol, NAMED)) return symbol[0]
+  if (symbol === $symbol(0)) return "Symbol.iterator"
+  if (symbol === $symbol(1)) return "Symbol.asyncIterator"
+  if (symbol === $symbol(2)) return "Symbol.hasInstance"
+  return symbol === $symbol(3) ? "Symbol.toPrimitive" : "Symbol.toStringTag"
+}
+
+function is_symbol(value) {
+  return $special_kind(value) === SYMBOL || $is(value, NAMED)
+}
+
+function is_name(key) {
+  // Whether the key of a property is a text, and neither a symbol nor private.
+  return $special_kind(key) < SYMBOL && !$is(key, NAMED)
 }
 
 function get(value, key) {
@@ -133,7 +151,7 @@ function get(value, key) {
   if (tag === PROMISE) return promise_member(key)
   if (value === undefined || value === null)
     type_error(join4("Cannot read properties of ", to_text(value), " (reading '", concat(key_name(key), "')")))
-  if ($special_kind(value) === SYMBOL) return object_member(key)
+  if (is_symbol(value)) return key === $key("description") ? symbol_description(value) : symbol_member(key)
   return value === true || value === false ? boolean_member(key) : number_member(key)
 }
 
@@ -523,7 +541,8 @@ function define_hidden(target, key, value) {
 function name_function(f, key) {
   const others = properties_of(f)
   if (own_entry(others, $key("name")) !== MISSING) return undefined
-  const name = $special_kind(key) === SYMBOL ? join4("[", symbol_text(key), "]", "") : key_name(key)
+  const name = !is_symbol(key) ? key_name(key) : symbol_description(key) === undefined ? "" :
+    join4("[", symbol_text(key), "]", "")
   if ($is(f, CLASS)) rename_class(f, name)
   return define_hidden(others, $key("name"), name)
 }

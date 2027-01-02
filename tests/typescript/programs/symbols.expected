@@ -1,0 +1,29 @@
+Symbol(a) Symbol() symbol false true true shared undefined a undefined Symbol(a) Symbol(a)
+{
+  plain: 2,
+  [Symbol(a)]: 1,
+  [Symbol(a)]: 3,
+  [Symbol()]: [Function (anonymous)],
+  [Symbol(shared)]: [Getter]
+} 1 3 4 5 [ 'plain' ] [ Symbol(a), Symbol(a), Symbol(), Symbol(shared) ] {"plain":2} true false
+true {
+  plain: 2,
+  [Symbol(a)]: 1,
+  [Symbol(a)]: 3,
+  [Symbol()]: [Function (anonymous)],
+  [Symbol(shared)]: 5
+} 3 true undefined [null] {}
+plain
+5 $5 default 10 true Money [Money!] { amount: 5 } [object Money!] true
+true false
+true [object Object] [object Symbol] [object AsyncFunction] [object GeneratorFunction]
+Object [Module] {} { x: 1, [Symbol(Symbol.toStringTag)]: 'own' } Object [T] { y: 1 }
+1 2 undefined 3 1 true 2
+TypeError: Cannot convert a Symbol value to a string
+TypeError: Cannot convert a Symbol value to a string
+TypeError: Cannot convert a Symbol value to a number
+TypeError: x is not a symbol
+TypeError: Cannot convert a Symbol value to a number
+yes false true [ Symbol(a), Symbol() ] { s: Symbol(a) } function Symbol(Symbol.asyncIterator)
+inherited true false
+1 { z: 3, [Symbol(a)]: 2 } 2

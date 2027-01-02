@@ -106,6 +106,8 @@ A program does what the same text does as a module in Node.js 22, and `console.l
   `"node:*": ["./library/*.ts"]`, which also serves `require("http")`. Such a module gives `require` the value of
   its export `"module.exports"`. If the project has a source for `node:globals`, that runs before all others, and what
   it assigns to members of `globalThis`, for example `globalThis.setTimeout = ...`, every file sees by name.
+- **Symbols**: `Symbol()`, `Symbol.for`, `keyFor` and `description`, symbols as keys everywhere, and the symbols
+  `iterator`, `hasInstance`, `toPrimitive` and `toStringTag` with their effect. `asyncIterator` is only a key.
 - **The global object**: `globalThis` as a value, names that the program gives it, and `ReferenceError` for names that
   nobody has. A name that Node defines and nobody supplies is refused, so it never looks `undefined`.
 - **Regular expressions** with `test`, `exec` and `lastIndex` support literal characters, classes, anchors,

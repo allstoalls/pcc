@@ -17,7 +17,7 @@ function type_name(value) {
   if ($is_text(value)) return "string"
   if (value === undefined) return "undefined"
   if (value === true || value === false) return "boolean"
-  if ($special_kind(value) === SYMBOL) return "symbol"
+  if (is_symbol(value)) return "symbol"
   const tag = $tag_of(value)
   return tag === FUNCTION || tag === CLASS ? "function" : "object"
 }
@@ -51,7 +51,7 @@ function to_number(value) {
   if (value === undefined) return NAN
   if (value === null || value === false) return 0
   if (value === true) return 1
-  if ($special_kind(value) === SYMBOL) type_error("Cannot convert a Symbol value to a number")
+  if (is_symbol(value)) type_error("Cannot convert a Symbol value to a number")
   return to_number(to_primitive(value, 0))
 }
 
@@ -63,15 +63,24 @@ function to_text(value) {
   if (value === null) return "null"
   if (value === true) return "true"
   if (value === false) return "false"
-  if ($special_kind(value) === SYMBOL) type_error("Cannot convert a Symbol value to a string")
+  if (is_symbol(value)) type_error("Cannot convert a Symbol value to a string")
   return to_text(to_primitive(value, 1))
 }
 
 function to_primitive(value, text_first) {
+  // `text_first` is 1 for a text, 0 for a number, 2 if either will do.
   if (!is_object(value)) return value
-  const first = primitive_by(value, text_first ? $key("toString") : $key("valueOf"))
+  if ($mentions(3)) {
+    const method = get(value, $symbol(3))
+    if (!is_nothing(method)) {
+      const made = call1(method, value, text_first === 1 ? "string" : text_first === 0 ? "number" : "default")
+      if (is_object(made)) type_error("Cannot convert object to primitive value")
+      return made
+    }
+  }
+  const first = primitive_by(value, text_first === 1 ? $key("toString") : $key("valueOf"))
   if (first !== MISSING) return first
-  const second = primitive_by(value, text_first ? $key("valueOf") : $key("toString"))
+  const second = primitive_by(value, text_first === 1 ? $key("valueOf") : $key("toString"))
   if (second === MISSING) type_error("Cannot convert object to primitive value")
   return second
 }
@@ -86,8 +95,8 @@ function primitive_by(value, key) {
 function add(a, b) {
   if ($is_integer(a) && $is_integer(b)) return from_integer(a + b)
   if ($is_text(a) && $is_text(b)) return concat(a, b)
-  const left = to_primitive(a, 0)
-  const right = to_primitive(b, 0)
+  const left = to_primitive(a, 2)
+  const right = to_primitive(b, 2)
   if ($is_text(left) || $is_text(right)) return concat(to_text(left), to_text(right))
   return add_numbers(to_number(left), to_number(right))
 }
@@ -323,10 +332,10 @@ function loosely_equal(a, b) {
   const left = is_object(a)
   const right = is_object(b)
   if (left && right) return $identical(a, b)
-  if (left) return loosely_equal(to_primitive(a, 0), b)
-  if (right) return loosely_equal(a, to_primitive(b, 0))
+  if (left) return loosely_equal(to_primitive(a, 2), b)
+  if (right) return loosely_equal(a, to_primitive(b, 2))
   if ($is_text(a) && $is_text(b)) return text_equal(a, b)
-  if ($special_kind(a) === SYMBOL || $special_kind(b) === SYMBOL) return a === b
+  if (is_symbol(a) || is_symbol(b)) return $identical(a, b)
   return strictly_equal(to_number(a), to_number(b))
 }
 

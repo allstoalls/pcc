@@ -6,7 +6,7 @@ A routine for a method or function of the standard library takes `this` first.
 SOURCE = r'''
 function global_string(self, values) {
   if (values.length === 0) return ""
-  if ($special_kind(values[0]) === SYMBOL) return symbol_name(values[0])
+  if (is_symbol(values[0])) return symbol_name(values[0])
   return to_text(values[0])
 }
 
@@ -178,7 +178,7 @@ function visit_own(value, kind) {
     const entry = object[1][i * 2 + 1]
     if (key === NAME && kind === 3 && tag === OBJECT) append(found, "constructor")
     const linked = key === constructor_key && own_entry(object, NAME) !== MISSING
-    if ($special_kind(key) < SYMBOL && (kind === 3 ? !linked : enumerable(object, entry)))
+    if (is_name(key) && (kind === 3 ? !linked : enumerable(object, entry)))
       append(found, visited(key, kind === 0 || kind === 3 ? undefined : property_get_plain(entry, value), kind))
     i = i + 1
   }
@@ -211,7 +211,17 @@ function assign_all(target, source) {
   if (!is_object(source) && !$is_text(source)) return undefined
   const pairs = visit_own(source, 2)
   for (let i = 0; i < pairs[1]; i++) define(target, key_of_text(pairs[0][i][0][0]), pairs[0][i][0][1])
+  const symbols = shown_symbols(source)
+  for (let i = 0; i < symbols[1]; i++) define(target, symbols[0][i], get(source, symbols[0][i]))
   return undefined
+}
+
+function shown_symbols(source) {
+  // The symbols of the enumerable own properties.
+  const found = new_list()
+  const symbols = object_symbols(undefined, source)
+  for (let i = 0; i < symbols[1]; i++) if (shows(source, symbols[0][i])) append(found, symbols[0][i])
+  return found
 }
 
 function object_rest(source, taken) {
@@ -232,6 +242,8 @@ function object_assign(self, values) {
         const key = key_of_text(names[0][k])
         set(target, key, get(source, key))
       }
+      const symbols = shown_symbols(source)
+      for (let k = 0; k < symbols[1]; k++) set(target, symbols[0][k], get(source, symbols[0][k]))
     }
   }
   return target
@@ -331,6 +343,51 @@ function object_define_properties(self, target, descriptors) {
   return target
 }
 
+function object_symbols(self, value) {
+  const found = new_list()
+  const keys = own_keys(value)
+  for (let i = 0; i < keys[1]; i++) if (is_symbol(keys[0][i])) append(found, keys[0][i])
+  return found
+}
+
+function global_symbol(self, description) {
+  return $make(NAMED, description === undefined ? undefined : to_text(description))
+}
+
+function symbol_for(self, name) {
+  // The registry is a list of texts, each with its symbol after it.
+  const text = to_text(name)
+  const found = registered_symbol(text)
+  if (found !== MISSING) return found
+  const made = $make(NAMED, text)
+  append(symbol_registry, text)
+  append(symbol_registry, made)
+  return made
+}
+
+function registered_symbol(text) {
+  for (let i = 0; i < symbol_registry[1]; i = i + 2)
+    if (text_equal(symbol_registry[0][i], text)) return symbol_registry[0][i + 1]
+  return MISSING
+}
+
+function symbol_key_for(self, symbol) {
+  if (!is_symbol(symbol)) type_error(concat(global_string(undefined, [symbol]), " is not a symbol"))
+  const text = symbol_description(symbol)
+  if (text === undefined) return undefined
+  const found = registered_symbol(text)
+  return found !== MISSING && $identical(found, symbol) ? text : undefined
+}
+
+function symbol_to_text(self) {
+  return symbol_name(symbol_value_of(self))
+}
+
+function symbol_value_of(self) {
+  if (!is_symbol(self)) type_error("Symbol.prototype.valueOf requires that 'this' be a Symbol")
+  return self
+}
+
 function own_keys(value) {
   // All names and symbols of the own properties, as keys.
   const names = visit_own(value, 3)
@@ -338,7 +395,7 @@ function own_keys(value) {
   const others = $is(value, OBJECT) ? value : $is(value, ARRAY) ? value[2]
     : is_function_object(value) ? value[3] : undefined
   if (others !== undefined) for (let i = 0; i < others[2]; i++)
-    if ($special_kind(others[1][i * 2]) === SYMBOL) append(names, others[1][i * 2])
+    if (is_symbol(others[1][i * 2])) append(names, others[1][i * 2])
   return names
 }
 
@@ -515,11 +572,17 @@ function object_is_prototype_of(self, value) {
 
 function object_to_text(self) {
   const tag = $tag_of(self)
+  if ($mentions(4)) if (self !== undefined && self !== null) {
+    const text = get(self, $symbol(4))
+    if ($is_text(text)) return join4("[object ", text, "]", "")
+  }
   if (self === undefined) return "[object Undefined]"
   if (self === null) return "[object Null]"
   if (tag === ARRAY) return "[object Array]"
   if (tag === OBJECT && self[4] & 8) return "[object Arguments]"
-  if (tag === FUNCTION || tag === CLASS) return "[object Function]"
+  if (tag === CLASS) return "[object Function]"
+  if (tag === FUNCTION) return join4("[object ", $is_integer(self[2]) ? function_kind(self[2] / 256) : "Function", "]", "")
+  if (is_symbol(self)) return "[object Symbol]"
   if (tag === TEXT) return "[object String]"
   if (self === true || self === false) return "[object Boolean]"
   if (tag === 0 || tag === FLOAT) return "[object Number]"

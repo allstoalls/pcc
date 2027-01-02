@@ -82,10 +82,6 @@ function find_property(value, key) {
   return 0
 }
 
-function is_symbol(value) {
-  return $special_kind(value) === SYMBOL
-}
-
 function number_shown(value) {
   return zero(value) && $is_float(value) ? "-0" : to_text(value)
 }
@@ -98,6 +94,9 @@ function shown(c, value, level) {
   if ($is_text(value)) return text_shown(c, value)
   if (is_symbol(value)) return symbol_name(value)
   if (!is_object(value)) return number_shown(value)
+  const custom = registered_symbol("nodejs.util.inspect.custom")
+  if (custom !== MISSING) if (!is_nothing(get(value, custom)))
+    unsupported("console-object: console.log of an object with its own inspection")
   if (place_in(c[2], value) >= 0) {
     if (place_in(c[3], value) < 0) append(c[3], value)
     return join4("[Circular *", integer_text(place_in(c[3], value) + 1), "]", "")
@@ -132,7 +131,8 @@ function object_shown(c, value, level) {
     if (places[1] === 0) return base
   } else if (tag === OBJECT) {
     name = constructor_name(value)
-    if (!text_equal(name, "Object")) open = concat(name, " {")
+    const tagged = shown_tag(value, name)
+    if (!text_equal(name, "Object") || tagged.length > 0) open = join4(name, tagged, " {", "")
     if (places[1] === 0) return concat(open, "}")
   } else if (tag === PROMISE) {
     name = "Promise"
@@ -170,10 +170,19 @@ function shown_places(object) {
   const found = new_list()
   if (object === undefined) return found
   for (let kind = 0; kind < 2; kind++) for (let i = 0; i < object[2]; i++) {
-    const key = $special_kind(object[1][i * 2])
-    if (kind === 0 ? key < SYMBOL : key === SYMBOL) if (enumerable(object, object[1][i * 2 + 1])) append(found, i * 2)
+    const key = object[1][i * 2]
+    if (kind === 0 ? is_name(key) : is_symbol(key)) if (enumerable(object, object[1][i * 2 + 1])) append(found, i * 2)
   }
   return found
+}
+
+function shown_tag(value, name) {
+  // What `Symbol.toStringTag` adds to the name of the constructor.
+  if (!$mentions(4)) return ""
+  const text = get(value, $symbol(4))
+  if (!$is_text(text)) return ""
+  if (text.length === 0 || text_equal(text, name) || shows(value, $symbol(4))) return ""
+  return join4(" [", text, "]", "")
 }
 
 function constructor_name(value) {

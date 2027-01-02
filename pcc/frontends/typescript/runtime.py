@@ -15,8 +15,8 @@ MODULES = {
 # Routines that `lowering` makes from the names in the program, and its global variables.
 GENERATED = ("key_text", "known_key", "function_name", "function_kind", "function_constructs", "private_name", "constructor_key", "array_member", "text_member",
              "number_member", "boolean_member", "object_member", "function_member", "map_member", "set_member",
-             "iterator_member", "generator_member", "promise_member", "identity_counter",
-             "job_queue", "global_object")
+             "iterator_member", "generator_member", "promise_member", "symbol_member", "identity_counter",
+             "job_queue", "global_object", "symbol_registry")
 
 ERROR = '''
 class Error {

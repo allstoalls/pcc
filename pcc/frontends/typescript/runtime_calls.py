@@ -208,6 +208,18 @@ function brief(value) {
 }
 
 function instance_of(value, f) {
+  if ($mentions(2)) if (is_object(f)) {
+    const method = get(f, $symbol(2))
+    if (!is_nothing(method)) return truthy(call1(method, f, value))
+  }
+  return ordinary_instance(f, value) === true
+}
+
+function ordinary_instance(f, value) {
+  return has_instance(value, f) ? true : false
+}
+
+function has_instance(value, f) {
   let prototype = undefined
   if ($is(f, CLASS)) prototype = f[4]
   else if ($is(f, FUNCTION)) {
