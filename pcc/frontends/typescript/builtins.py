@@ -181,8 +181,11 @@ MISSING_MEMBERS = frozenset(name for kind, names in STANDARD_MEMBERS.items() for
 
 CLASSES = ("Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "EvalError", "URIError", "AggregateError",
            "RegExp", "Date", "ArrayBuffer", "DataView", "Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array",
-           "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array")
+           "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array", "WeakMap", "WeakSet")
+# How a class of the library differs: 1 for Error, 2 for Date, 4 if it needs `new`. Typed arrays are 3.
+CLASS_KINDS = {"Error": 1, "Date": 2, "ArrayBuffer": 4, "DataView": 4, "WeakMap": 4, "WeakSet": 4}
 CONSTRUCTORS = {"Array": "new_array_object", "Map": "new_map", "Set": "new_set", "Promise": "new_promise_object"}
+WRAPPERS = ("String", "Number", "Boolean", "Symbol")  # No program can make an object of these.
 INSTANCES = {"Array": "is_array_object", "Map": "is_map", "Set": "is_set", "Object": "has_object_prototype",
              "Function": "is_function_object", "Promise": "is_promise"}
 # What the names of the standard library have in Node.js 22, apart from `name`, `length` and `prototype`.

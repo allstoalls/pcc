@@ -2,7 +2,7 @@
 from . import (
     runtime_arrays, runtime_calls, runtime_inspect, runtime_iteration, runtime_json, runtime_library, runtime_maps,
     runtime_dates, runtime_numbers, runtime_objects, runtime_promises, runtime_regexp_match, runtime_strings, runtime_values,
-    runtime_views,
+    runtime_views, runtime_weak,
 )
 from .resolution_statements import resolve
 from .statements import parse_source
@@ -12,6 +12,7 @@ MODULES = {
     "calls": runtime_calls, "iteration": runtime_iteration, "arrays": runtime_arrays, "maps": runtime_maps,
     "library": runtime_library, "inspect": runtime_inspect, "json": runtime_json,
     "promises": runtime_promises, "matching": runtime_regexp_match, "dates": runtime_dates, "views": runtime_views,
+    "weak": runtime_weak,
 }
 # Routines that `lowering` makes from the names in the program, and its global variables.
 GENERATED = ("key_text", "known_key", "function_name", "function_kind", "function_constructs", "private_name", "constructor_key", "array_member", "text_member",
@@ -108,6 +109,8 @@ def class_source(name):
         return runtime_dates.CLASS
     if name in runtime_views.KINDS or name in ("TypedArray", "ArrayBuffer", "DataView"):
         return runtime_views.class_source(name)
+    if name in runtime_weak.CLASSES:
+        return runtime_weak.CLASSES[name]
     if name == "CallSite":
         return CALL_SITE
     if name == "AggregateError":

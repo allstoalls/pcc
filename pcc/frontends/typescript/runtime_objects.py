@@ -142,7 +142,7 @@ function is_symbol(value) {
 
 function is_name(key) {
   // Whether the key of a property is a text, and neither a symbol nor private.
-  return $special_kind(key) < SYMBOL && !$is(key, NAMED)
+  return $special_kind(key) < SYMBOL && !$is(key, NAMED) && !$is(key, TUPLE)
 }
 
 function get(value, key) {
@@ -706,11 +706,15 @@ function not_deletable(key, object) {
 }
 
 function delete_own(object, key) {
-  const slots = object[1]
-  const at = find(slots, object[2] * 2, key)
+  const at = find(object[1], object[2] * 2, key)
   if (at < 0) return 1
   if (object[4] & 4) not_deletable(key, object)
   if ($is(object[1][at], PROPERTY)) if (object[1][at][2] & 8) not_deletable(key, object)
+  return remove_entry(object, key, at)
+}
+
+function remove_entry(object, key, at) {
+  const slots = object[1]
   const end = object[2] * 2 - 2
   for (let i = at - 1; i < end; i++) slots[i] = slots[i + 2]
   slots[end] = undefined

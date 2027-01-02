@@ -121,7 +121,7 @@ function object_shown(c, value, level) {
   let base = ""
   let open = "{"
   let array = list ? value : undefined
-  const views = tag === OBJECT ? value[4] & 28672 : 0
+  const views = tag === OBJECT ? value[4] & 61440 : 0
   if (views) {
     name = constructor_name(value)
     const view = value[1][1]
@@ -175,6 +175,7 @@ function object_shown(c, value, level) {
   c[1] = level + 1
   const parts = new_list()
   if (array !== undefined) show_elements(c, array, level + 1, parts)
+  if (views === 32768) append(parts, "<items unknown>")
   if (views === 8192) {
     append(parts, concat("[Uint8Contents]: ", view_shown(value[1][1], 0, value[1][1].length)))
     append(parts, concat("[byteLength]: ", integer_text(value[1][1].length)))

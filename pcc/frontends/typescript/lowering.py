@@ -188,7 +188,7 @@ class ProgramTerms:
             self.classes[name] = self.global_name(binding)
             self.library += self.definitions
             self.library.append((None, self.call("mark_class", Global(self.classes[name]), Int(
-                {"Error": 1, "Date": 2, "ArrayBuffer": 4, "DataView": 4}.get(name, 3 if name.endswith("Array") else 0)))))
+                builtins.CLASS_KINDS.get(name, 3 if name.endswith("Array") else 0)))))
             self.definitions = saved
         return self.classes[name]
 

@@ -16,7 +16,8 @@ from pcc.frontends.typescript.modules import read_import
 from tests.functional.execution import HOST, NO_LIBRARY, UNAVAILABLE, execute, programs
 
 PROGRAMS = Path(__file__).with_name("programs")
-CYCLIC = ("constructor_links", "errors_shown", "library_values", "typed_array_classes")  # Their objects refer to each other, which counting alone does not free.
+# Their objects refer to each other, which counting alone does not free.
+CYCLIC = ("constructor_links", "errors_shown", "library_values", "typed_array_classes")
 TARGETS = ("arm64-apple-macosx", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu")
 native = pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
 
@@ -195,6 +196,23 @@ def test_a_program_prints_what_node_prints(tmp_path, name, monkeypatch):
 
 
 @native
+@pytest.mark.parametrize("collection, status", [("WeakMap", 0), ("Map", 99)])
+def test_an_entry_of_a_weak_map_ends_with_its_key(tmp_path, collection, status):
+    """The memory of the observer is too small for all of these entries at once."""
+    outcome = run(f"""
+const kept = new {collection}<object, number[]>()
+let found = 0
+for (let i = 0; i < 200000; i++) {{
+  const key = {{ i }}
+  kept.set(key, [i, i + 1, i + 2])
+  found += kept.get(key)![1] - i
+}}
+console.log(found)
+""", tmp_path)
+    assert (outcome.status, outcome.output) == (status, "200000\n" if status == 0 else "")
+
+
+@native
 @pytest.mark.parametrize("zone, output", [
     ("America/New_York", "300 240 2024-03-10T07:30:00.000Z 2024-11-03T05:30:00.000Z 2024-03-10T07:00:00.000Z\n"),
     ("Asia/Kolkata", "-330 -330 2024-03-09T21:00:00.000Z 2024-11-02T20:00:00.000Z 2024-03-09T20:30:00.000Z\n"),
@@ -263,6 +281,8 @@ def test_an_uncaught_error_ends_the_program(tmp_path, source, message):
     ("console.log(async function () {}.constructor)", "builtin"),
     ("new DataView(new ArrayBuffer(8)).getBigInt64(0)", "bigint"),
     ("new ArrayBuffer(8, { maxByteLength: 16 })", "builtin"),
+    ("new WeakMap<any, any>().set(new Map(), 1)", "weak-key"),
+    ("new WeakSet<any>().add(Promise.resolve())", "weak-key"),
     ("const name = 'copy' + 'Within'; ([1, 2] as any)[name](0, 1)", "builtin-method"),
 ])
 def test_what_shows_only_at_run_time_stops_the_program(tmp_path, source, slug):

@@ -116,6 +116,8 @@ A program does what the same text does as a module in Node.js 22, and `console.l
 - **Typed arrays**: `ArrayBuffer`, `DataView` and the arrays of 8, 16 and 32-bit integers and of both kinds of
   floating-point numbers, with their methods. Classes can extend them. The arrays of 64-bit integers, which hold
   `bigint` values, and buffers that change their size are refused.
+- **Weak collections**: `WeakMap` and `WeakSet`. Each entry is kept in its key, so it ends with the key. Keys are
+  objects, arrays, functions and classes; a symbol, `Map`, `Set` or promise as a key is refused (`weak-key`).
 - **Dates**: the class `Date` in the time zone of the system. `Date.parse` reads the format of the specification and
   the other texts that V8 reads. The name of a time zone other than UTC and the forms of a locale are refused. The
   clock, the time zone and the seed of `Math.random` come from the C library.

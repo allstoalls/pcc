@@ -2,7 +2,7 @@
 from pcc.ir.functional import Call, Global, If, Int, Special, Switch
 
 from . import builtins, tree
-from .blocks import CLASS, FUNCTION, NOTHING, PACKED, REGISTERS, SYMBOL, UNDEFINED, Value, number_of, text_of
+from .blocks import CLASS, FALSE, FUNCTION, NOTHING, PACKED, REGISTERS, SYMBOL, UNDEFINED, Value, number_of, text_of
 from .expression_lowering import ExpressionLowering
 from .names import number_text, unsupported
 from .tree import Constant, Name
@@ -210,6 +210,8 @@ class CallLowering(ExpressionLowering):
         value = self.atom(self.expression(node.left))
         if name in builtins.CLASSES:
             return self.operate("instanceof", value, self.expression(node.right))
+        if name in builtins.WRAPPERS:
+            return Value(FALSE, "boolean")
         if name not in builtins.INSTANCES:
             raise unsupported(node.position, "builtin", f"'instanceof {name}'")
         return self.let(self.runtime(builtins.INSTANCES[name], value.term), "condition")

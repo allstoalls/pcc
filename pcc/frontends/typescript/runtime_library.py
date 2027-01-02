@@ -295,8 +295,14 @@ function object_prevent_extensions(self, value) {
   return limit_object(value, 2)
 }
 
+function no_member(object) {
+  // Whether an object has nothing but private entries.
+  for (let i = 0; i < object[2]; i++) if (is_name(object[1][i * 2]) || is_symbol(object[1][i * 2])) return 0
+  return 1
+}
+
 function object_is_frozen(self, value) {
-  if ($is(value, OBJECT)) return value[4] & 4 || value[4] & 2 && value[2] === 0 ? true : false
+  if ($is(value, OBJECT)) return value[4] & 4 || value[4] & 2 && no_member(value) ? true : false
   if ($is(value, ARRAY)) return value[3] & 4 || value[3] & 2 && value[1] === 0 ? true : false
   return is_object(value) ? false : true
 }

@@ -1,0 +1,19 @@
+1 two undefined true false false undefined false true true false
+true true true undefined 2 true false undefined true
+{ x: 1 } [ 1, 2 ] [Function: f] C {} [class C] [ 'x' ] [ '0', '1' ] [{"x":1},[1,2],{}] { x: 1 } { x: 1 } [ 'x' ] [] 2 true
+x
+0
+1
+kept again { y: 1 } true true false again
+true 1 0
+TypeError: Invalid value used as weak map key
+TypeError: Invalid value used in weak set
+TypeError: Invalid value used as weak map key
+TypeError: Constructor WeakMap requires 'new'
+TypeError: Iterator value 1 is not an entry object
+TypeError: Method WeakMap.prototype.get called on incompatible receiver #<Object>
+true C {}
+5 -1 2 true Cache [WeakMap] { <items unknown>, hits: 2 } WeakMap { <items unknown> } WeakSet { <items unknown> } [object WeakMap] function [object WeakSet] WeakMap
+Ada p1,p2,p3
+{{1},cycle,{cycle,2}}
+false,false,false false,false,false false,false,false false,false,false false,false,false false,false,false false 1
