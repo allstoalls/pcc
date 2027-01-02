@@ -4,7 +4,7 @@ from pcc.proof import extract_registry_lifetime_roster as roster
 
 def test_current_roster():
     rows=roster.verify_roster()
-    assert len(rows)==20 and sum(r[3] for r in rows)==22
+    assert len(rows)==21 and sum(r[3] for r in rows)==23
 
 def test_unreviewed_aliased_register_is_rejected():
     file="py_file.py"

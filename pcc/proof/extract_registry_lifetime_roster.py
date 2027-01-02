@@ -25,6 +25,8 @@ EXPECTED = (
     ("py_capi_type_runtime.py","PyType_Ready","pcc_gc_pointer_register",1),
     ("py_capi_type_runtime.py","PyType_Ready","pcc_gc_pointer_unregister",1),
     ("py_counted_objects.py","pcc_rt_object_alloc","pcc_gc_pointer_register",1),
+    # A large mapping only; _end gives it to pcc_gc_free_object_memory, which unregisters it.
+    ("py_deferred_counts.py","pcc_rt_deferred_alloc","pcc_gc_pointer_register",1),
     ("py_file.py","_std_stream_new","pcc_gc_pointer_register",1),
     ("py_file_layers.py","_new_lower","pcc_gc_pointer_register",1),
     ("py_gc_backend.py","pcc_gc_pointer_register","pcc_gc_managed_pointer_index_insert",1),
