@@ -82,8 +82,12 @@ if hasattr(select, "poll"):
     print(attempt(watch.register)[0], attempt(watch.register, reader, 1, 1)[0])
     for arguments in (("a",), (-1,), (reader, -1), (reader, 65536), (reader, "a"), (2 ** 40,)):
         print(attempt(watch.register, *arguments))
-    for argument in ("a", 2 ** 31, 2 ** 70, 1e300, float("nan")):
+    for argument in ("a", 2 ** 70, 1e300, float("nan")):
         print(attempt(watch.poll, argument))
+    ready = select.poll()
+    ready.register(writer, select.POLLOUT)
+    for argument in (2 ** 31, 2 ** 40):  # an error only where the platform has no ppoll
+        print(attempt(ready.poll, argument) == attempt(ready.poll) or attempt(ready.poll, argument))
     missing = select.poll()
     missing.register(closed)
     print(missing.poll(0) == [(closed, select.POLLNVAL)])

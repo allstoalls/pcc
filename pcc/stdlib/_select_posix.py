@@ -2,7 +2,7 @@
 import sys as _sys
 
 import _posixcall as _k
-from _select_wait import timeout_argument as _timeout_argument, wait as _wait
+from _select_wait import timeout_argument as _timeout_argument, timespec as _timespec, wait as _wait
 from pcc.unsafe import (
     free as _free, load_i32 as _load_i32, load_i8 as _load_i8, malloc as _malloc, ptr_is_null as _ptr_is_null,
     stack_alloc as _stack_alloc, store_i32 as _store_i32, store_i64 as _store_i64, store_i8 as _store_i8,
@@ -18,6 +18,8 @@ else:
     from _select_linux import *
 
 _SET_SIZE = 1024  # FD_SETSIZE
+# Linux has ppoll, whose timespec has no limit of 2**31 milliseconds.
+_HAS_PPOLL = _sys.platform not in ("darwin", "ios")
 
 
 def _fill(items, address: int):
@@ -155,7 +157,7 @@ class _Polling:
         duration = None
         if timeout is not None:
             duration = _timeout_argument(timeout, 1000000)
-            if not -2147483648000000 <= duration <= 2147483647000000:
+            if not _HAS_PPOLL and not -2147483648000000 <= duration <= 2147483647000000:
                 raise OverflowError("timeout is too large")
             if duration < 0:
                 duration = None
@@ -172,8 +174,13 @@ class _Polling:
             place += 8
         self._running = True
         try:
-            found = _wait(lambda left: _k.call_blocking(7, records, count, _milliseconds(left), 0, 0, 0),
-                          duration)
+            if _HAS_PPOLL:
+                limit = _stack_alloc(16)
+                found = _wait(lambda left: _k.call_blocking(271, records, count, _timespec(left, limit), 0, 8, 0),
+                              duration)
+            else:
+                found = _wait(lambda left: _k.call_blocking(7, records, count, _milliseconds(left), 0, 0, 0),
+                              duration)
             events = []
             place = 0
             while len(events) < found:
