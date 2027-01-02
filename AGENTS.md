@@ -23,12 +23,12 @@ These maintainer decisions settle questions that older wording left open. They w
   that cannot change the next step. Before one that takes minutes, say what it decides, and go on with other
   work while it runs.
 - **Tests.** Choose the test files by the functions that changed, about ten to twenty, run them once on the
-  final code and say what was not run. No name patterns over a whole area. Wider checks belong to CI or the
-  coordinating session. Full suites and bootstrap need explicit approval.
-- **Builds.** When several sessions work on pcc, one coordinates. Only it and the agents it starts run archive
-  builds, native test batches and benchmarks. The others commit locally, hand over the branch, SHA and tests to
-  run, and never queue for the performance lock. A session working alone coordinates itself. An archive is built
-  with `scripts/build_runtime_archive.py --out DIR`, which does nothing when the current one matches.
+  final code and say what was not run. No name patterns over a whole area. Run wider checks in CI or in
+  the session responsible for the change. Full suites and bootstrap need explicit approval.
+- **Builds.** Each session runs its own authorized archive builds, native test batches and benchmarks
+  under the [shared performance lock](#validation). If the lock is busy, wait for it in the same
+  session. No handoff to a coordinator is required. Use `scripts/build_runtime_archive.py --out DIR`
+  for archives. It takes the lock itself and reuses a matching archive.
 - **No build from nothing without approval.** `pcc/runtime/build_owned` keeps a record of every module, and the
   next build compiles only what changed. Keep that folder until the worktree itself goes, also when you clean
   up a round. Analyse with an existing archive first. Collect the edits and build once at the end. Ask before
@@ -132,7 +132,7 @@ An explicit adapter can pass its contract while ordinary use and performance rem
 - Default to one commit per independently verifiable outcome. Group related small fixes, regression
   tests and documentation for the same goal, including fixes found in one CI run. Split changes
   when they need independent review or rollback. Keep unrelated work separate.
-- The coordinating session integrates handed-over branches with exact file contents and modes. Run
+- When integrating another session's branch, preserve exact file contents and modes. Run
   affected-language checks in CI and label unrun gates. Keep ordinary, integration and reference results
   separate. Leave CI/workflows and legacy cleanup outside frontend work.
 - Limit searches to the workspace and session scratch directory. Report missing artifacts or build them when
@@ -159,13 +159,17 @@ candidate records. State the target, metric and evidence. Proceed within existin
 
 Read the [performance workflow](docs/performance-workflow.md) before investigating, implementing or publishing a
 performance change. Fix known correctness failures first. Claim a gain or loss only from sealed same-input arms
-outside the noise floor. Measurements belong to the coordinating session.
+outside the noise floor. Run measurements in your own session. Leave the lock free while Tune waits
+for a quiet host.
 
 ## Validation
 
 - For authorized local execution, use `uv run`, the checked-in `.python-version` and timeouts. Keep `LC_ALL`
   unless diagnosing a locale problem. Full suites and bootstrap require explicit approval. Heavy jobs share
   [one lock in the main checkout](docs/validation-workflow.md#heavy-builds-timing-and-bootstrap).
+  Acquire it once through the driver or the process-tree guard. If the driver takes the lock,
+  use `--no-performance-lock` on any outer `scripts/run_process_tree_sample.py` guard. Otherwise
+  use `--performance-lock` on the guard. Run the guard from the checkout when testing a snapshot.
   Use frozen inputs, isolated outputs, a process-tree RSS cap and a watchdog.
   Preserve the measured input closure and terminate only your own children.
 - Host vnode exhaustion is a hard stop. On macOS the binding limit is `kern.maxvnodes`, not `kern.maxfiles`
@@ -184,8 +188,8 @@ outside the noise floor. Measurements belong to the coordinating session.
   `-v`, retain failures and compare node IDs without xdist's `@group`. Compile each edited runtime module
   with `pcc --python-library --emit-llvm` before archive-dependent suites. For a HEAD snapshot use
   `UV_NO_SYNC=1 PYTHONPATH=<snapshot>`.
-- Start with the smallest regression, then the original scenario. Leave sensitive subsystem checks to CI or the
-  coordinating session.
+- Start with the smallest regression, then the original scenario. Run sensitive subsystem checks in CI
+  or in the session responsible for the change.
   A feature needs specification-linked unit tests, an executed program, a reference comparison and a ledger
   update. Use `supported`, `explicitly_unimplemented` or `missing`, and map each unimplemented diagnostic to a
   feature. Record missing tools and unrun cases.

@@ -224,8 +224,8 @@ Use a versioned simulator target with an explicit output path. The owned
 linker uses chained fixups and requires iOS Simulator 15 or later. Select
 an installed simulator with a runtime at least as new as the deployment
 target. The example below uses an Apple silicon Mac with Xcode and iOS 17
-or later. The build coordinator runs the archive step once per matching
-compiler and runtime configuration, with logs outside the checkout.
+or later. Run the archive step in your session with logs outside the checkout.
+The script takes the shared lock and reuses a matching archive.
 
 ```sh
 target=arm64-apple-ios17.0-simulator

@@ -136,7 +136,7 @@ the search before native execution. Tune selects a strict improvement in
 estimated cost and keeps the first candidate on ties. This isolates a
 single rule against the projected input, before the ordinary optimizer.
 
-On Darwin arm64, the coordinator measures a four-i64-argument function.
+On Darwin arm64, Tune measures a four-i64-argument function.
 The driver passes the row base, column, reference column 37 and byte stride
 8 over a repeating 256 by 256 grid. The structured interpreter supplies
 the complete wrapping sum for each scale. Each of three separately linked

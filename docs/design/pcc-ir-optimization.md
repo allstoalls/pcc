@@ -454,8 +454,8 @@ cannot demonstrate progress. Keep performance investigations separate.
 
 Run the producer's own regression and the relevant consumer as well. Follow
 the [validation limits](../../AGENTS.md#validation) for any native work.
-Use the standard worker count for local pytest. The build coordinator owns
-native batches and any performance measurement.
+Use the standard worker count for local pytest. Run native batches and
+performance measurements in your session under the shared performance lock.
 
 - For indexed elimination, remove the dead chain and preserve the live
   multiply used only by a PHI, the value read on the error path and the

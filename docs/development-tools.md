@@ -157,7 +157,7 @@ merged export graph against an independently executed control before reporting s
 
 ## Measure the ordinary self build
 
-Only the coordinator runs this, with bootstrap approval. Start from a clean
+Obtain bootstrap approval before running this in your session. Start from a clean
 commit and an external, unused `OUT` directory. Set `PAIR` to a new path
 under it. Check the [resource rules](validation-workflow.md#heavy-builds-timing-and-bootstrap)
 before each launch.
@@ -501,7 +501,7 @@ Omitting both round options keeps the original single-budget experiment.
 Start [PCC Tune](../scripts/pcc_tune.py) with a fresh campaign directory.
 The first survey needs no proposed changes. Run `advance`, `scan`, `freeze`
 and feature comparisons under the [shared process-tree guard](validation-workflow.md#heavy-builds-timing-and-bootstrap).
-Only the coordinating session measures. Use a clean checkout, a matching
+Run measurements in your session. Use a clean checkout, a matching
 runtime archive and a separate output directory on each invocation.
 
 ```sh
