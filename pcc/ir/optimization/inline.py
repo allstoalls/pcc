@@ -25,6 +25,9 @@ With include_definitions enabled, bounded alloca-free definitions also
 support ordinary call-site splitting, multiple returns and successor-PHI
 repair. Expansion uses immutable callee templates and does not recursively
 inline cloned call sites. Larger bodies and unsupported ABI shapes stay calls.
+
+pcc/proof/inline_names.py proves that a body in the place of its call does the
+same, and extract_inline_names.py holds the text of the two splices.
 """
 
 from __future__ import annotations
@@ -161,7 +164,7 @@ def inline_module(
                 break
             arg_names.append(am.group(2))
             arg_types.append(am.group(1))
-        if not ok_args:
+        if not ok_args or not _names_are_its_own(blocks, arg_names):
             continue
 
         body_lines: list[str] = []
@@ -243,6 +246,41 @@ def inline_module(
     new_text, _ = simplify_module_text(new_text)
     new_text = _drop_dead_internal_callees(new_text, candidates)
     return new_text, True
+
+
+def _names_are_its_own(blocks, parameters: list[str]) -> bool:
+    """Whether a body gives each of its names once and reads no other one.
+
+    With that, one new name for each of them makes a body that shares no name
+    with the caller (pcc/proof/inline_names.py).
+    """
+    own = set(parameters)
+    count = len(parameters)
+    for block in blocks:
+        own.add(block.name)
+        count += 1
+        for inst in block.instructions:
+            if inst.result_name:
+                own.add(inst.result_name)
+                count += 1
+    if len(own) != count:
+        return False
+    for block in blocks:
+        for inst in block.instructions:
+            for name in inst.operand_names():
+                if name not in own:
+                    return False
+    return True
+
+
+def _given_names(blocks) -> list[str]:
+    names = []
+    for block in blocks:
+        names.append(block.name)
+        for inst in block.instructions:
+            if inst.result_name:
+                names.append(inst.result_name)
+    return names
 
 
 def _address_of(text: str) -> str:
@@ -387,9 +425,6 @@ _VOID_CALL_RE_TEMPLATE = (
     r"(?:\((?P<params>[^)]*)\)\s*)?"
     r"@(?P<callee>{callee})\s*\((?P<args>[^)]*)\)\s*$"
 )
-_NOOP_GEP_RE = re.compile(
-    r"^\s*%(?P<res>[\w.$-]+)\s*=\s*getelementptr\s+[^,]+,\s+ptr\s+(?P<base>%[\w.$-]+)\s*,\s+i\d+\s+0\s*$"
-)
 _BARE_CALL_RE_TEMPLATE = (
     r"^(?P<indent>\s*)"
     r"(?:(?:tail|musttail|notail)\s+)?call\s+"
@@ -516,10 +551,6 @@ def _inline_calls_in_function(
 
             emitted: list[str] = []
             for body_line in info["body"]:
-                gep = _NOOP_GEP_RE.match(body_line)
-                if gep is not None:
-                    remap[gep.group("res")] = _apply_remap_token(gep.group("base"), remap)
-                    continue
                 new_line = _apply_remap(body_line, remap)
                 emitted.append(f"{indent}{new_line}\n")
 
@@ -605,12 +636,6 @@ def _inline_multiblock_call_sites(ir_text: str, candidates: dict[str, dict], kep
                         users = []
                         phi_users[predecessor] = users
                     users.append(inst)
-        reserved_prefixes = set()
-        for name in occupied:
-            if name.startswith("inl.cfg."):
-                parts = name.split(".", 3)
-                if len(parts) == 4 and parts[2].isdigit():
-                    reserved_prefixes.add(parts[2])
         block_index = 0
         while block_index < len(fn.blocks):
             block = fn.blocks[block_index]
@@ -637,20 +662,15 @@ def _inline_multiblock_call_sites(ir_text: str, candidates: dict[str, dict], kep
                 block_index += 1
                 continue
             call_index, call, info, call_info, callee = selected
-            counter += 1
-            prefix_number = str(counter)
-            while prefix_number in reserved_prefixes:
+            while True:
                 counter += 1
-                prefix_number = str(counter)
-            prefix = "inl.cfg." + prefix_number
-            cloned = module.clone_blocks(fn, callee.blocks, prefix)
-            continuation_name = prefix + ".continuation"
-            for clone in cloned:
-                occupied.add(clone.name)
-                for inst in clone.instructions:
-                    if inst.result_name:
-                        occupied.add(inst.result_name)
-            continuation_name = _fresh_inline_name(continuation_name, prefix, occupied)
+                prefix = "inl.cfg." + str(counter)
+                cloned = module.clone_blocks(fn, callee.blocks, prefix)
+                new_names = _given_names(cloned)
+                if occupied.isdisjoint(new_names):
+                    break
+            occupied.update(new_names)
+            continuation_name = _fresh_inline_name(prefix + ".continuation", prefix, occupied)
             remap = {arg: actual for arg, actual in zip(info["args"], call_info["actuals"], strict=True)}
             incoming = []
             word = ""

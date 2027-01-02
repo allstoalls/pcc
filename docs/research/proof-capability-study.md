@@ -89,7 +89,7 @@ than the constructor holding `f`, into a proof of `Empty`.
 | Part | Method |
 | --- | --- |
 | Algebraic IR rewrites (`instcombine`, `instsimplify`) | One lemma per rule and one proof about the rewriting engine |
-| Structural passes (`mem2reg`, `simplifycfg`, `jump_thread`, `dce`, `inline`) | The pass emits a witness; a small proved validator checks every run |
+| Structural passes (`mem2reg`, `simplifycfg`, `jump_thread`, `dce`) | The pass emits a witness; a small proved validator checks every run |
 | Register allocation | Proved validator |
 | Precise stack maps | Proved validator: at each safepoint the live managed references are exactly those in the map. Not first any more: since 2026-12-23 no object moves, no collection reads a stack frame and no map is made unless `PCC_PRECISE_STACKMAP_TABLES=1` asks for it, so an error in one corrupts nothing |
 | Instruction encoding | Decode after encoding and compare |
@@ -106,7 +106,19 @@ and reads the same values, whatever its other instructions do. A plan that does
 not pass leaves the function as it was. The check takes about 2% of the pass.
 Read and not proved: that a slot with any other use than a load or a store is left
 alone, that its `alloca` runs once, and that the planned names are put into every
-instruction. Open: `inline`, `simplifycfg`, `jump_thread` and `dce`.
+instruction.
+
+`inline` needs no validator: it makes the names for a body itself, so one proof
+covers every run. [`same_call_joined`](../../pcc/proof/inline_names.py) and
+`same_call_alone` prove for two functions in SSA form that the body in the place
+of the call takes the same way, and that every instruction reads the same values,
+as with two frames. The inliner looks that the body gives each name once and
+reads no other one, and that the caller has none of the new names. Writing it
+showed one value lost where the blocks stand in another order than they run. A
+replay of the archive's 278 modules gives the same code as before.
+
+Open: `simplifycfg`, `instcombine`, `dce`, and `jump_thread` but for
+[the values behind an edge that it leads past a block](../../pcc/proof/behind_successor.py).
 [`slot_values.py`](../../pcc/proof/slot_values.py) has what they share: programs by
 their positions, ways through them, and the replacement of a name by another.
 
