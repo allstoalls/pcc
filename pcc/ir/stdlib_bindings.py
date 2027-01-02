@@ -77,6 +77,18 @@ def _providers():
     add("freestanding_digest", "pcc_hmac_final", context + ("mutable_bytes",), "i64")
     add("freestanding_modular_power", "pcc_modular_power",
         context + ("borrowed_bytes",) + span + span, "i64", "-1 for an even modulus or a base that is not below it")
+    integers, integer = "freestanding_integers", "pcc_integer_"
+    for name in ("add", "subtract", "multiply"):
+        add(integers, integer + name, writable + span * 2, "i64")
+    add(integers, integer + "bitwise", writable + span * 2 + ("i64",), "i64")
+    add(integers, integer + "divide", writable + span * 2 + ("i64",), "i64", "-1 for a division by zero")
+    add(integers, integer + "shift", writable + span + ("i64",), "i64")
+    add(integers, integer + "wrap", writable + span + ("i64", "i64"), "i64", "-1 for too little room")
+    add(integers, integer + "compare", span * 2, "i64")
+    add(integers, integer + "to_text", writable + span + ("i64",), "i64")
+    add(integers, integer + "from_text", writable + span + ("i64",), "i64", "-1 for a byte that is no digit")
+    add(integers, integer + "from_float", writable + ("f64",), "i64", "-1 for a number that is no integer")
+    add(integers, integer + "to_float", span, "f64")
     for half, numbers in (("inflate", 1), ("deflate", 4)):
         module, name = "freestanding_" + half, "pcc_zlib_" + half
         add(module, name + "_open", context + ("i64",) * numbers, "i64", "negative, as in zlib")
