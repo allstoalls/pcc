@@ -4,6 +4,8 @@
     textOf(units, count)                        the text of the first `count` units in an ArrayBuffer
     argumentBytes()                             an ArrayBuffer with the name of the program and its arguments, each with
                                                 a zero byte after it
+    inspect(value, { depth })                   the text that `console.log` shows for a value
+    format(...values)                           the text that `console.log` shows for its arguments
     runJobs()                                   run what waits for promises that are settled
     atEnd(f)                                    call `f` once the statements of the program and their jobs are done,
                                                 or after the statements alone if its first file is CommonJS

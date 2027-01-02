@@ -30,7 +30,7 @@ LAYOUT = {name: Int(getattr(blocks, name)) for name in (
     "NAMED")}
 LAYOUT.update({name: getattr(blocks, name) for name in ("UNREADY", "OBJECT_PROTOTYPE", "MISSING", "HOLE", "NAME", "OTHERS",
                                                          "BUILD", "TEST", "DATA")})
-LAYOUT.update(TEXT=Int(-2), FLOAT=Int(-3), NAN=Float(float("nan")), INFINITY=Float(float("inf")),
+LAYOUT.update(UNLIMITED=Int(1 << 40), TEXT=Int(-2), FLOAT=Int(-3), NAN=Float(float("nan")), INFINITY=Float(float("inf")),
               MINUS_INFINITY=Float(float("-inf")), MINUS_ZERO=Float(-0.0))
 
 
@@ -247,6 +247,10 @@ class RuntimeLowering(FrameLowering):
     def special_error(self, arguments):
         """A class of errors of the standard library."""
         return Value(Global(self.program.library_class(arguments[0].value)))
+
+    def special_library(self, arguments):
+        """The function object of a function of the standard library."""
+        return Value(Global(self.program.library_function(arguments[0].value)))
 
     def special_prototype(self, arguments):
         """The object with the members of a kind of values, for example `Array.prototype`."""

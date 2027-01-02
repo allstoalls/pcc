@@ -1,0 +1,24 @@
+Box<5> 2 2 function [ Box<'text'> 1 2 function ] { a: { b: { c: [Box] } } } Box<{ x: { y: { z: 1 } } }> 2 2 function
+{ deep: { er: { still: [Object] } } }
+{ plain: 1, list: [ 1, 2 ] } { x: 1, [Symbol(nodejs.util.inspect.custom)]: 5 } 7 null {
+  [Symbol(nodejs.util.inspect.custom)]: [Function: [nodejs.util.inspect.custom]]
+}
+{
+  nested: {
+    text: 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
+    other: 'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyy'
+  }
+}
+{
+  a: {
+    b: two
+    lines
+  }
+} [
+  [
+    [ 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' ],
+    [ 'yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy' ]
+  ]
+]
+Box<2> 0 0 function and Box<1> 2 2 function
+inherited

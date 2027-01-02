@@ -133,7 +133,8 @@ function symbol_description(symbol) {
   if (symbol === $symbol(5)) return "Symbol.match"
   if (symbol === $symbol(6)) return "Symbol.matchAll"
   if (symbol === $symbol(7)) return "Symbol.replace"
-  return symbol === $symbol(8) ? "Symbol.search" : "Symbol.split"
+  if (symbol === $symbol(8)) return "Symbol.search"
+  return symbol === $symbol(9) ? "Symbol.split" : "Symbol.species"
 }
 
 function is_symbol(value) {

@@ -17,7 +17,7 @@ VALUES = {
 # path -> number of the constant
 SYMBOLS = {"Symbol.iterator": 0, "Symbol.asyncIterator": 1, "Symbol.hasInstance": 2, "Symbol.toPrimitive": 3,
            "Symbol.toStringTag": 4, "Symbol.match": 5, "Symbol.matchAll": 6, "Symbol.replace": 7, "Symbol.search": 8,
-           "Symbol.split": 9}
+           "Symbol.split": 9, "Symbol.species": 10}
 # What each kind of value has under `Symbol.iterator`.
 ITERATION = {"array": "Array.prototype.values", "text": "String.prototype.[Symbol.iterator]",
              "map": "Map.prototype.entries", "set": "Set.prototype.values",
@@ -81,6 +81,9 @@ FUNCTIONS = {
 
 FUNCTIONS["pcc:system.textOf"] = ("system_text", 2, "string")
 FUNCTIONS["pcc:system.argumentBytes"] = ("system_arguments", 0, None)
+FUNCTIONS["pcc:system.inspect"] = ("inspect_with", 2, "string")
+FUNCTIONS["pcc:system.format"] = ("format_text", PACKED, "string")
+FUNCTIONS["pcc:system.stylize"] = ("plain_style", 1, "string")
 FUNCTIONS["pcc:system.runJobs"] = ("system_run_jobs", 0, None)
 FUNCTIONS["pcc:system.atEnd"] = ("system_at_end", 1, None)
 FUNCTIONS.update({

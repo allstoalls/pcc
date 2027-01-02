@@ -90,13 +90,46 @@ function inspect(value, depth) {
   return shown([0, 0, new_list(), new_list(), depth], value, 0)
 }
 
+function inspect_with(self, value, options) {
+  // `inspect` of `node:util`, without the options that change the form of the text.
+  let depth = 2
+  if (is_object(options)) {
+    const wanted = get(options, $key("depth"))
+    if (wanted !== undefined) depth = wanted === null || wanted === INFINITY ? UNLIMITED : to_integer(wanted)
+    const names = ["colors", "showHidden", "sorted", "getters", "numericSeparator", "showProxy"]
+    for (let i = 0; i < names.length; i++) if (truthy(get(options, names[i])))
+      unsupported(join4("inspect-option: the option '", names[i], "' of inspect", ""))
+  }
+  return inspect(value, depth)
+}
+
+function format_text(self, values) {
+  return log_text(values)
+}
+
+function plain_style(self, text) {
+  return to_text(text)
+}
+
 function shown(c, value, level) {
   if ($is_text(value)) return text_shown(c, value)
   if (is_symbol(value)) return symbol_name(value)
   if (!is_object(value)) return number_shown(value)
   const custom = registered_symbol("nodejs.util.inspect.custom")
-  if (custom !== MISSING) if (!is_nothing(get(value, custom)))
-    unsupported("console-object: console.log of an object with its own inspection")
+  if (custom !== MISSING) {
+    const own = get(value, custom)
+    if ($is(own, FUNCTION)) {
+      const options = new_object(OBJECT_PROTOTYPE)
+      insert(options, $key("depth"), c[4] === UNLIMITED ? INFINITY : c[4])
+      insert(options, $key("stylize"), $library("pcc:system.stylize"))
+      const found = call3(own, value, c[4] === UNLIMITED ? INFINITY : c[4] - level, options, $library("pcc:system.inspect"))
+      if (found !== value) {
+        if (found !== null) if (!is_object(found) || is_symbol(found) || $is(found, FUNCTION) || $is(found, CLASS))
+          return text_replace_all(to_text(found), "\n", concat("\n", text_repeat(" ", c[0])))
+        return shown(c, found, level)
+      }
+    }
+  }
   if ($is(value, OBJECT)) if (value[4] & 32)
     unsupported("console-object: console.log of an object of the standard library")
   if (place_in(c[2], value) >= 0) {

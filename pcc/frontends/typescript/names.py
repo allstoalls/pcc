@@ -11,7 +11,7 @@ from .modules import AMBIGUOUS, File, Required, missing_export
 from .tree import UNDEFINED, Binding, Constant, Name
 
 SYSTEM = "pcc:system"  # The module for functions of the system. `runtime_system.py` describes it.
-SYSTEM_NAMES = ("call", "textOf", "argumentBytes", "runJobs", "atEnd", "platform", "arch")
+SYSTEM_NAMES = ("call", "textOf", "argumentBytes", "inspect", "format", "runJobs", "atEnd", "platform", "arch")
 
 ERASED = ("as", "satisfies", "non_null", "instantiation", "parenthesized")
 LEXICAL = ("let", "const", "class", "parameter", "enum")

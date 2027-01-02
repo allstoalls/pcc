@@ -121,7 +121,8 @@ A program does what the same text does as a module in Node.js 22, and `console.l
   iterables.
 - **Functions of C**: the module `pcc:system`, for libraries whose lower half is in pcc's common runtime. `call`
   takes the name and the kinds of the parameters and the result as texts, and the values. Typed arrays pass the
-  address of their bytes, a text that of its units, and `textOf` makes a text of units. `runJobs` runs the jobs of promises, and `atEnd` gives a function that runs after the last
+  address of their bytes, a text that of its units, and `textOf` makes a text of units. `inspect`
+  and `format` give the texts of `console.log`. `runJobs` runs the jobs of promises, and `atEnd` gives a function that runs after the last
   statement, for example an event loop. `runtime_system.py` describes the module.
 - **Weak collections**: `WeakMap` and `WeakSet`. Each entry is kept in its key, so it ends with the key. Keys are
   objects, arrays, functions and classes; a symbol, `Map`, `Set` or promise as a key is refused (`weak-key`).

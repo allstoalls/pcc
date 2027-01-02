@@ -236,15 +236,15 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:98f9e746c042dd830a2240d5bb44687aec7312283b025962b0408108677b62a2",
+        "source_revision": "sha256:4dc66731599a4cc709976b41ee023f99431b8e37eafeafa83b7e230b83236a88",
         "sources": [
           {
             "path": "pcc/frontends/typescript/builtins.py",
-            "sha256": "43ce16df621cf0ea51f7faef2f26349f98e771c39d87b2880ff8ac9ba3dc4760"
+            "sha256": "c5dab966af909d24c2452e301bb2e1b4f9e90398519eb89d4e455c092445e00c"
           },
           {
             "path": "pcc/frontends/typescript/names.py",
-            "sha256": "9086d2ad02bd190b98553af76cdcd591beadbfa72bbe1ba761b7c35c89794076"
+            "sha256": "2cec93a72dd69795de0770ac46e510a42c43e5da305341526356f7de23581636"
           },
           {
             "path": "pcc/frontends/typescript/resolution.py",
@@ -285,7 +285,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:eb824a9521306d9ae35f760abdb30b9aae111980041ebc9d3a68295b8242793f",
+        "source_revision": "sha256:487161ade3779788de7f05e71f5d3d7e2d1298d2403913d39d33b38d517deafc",
         "sources": [
           {
             "path": "pcc/frontends/typescript/call_lowering.py",
@@ -293,7 +293,7 @@
           },
           {
             "path": "pcc/frontends/typescript/names.py",
-            "sha256": "9086d2ad02bd190b98553af76cdcd591beadbfa72bbe1ba761b7c35c89794076"
+            "sha256": "2cec93a72dd69795de0770ac46e510a42c43e5da305341526356f7de23581636"
           },
           {
             "path": "pcc/frontends/typescript/runtime_arrays.py",
@@ -313,7 +313,7 @@
           },
           {
             "path": "pcc/frontends/typescript/runtime_objects.py",
-            "sha256": "a6efcf122ab090bfb5b32ebb126dbb8930b03f5ecafb3a79ff8826431fcf1aec"
+            "sha256": "023d68d4d49d612fb6878556ccf6b657b492f1b9fe89f9c53d215624632badc3"
           },
           {
             "path": "pcc/frontends/typescript/statement_lowering.py",
@@ -414,11 +414,11 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:e91996a92cb22b9e5e32b55797be61291a8c4a8a71232ac656ba34af7da021e3",
+        "source_revision": "sha256:e2f392b830991087670f034a84557792e4e955b0dcfa75406ea76f5d1c87b835",
         "sources": [
           {
             "path": "pcc/frontends/typescript/builtins.py",
-            "sha256": "43ce16df621cf0ea51f7faef2f26349f98e771c39d87b2880ff8ac9ba3dc4760"
+            "sha256": "c5dab966af909d24c2452e301bb2e1b4f9e90398519eb89d4e455c092445e00c"
           },
           {
             "path": "pcc/frontends/typescript/resolution_functions.py",
@@ -458,7 +458,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:5ae4cee3969f604facd8950df8d54ff100a11091232bcbd4cd50adcf177c9e2f",
+        "source_revision": "sha256:7574426c51d9c64a35c277b0597df276b5d91fe8c95f75f13921d8d597790376",
         "sources": [
           {
             "path": "pcc/frontends/typescript/commonjs.py",
@@ -474,7 +474,7 @@
           },
           {
             "path": "pcc/frontends/typescript/names.py",
-            "sha256": "9086d2ad02bd190b98553af76cdcd591beadbfa72bbe1ba761b7c35c89794076"
+            "sha256": "2cec93a72dd69795de0770ac46e510a42c43e5da305341526356f7de23581636"
           },
           {
             "path": "pcc/frontends/typescript/resolution.py",
@@ -502,7 +502,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:3a8a49daee7a5837cc2c39cbebb383f351f3d9170f4dd66cfd6e9ab12c64e331",
+        "source_revision": "sha256:859bdbbddda8cdce293cdcdbd1171be58a5dc931fab8641cc6d5d40ed5c7f537",
         "sources": [
           {
             "path": "pcc/frontends/typescript/call_lowering.py",
@@ -518,11 +518,11 @@
           },
           {
             "path": "pcc/frontends/typescript/runtime_inspect.py",
-            "sha256": "254c033b9e932438e7ce3072a2a12f3c30f97098f511ba2ad6c33991ec009126"
+            "sha256": "4d8e6751d0bb0087032d2381da077d88d936f497ef142c405a6c924f0de89cd2"
           },
           {
             "path": "pcc/frontends/typescript/runtime_objects.py",
-            "sha256": "a6efcf122ab090bfb5b32ebb126dbb8930b03f5ecafb3a79ff8826431fcf1aec"
+            "sha256": "023d68d4d49d612fb6878556ccf6b657b492f1b9fe89f9c53d215624632badc3"
           }
         ]
       },
@@ -542,11 +542,11 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:3d50907c8b148cbf0d284af9a44f21a62a453c2837c0bccdf28a87caa22e2fed",
+        "source_revision": "sha256:a50731127c1ac49386c54360e6dd4707965735da2acc38515055c258c62fa6dc",
         "sources": [
           {
             "path": "pcc/frontends/typescript/builtins.py",
-            "sha256": "43ce16df621cf0ea51f7faef2f26349f98e771c39d87b2880ff8ac9ba3dc4760"
+            "sha256": "c5dab966af909d24c2452e301bb2e1b4f9e90398519eb89d4e455c092445e00c"
           },
           {
             "path": "pcc/frontends/typescript/runtime_library.py",
@@ -572,11 +572,11 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:72e957ad051989963f24e26a667c926590f6f21af0dbfbe3b4ff2fdf9aead8ff",
+        "source_revision": "sha256:bb5cfb648937cd9c148dc4bc2a111a6209095357e846fb9b79c0b84429ee96b4",
         "sources": [
           {
             "path": "pcc/frontends/typescript/builtins.py",
-            "sha256": "43ce16df621cf0ea51f7faef2f26349f98e771c39d87b2880ff8ac9ba3dc4760"
+            "sha256": "c5dab966af909d24c2452e301bb2e1b4f9e90398519eb89d4e455c092445e00c"
           },
           {
             "path": "pcc/frontends/typescript/expression_lowering.py",
@@ -592,7 +592,7 @@
           },
           {
             "path": "pcc/frontends/typescript/runtime_objects.py",
-            "sha256": "a6efcf122ab090bfb5b32ebb126dbb8930b03f5ecafb3a79ff8826431fcf1aec"
+            "sha256": "023d68d4d49d612fb6878556ccf6b657b492f1b9fe89f9c53d215624632badc3"
           }
         ]
       },
@@ -612,11 +612,11 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:b489467e300423c51223f60b8971cddb5a486761639f0483968e10ac265ffa74",
+        "source_revision": "sha256:962964b97ae24ed323f0d513b007874a780938de188a9e49395558a4abb16743",
         "sources": [
           {
             "path": "pcc/frontends/typescript/builtins.py",
-            "sha256": "43ce16df621cf0ea51f7faef2f26349f98e771c39d87b2880ff8ac9ba3dc4760"
+            "sha256": "c5dab966af909d24c2452e301bb2e1b4f9e90398519eb89d4e455c092445e00c"
           },
           {
             "path": "pcc/frontends/typescript/lowering.py",
@@ -628,7 +628,7 @@
           },
           {
             "path": "pcc/frontends/typescript/runtime_inspect.py",
-            "sha256": "254c033b9e932438e7ce3072a2a12f3c30f97098f511ba2ad6c33991ec009126"
+            "sha256": "4d8e6751d0bb0087032d2381da077d88d936f497ef142c405a6c924f0de89cd2"
           },
           {
             "path": "pcc/frontends/typescript/runtime_library.py",
@@ -636,7 +636,7 @@
           },
           {
             "path": "pcc/frontends/typescript/runtime_objects.py",
-            "sha256": "a6efcf122ab090bfb5b32ebb126dbb8930b03f5ecafb3a79ff8826431fcf1aec"
+            "sha256": "023d68d4d49d612fb6878556ccf6b657b492f1b9fe89f9c53d215624632badc3"
           },
           {
             "path": "pcc/frontends/typescript/runtime_values.py",
@@ -661,11 +661,11 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:11e61712928ce9a9aaccac2fb591e297a2a39e8023eff93aa8eaebbb238417be",
+        "source_revision": "sha256:e0d7c238b2c81f3afb16b0f494f521a63e3e6af5041b6495e40169e8baf6aa33",
         "sources": [
           {
             "path": "pcc/frontends/typescript/builtins.py",
-            "sha256": "43ce16df621cf0ea51f7faef2f26349f98e771c39d87b2880ff8ac9ba3dc4760"
+            "sha256": "c5dab966af909d24c2452e301bb2e1b4f9e90398519eb89d4e455c092445e00c"
           },
           {
             "path": "pcc/frontends/typescript/call_lowering.py",
@@ -697,7 +697,7 @@
           },
           {
             "path": "pcc/frontends/typescript/runtime_objects.py",
-            "sha256": "a6efcf122ab090bfb5b32ebb126dbb8930b03f5ecafb3a79ff8826431fcf1aec"
+            "sha256": "023d68d4d49d612fb6878556ccf6b657b492f1b9fe89f9c53d215624632badc3"
           }
         ]
       },
@@ -719,11 +719,11 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:1fe5486630edd63bfda5161996b984b082a07fe7530f513dd2648d8de4fed944",
+        "source_revision": "sha256:b349c54e90b1e5135b1497809b19e64cfa00fa132378cfe295a10dad93df266b",
         "sources": [
           {
             "path": "pcc/frontends/typescript/builtins.py",
-            "sha256": "43ce16df621cf0ea51f7faef2f26349f98e771c39d87b2880ff8ac9ba3dc4760"
+            "sha256": "c5dab966af909d24c2452e301bb2e1b4f9e90398519eb89d4e455c092445e00c"
           },
           {
             "path": "pcc/frontends/typescript/lowering.py",
@@ -735,11 +735,11 @@
           },
           {
             "path": "pcc/frontends/typescript/runtime_inspect.py",
-            "sha256": "254c033b9e932438e7ce3072a2a12f3c30f97098f511ba2ad6c33991ec009126"
+            "sha256": "4d8e6751d0bb0087032d2381da077d88d936f497ef142c405a6c924f0de89cd2"
           },
           {
             "path": "pcc/frontends/typescript/runtime_lowering.py",
-            "sha256": "503e76f01986453e15f0786f0012e7024710af16ab0e8913e0e7736b10f63b22"
+            "sha256": "bf8e0fd9169927ba8686f0052b6d6d94393d9dfdb2a3b104ffdf1708febcc709"
           }
         ]
       },
@@ -759,7 +759,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:4939e78f8b8c085524e8deecd70fbd8a02b144b3a8484480971bd2ddadb63b64",
+        "source_revision": "sha256:1350b6bb4c2f77bc4e60431e8a08e731d298c8a0abf1acd70d80388fa31ede1f",
         "sources": [
           {
             "path": "pcc/frontends/typescript/runtime.py",
@@ -767,11 +767,11 @@
           },
           {
             "path": "pcc/frontends/typescript/runtime_inspect.py",
-            "sha256": "254c033b9e932438e7ce3072a2a12f3c30f97098f511ba2ad6c33991ec009126"
+            "sha256": "4d8e6751d0bb0087032d2381da077d88d936f497ef142c405a6c924f0de89cd2"
           },
           {
             "path": "pcc/frontends/typescript/runtime_objects.py",
-            "sha256": "a6efcf122ab090bfb5b32ebb126dbb8930b03f5ecafb3a79ff8826431fcf1aec"
+            "sha256": "023d68d4d49d612fb6878556ccf6b657b492f1b9fe89f9c53d215624632badc3"
           }
         ]
       },
@@ -791,7 +791,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:1a73f28d64347d181f6b9a7f9d3e8eead521e5fc041908072dc42ce21a45643e",
+        "source_revision": "sha256:ba9657290900aa3784eeeba9b04c60b0ebd25e2216b265f21211415f391bc511",
         "sources": [
           {
             "path": "pcc/frontends/typescript/expression_lowering.py",
@@ -803,7 +803,7 @@
           },
           {
             "path": "pcc/frontends/typescript/runtime_objects.py",
-            "sha256": "a6efcf122ab090bfb5b32ebb126dbb8930b03f5ecafb3a79ff8826431fcf1aec"
+            "sha256": "023d68d4d49d612fb6878556ccf6b657b492f1b9fe89f9c53d215624632badc3"
           },
           {
             "path": "pcc/frontends/typescript/runtime_strings.py",
@@ -829,11 +829,11 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:e413b3028b6c9a85fd1295b98d3fa15aece2b6a5f42221e0ac2bd6cd62096578",
+        "source_revision": "sha256:c0d28a4b544503b274a467ff0f772a183a081077624a7d15e43b366a67171367",
         "sources": [
           {
             "path": "pcc/frontends/typescript/builtins.py",
-            "sha256": "43ce16df621cf0ea51f7faef2f26349f98e771c39d87b2880ff8ac9ba3dc4760"
+            "sha256": "c5dab966af909d24c2452e301bb2e1b4f9e90398519eb89d4e455c092445e00c"
           },
           {
             "path": "pcc/frontends/typescript/class_lowering.py",
@@ -845,7 +845,7 @@
           },
           {
             "path": "pcc/frontends/typescript/runtime_inspect.py",
-            "sha256": "254c033b9e932438e7ce3072a2a12f3c30f97098f511ba2ad6c33991ec009126"
+            "sha256": "4d8e6751d0bb0087032d2381da077d88d936f497ef142c405a6c924f0de89cd2"
           },
           {
             "path": "pcc/frontends/typescript/runtime_library.py",
@@ -853,11 +853,11 @@
           },
           {
             "path": "pcc/frontends/typescript/runtime_objects.py",
-            "sha256": "a6efcf122ab090bfb5b32ebb126dbb8930b03f5ecafb3a79ff8826431fcf1aec"
+            "sha256": "023d68d4d49d612fb6878556ccf6b657b492f1b9fe89f9c53d215624632badc3"
           },
           {
             "path": "pcc/frontends/typescript/runtime_views.py",
-            "sha256": "e651baafe0a61cbb5034b5885bd80ba91d4490b3b40b5ccb63a683bbf006aa4e"
+            "sha256": "e87534bed3b615abd948352b91320595378eb0455fc722ecba070479717c47ac"
           }
         ]
       },
@@ -880,11 +880,11 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:78fbe02a2bd54614e70040578329743d4c102ae10c7987431b3e1732fdaf69ff",
+        "source_revision": "sha256:dd863f67524d6b5034a39c1da408bafc2e464ecea161f81b55def4b90284dde6",
         "sources": [
           {
             "path": "pcc/frontends/typescript/builtins.py",
-            "sha256": "43ce16df621cf0ea51f7faef2f26349f98e771c39d87b2880ff8ac9ba3dc4760"
+            "sha256": "c5dab966af909d24c2452e301bb2e1b4f9e90398519eb89d4e455c092445e00c"
           },
           {
             "path": "pcc/frontends/typescript/lowering.py",
@@ -892,7 +892,7 @@
           },
           {
             "path": "pcc/frontends/typescript/runtime_inspect.py",
-            "sha256": "254c033b9e932438e7ce3072a2a12f3c30f97098f511ba2ad6c33991ec009126"
+            "sha256": "4d8e6751d0bb0087032d2381da077d88d936f497ef142c405a6c924f0de89cd2"
           },
           {
             "path": "pcc/frontends/typescript/runtime_library.py",
@@ -900,7 +900,7 @@
           },
           {
             "path": "pcc/frontends/typescript/runtime_objects.py",
-            "sha256": "a6efcf122ab090bfb5b32ebb126dbb8930b03f5ecafb3a79ff8826431fcf1aec"
+            "sha256": "023d68d4d49d612fb6878556ccf6b657b492f1b9fe89f9c53d215624632badc3"
           },
           {
             "path": "pcc/frontends/typescript/runtime_weak.py",
@@ -958,7 +958,7 @@
       "chapter_ids": [
         "c.function-calls"
       ],
-      "scope": "Call a function of the common runtime or of another library in C with whole numbers, floating-point numbers, addresses, the bytes of typed arrays and the units of texts, also with a variable number of arguments, and run code after the last statement of the program, which for a CommonJS program is before its jobs. Read the arguments of the program as bytes.",
+      "scope": "Call a function of the common runtime or of another library in C with whole numbers, floating-point numbers, addresses, the bytes of typed arrays and the units of texts, also with a variable number of arguments, and run code after the last statement of the program, which for a CommonJS program is before its jobs. Read the arguments of the program as bytes, and get the texts of console.log.",
       "tests": [
         "tests/typescript/test_execution.py::test_functions_of_c_take_numbers_and_bytes",
         "tests/typescript/test_execution.py::test_a_wrong_call_of_c_is_an_error_in_the_source",
@@ -968,7 +968,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:0951e04fd124fc5874a60116e148819d0aeaace9a78d208adb4100cbc4f68ebb",
+        "source_revision": "sha256:0907b7650616cf4f7cc7afe822f6378ba3273e6af2294ea9de449a9f1bc70d9b",
         "sources": [
           {
             "path": "pcc/frontends/typescript/call_lowering.py",
@@ -984,11 +984,11 @@
           },
           {
             "path": "pcc/frontends/typescript/names.py",
-            "sha256": "9086d2ad02bd190b98553af76cdcd591beadbfa72bbe1ba761b7c35c89794076"
+            "sha256": "2cec93a72dd69795de0770ac46e510a42c43e5da305341526356f7de23581636"
           },
           {
             "path": "pcc/frontends/typescript/runtime_system.py",
-            "sha256": "b9798992bddd42ea7d2091d82b6bb27224f312c08d8d28808a314e344cb59a6d"
+            "sha256": "251740c35211ef71e4409c1842e18b8c6063245b9def04c063663916e0f9cddb"
           },
           {
             "path": "pcc/ir/functional/memory.py",

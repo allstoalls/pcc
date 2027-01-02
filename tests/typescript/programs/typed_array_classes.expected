@@ -1,3 +1,6 @@
 Bytes(3) [Uint8Array] [ 2, 2, 2 ] 6 true 4 true Bytes(3) [Uint8Array] [ 3, 3, 3 ]
 Small(2) [Int16Array] [ 7, 0 ] 7 2 2 true
 true 3 0 [object Uint8Array]
+mine plain plain plain Plain(3) [Uint8Array] [ 1, 2, 3 ] Symbol(Symbol.species)
+true same Same(1) [Uint8Array] [ 5 ]
+mine true

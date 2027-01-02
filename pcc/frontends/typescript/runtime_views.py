@@ -162,7 +162,16 @@ function copy_part(made, object, start, count) {
 }
 
 function view_class(object) {
-  // The class of the program that made a typed array, if it is no class of the library.
+  // What makes a result of the same class: the species that the constructor names, or else the class of the
+  // program that made the typed array. It is undefined for a class of the library.
+  if ($mentions(10)) {
+    const constructor = get(object, $key("constructor"))
+    if (is_object(constructor)) {
+      const species = get(constructor, $symbol(10))
+      if (!is_nothing(species)) return species
+      if (has_property(constructor, $symbol(10))) unsupported("typed-array-species: a typed array whose class has no species")
+    }
+  }
   let holder = object[0]
   while ($is(holder, OBJECT)) {
     const found = own_entry(holder, BUILD)
