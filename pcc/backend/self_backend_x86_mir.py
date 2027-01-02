@@ -805,6 +805,19 @@ def _first_free(registers, choices: int, held: list[int], points: int) -> int:
     return -1
 
 
+def _take_home(held: dict[int, int], home: int, points: int) -> bool:
+    """Give ``home`` out at ``points``, unless another value has it at one of them.
+
+    The signature says ``int``: pcc1 keeps the integers of a function that
+    does not name one in 64 bits, and a long function has more points.
+    """
+    taken = held.get(home, 0)
+    if taken & points:
+        return False
+    held[home] = taken | points
+    return True
+
+
 def _values_apart(mir: X86MIRFunction, registers, points_of) -> tuple[tuple[int, int], ...] | None:
     """The spilled values that need a home of their own; None if a pinned one does.
 
@@ -824,25 +837,22 @@ def _values_apart(mir: X86MIRFunction, registers, points_of) -> tuple[tuple[int,
             continue
         if value.value_id not in pinned:
             spilled.append(value)
-            continue
-        points = points_of(value.value_id)
-        if held.get(value.home, 0) & points:
+        elif not _take_home(held, value.home, points_of(value.value_id)):
             return None
-        held[value.home] = held.get(value.home, 0) | points
     apart: list[tuple[int, int]] = []
-    added: list[tuple[int, int]] = []
+    # The width of each new home, and its points by its number.
+    widths: list[int] = []
+    added: dict[int, int] = {}
     for value in spilled:
         points = points_of(value.value_id)
-        taken = held.get(value.home, 0)
-        if not taken & points:
-            held[value.home] = taken | points
+        if _take_home(held, value.home, points):
             continue
         number = 0
-        while number < len(added) and (added[number][0] != value.width or added[number][1] & points):
+        while number < len(widths) and (widths[number] != value.width or not _take_home(added, number, points)):
             number += 1
-        if number == len(added):
-            added.append((value.width, 0))
-        added[number] = (value.width, added[number][1] | points)
+        if number == len(widths):
+            widths.append(value.width)
+            _take_home(added, number, points)
         apart.append((value.value_id, number))
     return tuple(apart)
 
