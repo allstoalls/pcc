@@ -32,6 +32,7 @@ from pcc.frontends.python.codegen.vthread_effect_analysis import (
 )
 from pcc.frontends.python.codegen.vthread_effect_analysis import _lexical_scope_nodes
 from pcc.frontends.python.codegen.module_global_lowering import _predeclare_owned_builtin_import_globals
+from pcc.frontends.python.codegen.mixed_globals import mixed_module_variables
 from pcc.frontends.python.codegen.module_unbound_reads import possibly_unbound_globals
 from pcc.frontends.python.codegen.default_cells import declare_default_cells, define_default_cells
 from pcc.frontends.python.codegen.str_default_cells import emit_module_str_default_cells
@@ -739,6 +740,10 @@ class GenerationLoweringMixin:
                 if getattr(self, "_module_del_target_names", None) is None:
                     self._module_del_target_names = set()
                 self._module_del_target_names.add(binding_name)
+
+        if not self._freestanding_module and not self._runtime_port_module:
+            for binding_name in mixed_module_variables(self.ast_module.body):
+                self._ensure_module_global_name(binding_name, DynType(name="dyn"))
 
         # A typing or abc import stores a name that a module-level statement
         # also assigns only when the name has a run-time value (import
