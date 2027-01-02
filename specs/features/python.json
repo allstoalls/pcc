@@ -13,6 +13,11 @@
   },
   "chapters": [
     {
+      "id": "library.bisect",
+      "title": "Array bisection algorithm",
+      "url": "https://docs.python.org/3.15/library/bisect.html"
+    },
+    {
       "id": "lexical.identifiers",
       "title": "Identifiers and keywords",
       "url": "https://docs.python.org/3.15/reference/lexical_analysis.html#identifiers"
@@ -699,6 +704,34 @@
     }
   ],
   "features": [
+    {
+      "id": "python.stdlib.bisect.keys",
+      "title": "Keyed search and insertion",
+      "chapter_ids": [
+        "library.bisect"
+      ],
+      "scope": "Search receives an already projected key. Insertion projects the new element once and inserts the original at the left or right boundary. Checks index conversion and invalid bounds.",
+      "tests": [
+        "tests/python/test_bisect_keys.py::test_bisect_and_insort_match_cpython"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:aaee97c99f66a52bae16a8a47747c9b8b561b661fa7587ca90fd1ac820ff2c6d",
+        "sources": [
+          {
+            "path": "pcc/stdlib/bisect.py",
+            "sha256": "6fded94d9ce309fad852428925191c7240cebc508873b7755f24bf643181da87"
+          },
+          {
+            "path": "pcc/stdlib/operator.py",
+            "sha256": "8579394865b0b8d9ead65439b8ab59a8ae5b694b69cddade95ff3b002272cf97"
+          }
+        ]
+      },
+      "acceptance": []
+    },
     {
       "id": "python.stdlib.shared-numeric",
       "title": "Shared PCC Python numeric bindings",
