@@ -547,7 +547,24 @@ def _inline_calls_in_function(
     # A backedge PHI can occur textually before the call whose pointer result
     # it consumes. Rewrite the complete function once the replacement map is
     # complete, rather than leaving that earlier use without a definition.
-    return _apply_value_replacements("".join(out), value_replacements), counter
+    return _apply_value_replacements("".join(out), _resolved(value_replacements)), counter
+
+
+def _resolved(replacements: dict[str, str]) -> dict[str, str]:
+    """Each name with what is left in its place: what a call gave may be the
+    result of a call that comes later in the text and was replaced too."""
+    final: dict[str, str] = {}
+    for name in replacements:
+        value = "%" + name
+        steps = 0
+        while value[:1] == "%" and value[1:] in replacements:
+            value = replacements[value[1:]]
+            steps += 1
+            if steps > len(replacements):
+                # Calls that get each other's result are never reached.
+                value = "undef"
+        final[name] = value
+    return final
 
 
 def _inline_multiblock_call_sites(ir_text: str, candidates: dict[str, dict], kept: dict[str, set[str]]) -> str:

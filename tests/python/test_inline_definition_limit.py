@@ -79,3 +79,30 @@ def test_wide_inlined_module_runs(tmp_path):
     executable.chmod(0o755)
     ran = subprocess.run([str(executable)], capture_output=True, timeout=30)
     assert ran.returncode == _expected(steps)
+
+
+def test_a_result_that_is_the_result_of_a_later_call_keeps_its_value():
+    # The blocks stand in another order than they run: %r2 is %r3, which is %a.
+    text = """define internal ptr @same(ptr %p) {
+entry:
+  ret ptr %p
+}
+
+define ptr @main(ptr %a) {
+entry:
+  br label %first
+join:
+  %u = phi ptr [ %r2, %second ]
+  ret ptr %u
+second:
+  %r2 = call ptr @same(ptr %r3)
+  br label %join
+first:
+  %r3 = call ptr @same(ptr %a)
+  br label %second
+}
+"""
+    after, changed = inline_module(text, include_definitions=True)
+    assert changed
+    assert "%u = phi ptr [ %a, %second ]" in after
+    assert "%r" not in after
