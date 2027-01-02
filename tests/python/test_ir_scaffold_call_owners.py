@@ -36,6 +36,14 @@ def _owner_probe_body(text):
     return text[start:end]
 
 
+def _owned_dispatch(targets, invocations):
+    """Every owned loaded-method form is legal, and so is binding through an
+    owned getattr. The contract here is the execution owner: the operands of
+    a loaded method now stay in their slots (``*_borrowed_roots``)."""
+    return (("py_obj_load_method" in targets and bool(invocations & targets))
+            or {"py_obj_getattr", "py_obj_call"} <= targets)
+
+
 def _emit_probe(tmp_path, source, mode):
     from pcc.frontends.python.pipeline import compile_python
 
@@ -67,8 +75,7 @@ def test_unknown_builder_receiver_uses_owned_dynamic_calls(tmp_path, mode):
             return builder.add(left, right)
     ''', mode)
     targets = _direct_call_targets(body)
-    assert ({"py_obj_load_method", "py_obj_call_method"} <= targets
-            or {"py_obj_getattr", "py_obj_call"} <= targets), targets
+    assert _owned_dispatch(targets, {"py_obj_call_method", "py_obj_call_vector_borrowed_roots"}), targets
     assert not any(target.startswith("py_cpy_") for target in targets), targets
     assert not any(target.startswith("user_pcc_ir_ir_") for target in targets), targets
 
@@ -80,10 +87,7 @@ def test_unknown_builder_keywords_keep_owned_dispatch(tmp_path, mode):
             return builder.add(left, right=22)
     ''', mode)
     targets = _direct_call_targets(body)
-    # Either owned loaded-method form is legal; binding through an owned
-    # getattr is also valid. The contract here is the execution owner.
-    assert ({"py_obj_load_method", "py_obj_call_method_kwargs"} <= targets
-            or {"py_obj_getattr", "py_obj_call"} <= targets), targets
+    assert _owned_dispatch(targets, {"py_obj_call_method_kwargs", "py_obj_call_keywords_borrowed_roots"}), targets
     assert not any(target.startswith("py_cpy_") for target in targets), targets
     assert not any(target.startswith("user_pcc_ir_ir_") for target in targets), targets
 

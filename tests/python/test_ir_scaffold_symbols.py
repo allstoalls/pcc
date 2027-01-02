@@ -348,24 +348,32 @@ def test_function_type_ctor_eight_params_has_runtime_bridge():
     ).read_text(encoding="utf-8")
 
 
-def test_function_type_ctor_dynamic_variadic_flag_boxes_bool_handle():
+@pytest.mark.parametrize("flag, boxed", [("is_variadic", False), ("count > 2", True)])
+def test_function_type_ctor_dynamic_variadic_flag_boxes_bool_handle(flag, boxed):
+    """The provider takes the flag as an object. A ``bool`` parameter of a
+    public function already is one; a native truth value is boxed first."""
     program = textwrap.dedent(
         """
         from pcc.ir import ir
 
-        def use_fnty_dyn(ret_ty, param_types, is_variadic: bool):
+        def use_fnty_dyn(ret_ty, param_types, is_variadic: bool, count: int):
             return ir.FunctionType(
                 ret_ty,
                 param_types,
-                var_arg=is_variadic,
+                var_arg=FLAG,
             )
         """
-    )
-    ir_text = _compile_to_ll(program, "sym_fnty_dyn_va", mode="on")
+    ).replace("FLAG", flag)
+    ir_text = _compile_to_ll(program, "sym_fnty_dyn_va_%d" % boxed, mode="on")
     body = _function_body(ir_text, "use_fnty_dyn")
     assert body is not None
-    assert "@user_pcc_ir_ir_FunctionType___init___dyn" in body
-    assert "@py_bool_from_bit" in body
+    provider = re.search(r"@user_pcc_ir_ir_FunctionType___init___dyn\(ptr [^,]+, ptr [^,]+, ptr (%[^)\s]+)\)", body)
+    assert provider is not None, body
+    if boxed:
+        assert re.search(re.escape(provider.group(1)) + r" = call ptr \(i32\) @py_bool_from_bit\(", body)
+    else:
+        assert provider.group(1).startswith("%is_variadic")
+        assert "@py_bool_from_bit" not in body
     assert "inttoptr i1" not in body
     assert "py_cpy_" not in body, body
 
