@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
 
 from pcc.frontends.c.ast import c_ast
@@ -12,6 +13,32 @@ from pcc.frontends.c.ssa.ir import SSABinaryOp, SSABlock, SSABranch, SSACast, SS
 
 class SSAConstructionError(ValueError):
     """Raised when the current SSA builder cannot represent a construct yet."""
+
+
+def _definitions(node) -> list[c_ast.Node]:
+    """The typedefs, records with members and enumerations with values below a node, in source order."""
+    found: list[c_ast.Node] = []
+    pending = [] if node is None else [node]
+    while pending:
+        node = pending.pop()
+        if (
+            isinstance(node, c_ast.Typedef)
+            or isinstance(node, (c_ast.Struct, c_ast.Union)) and node.decls is not None
+            or isinstance(node, c_ast.Enum) and node.values is not None
+        ):
+            found.append(node)
+        pending += [child for _, child in reversed(node.children())]
+    return found
+
+
+def _defined_names(node) -> list[tuple[str, str]]:
+    """The names that a definition gives a meaning, each with its name space (C11 6.2.3)."""
+    if isinstance(node, c_ast.Typedef):
+        return [("name", node.name)]
+    names = [("tag", node.name)] if node.name else []
+    if isinstance(node, c_ast.Enum):
+        names += [("name", enumerator.name) for enumerator in node.values.enumerators]
+    return names
 
 
 def _debug_phi_types(phi, site_label: str) -> None:
@@ -188,19 +215,21 @@ class SSABuilder:
         self._union_types: dict[str, c_ast.Union] = {}
         self._enum_types: dict[str, c_ast.Enum] = {}
         self._enum_values: dict[str, int] = {}
+        self._redefining_functions: set[str] = set()
         self._file_scope_decl_types: dict[str, c_ast.Node] = {}
         self.target_triple: str = c_target_triple(target_triple)
 
     def index_file_scope(self, ast: c_ast.FileAST) -> None:
         if not isinstance(ast, c_ast.FileAST):
             raise SSAConstructionError("expected FileAST")
+        definitions = self._visible_definitions(ast)
         (
             self._typedef_types,
             self._struct_types,
             self._union_types,
             self._enum_types,
-        ) = self._collect_type_info(ast)
-        self._enum_values = self._collect_enum_values(ast)
+        ) = self._collect_type_info(definitions)
+        self._enum_values = self._collect_enum_values(definitions)
         self._file_scope_decl_types = self._collect_file_scope_decl_types(ast)
 
     def build_function(self, funcdef: c_ast.FuncDef) -> SSAFunction:
@@ -208,6 +237,8 @@ class SSABuilder:
             raise SSAConstructionError("expected FuncDef")
 
         func_name = funcdef.decl.name
+        if func_name in self._redefining_functions:
+            raise SSAConstructionError(f"{func_name}: gives a name of another scope a new meaning")
         self._file_scope_decl_types.setdefault(func_name, funcdef.decl.type)
         self._state = _BuilderState(function_name=func_name)
         try:
@@ -1956,9 +1987,41 @@ class SSABuilder:
             return self._function_return_type_name(decl)
         return "int"
 
+    def _visible_definitions(self, ast: c_ast.FileAST) -> list[c_ast.Node]:
+        """The typedefs, records and enumerations of a unit whose names have one meaning.
+
+        The tables made from them have no scopes. A function that gives a name
+        of the file, or of another function, a meaning of its own keeps its
+        definitions out of them, and is not built.
+        """
+        self._redefining_functions = set()
+        file_scope: list[c_ast.Node] = []
+        local: dict[str, list[c_ast.Node]] = {}
+        uses: Counter = Counter()
+        for ext in ast.ext or []:
+            if isinstance(ext, c_ast.FuncDef):
+                declarator = ext.decl.type
+                file_scope += _definitions(declarator.type)
+                local[ext.decl.name] = [
+                    node for part in (declarator.args, *(ext.param_decls or ()), ext.body) for node in _definitions(part)]
+            else:
+                file_scope += _definitions(ext)
+        names = {name for node in file_scope for name in _defined_names(node)}
+        names |= {("name", ext.decl.name if isinstance(ext, c_ast.FuncDef) else ext.name)
+                  for ext in ast.ext or [] if isinstance(ext, (c_ast.Decl, c_ast.FuncDef))}
+        for nodes in local.values():
+            uses.update(name for node in nodes for name in _defined_names(node))
+        visible = list(file_scope)
+        for func_name, nodes in local.items():
+            if any(name in names or uses[name] > 1 for node in nodes for name in _defined_names(node)):
+                self._redefining_functions.add(func_name)
+            else:
+                visible += nodes
+        return visible
+
     def _collect_type_info(
         self,
-        ast: c_ast.FileAST,
+        definitions: list[c_ast.Node],
     ) -> tuple[
         dict[str, c_ast.Node],
         dict[str, c_ast.Struct],
@@ -1969,29 +2032,13 @@ class SSABuilder:
         struct_types: dict[str, c_ast.Struct] = {}
         union_types: dict[str, c_ast.Union] = {}
         enum_types: dict[str, c_ast.Enum] = {}
-
-        class _TypeCollector(c_ast.NodeVisitor):
-            def visit_Typedef(self, node):
+        for node in definitions:
+            if isinstance(node, c_ast.Typedef):
                 typedef_types[node.name] = node.type
-                self.generic_visit(node)
-
-            def visit_Struct(self, node):
-                if node.name and node.decls is not None:
-                    struct_types[node.name] = node
-                self.generic_visit(node)
-
-            def visit_Union(self, node):
-                if node.name and node.decls is not None:
-                    union_types[node.name] = node
-                self.generic_visit(node)
-
-            def visit_Enum(self, node):
-                if node.name and node.values is not None:
-                    enum_types[node.name] = node
-                self.generic_visit(node)
-
-        collector = _TypeCollector()
-        collector.visit(ast)
+            elif node.name:
+                tags = (struct_types if isinstance(node, c_ast.Struct)
+                        else union_types if isinstance(node, c_ast.Union) else enum_types)
+                tags[node.name] = node
         return typedef_types, struct_types, union_types, enum_types
 
     def _collect_file_scope_decl_types(self, ast: c_ast.FileAST) -> dict[str, c_ast.Node]:
@@ -2005,25 +2052,23 @@ class SSABuilder:
                     decl_types[decl.name] = decl.type
         return decl_types
 
-    def _collect_enum_values(self, ast: c_ast.FileAST) -> dict[str, int]:
+    def _collect_enum_values(self, definitions: list[c_ast.Node]) -> dict[str, int]:
+        """The enumerators whose value this builder can compute. A function that reads another one is not built."""
         enum_values: dict[str, int] = {}
-
-        class _EnumCollector(c_ast.NodeVisitor):
-            def __init__(self, outer: "SSABuilder"):
-                self.outer = outer
-
-            def visit_Enum(self, node):
-                current = -1
-                for enumerator in getattr(getattr(node, "values", None), "enumerators", []) or []:
-                    value_node = getattr(enumerator, "value", None)
-                    if value_node is None:
+        for node in definitions:
+            if not isinstance(node, c_ast.Enum):
+                continue
+            current = -1
+            for enumerator in node.values.enumerators:
+                try:
+                    if enumerator.value is not None:
+                        current = self._eval_enum_constant(enumerator.value, enum_values)
+                    elif current is not None:
                         current += 1
-                    else:
-                        current = self.outer._eval_enum_constant(value_node, enum_values)
+                except SSAConstructionError:
+                    current = None
+                if current is not None:
                     enum_values[enumerator.name] = current
-                self.generic_visit(node)
-
-        _EnumCollector(self).visit(ast)
         return enum_values
 
     def _file_scope_value_type_name(self, node: c_ast.Node) -> str:
@@ -3882,20 +3927,26 @@ class SSABuilder:
         return decode_c_character_constant(raw, self.target_triple)[1]
 
     def _eval_enum_constant(self, expr: c_ast.Node, known: dict[str, int]) -> int:
+        """An integer constant expression whose parts all have the type int."""
+        value = self._enum_constant_value(expr, known)
+        if value is None or not -(1 << 31) <= value < 1 << 31:
+            raise SSAConstructionError(
+                f"{self._state.function_name if self._state is not None else '<file>'}: unsupported enum constant"
+            )
+        return value
+
+    def _enum_constant_value(self, expr: c_ast.Node, known: dict[str, int]) -> int | None:
         if isinstance(expr, c_ast.Constant):
             if expr.type == "int":
-                return self._parse_int_constant(expr.value)
+                # The sign of an unsigned operand's result would be lost here.
+                return None if "u" in expr.value.lower() else self._parse_int_constant(expr.value)
             if expr.type == "char":
                 return self._parse_char_constant(expr.value)
         if isinstance(expr, c_ast.ID) and expr.name in known:
             return known[expr.name]
         if isinstance(expr, c_ast.UnaryOp) and expr.op in {"+", "-", "~"}:
             value = self._eval_enum_constant(expr.expr, known)
-            if expr.op == "+":
-                return value
-            if expr.op == "-":
-                return -value
-            return ~value
+            return value if expr.op == "+" else -value if expr.op == "-" else ~value
         if isinstance(expr, c_ast.BinaryOp):
             left = self._eval_enum_constant(expr.left, known)
             right = self._eval_enum_constant(expr.right, known)
@@ -3905,23 +3956,19 @@ class SSABuilder:
                 return left - right
             if expr.op == "*":
                 return left * right
-            if expr.op == "/":
-                return left // right
-            if expr.op == "%":
-                return left % right
-            if expr.op == "<<":
-                return left << right
-            if expr.op == ">>":
-                return left >> right
+            if expr.op in ("/", "%") and right:
+                # C truncates toward zero.
+                quotient = abs(left) // abs(right) * (1 if (left < 0) == (right < 0) else -1)
+                return quotient if expr.op == "/" else left - quotient * right
+            if expr.op in ("<<", ">>") and 0 <= right < 32:
+                return left << right if expr.op == "<<" else left >> right
             if expr.op == "&":
                 return left & right
             if expr.op == "|":
                 return left | right
             if expr.op == "^":
                 return left ^ right
-        raise SSAConstructionError(
-            f"{self._state.function_name if self._state is not None else '<file>'}: unsupported enum constant"
-        )
+        return None
 
     @staticmethod
     def _is_safe_int_literal(raw: str) -> bool:
