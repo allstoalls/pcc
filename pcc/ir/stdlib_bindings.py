@@ -77,6 +77,22 @@ def _providers():
     add("freestanding_digest", "pcc_hmac_final", context + ("mutable_bytes",), "i64")
     add("freestanding_modular_power", "pcc_modular_power",
         context + ("borrowed_bytes",) + span + span, "i64", "-1 for an even modulus or a base that is not below it")
+    for half, numbers in (("inflate", 1), ("deflate", 4)):
+        module, name = "freestanding_" + half, "pcc_zlib_" + half
+        add(module, name + "_open", context + ("i64",) * numbers, "i64", "negative, as in zlib")
+        add(module, name + "_step", context + span + writable + ("i64",), "i64", "negative, as in zlib")
+        add(module, name + "_close", context, "i64")
+        add(module, name + "_dictionary", context + span, "i64", "negative, as in zlib")
+    add("freestanding_inflate", "pcc_zlib_left", context + ("i64",), "i64")
+    add("freestanding_inflate", "pcc_zlib_message", context + writable, "i64")
+    hpack = "freestanding_hpack"
+    add(hpack, "pcc_hpack_init", context + ("i64", "i64"), "i64", "-2 for too little memory")
+    add(hpack, "pcc_hpack_resize", context + ("i64",), "i64")
+    add(hpack, "pcc_hpack_decode", context + span + ("i64",) + writable, "i64", "-1 for bad input, -2 for little room")
+    add(hpack, "pcc_hpack_encode", context + span + span + ("i64",) + writable, "i64", "-2 for little room")
+    add(hpack, "pcc_hpack_huffman_size", span, "i64")
+    add(hpack, "pcc_hpack_huffman_encode", span + writable, "i64", "-2 for little room")
+    add(hpack, "pcc_hpack_huffman_decode", span + writable, "i64", "-1 for bad input, -2 for little room")
     add("freestanding_http1", "pcc_http_token", span, "i64")
     add("freestanding_http1", "pcc_http_field_value", span, "i64")
     add("freestanding_http1", "pcc_http1_fields", span + ("i64",) + writable, "i64", "negative for bad input")

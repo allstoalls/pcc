@@ -831,6 +831,40 @@ def crc32_combine(first: i64, second: i64, size: i64) -> i64:
     return moved ^ second & 0xFFFFFFFF
 
 
+# For callers that lend their buffers for one call at a time: 64-bit numbers, and between two steps the
+# stream, 112 bytes of the caller, holds no address of a buffer.
+
+@c_abi_typed_export("pcc_zlib_deflate_open", "i64", ("ptr", "i64", "i64", "i64", "i64"))
+def deflate_open(stream: c_ptr, window_bits: i64, level: i64, memory: i64, strategy: i64) -> i64:
+    """Tie memory to a stream that is zero. `pcc_zlib_deflate_close` gives it back."""
+    return deflate_init(stream, level, 8, window_bits, memory, strategy, null(), 112)
+
+
+@c_abi_typed_export("pcc_zlib_deflate_step", "i64", ("ptr", "ptr", "i64", "ptr", "i64", "i64"))
+def deflate_step(stream: c_ptr, source: c_ptr, size: i64, out: c_ptr, room: i64, flush: i64) -> i64:
+    """Take bytes of `source` and write some to `out`. `pcc_zlib_left` tells how much of both is left."""
+    if size < 0 or room < 0 or size > 0x7FFFFFFF or room > 0x7FFFFFFF:
+        return -2
+    store_ptr(stream, NEXT_IN, source)
+    store_i32(stream, AVAIL_IN, size)
+    store_ptr(stream, NEXT_OUT, out)
+    store_i32(stream, AVAIL_OUT, room)
+    result: i64 = deflate(stream, flush)
+    store_ptr(stream, NEXT_IN, null())
+    store_ptr(stream, NEXT_OUT, null())
+    return result
+
+
+@c_abi_typed_export("pcc_zlib_deflate_close", "i64", ("ptr",))
+def deflate_close(stream: c_ptr) -> i64:
+    return deflate_end(stream)
+
+
+@c_abi_typed_export("pcc_zlib_deflate_dictionary", "i64", ("ptr", "ptr", "i64"))
+def deflate_dictionary(stream: c_ptr, data: c_ptr, size: i64) -> i64:
+    return deflate_set_dictionary(stream, data, size)
+
+
 @c_abi_typed_export("pcc_zlib_deflate_function", "ptr", ("i64",))
 def function_table(number: i64) -> c_ptr:
     """The functions in the order in which zlib.py asks for them."""

@@ -798,6 +798,61 @@ def inflate_set_dictionary(stream: c_ptr, data: c_ptr, length: i64) -> i64:
     return 0
 
 
+# For callers that lend their buffers for one call at a time: 64-bit numbers, and between two steps the
+# stream, 112 bytes of the caller, holds no address of a buffer.
+
+@c_abi_typed_export("pcc_zlib_inflate_open", "i64", ("ptr", "i64"))
+def inflate_open(stream: c_ptr, window_bits: i64) -> i64:
+    """Tie memory to a stream that is zero. `pcc_zlib_inflate_close` gives it back."""
+    return inflate_init(stream, window_bits, null(), 112)
+
+
+@c_abi_typed_export("pcc_zlib_inflate_step", "i64", ("ptr", "ptr", "i64", "ptr", "i64", "i64"))
+def inflate_step(stream: c_ptr, source: c_ptr, size: i64, out: c_ptr, room: i64, flush: i64) -> i64:
+    """Take bytes of `source` and write some to `out`. `pcc_zlib_left` tells how much of both is left."""
+    if size < 0 or room < 0 or size > 0x7FFFFFFF or room > 0x7FFFFFFF:
+        return -2
+    store_ptr(stream, NEXT_IN, source)
+    store_i32(stream, AVAIL_IN, size)
+    store_ptr(stream, NEXT_OUT, out)
+    store_i32(stream, AVAIL_OUT, room)
+    result: i64 = inflate(stream, flush)
+    store_ptr(stream, NEXT_IN, null())
+    store_ptr(stream, NEXT_OUT, null())
+    return result
+
+
+@c_abi_typed_export("pcc_zlib_inflate_close", "i64", ("ptr",))
+def inflate_close(stream: c_ptr) -> i64:
+    return inflate_end(stream)
+
+
+@c_abi_typed_export("pcc_zlib_inflate_dictionary", "i64", ("ptr", "ptr", "i64"))
+def inflate_dictionary(stream: c_ptr, data: c_ptr, size: i64) -> i64:
+    return inflate_set_dictionary(stream, data, size)
+
+
+@c_abi_typed_export("pcc_zlib_left", "i64", ("ptr", "i64"))
+def left(stream: c_ptr, which: i64) -> i64:
+    """What the last step left: 0 asks for the bytes that it did not take, 1 for the room that it did not use."""
+    if which == 0:
+        return load_i32(stream, AVAIL_IN) & 0xFFFFFFFF
+    return load_i32(stream, AVAIL_OUT) & 0xFFFFFFFF
+
+
+@c_abi_typed_export("pcc_zlib_message", "i64", ("ptr", "ptr", "i64"))
+def message(stream: c_ptr, out: c_ptr, room: i64) -> i64:
+    """Copy the description of the last error. Gives its size in bytes, or 0 if there is none."""
+    text = load_ptr(stream, MSG)
+    if ptr_is_null(text):
+        return 0
+    size: i64 = 0
+    while size < room and load_i8(text, size) != 0:
+        store_i8(out, size, load_i8(text, size))
+        size += 1
+    return size
+
+
 @c_abi_typed_export("pcc_zlib_inflate_function", "ptr", ("i64",))
 def function_table(number: i64) -> c_ptr:
     """The functions in the order in which zlib.py asks for them."""

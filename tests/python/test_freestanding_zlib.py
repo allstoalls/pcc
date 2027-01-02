@@ -245,3 +245,49 @@ def test_checksums_and_their_combination(own):
             assert getattr(own, "pcc_zlib_" + name)(start, first, len(first)) == reference(first)
             assert getattr(own, f"pcc_zlib_{name}_combine")(
                 reference(first), reference(second), len(second)) == reference(first + second)
+
+
+def lent(own, half, data, wbits, chunk, room, dictionary=None, damage=False):
+    """Feed a half through the functions that borrow a buffer for one call. Gives the last result and what is there."""
+    number = ctypes.c_int64
+
+    def call(name, *arguments):
+        function = getattr(own, "pcc_zlib_" + name)
+        function.restype = number
+        return function(*(number(item) if isinstance(item, int) else item for item in arguments))
+    stream, out, at, parts, result = ctypes.create_string_buffer(112), ctypes.create_string_buffer(room), 0, [], 0
+    assert call(half + "_open", stream, wbits, *((6, 8, 0) if half == "deflate" else ())) == 0
+    if dictionary and half == "deflate":
+        assert call(half + "_dictionary", stream, dictionary, len(dictionary)) == 0
+    while result == 0 or result == 2:
+        if result == 2 and (dictionary is None or call(half + "_dictionary", stream, dictionary, len(dictionary)) != 0):
+            break
+        part = data[at:at + chunk]
+        result = call(half + "_step", stream, part, len(part), out, room, 4 if at + chunk >= len(data) else 0)
+        assert stream.raw[0:8] == stream.raw[24:32] == bytes(8)  # It keeps no address.
+        left, free = call("left", stream, 0), call("left", stream, 1)
+        at += len(part) - left
+        parts.append(out.raw[:room - free])
+        if result == -5 and (len(part) - left or free < room) and (free == 0 or at < len(data)):
+            result = 0
+    size = call("message", stream, out, room)
+    words = out.raw[:size]
+    call(half + "_close", stream)
+    assert stream.raw[56:64] == bytes(8)
+    return result, b"".join(parts), at, words
+
+
+@pytest.mark.parametrize("wbits", CONTAINERS)
+def test_steps_with_borrowed_buffers(own, wbits):
+    chance = random.Random(wbits)
+    data = b"".join(bytes([chance.randrange(60, 80)]) * chance.randrange(1, 9) for _ in range(9000))
+    for chunk, room in ((100, 64), (70000, 300000), (5000, 1000)):
+        result, packed, _, _ = lent(own, "deflate", data, wbits, chunk, room)
+        assert result == 1 and zlib.decompress(packed, wbits) == data
+        assert lent(own, "inflate", packed + b"more", wbits, chunk, room)[:3] == (1, data, len(packed))
+    if wbits == 15:
+        words = b"abcdef"
+        packed = lent(own, "deflate", words * 3, wbits, 99, 99, words)[1]
+        assert lent(own, "inflate", packed, wbits, 99, 99, words)[:2] == (1, words * 3)
+        assert lent(own, "inflate", packed, wbits, 99, 99)[0] == 2
+        assert lent(own, "inflate", b"abc", wbits, 99, 99)[::3] == (-3, b"incorrect header check")
