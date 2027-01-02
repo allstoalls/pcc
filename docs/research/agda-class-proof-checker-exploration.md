@@ -1561,6 +1561,8 @@ says what exists.
    writes each function as a checked definition over that memory. A loop
    becomes a recursion with a bound. A test repeats the translation, so a
    change of the source without its proof fails. The translator is trusted.
+   [A script](../../scripts/check_proof_sources.py) repeats all translations
+   and, as a hook, stops a push that leaves one behind.
 3. **The verdict.** For each function prove that it does what the model says,
    in this order: `subtract_slot`, `mark_slot`, `mark_reachable`,
    `_recompute_subset`, `_recheck_batch`, then `_collect`. The model's premises
