@@ -5,11 +5,13 @@
   "direction": "decrease",
   "probe": "python -m scripts.pcc_tune stages --log on the worker log of one stage"
  },
- "hypothesis": "Every module is compiled by a process that starts the compiler anew, and two processes in Stage2. FTLC starts once and compiles everything in one address space. Workers that are copies of one prepared process, or that take several small modules, pay the start once.",
+ "hypothesis": "Every module is compiled by a process that starts the compiler anew, and two processes in Stage2. FTLC starts once and compiles everything in one address space. PCC has workers that are copies of one prepared process, for the CPython host and for a native compiler on Linux, and both stay off under the memory guard of a bootstrap. The measured self build therefore pays the start for every worker.",
  "issue": 392,
  "paths": [
+  "pcc/frontends/python/worker_process_fork_server.py",
   "pcc/frontends/python/worker_process_pool.py",
-  "pcc/frontends/python/worker_process_template.py"
+  "pcc/frontends/python/worker_process_template.py",
+  "scripts/run_process_tree_sample.py"
  ],
  "commits": [],
  "status": "open",
@@ -20,5 +22,5 @@
   "removable_pct": 90,
   "evidence": "docs/design/pcc-self-optimization.md"
  },
- "next": "Measure the same floor for the two native processes of a Stage2 module. The template of abef3eb73 runs on Linux outside a memory guard only: time it under the guard of a bootstrap and on macOS before any new mechanism."
+ "next": "Measure the same floor for the two native processes of a Stage2 module. The guard identifies a worker as a direct child of its coordinator by its command line and adds the resident memory of every process, so a copy that shares the pages of its template counts them again. Decide how the guard names and weighs copied workers before the copies run in a guarded stage or on macOS."
 }
