@@ -33,7 +33,7 @@ PINS={'py_iter.py': {'_state_word': '11c8a1b2485dbde9b40df5b8d94358332efc023280a
                 '_reversed_of': 'cbfb59e323d75787b776bcdca59cf74f2cc4fc5482d81aed6558effed125658e'},
  'py_class.py': {'py_instance_get_field': 'dcc9ebefe41f532f4c106f36578258cf277121e26306dac78d8e9f9489b0a33c',
                  '_field_read': '84764823a39df5638e977120f53ac706d5dfe490fe88571391cff5cc66d1bc01',
-                 '_field_alone': 'b6eb832d8d8632854548d6314501e0c167c51933fcd64b44569ff2a961172357',
+                 'py_instance_get_field_named': 'f83adba51387078e29f836c16051e5db567613bd2ae69441aece4fd8744e62aa',
                  '_instance_field_load': '498108c520475de6f00e1d405d362451348cc801d34a67b5abf2f1872f795034',
                  '_fields_lock_themselves': '42db361536e024c5c380b71f149ffd9da808e36ca7c42c483a1846d55f84f3d6',
                  'py_instance_new': '46b5b6ad8d46bdc081f1da2133c0c1aa06ed69e7da1b1117a2d33888bd3e9eca'},

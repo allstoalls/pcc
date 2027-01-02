@@ -42,7 +42,7 @@ def test_the_translation_is_that_of_the_source():
 #: The theorems as they are to be read, so a weaker one fails here.
 CLAIMS = '''
 from pcc.proof.lone_field import entry_as_before, field_as_before, made_once, only_the_named, right, the_same
-from pcc.proof.lone_field_source import Other, Up, entry, entry_alone, field, field_alone, types_are_made
+from pcc.proof.lone_field_source import Ask, Other, Up, entry, entry_alone, field, field_alone, types_are_made
 from pcc.proof.prelude import And, Both, Eq, Refl
 from pcc.proof.runtime import Bool
 
@@ -61,7 +61,7 @@ def another_field(
     address: Bool, plain: Bool, below: Bool, beyond: Bool, negative: Bool, outside: Bool, some_hook: Bool, hooked: Bool, small: Bool, some: Bool,
     counted: Bool,
 ) -> And[
-    Eq[field_alone(address, plain, below, beyond, negative, outside, True, some_hook, hooked, small, some, counted), Both(False, [])],
+    Eq[field_alone(address, plain, below, beyond, negative, outside, True, some_hook, hooked, small, some, counted), Both(False, [Ask()])],
     Eq[field(address, plain, below, negative, outside, True, True, some_hook, hooked, small, some, counted), Both(False, [Other()])],
 ]:
     return only_the_named(address, plain, below, beyond, negative, outside, some_hook, hooked, small, some, counted)
@@ -91,19 +91,18 @@ def test_the_theorems_say_that_both_ways_do_the_same():
 
 @pytest.mark.parametrize(("name", "function", "old", "new"), [
     # A value without a reference of its own.
-    (CLASSES, "_field_alone", " and pcc_gc_retain_alone(field) != 0", ""),
-    (CLASSES, "_field_alone", "    if idx >= load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET) or (", "    if ("),
+    (CLASSES, "py_instance_get_field_named", " and pcc_gc_retain_alone(int_to_ptr(word)) != 0", ""),
+    (CLASSES, "py_instance_get_field_named", "    if idx >= load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET) or (", "    if ("),
     # A method that another class borrows would take what that class has there.
-    (CLASSES, "_field_alone", "FIELD_NAMES_OFFSET), place)) != ptr_to_int(name)", "FIELD_NAMES_OFFSET), place)) == ptr_to_int(name)"),
-    (CLASSES, "_field_alone", "            ptr_to_int(name) != 0\n            and", "            ptr_to_int(name) == 0\n            and"),
+    (CLASSES, "py_instance_get_field_named", "FIELD_NAMES_OFFSET), place)) != ptr_to_int(name)", "FIELD_NAMES_OFFSET), place)) == ptr_to_int(name)"),
+    (CLASSES, "py_instance_get_field_named", "            ptr_to_int(name) != 0\n            and", "            ptr_to_int(name) == 0\n            and"),
     (CLASSES, "_field_read", " and _other_field(cls, idx, name) != 0:\n        return _field_elsewhere(inst, name)", " and idx < 0:\n        return _field_elsewhere(inst, name)"),
-    (CLASSES, "py_instance_get_field_named", "_field_alone(inst, idx, name)", "_field_alone(inst, idx, null())"),
-    (CLASSES, "py_instance_get_field_named", "return _field_read(inst, idx, name)", "return _field_read(inst, idx, null())"),
+    (CLASSES, "py_instance_get_field_named", "        return int_to_ptr(word)\n    return _field_read(inst, idx, name)", "        return int_to_ptr(word)\n    return _field_read(inst, idx, null())"),
     (CLASSES, "py_instance_get_field", "py_instance_get_field_named(inst, idx, null())", "py_instance_get_field_named(inst, 0, null())"),
     # A descriptor of a class that the program changed answers for the name.
-    (CLASSES, "_field_alone", " and (_class_store_flags(cls) & _FIELD_MAY_BE_DESCRIPTOR) != 0:\n        return null()", " and idx < 0:\n        return null()"),
-    # Another thread can take the last reference between the load and the count.
-    (CLASSES, "_field_alone", "pcc_gc_counts_alone() == 0 or ", ""),
+    (CLASSES, "py_instance_get_field_named", " and (_class_store_flags(cls) & _FIELD_MAY_BE_DESCRIPTOR) != 0:\n        return _field_read", " and idx < 0:\n        return _field_read"),
+    # A count that another thread can also write.
+    (CLASSES, "py_instance_get_field_named", "pcc_gc_retain_alone(int_to_ptr(word)) != 0", "pcc_gc_retain(int_to_ptr(word)) != 0"),
     # The instance's own function of the name comes first.
     (CLASSES, "pcc_class_has_native_entry_alone", "return 1 if found == 0 else 0", "return 1"),
     (CLASSES, "pcc_class_has_native_entry_alone", "    if found > 0:\n        py_decref(load_ptr(value_slot, 0))\n", ""),

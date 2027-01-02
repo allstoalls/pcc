@@ -5865,30 +5865,6 @@ def _field_elsewhere(inst, name):
     return null() if ptr_is_null(name) != 0 else py_obj_get_declared_field(inst, name)
 
 
-def _field_alone(inst, idx: int, name):
-    """`py_instance_get_field` for a bound field while the process has one
-    thread, or NULL when that has to decide, and then nothing has happened.
-    pcc/proof/lone_field.py."""
-    if pcc_gc_counts_alone() == 0 or ptr_is_null(inst) != 0 or is_tagged_int(inst) != 0 or idx < 0:
-        return null()
-    tag: int = load_i32(inst, PYOBJECTHEADER_TYPE_TAG_OFFSET)
-    if tag != PY_TYPE_INSTANCE and (tag < PY_TYPE_USER_CLASS_START or tag >= PY_TYPE_CEXT_TAG_BASE):
-        return null()
-    cls = load_ptr(inst, PYINSTANCEOBJECT_CLS_OFFSET)
-    place: int = idx * C_POINTER_SIZE
-    if idx >= load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET) or (
-            ptr_to_int(name) != 0
-            and ptr_to_int(load_ptr(load_ptr(cls, PYCLASSOBJECT_FIELD_NAMES_OFFSET), place)) != ptr_to_int(name)):
-        return null()
-    # _FIELD_MAY_BE_DESCRIPTOR of some class, early or late
-    if (load_i32(global_addr("pcc_class_store_hooks"), 0) & 0x404) != 0 and (_class_store_flags(cls) & _FIELD_MAY_BE_DESCRIPTOR) != 0:
-        return null()
-    field = load_ptr(inst, PYINSTANCEOBJECT_FIELDS_OFFSET + place)
-    if is_tagged_int(field) != 0 or (ptr_is_null(field) == 0 and pcc_gc_retain_alone(field) != 0):
-        return field
-    return null()
-
-
 @c_abi_export("py_instance_get_field")
 def py_instance_get_field(inst, idx: int):
     return py_instance_get_field_named(inst, idx, null())
@@ -5897,12 +5873,28 @@ def py_instance_get_field(inst, idx: int):
 @c_abi_export("py_instance_get_field_named")
 def py_instance_get_field_named(inst, idx: int, name):
     """``self.<name>`` in a method of a class that keeps the field in slot
-    ``idx``, whatever object ``self`` is."""
-    # _field_alone has one caller, so that it is inlined there.
-    alone = _field_alone(inst, idx, name)
-    if ptr_is_null(alone) == 0:
-        return alone
-    # The rest is a function of its own: it has a frame.
+    ``idx``, whatever object ``self`` is.
+
+    Most reads end here, with the only thread's count. Where a test fails,
+    nothing has happened yet, and _field_read, which has a frame, begins
+    again. pcc/proof/lone_field.py."""
+    if ptr_is_null(inst) != 0 or is_tagged_int(inst) != 0 or idx < 0:
+        return _field_read(inst, idx, name)
+    tag: int = load_i32(inst, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag != PY_TYPE_INSTANCE and (tag < PY_TYPE_USER_CLASS_START or tag >= PY_TYPE_CEXT_TAG_BASE):
+        return _field_read(inst, idx, name)
+    cls = load_ptr(inst, PYINSTANCEOBJECT_CLS_OFFSET)
+    place: int = idx * C_POINTER_SIZE
+    if idx >= load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET) or (
+            ptr_to_int(name) != 0
+            and ptr_to_int(load_ptr(load_ptr(cls, PYCLASSOBJECT_FIELD_NAMES_OFFSET), place)) != ptr_to_int(name)):
+        return _field_read(inst, idx, name)
+    # _FIELD_MAY_BE_DESCRIPTOR of some class, early or late
+    if (load_i32(global_addr("pcc_class_store_hooks"), 0) & 0x404) != 0 and (_class_store_flags(cls) & _FIELD_MAY_BE_DESCRIPTOR) != 0:
+        return _field_read(inst, idx, name)
+    word: int = atomic_load_i64(inst, PYINSTANCEOBJECT_FIELDS_OFFSET + place, "relaxed")
+    if (word & 1) != 0 or (word != 0 and pcc_gc_retain_alone(int_to_ptr(word)) != 0):
+        return int_to_ptr(word)
     return _field_read(inst, idx, name)
 
 

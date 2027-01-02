@@ -1,9 +1,9 @@
 """A process with one thread takes a field and asks for a method's code as the ordinary way does.
 
-``_field_alone`` leaves out the test that its object is one of the collector's,
-the lock and the atomic counts. ``field_as_before``: when it has the field, it
-has done what ``_field_read`` does, and when it has none, it has done nothing,
-so that goes on. It does not read the names: the class has the very address of the
+``py_instance_get_field_named`` leaves out the test that its object is one of the
+collector's, the lock and the atomic counts. ``field_as_before``: when it has the
+field, it has done what ``_field_read`` does, and when it has none, it has done
+nothing but to ask that, which begins again. It does not read the names: the class has the very address of the
 method for the field, or the ordinary way compares the texts. ``only_the_named``: a
 slot with another field than the one that the method named gives no answer on either way. ``entry_as_before``: an answer of
 ``pcc_class_has_native_entry_alone`` is the one of ``py_obj_method_has_native_entry``,
@@ -23,12 +23,12 @@ from pcc.proof.runtime import Bool, Type
 
 
 def right(said: And[Bool, list[Event]], whole: And[Bool, list[Event]]) -> Type:
-    """The short way has done what the whole one does, or nothing."""
+    """The short way has done what the whole one does, or nothing but to ask it."""
     match said:
         case Both(True, done):
             return Eq[whole, Both(True, done)]
         case Both(False, done):
-            return Eq[done, []]
+            return Eq[done, [Ask()]]
 
 
 def field_as_before(
@@ -101,7 +101,7 @@ def only_the_named(
     address: Bool, plain: Bool, below: Bool, beyond: Bool, negative: Bool, outside: Bool, some_hook: Bool, hooked: Bool, small: Bool, some: Bool,
     counted: Bool,
 ) -> And[
-    Eq[field_alone(address, plain, below, beyond, negative, outside, True, some_hook, hooked, small, some, counted), Both(False, [])],
+    Eq[field_alone(address, plain, below, beyond, negative, outside, True, some_hook, hooked, small, some, counted), Both(False, [Ask()])],
     Eq[field(address, plain, below, negative, outside, True, True, some_hook, hooked, small, some, counted), Both(False, [Other()])],
 ]:
     match address, negative, plain, below, beyond, outside:

@@ -41,14 +41,14 @@ PLACE = {
 #: ``py_obj_method_has_native_entry``, which this is for no site: attr_site.py.
 ENTRY_BY_RECORD = "pcc_obj_method_has_native_entry_by_record"
 FIRST = {
-    "py_instance_get_field_named": "alone = _field_alone(inst, idx, name)\nif ptr_is_null(alone) == 0:\n    return alone",
     ENTRY_BY_RECORD: "alone: int = pcc_class_has_native_entry_alone(obj, name, entry, site)\nif alone >= 0:\n    return alone",
 }
-#: What the read of a field does when the short way has no answer, and what the one without a name does.
-READ, REST = "_field_read", {
-    "py_instance_get_field": "return py_instance_get_field_named(inst, idx, null())",
-    "py_instance_get_field_named": "return _field_read(inst, idx, name)",
-}
+#: The word of a field, and the count that only a single thread takes.
+VALUE = {"word & 1": "small", "word": "some", "pcc_gc_retain_alone(int_to_ptr(word))": ("counted", "Up()")}
+#: The short read of a field, the one that begins again where that has no answer, and the one without a name.
+SHORT, READ = "py_instance_get_field_named", "_field_read"
+AGAIN = "return _field_read(inst, idx, name)"
+NAMELESS = "return py_instance_get_field_named(inst, idx, null())"
 ENTRY = "ptr_eq(load_ptr(func, 56), entry)"
 BOUND = "ptr_is_null(load_ptr(func, 80))"
 
@@ -61,20 +61,19 @@ def without_first(function):
 
 def field(functions):
     short = Ways(functions, {
-        "pcc_gc_counts_alone()": True, "ptr_is_null(inst)": "(not address)", "is_tagged_int(inst)": "(not address)", **SORT, **BEYOND, **PLACE, UNLIKE: "unlike",
-        "is_tagged_int(field)": "small", "ptr_is_null(field)": "(not some)", "pcc_gc_retain_alone(field)": ("counted", "Up()"),
+        "ptr_is_null(inst)": "(not address)", "is_tagged_int(inst)": "(not address)", **SORT, **BEYOND, **PLACE, UNLIKE: "unlike",
+        **VALUE,
     }, {}, quiet=(
-        TAG.format("inst"), CLASS.format("inst"), "place: int = idx * C_POINTER_SIZE", "field = load_ptr(inst, PYINSTANCEOBJECT_FIELDS_OFFSET + place)",
-    ))
-    for name, rest in REST.items():
-        function = without_first(functions[name]) if name in FIRST else functions[name]
-        if [ast.unparse(line) for line in statements(function)] != [rest]:
-            raise Unsupported(f"{name} does more than to ask the two ways")
+        TAG.format("inst"), CLASS.format("inst"), "place: int = idx * C_POINTER_SIZE",
+        "word: int = atomic_load_i64(inst, PYINSTANCEOBJECT_FIELDS_OFFSET + place, 'relaxed')",
+    ), stops={AGAIN: (0, "Ask()")})
+    if [ast.unparse(line) for line in statements(functions["py_instance_get_field"])] != [NAMELESS]:
+        raise Unsupported("py_instance_get_field does more than to read a field without a name")
     long = Ways(functions, {
         "ptr_is_null(inst)": "(not address)", "is_tagged_int(inst)": "(not address)",
         "pcc_gc_granule_is_object_start(inst) != 1": False, **SORT, "ptr_is_null(cls)": False,
         "load_i32(cls, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_CLASS": False, **PLACE, ELSEWHERE: "(unlike and elsewhere)",
-        "word & 1": "small", "word": "some", "pcc_gc_retain_alone(int_to_ptr(word))": ("counted", "Up()"),
+        **VALUE,
     }, {}, quiet=(
         TAG.format("inst"), CLASS.format("inst"),
         "word: int = atomic_load_i64(inst, PYINSTANCEOBJECT_FIELDS_OFFSET + idx * C_POINTER_SIZE, 'relaxed')",
@@ -159,7 +158,7 @@ def translate(root=RUNTIME):
     here = {**classes, ENTRY_BY_RECORD: functions_of(root, FILES[1])[ENTRY_BY_RECORD]}
     text, no = HEADER, {"0": "False", "null()": "False"}
     for (short, long), (name, first, yes), (title, function, about, answer) in (
-        (field(here), ("field_alone", "_field_alone", "field"), ("field", READ, "The read of a field", "int_to_ptr(word)")),
+        (field(here), ("field_alone", SHORT, "int_to_ptr(word)"), ("field", READ, "The read of a field", "int_to_ptr(word)")),
         (native_entry(here), ("entry_alone", "pcc_class_has_native_entry_alone", "1"),
          ("entry", ENTRY_BY_RECORD, "The question for the code of a method", "1")),
     ):

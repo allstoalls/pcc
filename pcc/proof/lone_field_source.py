@@ -50,46 +50,49 @@ class Other(Event):
 
 
 def field_alone(address: Bool, plain: Bool, below: Bool, beyond: Bool, negative: Bool, outside: Bool, unlike: Bool, some_hook: Bool, hooked: Bool, small: Bool, some: Bool, counted: Bool) -> And[Bool, list[Event]]:
-    """``_field_alone``."""
+    """``py_instance_get_field_named``."""
     return (
         (
-            Both(False, []) if negative
+            Both(False, [Ask()]) if negative
             else (
                 (
-                    Both(False, []) if outside
+                    Both(False, [Ask()]) if outside
                     else (
-                        Both(False, []) if unlike
+                        Both(False, [Ask()]) if unlike
                         else (
                             (
-                                Both(False, []) if hooked
+                                Both(False, [Ask()]) if hooked
                                 else (
                                     Both(True, []) if small
-                                    else (Both(True, [Up()]) if counted else Both(False, [])) if some else Both(False, [])
+                                    else (Both(True, [Up()]) if counted else Both(False, [Ask()])) if some else Both(False, [Ask()])
                                 )
                             ) if some_hook
-                            else Both(True, []) if small else (Both(True, [Up()]) if counted else Both(False, [])) if some else Both(False, [])
+                            else (
+                                Both(True, []) if small
+                                else (Both(True, [Up()]) if counted else Both(False, [Ask()])) if some else Both(False, [Ask()])
+                            )
                         )
                     )
                 ) if plain
                 else (
-                    Both(False, []) if below
+                    Both(False, [Ask()]) if below
                     else (
-                        Both(False, []) if beyond
+                        Both(False, [Ask()]) if beyond
                         else (
-                            Both(False, []) if outside
+                            Both(False, [Ask()]) if outside
                             else (
-                                Both(False, []) if unlike
+                                Both(False, [Ask()]) if unlike
                                 else (
                                     (
-                                        Both(False, []) if hooked
+                                        Both(False, [Ask()]) if hooked
                                         else (
                                             Both(True, []) if small
-                                            else (Both(True, [Up()]) if counted else Both(False, [])) if some else Both(False, [])
+                                            else (Both(True, [Up()]) if counted else Both(False, [Ask()])) if some else Both(False, [Ask()])
                                         )
                                     ) if some_hook
                                     else (
                                         Both(True, []) if small
-                                        else (Both(True, [Up()]) if counted else Both(False, [])) if some else Both(False, [])
+                                        else (Both(True, [Up()]) if counted else Both(False, [Ask()])) if some else Both(False, [Ask()])
                                     )
                                 )
                             )
@@ -98,7 +101,7 @@ def field_alone(address: Bool, plain: Bool, below: Bool, beyond: Bool, negative:
                 )
             )
         ) if address
-        else Both(False, [])
+        else Both(False, [Ask()])
     )
 
 
