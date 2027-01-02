@@ -224,7 +224,7 @@ def test_functions_of_c_take_numbers_and_bytes(tmp_path):
     }
     """)
     module = compile_source("""
-import { atEnd, call, platform, runJobs, textOf } from "pcc:system"
+import { argumentBytes, atEnd, call, platform, runJobs, textOf } from "pcc:system"
 const bytes = new Uint8Array([1, 2, 3, 4])
 console.log(call("narrow", "u8,i8,u16", "i8", 255, -1, 65535), call("wide", "i64,u32,i32", "i64", -(2 ** 50), 4294967295, -1),
   call("wide", "i64,u32,i32", "i64", 2 ** 53, 0, 0) === 2 ** 54, call("half", "f32,f64", "f64", 1.5, 2))
@@ -234,6 +234,7 @@ call("fill", "bytes,i32", "", bytes.subarray(2), 200); console.log(bytes, call("
 console.log(call("mixed", "i32,...,i32,f64,i32,f64", "f64", 2, 1, 0.5, 2, 0.25), ["darwin", "linux", "win32"].includes(platform))
 const turned = new ArrayBuffer(8); call("turn", "bytes,bytes,i64", "", turned, "a\\u1234\\u{1f600}", 4)
 console.log(textOf(turned, 4) === "\\ude00\\ud83d\\u1234a", textOf(turned, 0) === "", textOf(turned, 3).length)
+const given = new Uint8Array(argumentBytes()); console.log(given.length > 1, given[0] > 32, given[given.length - 1] === 0)
 for (const wrong of [() => call("total", "bytes,i64", "i32", 5, 1), () => call("labs", "i64", "i64", 1e300), () => atEnd(1 as any),
   () => textOf(turned, 5), () => textOf(bytes as any, 1)])
   try { wrong() } catch (error) { console.log(String(error)) }
@@ -247,6 +248,7 @@ console.log("main")
 Uint8Array(4) [ 1, 2, 200, 4 ] 17
 17.25 true
 true true 3
+true true true
 TypeError: number 5 has no bytes for a function of C
 RangeError: not a whole number for a function of C: 1e+300
 TypeError: number 1 is not a function

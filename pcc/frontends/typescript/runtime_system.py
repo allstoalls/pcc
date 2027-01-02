@@ -2,6 +2,8 @@
 
     call(name, parameters, result, ...values)   a function of C; the first three are texts in the source
     textOf(units, count)                        the text of the first `count` units in an ArrayBuffer
+    argumentBytes()                             an ArrayBuffer with the name of the program and its arguments, each with
+                                                a zero byte after it
     runJobs()                                   run what waits for promises that are settled
     atEnd(f)                                    call `f` once the statements of the program and their jobs are done,
                                                 or after the statements alone if its first file is CommonJS
@@ -66,6 +68,12 @@ function system_text(self, units, count) {
   const found = $new_text(size)
   $copy_text(found, 0, from, 0, size)
   return found
+}
+
+function system_arguments(self) {
+  const buffer = construct1($error("ArrayBuffer"), 0)
+  buffer[1][1] = $arguments()
+  return buffer
 }
 
 function system_address(value, holder) {
