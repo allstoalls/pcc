@@ -669,7 +669,8 @@ Each counter has its own baseline, and a comparison across two of them is refuse
 so its baseline names the version of Cachegrind in place of the kernel's. It runs a program 30 to 45 times slower. Two
 counts of one image differed by 0.013% for `objects` and by nothing for the other seven programs.
 
-No Linux baseline is committed yet. The first one needs a runtime archive built on Linux from a committed revision.
+The Cachegrind baseline of January 2, 2027 is the first one for Linux. In it every program takes fewer instructions than
+CPython, from 0.04 times for `startup` to 0.87 times for `strings`. A Linux host with a counter still needs its own.
 
 | Verdict | Meaning |
 | --- | --- |

@@ -1,0 +1,84 @@
+{
+ "history": [],
+ "host": [
+  "linux",
+  "cachegrind-3.22.0",
+  "x86_64"
+ ],
+ "programs": {
+  "closure_heavy": {
+   "cpython_instructions": 23175223546,
+   "instructions": [
+    11970304883,
+    11970304883
+   ],
+   "program": "6f28024cbd147a2d620dbcc18b98c773232e045523760707ee4be9ef87984ef4",
+   "revision": "a9bf3b6355b29c1c28469967e777bdef6279e92b"
+  },
+  "dict_heavy": {
+   "cpython_instructions": 19588956511,
+   "instructions": [
+    11039464222,
+    11039464222
+   ],
+   "program": "76a843b9c93d0afac37793203cafc894f7d3a37ea491f98273c88ecae1326a57",
+   "revision": "a9bf3b6355b29c1c28469967e777bdef6279e92b"
+  },
+  "floats": {
+   "cpython_instructions": 21467601435,
+   "instructions": [
+    5822037755,
+    5822037755
+   ],
+   "program": "ac7bf73e7664ad5d0d75a8a1b151ebb55b86923a37e57edb85a558ceaeed2353",
+   "revision": "a9bf3b6355b29c1c28469967e777bdef6279e92b"
+  },
+  "function_calls": {
+   "cpython_instructions": 15799462414,
+   "instructions": [
+    3182198038,
+    3182198038
+   ],
+   "program": "3a1c40fe5871dfd30a85927b5073243e485d51e23855119de3aa7ceb172d0f4d",
+   "revision": "a9bf3b6355b29c1c28469967e777bdef6279e92b"
+  },
+  "objects": {
+   "cpython_instructions": 22757030908,
+   "instructions": [
+    12683085290,
+    12683559631
+   ],
+   "program": "cea5e20aeb902b10065488796f17c69841c28fea8e404bf6bc168d44751fd729",
+   "revision": "a9bf3b6355b29c1c28469967e777bdef6279e92b"
+  },
+  "startup": {
+   "cpython_instructions": 46425955,
+   "instructions": [
+    2027316,
+    2027316
+   ],
+   "program": "0ea632de799c650df871b45bae9057c2b8ad74839f5add94e7b691ae6853b8d3",
+   "revision": "a9bf3b6355b29c1c28469967e777bdef6279e92b"
+  },
+  "strings": {
+   "cpython_instructions": 9260468558,
+   "instructions": [
+    8081502845,
+    8081502845
+   ],
+   "program": "ed7988ed98a7939271c602f88f2286e43608778fae729eecd97f283b4141a08a",
+   "revision": "a9bf3b6355b29c1c28469967e777bdef6279e92b"
+  },
+  "typed_loop": {
+   "cpython_instructions": 31241268119,
+   "instructions": [
+    6762032017,
+    6762032017
+   ],
+   "program": "cfe21f660461d900b882ea687008814b954a69a1276f9f15ea659b9504522e24",
+   "revision": "a9bf3b6355b29c1c28469967e777bdef6279e92b"
+  }
+ },
+ "revision": "a9bf3b6355b29c1c28469967e777bdef6279e92b",
+ "schema": "pcc.instruction_baseline.v1"
+}
