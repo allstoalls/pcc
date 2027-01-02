@@ -4,6 +4,9 @@ This is intentionally not a general integer optimizer.  It recognizes only a
 single-loop accumulator shape whose module-level calls provide literal bounds,
 plus pure single-return helpers reached by that loop.  Anything unknown keeps
 the ordinary arbitrary-precision object projection.
+
+pcc/proof/loop_ranges.py proves that a loop which ``_prove_loop_root`` accepts
+runs the same on machine words, and extract_loop_ranges.py holds its text.
 """
 
 from __future__ import annotations
@@ -659,7 +662,7 @@ def _prove_loop_root(
             return None
         # Only a list that is not empty gives the target a value, and the next
         # turn replaces it: it is no accumulator.
-        if loop.target.ident == returned.ident or loop.target.ident in sequences:
+        if loop.target.ident == returned.ident:
             return None
         env[loop.target.ident] = sequence[0]
         iterations = sequence[1]

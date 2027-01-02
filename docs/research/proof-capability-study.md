@@ -231,8 +231,21 @@ Python semantics hold in every option.
 a time and the unproved ones listed. C can be reached later by making the
 opt-in the default. Not implemented yet.
 
-Today neither holds: the range proof for raw integers asks the kernel only
-when `PCC_PYTHON_BOUNDED_INT_CERTIFICATE` is set.
+A holds for raw integers since 2027-01-03. A loop that runs on machine words
+without overflow checks needs the yes of `_prove_loop_root`, and
+[`same_result`](../../pcc/proof/loop_ranges.py) proves that what it accepts gives
+on machine words what it gives on Python's integers, turn by turn, for all values
+that the calls allow. The proof is about the question and not about one program,
+so it costs a build nothing and holds in `pcc1` too, where the checker does not
+run. Writing it showed four ways to a wrong number without an error, all in
+main since October. `PCC_PYTHON_BOUNDED_INT_CERTIFICATE` still asks the kernel
+for a certificate of its own for each loop.
+
+Read and not proved there: that every call of the function was seen, and that the
+code of a function on raw integers computes what its expressions say. No list yet
+says which other optimizations leave a check, a box or a barrier out. The
+reference counts that `pcc/ir/functional/emission.py` leaves out for values read as
+integers are one without a proof.
 
 ## What three more modules of the edition showed
 
