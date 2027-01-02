@@ -22,5 +22,5 @@
   "removable_pct": 90,
   "evidence": "docs/design/pcc-self-optimization.md"
  },
- "next": "Measure the same floor for the two native processes of a Stage2 module. The guard identifies a worker as a direct child of its coordinator by its command line and adds the resident memory of every process, so a copy that shares the pages of its template counts them again. Decide how the guard names and weighs copied workers before the copies run in a guarded stage or on macOS."
+ "next": "Measure the same floor for the two native processes of a Stage2 module: the 248 ms are what CPython pays, mostly to import 557 modules, and they count toward the 500 s of a stage and not yet toward Stage2 against Stage1. The guard identifies a worker as a direct child of its coordinator by its command line and adds the resident memory of every process, so a copy that shares the pages of its template counts them again. Decide how the guard names and weighs copied workers before the copies run in a guarded stage."
 }

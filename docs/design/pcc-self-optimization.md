@@ -339,7 +339,7 @@ that carries the measurement.
 | A fact from one scan skips a pass. A switch runs every skipped pass and fails if it changes anything. A checked build fails a pass that changed code and reported none | [`pipeline.cpp`](../../projects/ftlc-0.6.3/src/ir/pipeline.cpp) | A mask of necessary opcodes skips four rare peephole windows | `checked-pass-gates` |
 | Machine code of library functions is stored under a hash of their IR, and identical functions are compiled once | [`codegen.cpp`](../../projects/ftlc-0.6.3/src/arch/x64/codegen.cpp), [`pipeline.cpp`](../../projects/ftlc-0.6.3/src/ir/pipeline.cpp) | Measured on 60 Stage1 objects: 0.03% of the text repeats with its targets | `identical-function-bodies-once` |
 | No text, object file or link between the phases | [`main.cpp`](../../projects/ftlc-0.6.3/src/driver/main.cpp) | Stage2 writes the IR of a module for a second process to decode | `packed-native-worker` |
-| The process leaves with `_exit` once the output is written | [`main.cpp`](../../projects/ftlc-0.6.3/src/driver/main.cpp) | A worker ends as any program does | `worker-exit-without-teardown` |
+| The process leaves with `_exit` once the output is written | [`main.cpp`](../../projects/ftlc-0.6.3/src/driver/main.cpp) | A worker started under the guard ends as any program does, which costs 8 to 11 ms under CPython. A copied worker already leaves with `_exit` | `worker-exit-without-teardown` |
 | Scratch containers belong to the thread and return to it. A generation stamp replaces clearing | [`common.h`](../../projects/ftlc-0.6.3/src/support/common.h) | Decided for each pass from its profile | none |
 
 Every shortcut in FTLC has a switch that does the full work and compares:
@@ -371,8 +371,17 @@ A worker spends 436 ms on average outside the phases. The tenth percentile
 is 248 ms: what a process pays to start the interpreter, import the compiler
 and end, however small its module. That floor is 360 s, 14.1% of the time
 the workers ran. Half of the processes ran under one second, and those spent
-47% of it outside the phases. Importing the 304 modules of the worker
-entry from bytecode takes 113 ms when timed alone.
+47% of it outside the phases.
+
+Three of these workers were replayed alone at d6c87f74f from their captured
+inputs, five times as Stage1 starts them and five times leaving with `_exit`
+once the exit handlers had run. Both ways wrote the same objects. A worker
+imports 557 modules before it ends, which `-X importtime` puts at 194 ms.
+The 304 modules of its entry take 113 ms from bytecode when timed alone.
+Its first report comes 205 to 322 ms after its start. What follows its last
+report takes 10 to 17 ms, and 2 to 6 ms with `_exit`. The floor is the
+imports. The end of the interpreter is half a percent of the time a worker
+runs, so `worker-exit-without-teardown` is closed for the CPython host.
 
 ## What would establish self-improvement
 

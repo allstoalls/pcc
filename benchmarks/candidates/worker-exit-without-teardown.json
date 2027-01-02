@@ -1,18 +1,20 @@
 {
  "schema": "pcc.improvement_candidate.v1",
- "mechanism": {
-  "metric": "ms between the last timed phase and the end of a worker process",
-  "direction": "decrease",
-  "probe": "one large and one small module replayed as single workers"
- },
- "hypothesis": "A worker has written and closed its output when its last phase ends. FTLC leaves with _exit at that point. A worker that ends as any program does releases its whole heap first, which grows with the module.",
+ "hypothesis": "A worker has written and closed its output when its last phase ends. FTLC leaves with _exit at that point. A worker that ends as any program does takes the interpreter down first.",
  "issue": 392,
  "paths": [
   "pcc/driver/cli_bootstrap.py",
   "pcc/frontends/python/pipeline_frontend_worker_execution.py"
  ],
  "commits": [],
- "status": "open",
+ "status": "rejected",
  "attempts": [],
- "next": "Split the 270 s that Stage1 workers spent above their 248 ms floor into reading inputs, late imports and the end of the process, for CPython and for native workers. Keep every report a worker writes at its end, and no object with a finalizer may be skipped."
+ "ceiling": {
+  "workload": "three Stage1 workers replayed alone under CPython 3.15, five runs each way, macOS arm64 M1 Pro, d6c87f74f",
+  "share_pct": 0.8,
+  "removable_pct": 65,
+  "evidence": "docs/design/pcc-self-optimization.md"
+ },
+ "reason": "What follows the last report of a worker takes 10 to 17 ms, and 2 to 6 ms when the process leaves with _exit after its exit handlers and flushes. The 8 to 11 ms saved are half a percent of the 1,761 ms an average worker ran, and the whole times of the two ways differ by less than their noise.",
+ "reopen_when": "A native worker of Stage2 spends over 3% of its time between its last report and its end."
 }
