@@ -2760,22 +2760,21 @@ def _lift_type_in(node, lifter) -> pa.Type:
     return _DYN
 
 
+def parse_source(src: str, filename: str, module_name: str) -> pp._Module:
+    """The parse nodes of ``src``. The error of source that is no Python says
+    where it is; any other failure is named with its module."""
+    try:
+        return pp.parse(
+            src, filename=filename, keeps_annotations=keeps_program_annotations(module_name, filename))
+    except (pp.ParseError, pp.LexError) as error:
+        raise LiftError(str(error)) from None
+    except Exception as error:
+        raise LiftError(f"parse failed for {module_name} in {filename}: {type(error).__name__}: {error}") from error
+
+
 def parse_and_lift(src: str, filename: str, module_name: str) -> pa.Module:
     """Parse ``src`` with the native parser, lift to py_ast.Module."""
-    try:
-        mod = pp.parse(
-            src, filename=filename, keeps_annotations=keeps_program_annotations(module_name, filename))
-    except Exception as ex:
-        raise LiftError(
-            "parse failed for "
-            + module_name
-            + " in "
-            + filename
-            + ": "
-            + type(ex).__name__
-            + ": "
-            + str(ex)
-        )
+    mod = parse_source(src, filename, module_name)
     try:
         lifted = lift_module(mod, filename, module_name)
     except LiftError:

@@ -82,7 +82,7 @@ def test_malformed_imports_are_still_rejected(source):
         ast.parse(source)
     with pytest.raises(py_parse.ParseError):
         py_parse.parse(source, filename="<invalid-import>")
-    with pytest.raises(py_lift.LiftError, match="parse failed"):
+    with pytest.raises(py_lift.LiftError, match="^<invalid-import>:1:"):
         py_lift.parse_and_lift(source, "<invalid-import>", "pkg.nested.module")
 
 

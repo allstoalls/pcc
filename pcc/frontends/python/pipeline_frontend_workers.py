@@ -1113,6 +1113,10 @@ def write_worker_error(result_path: str, message: str) -> None:
         stream.write("ERR\t" + safe + "\n")
 
 
+#: How the report of a worker starts when something is wrong with the source.
+SOURCE_ERROR = "LiftError: "
+
+
 def read_worker_error(result_path: str) -> str:
     """Read only a complete, bounded failure record from an owned result.
 

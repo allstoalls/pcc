@@ -246,11 +246,8 @@ def test_context_real_frontend_failure_preserves_error_and_stops(
     if failure == "parse":
         with pytest.raises(py_parse.ParseError) as original_error:
             py_parse.parse(source, filename=str(broken))
-        original_message = str(original_error.value)
-        expected_message = (
-            "parse failed for broken in " + str(broken)
-            + ": ParseError: " + original_message
-        )
+        original_message = expected_message = str(original_error.value)
+        assert original_message == str(broken) + ":1:12: expected a name, found ':'"
     else:
         raw = py_parse.parse(source, filename=str(broken))
         with pytest.raises(py_lift.LiftError) as original_error:

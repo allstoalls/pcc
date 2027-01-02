@@ -74,7 +74,7 @@ def test_a_stage_sees_the_worker_environment_and_reports_its_error(
         return 1 if fails else 0
 
     if fails:
-        with pytest.raises(RuntimeError, match="export worker failed: LiftError: bad source"):
+        with pytest.raises(RuntimeError, match="^bad source$"):
             parallel._run_manifests_in_process(["m"], [str(result)], run, RuntimeError, "export")
     else:
         parallel._run_manifests_in_process(["m"], [str(result)], run, RuntimeError, "export")

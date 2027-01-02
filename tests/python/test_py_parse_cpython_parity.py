@@ -219,7 +219,7 @@ def test_cpython_and_the_parser_reject(source):
 def test_refusals_are_worded_and_placed_as_cpythons(source):
     with pytest.raises(SyntaxError) as expected:
         compile(source, "case.py", "exec")
-    with pytest.raises(py_parse.ParseError, match=re.escape(f"case.py:{expected.value.lineno}: {expected.value.msg}")):
+    with pytest.raises(py_parse.ParseError, match=rf"^case\.py:{expected.value.lineno}:(\d+:)? {re.escape(expected.value.msg)}"):
         py_parse.parse(source, "case.py")
 
 

@@ -130,11 +130,15 @@ def observed_compile(
     except ObservedCompileError:
         raise
     except Exception as exc:
+        message = str(exc)
         span = getattr(exc, "diagnostic_span", None)
         if not isinstance(span, DiagnosticSpan):
+            span, message = _place_and_message(message)
+        if span is None:
             span = _diagnostic_span_from_compile_args(args)
         diagnostic = _diagnostic_for_compile_exception(
             exc,
+            message=message,
             options=options,
             metadata=metadata or {},
             span=span,
@@ -242,6 +246,16 @@ def _compile_metadata(args: tuple[Any, ...], kwargs: dict[str, Any]) -> dict[str
     return meta
 
 
+def _place_and_message(text: str) -> tuple[Optional[DiagnosticSpan], str]:
+    """The parts of ``file:line:column: message``, as an error in the source
+    spells it; no place for any other text."""
+    place, colon, message = text.partition(": ")
+    parts = place.rsplit(":", 2)
+    if colon and len(parts) == 3 and parts[1].isdigit() and parts[2].isdigit():
+        return DiagnosticSpan(file=parts[0], line=int(parts[1]), col=int(parts[2])), message
+    return None, text
+
+
 def _diagnostic_span_from_compile_args(args: tuple[Any, ...]) -> Optional[DiagnosticSpan]:
     if not args:
         return None
@@ -254,6 +268,7 @@ def _diagnostic_span_from_compile_args(args: tuple[Any, ...]) -> Optional[Diagno
 def _diagnostic_for_compile_exception(
     exc: Exception,
     *,
+    message: str,
     options: ObservabilityOptions,
     metadata: dict[str, Any],
     span: Optional[DiagnosticSpan] = None,
@@ -273,7 +288,7 @@ def _diagnostic_for_compile_exception(
         notes.append("metadata=" + repr(metadata))
     return Diagnostic(
         code=diag.code,
-        message=diag.message,
+        message=message or diag.message,
         severity=DiagnosticSeverity.ERROR,
         phase=diag.phase,
         span=diag.span,

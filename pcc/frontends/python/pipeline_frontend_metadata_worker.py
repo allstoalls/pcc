@@ -306,6 +306,8 @@ def run_summary_worker(
 
 
 def _publish_worker_failure(exc, result_path, safe_exception_text, write_worker_error):
+    from pcc.frontends.python.pipeline_frontend_workers import SOURCE_ERROR
+
     exc_type = type(exc).__name__
     if exc_type is None:
         exc_type = "Exception"
@@ -328,8 +330,9 @@ def _publish_worker_failure(exc, result_path, safe_exception_text, write_worker_
             write_worker_error(result_path, message)
         except Exception:
             pass
-    # A machine-readable report is all that a driver writes to standard error.
-    if os.environ.get("PCC_DIAGNOSTIC_FORMAT", "text") == "text":
+    # A machine-readable report is all that a driver writes to standard error,
+    # and the driver says itself what is wrong with the source.
+    if os.environ.get("PCC_DIAGNOSTIC_FORMAT", "text") == "text" and not message.startswith(SOURCE_ERROR):
         try:
             sys.stderr.write("pcc frontend worker failed: " + message + "\n")
         except Exception:

@@ -35,8 +35,28 @@ TK_KEYWORD = "KEYWORD"
 TK_EOF = "EOF"
 
 
+#: What a program is told about a kind of token.
+_TOKEN_NAMES = {
+    TK_NEWLINE: "a new line",
+    TK_INDENT: "an indented block",
+    TK_DEDENT: "the end of the block",
+    TK_NAME: "a name",
+    TK_NUMBER: "a number",
+    TK_STRING: "a string",
+    TK_OP: "an operator",
+    TK_KEYWORD: "a keyword",
+    TK_EOF: "the end of the file",
+}
+
+
 class ParseError(Exception):
-    pass
+    """Source that is no Python: ``file:line:column: message``."""
+
+
+def _found(token) -> str:
+    if token.kind in (TK_NEWLINE, TK_INDENT, TK_DEDENT, TK_EOF):
+        return _TOKEN_NAMES[token.kind]
+    return repr(token.text)
 
 
 def _debug_parse_enabled() -> bool:
@@ -917,18 +937,14 @@ class Parser:
                 return self._advance()
         t = self._accept(kind, text)
         if t is None:
-            got = self._peek()
-            exp = text or kind
-            raise ParseError(
-                self.filename
-                + ": expected "
-                + exp
-                + ", got "
-                + got.kind
-                + " "
-                + got.text
-            )
+            wanted = repr(text) if text else _TOKEN_NAMES[kind]
+            raise self._error(f"expected {wanted}, found {_found(self._peek())}")
         return t
+
+    def _error(self, message: str) -> ParseError:
+        """The error for a token that cannot stand here."""
+        token = self._peek()
+        return ParseError(f"{self.filename}:{token.line}:{token.col}: {message}")
 
     def _skip_newlines(self) -> None:
         while self._accept(TK_NEWLINE) is not None:
@@ -969,19 +985,7 @@ class Parser:
                     + " "
                     + _token_debug_text(start_token)
                 )
-            try:
-                stmt = self._parse_stmt()
-            except Exception as ex:
-                raise ParseError(
-                    "stmt #"
-                    + str(stmt_index)
-                    + " failed at "
-                    + _token_debug_text(start_token)
-                    + ": "
-                    + type(ex).__name__
-                    + ": "
-                    + str(ex)
-                )
+            stmt = self._parse_stmt()
             if debug_parse:
                 _debug_parse("stmt_done index=" + str(stmt_index))
             if isinstance(stmt, list):
@@ -1022,7 +1026,7 @@ class Parser:
         if self._in_single_line_block and (
                 t.kind == TK_KEYWORD and t.text in _COMPOUND_STATEMENTS or t.kind == TK_OP and t.text == "@"):
             raise ParseError(
-                f"{self.filename}:{t.line}: a compound statement cannot follow ':' or ';' on its line")
+                f"{self.filename}:{t.line}:{t.col}: a compound statement cannot follow ':' or ';' on its line")
         if t.kind == TK_KEYWORD:
             if t.text == "async":
                 return self._parse_async_stmt()
@@ -1134,14 +1138,15 @@ class Parser:
 
     def _refuse(self, line: int, message: str, node=None) -> ParseError:
         """The error for source that CPython's grammar or compiler refuses with
-        ``message``. ``refusal`` keeps it for ``compile()``, apart from the
-        context that enclosing statements add to the text."""
+        ``message``. ``refusal`` keeps it for ``compile()``, apart from its
+        place in the text."""
         col = 0
         if node is not None and node.start_line:
             line = node.start_line
             col = node.col
         self.refusal = (message, line, col)
-        return ParseError(f"{self.filename}:{line}: {message}")
+        place = f"{line}:{col + 1}" if col else str(line)
+        return ParseError(f"{self.filename}:{place}: {message}")
 
     def _mark_parameter_kinds(self, params: list, line: int) -> None:
         """Give each parameter its kind from the separators around it.
@@ -1412,7 +1417,7 @@ class Parser:
         # A comma separates context managers, never unparenthesized targets.
         t = self._peek()
         if t.kind != TK_NAME and not (t.kind == TK_OP and t.text in ("(", "[")):
-            raise ParseError(f"{self.filename}: unsupported with target")
+            raise self._error("unsupported with target")
         target = self._parse_for_target_atom()
         if isinstance(target, _Name):
             return target.ident
@@ -1447,7 +1452,7 @@ class Parser:
                 elems.append(self._parse_list_item())
             subject = _Tuple(elems, kw.line)
         elif isinstance(subject, _Starred):
-            raise ParseError(f"{self.filename}:{kw.line}: invalid syntax")
+            raise ParseError(f"{self.filename}:{kw.line}:{kw.col}: invalid syntax")
         self._expect(TK_OP, ":")
         self._expect(TK_NEWLINE)
         self._skip_newlines()
@@ -1475,7 +1480,7 @@ class Parser:
             cases.append((pattern, guard, body, case_tok.line))
         self._expect(TK_DEDENT)
         if not cases:
-            raise ParseError(f"{self.filename}:{kw.line}: expected at least one case")
+            raise ParseError(f"{self.filename}:{kw.line}:{kw.col}: expected at least one case")
 
         chain: list = []
         i = len(cases) - 1
@@ -1579,7 +1584,7 @@ class Parser:
         return token.kind in (TK_NEWLINE, TK_EOF) or token.kind == TK_OP and token.text == ";"
 
     def _pattern_error(self, message: str = "invalid syntax") -> ParseError:
-        return ParseError(f"{self.filename}:{self._peek().line}: {message}")
+        return ParseError(f"{self.filename}:{self._peek().line}:{self._peek().col}: {message}")
 
     def _parse_patterns(self) -> _Pattern:
         line = self._peek().line
@@ -2219,7 +2224,7 @@ class Parser:
         # A name, or an attribute or subscript of any primary: ``f().x``.
         node = self._parse_atom_trailer()
         if not isinstance(node, (_Name, _Attr, _Subscript)):
-            raise ParseError(f"{self.filename}:{t.line}: cannot assign to this target")
+            raise ParseError(f"{self.filename}:{t.line}:{t.col}: cannot assign to this target")
         return node
 
     def _parse_import(self) -> _Import:
@@ -2364,7 +2369,7 @@ class Parser:
             for handler in handlers:
                 if leaves_block(handler[2]):
                     raise ParseError(
-                        f"{self.filename}:{kw.line}: 'break', 'continue' and 'return' "
+                        f"{self.filename}:{kw.line}:{kw.col}: 'break', 'continue' and 'return' "
                         "cannot appear in an except* block"
                     )
             handlers = except_star_handlers(handlers, kw.line, self._star_counter)
@@ -2391,13 +2396,13 @@ class Parser:
             fn = self._parse_async_stmt(decorators=list(decorators))
             if not isinstance(fn, _FuncDef):
                 raise ParseError(
-                    f"{self.filename}:{t.line}: expected async def after " "decorators"
+                    f"{self.filename}:{t.line}:{t.col}: expected async def after " "decorators"
                 )
             return fn
         if t.kind == TK_KEYWORD and t.text == "class":
             return self._parse_classdef(tuple(decorators))
         raise ParseError(
-            f"{self.filename}:{t.line}: expected def or class after " "decorators"
+            f"{self.filename}:{t.line}:{t.col}: expected def or class after " "decorators"
         )
 
     def _parse_classdef(self, decorators: tuple) -> _ClassDef:
@@ -2443,12 +2448,12 @@ class Parser:
                 kind = "TypeVarTuple"
             token = self._expect(TK_NAME)
             if token.text in names:
-                raise ParseError(f"{self.filename}:{token.line}: duplicate type parameter {token.text!r}")
+                raise ParseError(f"{self.filename}:{token.line}:{token.col}: duplicate type parameter {token.text!r}")
             names.append(token.text)
             bound = None
             if self._accept(TK_OP, ":"):
                 if kind != "TypeVar":
-                    raise ParseError(f"{self.filename}:{token.line}: cannot use bound with {kind}")
+                    raise ParseError(f"{self.filename}:{token.line}:{token.col}: cannot use bound with {kind}")
                 bound = self._parse_expr()
             default = None
             if self._accept(TK_OP, "="):
@@ -2459,7 +2464,7 @@ class Parser:
                     default = self._parse_expr()
             elif default_seen:
                 raise ParseError(
-                    f"{self.filename}:{token.line}: non-default type parameter {token.text!r} follows default type parameter"
+                    f"{self.filename}:{token.line}:{token.col}: non-default type parameter {token.text!r} follows default type parameter"
                 )
             parameters.append(_TypeParam(token.text, kind, bound, default, token.line))
             if self._accept(TK_OP, "]"):
@@ -2490,7 +2495,7 @@ class Parser:
             return self._parse_for(is_async=True, line_override=kw.line)
         if self._peek().kind == TK_KEYWORD and self._peek().text == "with":
             return self._parse_with(is_async=True, line_override=kw.line)
-        raise ParseError(f"{self.filename}:{kw.line}: expected async def/for/with")
+        raise ParseError(f"{self.filename}:{kw.line}:{kw.col}: expected async def/for/with")
 
     def _parse_funcdef(
         self,
@@ -2499,75 +2504,52 @@ class Parser:
         line_override: int | None = None,
         decorators: list | None = None,
     ) -> _FuncDef:
-        phase = "def"
         name = "<unknown>"
-        try:
-            kw = self._expect(TK_KEYWORD, "def")
-            phase = "name"
-            name_tok = self._expect(TK_NAME)
-            name = name_tok.text
-            type_params = self._parse_type_parameters()
-            if _debug_parse_enabled():
-                _debug_parse("func_start name=" + name + " line=" + str(kw.line))
-            phase = "open_paren"
-            self._expect(TK_OP, "(")
-            # Each element is a tuple (kind, name) where kind ∈
-            # {"pos", "*args", "**kwargs"}. We drop type / default info at
-            # the skeleton layer; the AST lift will pick them up once we
-            # wire it in.
-            params: list[tuple[str, str]] = []
-            phase = "params"
-            if self._peek().text != ")":
+        kw = self._expect(TK_KEYWORD, "def")
+        name_tok = self._expect(TK_NAME)
+        name = name_tok.text
+        type_params = self._parse_type_parameters()
+        if _debug_parse_enabled():
+            _debug_parse("func_start name=" + name + " line=" + str(kw.line))
+        self._expect(TK_OP, "(")
+        # Each element is a tuple (kind, name) where kind ∈
+        # {"pos", "*args", "**kwargs"}. We drop type / default info at
+        # the skeleton layer; the AST lift will pick them up once we
+        # wire it in.
+        params: list[tuple[str, str]] = []
+        if self._peek().text != ")":
+            params.append(self._parse_funcdef_param())
+            while self._accept(TK_OP, ","):
+                if self._peek().text == ")":
+                    break
                 params.append(self._parse_funcdef_param())
-                while self._accept(TK_OP, ","):
-                    if self._peek().text == ")":
-                        break
-                    params.append(self._parse_funcdef_param())
-            self._mark_parameter_kinds(params, kw.line)
-            self._note_builtin_parameters(params)
-            phase = "close_paren"
-            self._expect(TK_OP, ")")
-            # Optional ``-> type`` return annotation.
-            returns = None
-            phase = "returns"
-            if self._accept(TK_OP, "->"):
-                returns = self._parse_type_expr()
-            phase = "colon"
-            self._expect(TK_OP, ":")
-            phase = "body"
-            body, expression_bindings = self._parse_scope_block()
-            _clean_leading_docstring(body)
-            phase = "construct"
-            line = kw.line
-            if line_override is not None:
-                line = line_override
-            decorators_list = []
-            if decorators is not None:
-                decorators_list = decorators
-            return _FuncDef(
-                name=name,
-                params=params,
-                body=body,
-                line=line,
-                decorators=decorators_list,
-                returns=returns,
-                is_async=is_async,
-                type_params=type_params,
-                expression_bindings=expression_bindings,
-            )
-        except Exception as ex:
-            raise ParseError(
-                "funcdef "
-                + name
-                + " failed phase="
-                + phase
-                + " at "
-                + _token_debug_text(self._peek())
-                + ": "
-                + type(ex).__name__
-                + ": "
-                + str(ex)
-            )
+        self._mark_parameter_kinds(params, kw.line)
+        self._note_builtin_parameters(params)
+        self._expect(TK_OP, ")")
+        # Optional ``-> type`` return annotation.
+        returns = None
+        if self._accept(TK_OP, "->"):
+            returns = self._parse_type_expr()
+        self._expect(TK_OP, ":")
+        body, expression_bindings = self._parse_scope_block()
+        _clean_leading_docstring(body)
+        line = kw.line
+        if line_override is not None:
+            line = line_override
+        decorators_list = []
+        if decorators is not None:
+            decorators_list = decorators
+        return _FuncDef(
+            name=name,
+            params=params,
+            body=body,
+            line=line,
+            decorators=decorators_list,
+            returns=returns,
+            is_async=is_async,
+            type_params=type_params,
+            expression_bindings=expression_bindings,
+        )
 
     def _parse_funcdef_param(self, in_lambda: bool = False):
         """Parse one parameter. Returns a 4-tuple
@@ -2672,19 +2654,7 @@ class Parser:
                         + " "
                         + _token_debug_text(start_token)
                     )
-                try:
-                    stmt = self._parse_stmt()
-                except Exception as ex:
-                    raise ParseError(
-                        "block stmt #"
-                        + str(block_index)
-                        + " failed at "
-                        + _token_debug_text(start_token)
-                        + ": "
-                        + type(ex).__name__
-                        + ": "
-                        + str(ex)
-                    )
+                stmt = self._parse_stmt()
                 if debug_parse:
                     _debug_parse("block_stmt_done index=" + str(block_index))
                 if isinstance(stmt, list):
@@ -2706,19 +2676,7 @@ class Parser:
                             + " "
                             + _token_debug_text(start_token)
                         )
-                    try:
-                        stmt = self._parse_stmt()
-                    except Exception as ex:
-                        raise ParseError(
-                            "block stmt #"
-                            + str(block_index)
-                            + " failed at "
-                            + _token_debug_text(start_token)
-                            + ": "
-                            + type(ex).__name__
-                            + ": "
-                            + str(ex)
-                        )
+                    stmt = self._parse_stmt()
                     if debug_parse:
                         _debug_parse("block_stmt_done index=" + str(block_index))
                     if isinstance(stmt, list):
@@ -2749,19 +2707,7 @@ class Parser:
                     + " "
                     + _token_debug_text(start_token)
                 )
-            try:
-                stmt = self._parse_stmt()
-            except Exception as ex:
-                raise ParseError(
-                    "block stmt #"
-                    + str(block_index)
-                    + " failed at "
-                    + _token_debug_text(start_token)
-                    + ": "
-                    + type(ex).__name__
-                    + ": "
-                    + str(ex)
-                )
+            stmt = self._parse_stmt()
             if debug_parse:
                 _debug_parse("block_stmt_done index=" + str(block_index))
             if isinstance(stmt, list):
@@ -2856,7 +2802,7 @@ class Parser:
             if before.kind == TK_NAME and before.text == "match":
                 return
         raise ParseError(
-            f"{self.filename}:{token.line}: an assignment expression needs parentheses here")
+            f"{self.filename}:{token.line}:{token.col}: an assignment expression needs parentheses here")
 
     def _inside_brackets(self) -> bool:
         """Whether the logical line has an open bracket before this token."""
@@ -2901,7 +2847,7 @@ class Parser:
         if self._accept(TK_KEYWORD, "from"):
             val = self._parse_expr()
             if self._at_op(","):
-                raise ParseError(f"{self.filename}:{kw.line}: 'yield from' takes one expression")
+                raise ParseError(f"{self.filename}:{kw.line}:{kw.col}: 'yield from' takes one expression")
             return _Yield(value=val, is_from=True, line=kw.line)
         # Empty ``yield`` allowed as a standalone expression.
         t = self._peek()
@@ -3367,10 +3313,10 @@ class Parser:
                     # includes the call's parentheses.
                     if self._at_comp_for():
                         if isinstance(first_arg, tuple):
-                            raise ParseError(f"{self.filename}:{t.line}: a keyword argument is no generator")
+                            raise ParseError(f"{self.filename}:{t.line}:{t.col}: a keyword argument is no generator")
                         if isinstance(first_arg, _Starred):
                             if first_arg.is_kw:
-                                raise ParseError(f"{self.filename}:{t.line}: '**' unpacks into no generator")
+                                raise ParseError(f"{self.filename}:{t.line}:{t.col}: '**' unpacks into no generator")
                             comp = self._parse_unpacking_comp("gen", first_arg.value, t.line)
                         else:
                             gens = self._parse_comp_for()
@@ -3451,7 +3397,7 @@ class Parser:
             if t_strings:
                 if t_strings != len(strings):
                     raise ParseError(
-                        f"{self.filename}:{t.line}: cannot mix t-string literals"
+                        f"{self.filename}:{t.line}:{t.col}: cannot mix t-string literals"
                         " with string or bytes literals"
                     )
                 tparts = []
@@ -3461,7 +3407,7 @@ class Parser:
                 return _TString(tparts, t.line)
             if bytes_literals and bytes_literals != len(strings):
                 raise ParseError(
-                    f"{self.filename}:{t.line}: cannot mix bytes and nonbytes literals"
+                    f"{self.filename}:{t.line}:{t.col}: cannot mix bytes and nonbytes literals"
                 )
             if has_f_string:
                 fparts = []
@@ -3601,7 +3547,7 @@ class Parser:
             if self._accept(TK_OP, ":"):
                 if named:
                     raise ParseError(
-                        f"{self.filename}:{t.line}: an assignment expression needs parentheses here")
+                        f"{self.filename}:{t.line}:{t.col}: an assignment expression needs parentheses here")
                 # Dict literal or dict comprehension.
                 v = self._parse_expr()
                 if self._at_comp_for():
@@ -3641,7 +3587,7 @@ class Parser:
     def _parse_dict_key(self):
         if self._peek(1).kind == TK_OP and self._peek(1).text == ":=":
             raise ParseError(
-                f"{self.filename}:{self._peek().line}: an assignment expression needs parentheses here")
+                f"{self.filename}:{self._peek().line}:{self._peek().col}: an assignment expression needs parentheses here")
         return self._parse_expr()
 
     def _parse_list_item(self):

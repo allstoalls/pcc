@@ -21,6 +21,7 @@ from pcc.frontends.python.pipeline_frontend_metadata_worker import write_replace
 from pcc.frontends.python.pipeline_memory import coordinator_memory_phase
 from pcc.frontends.python.pipeline_profile import profile_begin as _phase_begin, profile_end as _phase_end
 from pcc.frontends.python.pipeline_frontend_workers import (
+    SOURCE_ERROR,
     SOURCE_WORKER_AUTO_SAFE_JOBS as _SOURCE_WORKER_AUTO_SAFE_JOBS,
     WORKER_TREE_BUDGET_ENV as _WORKER_TREE_BUDGET_ENV,
     compiled_native_auto_jobs as _compiled_native_auto_jobs,
@@ -122,9 +123,16 @@ def _failed_worker_message(stage: str, exc, result_bindings) -> str:
         if failed_command == command:
             detail = _read_worker_error(result_path)
             if detail:
-                message += ": " + detail
-                break
+                return _with_detail(message, detail)
     return message
+
+
+def _with_detail(message: str, detail: str) -> str:
+    """The failure of a worker. An error in the source says where that is, and
+    which worker read it does not matter."""
+    if detail.startswith(SOURCE_ERROR):
+        return detail[len(SOURCE_ERROR):]
+    return message + ": " + detail
 
 
 def _run_manifests_in_process(
@@ -144,9 +152,7 @@ def _run_manifests_in_process(
             if int(result_code) != 0:
                 message = "in-process frontend " + stage + " worker failed"
                 detail = _read_worker_error(result_paths[worker_index])
-                if detail:
-                    message += ": " + detail
-                raise pipeline_error(message)
+                raise pipeline_error(_with_detail(message, detail) if detail else message)
     finally:
         if assembly_text:
             if old_native_object is None:

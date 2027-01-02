@@ -191,8 +191,7 @@ def build_closed_world_context(
     from pcc.frontends.python.dataclass_bases import ClassStatements, complete_at_run_time, may_have_open_dataclass
     from pcc.frontends.python.py_lift import finish_lifted_module as _finish_lifted_module
     from pcc.frontends.python.py_lift import lift_module as _lift_module
-    from pcc.frontends.python.program_annotations import keeps_program_annotations
-    from pcc.frontends.python.py_parse import parse as _parse_python_module
+    from pcc.frontends.python.py_lift import parse_source
     from pcc.frontends.python.rebound_definitions import REBOUND_NAME_PREFIX, defined_names, replaced_definitions
     from pcc.frontends.python.replaced_builtins import add_readers, rename_replaced
     from pcc.frontends.python.star_import_names import StarImportNames, converts_constants
@@ -213,8 +212,7 @@ def build_closed_world_context(
         with open(path, "r", encoding="utf-8") as stream:
             text = stream.read()
         try:
-            parsed = _parse_python_module(
-                text, filename=path, keeps_annotations=keeps_program_annotations(name, path))
+            parsed = parse_source(text, path, name)
         except Exception:
             return None  # reported when the loop below reaches the module
         return parsed, os.path.basename(path) == "__init__.py"
@@ -246,22 +244,7 @@ def build_closed_world_context(
         parse_t = _profile_begin(profile)
         with open(src, "r", encoding="utf-8") as f:
             source = f.read()
-        try:
-            raw_mod = _parse_python_module(
-                source, filename=src, keeps_annotations=keeps_program_annotations(mod_name, src))
-        except Exception as ex:
-            from pcc.frontends.python.py_lift import LiftError as _LiftError
-
-            raise _LiftError(
-                "parse failed for "
-                + mod_name
-                + " in "
-                + src
-                + ": "
-                + type(ex).__name__
-                + ": "
-                + str(ex)
-            )
+        raw_mod = parse_source(source, src, mod_name)
         _profile_end(profile, "build_closed_world_context_parse", parse_t, mod_name)
         raw_writes, needs_bodies, raw_subclasses = _closed_world_raw_module_attribute_writes(
             raw_mod, mod_name, os.path.basename(src) == "__init__.py",
