@@ -1,0 +1,94 @@
+[ '1', '22', '333' ] null [ 'b', index: 1, input: 'abc', groups: undefined ] [ 'x', index: 0, input: 'x.y', groups: undefined ] [
+  'a',
+  'a',
+  undefined,
+  index: 0,
+  input: 'abc',
+  groups: [Object: null prototype] { first: 'a', second: undefined }
+]
+0 k1=v1 k1 v1
+6 k2=v2 k2 v2
+[ 1, 3 ] 2 -1 0
+TypeError: String.prototype.matchAll called with a non-global RegExp argument
+TypeError: String.prototype.replaceAll called with a non-global RegExp argument
+Smith, John [aaa][aaa][aaa] p$p$2pp0rice
+aB15C35 a{"x":"b"}c
+[ 'a', 'b', 'c' ] [ 'a', 'b', 'c' ] [ 'a', 'b', 'c' ] [ 'a', 'b' ] [ '' ] [] [ 'a', undefined, 'b' ]
+*B* $ a$ x let$4
+2024 3 3 [ 'year', 'month' ] true 1
+[ 1, 3 ] undefined undefined dgimsuy
+2 1 true true false 2 2
+/\/a\/[/]\n/ (?:) /a/g i g /[/]\/x/
+SyntaxError: Invalid regular expression: /(/: Unterminated group
+SyntaxError: Invalid regular expression: /)/: Unmatched ')'
+SyntaxError: Invalid regular expression: /a**/: Nothing to repeat
+SyntaxError: Invalid regular expression: /[b-a]/: Range out of order in character class
+SyntaxError: Invalid regular expression: /[a/: Unterminated character class
+SyntaxError: Invalid regular expression: /\/: \ at end of pattern
+SyntaxError: Invalid regular expression: /a{2,1}/: numbers out of order in {} quantifier
+SyntaxError: Invalid regular expression: /(?<1>a)/: Invalid capture group name
+SyntaxError: Invalid regular expression: /(?<a>.)(?<a>.)/: Duplicate capture group name
+SyntaxError: Invalid regular expression: /(?<a>.)\k<b>/: Invalid named capture referenced
+SyntaxError: Invalid regular expression: /(?<a>.)\k/: Invalid named reference
+SyntaxError: Invalid regular expression: /{1}/: Nothing to repeat
+SyntaxError: Invalid regular expression: /?/: Nothing to repeat
+SyntaxError: Invalid regular expression: /(?a)/: Invalid group
+SyntaxError: Invalid regular expression: /\1/u: Invalid escape
+SyntaxError: Invalid regular expression: /{/u: Lone quantifier brackets
+SyntaxError: Invalid regular expression: /}/u: Lone quantifier brackets
+SyntaxError: Invalid regular expression: /]/u: Lone quantifier brackets
+SyntaxError: Invalid regular expression: /\-/u: Invalid escape
+SyntaxError: Invalid regular expression: /a{1/u: Incomplete quantifier
+SyntaxError: Invalid regular expression: /[\d-a]/u: Invalid character class
+SyntaxError: Invalid regular expression: /\u{110000}/u: Invalid Unicode escape
+SyntaxError: Invalid regular expression: /\u12/u: Invalid Unicode escape
+SyntaxError: Invalid regular expression: /\x1/u: Invalid escape
+SyntaxError: Invalid regular expression: /\c/u: Invalid Unicode escape
+SyntaxError: Invalid regular expression: /\01/u: Invalid decimal escape
+SyntaxError: Invalid regular expression: /(?=a)*/u: Invalid quantifier
+SyntaxError: Invalid regular expression: /(?<=a)*/: Invalid quantifier
+SyntaxError: Invalid flags supplied to RegExp constructor 'gg'
+SyntaxError: Invalid flags supplied to RegExp constructor 'x'
+SyntaxError: Invalid regular expression: /(a/gi: Unterminated group
+SyntaxError: Invalid regular expression: /^*/: Nothing to repeat
+SyntaxError: Invalid regular expression: /\b+/: Nothing to repeat
+SyntaxError: Invalid regular expression: /{1}/u: Nothing to repeat
+SyntaxError: Invalid regular expression: /a{/u: Incomplete quantifier
+SyntaxError: Invalid regular expression: /a{1}{2}/: Nothing to repeat
+fine (?!a)+
+SyntaxError: Invalid regular expression: /(?<!a){2}/: Invalid quantifier
+fine (?<!a){
+SyntaxError: Invalid regular expression: /^{2}/: Nothing to repeat
+SyntaxError: Invalid regular expression: /\u{1/u: Invalid Unicode escape
+SyntaxError: Invalid regular expression: /\k<a/u: Invalid capture group name
+SyntaxError: Invalid regular expression: /(?<a/: Invalid capture group name
+SyntaxError: Invalid regular expression: /\2(a)/u: Invalid escape
+SyntaxError: Invalid regular expression: /[\1]/u: Invalid class escape
+SyntaxError: Invalid regular expression: /(?<a-b>.)/: Invalid capture group name
+SyntaxError: Invalid regular expression: /(?i:a)/: Invalid group
+fine a{2}?
+SyntaxError: Invalid regular expression: /a???/: Nothing to repeat
+true true true true true true true true true true true true true
+true 2 false 0 false true 2 [] /a/g
+bbb 0 1 [object RegExp] object [ /x/g, { r: /y/i } ] {"r":{}}
+true true [
+  '12ab34',
+  undefined,
+  'ab34',
+  index: 0,
+  input: '12ab34',
+  groups: undefined
+] [ 'ab', undefined, index: 0, input: 'ab', groups: undefined ] [
+  'zaacbbbcac',
+  'z',
+  'ac',
+  'a',
+  undefined,
+  'c',
+  index: 0,
+  input: 'zaacbbbcac',
+  groups: undefined
+]
+true ï false true Ab1 true true
+/a/g { extra: 1 } Sub /x/ [ Sub /x/ ] true
+t|b [ 't', 'own' ] matched 42 [ 'a', 'b', 'c' ] aa.a

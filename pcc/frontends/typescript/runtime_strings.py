@@ -156,7 +156,38 @@ function text_trim_end(self) {
   return slice_text(text, 0, space_end(text, 0))
 }
 
+function text_match(self, pattern) {
+  return match_by($symbol(5), this_text(self), pattern, undefined)
+}
+
+function text_match_all(self, pattern) {
+  if ($is(pattern, OBJECT)) if (is_pattern(pattern)) if (!truthy(get(pattern, $key("global"))))
+    type_error("String.prototype.matchAll called with a non-global RegExp argument")
+  return match_by($symbol(6), this_text(self), pattern, "g")
+}
+
+function text_search(self, pattern) {
+  return match_by($symbol(8), this_text(self), pattern, undefined)
+}
+
+function match_by(symbol, text, pattern, flags) {
+  if (is_object(pattern)) {
+    const method = get(pattern, symbol)
+    if (!is_nothing(method)) return call1(method, pattern, text)
+  }
+  const made = construct2($error("RegExp"), pattern, flags)
+  return call1(get(made, symbol), made, text)
+}
+
+function is_pattern(value) {
+  return !is_nothing(get(value, $symbol(5)))
+}
+
 function text_split(self, separator, limit) {
+  if (is_object(separator)) {
+    const method = get(separator, $symbol(9))
+    if (!is_nothing(method)) return call2(method, separator, this_text(self), limit)
+  }
   const text = this_text(self)
   const count = text.length / 2
   const most = limit === undefined ? 4294967295 : to_int32(limit) & 4294967295
@@ -241,6 +272,14 @@ function replacement(text, at, part, by) {
 }
 
 function replace_some(self, part, by, all) {
+  if (is_object(part)) {
+    const method = get(part, $symbol(7))
+    if (!is_nothing(method)) {
+      if (all) if (is_pattern(part)) if (!truthy(get(part, $key("global"))))
+        type_error("String.prototype.replaceAll called with a non-global RegExp argument")
+      return call2(method, part, this_text(self), by)
+    }
+  }
   const text = this_text(self)
   const search = to_text(part)
   const change = $is(by, FUNCTION) ? by : to_text(by)

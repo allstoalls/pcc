@@ -1,7 +1,7 @@
 """Finds the source of a routine or class of the runtime by its name, and parses it when a program needs it."""
 from . import (
     runtime_arrays, runtime_calls, runtime_inspect, runtime_iteration, runtime_json, runtime_library, runtime_maps,
-    runtime_numbers, runtime_objects, runtime_promises, runtime_strings, runtime_values,
+    runtime_numbers, runtime_objects, runtime_promises, runtime_regexp_match, runtime_strings, runtime_values,
 )
 from .resolution_statements import resolve
 from .statements import parse_source
@@ -10,7 +10,7 @@ MODULES = {
     "values": runtime_values, "numbers": runtime_numbers, "strings": runtime_strings, "objects": runtime_objects,
     "calls": runtime_calls, "iteration": runtime_iteration, "arrays": runtime_arrays, "maps": runtime_maps,
     "library": runtime_library, "inspect": runtime_inspect, "json": runtime_json,
-    "promises": runtime_promises,
+    "promises": runtime_promises, "matching": runtime_regexp_match,
 }
 # Routines that `lowering` makes from the names in the program, and its global variables.
 GENERATED = ("key_text", "known_key", "function_name", "function_kind", "function_constructs", "private_name", "constructor_key", "array_member", "text_member",

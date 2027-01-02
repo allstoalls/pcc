@@ -129,6 +129,11 @@ function object_shown(c, value, level) {
   } else if (callable) {
     base = function_shown(value)
     if (places[1] === 0) return base
+  } else if (tag === OBJECT && value[4] & 16) {
+    name = constructor_name(value)
+    base = to_text(call0(get(value, $key("toString")), value))
+    if (!text_equal(name, "RegExp")) base = join4(name, " ", base, "")
+    if (places[1] === 0) return base
   } else if (tag === OBJECT) {
     name = constructor_name(value)
     const tagged = shown_tag(value, name)

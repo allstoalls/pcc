@@ -36,7 +36,7 @@ class ExpressionResolver(NameResolver):
 
     def on_regular_expression(self, node):
         pattern, flags = node.value
-        if any(flag not in "gmsy" for flag in flags):
+        if "v" in flags:
             raise unsupported(node.position, "regular-expression", f"regular expression flags '{flags}'")
         # A literal always constructs a fresh intrinsic, even inside a scope
         # that declares a variable named RegExp.

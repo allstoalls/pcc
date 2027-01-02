@@ -16,7 +16,8 @@ VALUES = {
 
 # path -> number of the constant
 SYMBOLS = {"Symbol.iterator": 0, "Symbol.asyncIterator": 1, "Symbol.hasInstance": 2, "Symbol.toPrimitive": 3,
-           "Symbol.toStringTag": 4}
+           "Symbol.toStringTag": 4, "Symbol.match": 5, "Symbol.matchAll": 6, "Symbol.replace": 7, "Symbol.search": 8,
+           "Symbol.split": 9}
 # What each kind of value has under `Symbol.iterator`.
 ITERATION = {"array": "Array.prototype.values", "text": "String.prototype.[Symbol.iterator]",
              "map": "Map.prototype.entries", "set": "Set.prototype.values",
@@ -99,6 +100,8 @@ TEXT_METHODS = {
     "toLowerCase": ("text_to_lower", 0, 0), "trim": ("text_trim", 0, 0), "trimStart": ("text_trim_start", 0, 0),
     "trimEnd": ("text_trim_end", 0, 0), "split": ("text_split", 2, 2), "concat": ("text_concat", PACKED, 1),
     "repeat": ("text_repeat", 1, 1), "padStart": ("text_pad_start", 2, 1), "padEnd": ("text_pad_end", 2, 1),
+    "trimLeft": ("text_trim_start", 0, 0), "trimRight": ("text_trim_end", 0, 0),
+    "match": ("text_match", 1, 1), "matchAll": ("text_match_all", 1, 1), "search": ("text_search", 1, 1),
     "replace": ("text_replace", 2, 2), "replaceAll": ("text_replace_all", 2, 2),
     "toString": ("text_value_of", 0, 0), "valueOf": ("text_value_of", 0, 0),
 }

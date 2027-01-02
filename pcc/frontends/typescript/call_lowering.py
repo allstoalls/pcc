@@ -155,12 +155,14 @@ class CallLowering(ExpressionLowering):
         names.reverse()
         path = ".".join(names)
         if path in builtins.VALUES or path in builtins.SYMBOLS or builtins.function(path) is not None or \
-                path == "$unsupported":
+                self.library and path.startswith("$"):
             return path
         for count in range(2, len(names)):
             part = ".".join(names[:count])
             if part in builtins.VALUES or builtins.function(part) is not None:
                 return None  # A property of this value.
+        if node.name in builtins.CLASSES and names[1:] and names[1] in ("prototype", "name", "length"):
+            return None  # A property of the class, which is a value.
         if names[1:] and (node.name in builtins.NAMESPACES or node.name in builtins.CLASSES):
             raise unsupported(node.position, "builtin", f"'{path}'")
         return None
@@ -174,8 +176,8 @@ class CallLowering(ExpressionLowering):
         return Value(Global(self.program.library_function(path)))
 
     def builtin_call(self, node, path):
-        if path == "$unsupported" and self.library:
-            return self.let(self.runtime("unsupported", self.term(node.arguments[0])))
+        if path.startswith("$"):
+            return self.let(self.runtime(path[1:], *self.atoms(node.arguments)))
         if path not in builtins.FUNCTIONS:
             raise unsupported(node.position, "builtin", f"a call of '{path}'")
         routine, kind, result = builtins.FUNCTIONS[path]

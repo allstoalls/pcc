@@ -415,6 +415,8 @@ class ExpressionLowering(VariableLowering):
 
     def check_method(self, node):
         """A call of a standard method that is missing here is an error unless the program defines one."""
+        if self.library:
+            return
         if isinstance(node.key, str) and node.key in builtins.MISSING_MEMBERS and node.key not in self.program.defined:
             raise unsupported(node.position, "builtin-method", f"the method '{node.key}'")
 

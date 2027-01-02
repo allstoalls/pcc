@@ -128,7 +128,12 @@ function symbol_description(symbol) {
   if (symbol === $symbol(0)) return "Symbol.iterator"
   if (symbol === $symbol(1)) return "Symbol.asyncIterator"
   if (symbol === $symbol(2)) return "Symbol.hasInstance"
-  return symbol === $symbol(3) ? "Symbol.toPrimitive" : "Symbol.toStringTag"
+  if (symbol === $symbol(3)) return "Symbol.toPrimitive"
+  if (symbol === $symbol(4)) return "Symbol.toStringTag"
+  if (symbol === $symbol(5)) return "Symbol.match"
+  if (symbol === $symbol(6)) return "Symbol.matchAll"
+  if (symbol === $symbol(7)) return "Symbol.replace"
+  return symbol === $symbol(8) ? "Symbol.search" : "Symbol.split"
 }
 
 function is_symbol(value) {

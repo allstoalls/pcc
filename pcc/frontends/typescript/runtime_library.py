@@ -388,6 +388,12 @@ function symbol_value_of(self) {
   return self
 }
 
+function mark(object, flag) {
+  // 8 for the arguments of a function, 16 for a regular expression.
+  object[4] = object[4] | flag
+  return undefined
+}
+
 function own_keys(value) {
   // All names and symbols of the own properties, as keys.
   const names = visit_own(value, 3)
@@ -580,6 +586,7 @@ function object_to_text(self) {
   if (self === null) return "[object Null]"
   if (tag === ARRAY) return "[object Array]"
   if (tag === OBJECT && self[4] & 8) return "[object Arguments]"
+  if (tag === OBJECT && self[4] & 16) return "[object RegExp]"
   if (tag === CLASS) return "[object Function]"
   if (tag === FUNCTION) return join4("[object ", $is_integer(self[2]) ? function_kind(self[2] / 256) : "Function", "]", "")
   if (is_symbol(self)) return "[object Symbol]"

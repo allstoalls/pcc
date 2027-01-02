@@ -20,7 +20,8 @@ with a type error compiles and runs. Use `pcc FILE.ts -o OUT` to load a local pr
 | `modules.py` | The files of a program, their order and their exports |
 | `commonjs.py` | The function around a CommonJS file, which `require` calls |
 | `module_paths.py` | Local project configuration, source paths and package entry points |
-| `runtime_regexp.py` | Matching regular expressions against UTF-16 strings |
+| `runtime_regexp.py` | The class `RegExp`, and the compiler of its patterns |
+| `runtime_regexp_match.py` | Matching a compiled pattern against a text |
 | `tree.py` | The program without types, with every name bound |
 | `names.py`, `resolution.py`, `resolution_functions.py`, `resolution_statements.py` | From the syntax tree to `tree.py` |
 | `blocks.py` | How values look in a running program, and blocks of terms |
@@ -110,8 +111,10 @@ A program does what the same text does as a module in Node.js 22, and `console.l
   `iterator`, `hasInstance`, `toPrimitive` and `toStringTag` with their effect. `asyncIterator` is only a key.
 - **The global object**: `globalThis` as a value, names that the program gives it, and `ReferenceError` for names that
   nobody has. A name that Node defines and nobody supplies is refused, so it never looks `undefined`.
-- **Regular expressions** with `test`, `exec` and `lastIndex` support literal characters, classes, anchors,
-  alternation, word boundaries, greedy and lazy `*`, `+`, `?` and the flags `g`, `m`, `s`, `y`.
+- **Regular expressions** with the flags `d`, `g`, `i`, `m`, `s`, `u` and `y`: groups with and without names, back
+  references, repetitions, assertions in both directions, and the older forms that only patterns without `u` have.
+  `exec`, `test`, `match`, `matchAll`, `replace`, `replaceAll`, `search` and `split` use them. A pattern is compiled
+  once, and a match needs no recursion.
 - **Errors**: those of the language have the class and, with rare exceptions, the message of V8. An error that
   nothing catches prints `Uncaught` and its text to standard error, and the exit status is 1.
 
@@ -133,7 +136,7 @@ the last reference goes. Objects that refer to each other in a cycle are left to
 | Code | Construct |
 | --- | --- |
 | `async` | Async generators, `for await`, `await` outside a function |
-| `regular-expression` | Unsupported patterns and flags, including groups, backreferences and counted repetitions |
+| `regular-expression` | The flag `v`. When the program runs, also `\p{...}` |
 | `bigint`, `tagged-template` | The literals |
 | `decorator`, `accessor`, `using`, `namespace` | Decorators, `accessor` fields, `using`, namespaces with values |
 | `arguments`, `meta-property` | `arguments` without an enclosing binding, `new.target`, `import.meta` |
@@ -154,7 +157,7 @@ no `catch` sees them:
 - `number-format`: a fraction in another radix than 10.
 - `error-stack`: the `stack` of an error, also through `console.log` of the error.
 - `function-text`, `function-constructor`: the text of a function, and `new` with the result of `bind`.
-- `letter-case`: the upper or lower case of a letter beyond ASCII. `console-width`: a table of unusual characters.
+- `letter-case`: the upper or lower case of a letter beyond ASCII, also for the flag `i`. `console-width`: a table of unusual characters.
 - `console-object`, `console-format`, `json-cycle`, `json-replacer`, `json-reviver`, `iterator-return`,
   `sparse-array`, `prototype`, `computed-constructor`, `class-name`, `class-parent`, `builtin`,
   `builtin-method`, `builtin-property`, `builtin-receiver`: values and methods that the runtime does not know.
