@@ -174,8 +174,9 @@ def call(func, dest, ret_type, callee, is_indirect, args, is_vararg):
     from .self_backend_x86_64_linux import (
         _slot_addr, _materialize_value, _materialize_aggregate_value_address,
         _copy_address_to_address, _reg_alias, _store_reg_to_slot, _asm_symbol,
-        _load_address_chunk_to_gp_reg,
+        _materialize_aggregate_to_gp_regs, _store_literal_bytes_to_address, _zero_address,
     )
+    from .self_backend_parse import aggregate_literal_to_bytes, is_aggregate_literal_value
     from . import BackendUnavailable
     from .self_backend_x86_intrinsics import unwind_mark_lines
     hidden = indirect(ret_type)
@@ -213,13 +214,23 @@ def call(func, dest, ret_type, callee, is_indirect, args, is_vararg):
         lines.extend([f"  lea r10, {_slot_addr(func.value_slots[dest].offset)}", "  mov QWORD PTR [rsp], r10"])
     for index, (ty, value) in enumerate(args, first):
         if indirect(ty):
-            lines.extend(_materialize_aggregate_value_address(func, value, ty, "r10"))
-            lines.append(f"  lea r11, [rsp + {copies[index]}]")
-            lines.extend(_copy_address_to_address("r10", "r11", ty.slot_size))
+            # A by-value aggregate gets a private, aligned outgoing copy.
+            # Constants have no addressable source slot.
+            destination = f"  lea r11, [rsp + {copies[index]}]"
+            if value in {"zeroinitializer", "undef", "poison"}:
+                lines.append(destination)
+                lines.extend(_zero_address("r11", ty.slot_size))
+            elif is_aggregate_literal_value(value):
+                data = aggregate_literal_to_bytes(ty, value, type_context=func.type_context)
+                lines.append(destination)
+                lines.extend(_store_literal_bytes_to_address(data, "r11"))
+            else:
+                lines.extend(_materialize_aggregate_value_address(func, value, ty, "r10"))
+                lines.append(destination)
+                lines.extend(_copy_address_to_address("r10", "r11", ty.slot_size))
             lines.append(f"  lea r10, [rsp + {copies[index]}]")
         elif ty.is_struct or ty.is_array:
-            lines.extend(_materialize_aggregate_value_address(func, value, ty, "r11"))
-            lines.extend(_load_address_chunk_to_gp_reg("r11", 0, ty.slot_size, "r10"))
+            lines.extend(_materialize_aggregate_to_gp_regs(func, value, ty, (("r10", ty.slot_size),)))
         elif ty.is_fp:
             lines.extend(_materialize_value(func, value, ty, "xmm10"))
             lines.append("  movq r10, xmm10" if ty.width == 64 else "  movd r10d, xmm10")

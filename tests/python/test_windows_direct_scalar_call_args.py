@@ -342,6 +342,38 @@ entry:
     ]
 
 
+def test_zero_aggregate_arguments_have_independent_aligned_copies():
+    # A Go slice header has three words. The last argument is on the stack.
+    header = TypeDesc("struct", fields=(PTR, I64, I64))
+    args = [(SMALL, "zeroinitializer"), (header, "zeroinitializer"), (I64, "3"),
+            (I64, "4"), (header, "zeroinitializer")]
+    lines = _call(_frame(), args)
+    assert "  xor r10d, r10d" in lines
+    for offset, slot in ((48, 8), (80, 32)):
+        start = lines.index(f"  lea r11, [rsp + {offset}]")
+        finish = lines.index(f"  lea r10, [rsp + {offset}]")
+        for word in (0, 8, 16):
+            assert f"  mov QWORD PTR [r11 + {word}], rax" in lines[start:finish]
+        assert lines[finish + 1] == f"  mov QWORD PTR [rsp + {slot}], r10"
+
+
+def test_aggregate_literal_arguments_emit_owned_coff():
+    from pcc.backend.owned_object_emit import emit_owned_object
+    from pcc.backend import coff_x86_64 as coff
+
+    source = f'''target triple = "{TARGET}"
+declare void @callee({{i64}}, {{i64, i64}}, {{ptr, i64, i64}})
+define void @probe() {{
+entry:
+  call void @callee({{i64}} {{i64 7}}, {{i64, i64}} {{i64 11, i64 13}}, {{ptr, i64, i64}} zeroinitializer)
+  ret void
+}}
+'''
+    obj = coff.parse_object(emit_owned_object(source, TARGET))
+    text = next(section for section in obj.sections if section.name == ".text")
+    assert any(obj.symbols[r.symbol].name == "callee" for r in text.relocations)
+
+
 def test_home_reservation_alignment_and_unwind_remain_fixed(monkeypatch):
     source = f'''target triple = "{TARGET}"
 declare void @callee(i64, i64, i64, i64)
