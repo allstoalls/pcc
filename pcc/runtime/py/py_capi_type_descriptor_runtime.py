@@ -1286,10 +1286,11 @@ def _type_data_getattr(type_object, name) -> c_ptr:
     if strcmp(name, cstr("__name__")) == 0:
         return _text(_short_name(type_object))
     if strcmp(name, cstr("__qualname__")) == 0:
-        # type_new keeps the namespace's __qualname__ in the dictionary.
-        own = _own_dict_get(type_object, name)
-        if not ptr_is_null(own) or py_err_occurred() != 0:
-            return own
+        if (load_i64(type_object, 176) & 0x200) != 0:  # Py_TPFLAGS_HEAPTYPE
+            own = load_ptr(type_object, 872)  # ht_qualname
+            if not ptr_is_null(own):
+                py_incref(own)
+                return own
         return _text(_short_name(type_object))
     if strcmp(name, cstr("__module__")) == 0:
         own = _own_dict_get(type_object, name)

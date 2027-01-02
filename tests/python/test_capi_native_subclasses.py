@@ -423,6 +423,37 @@ try:
 except RecursionError as error:
     print(type(error).__name__)
 print(nativesub.again(lambda function: "still works"))
+
+
+def named():
+    class Local(nativesub.WithArgs):
+        def __new__(cls, *args):
+            return super().__new__(cls, *args)
+
+        def __class_getitem__(cls, item):
+            return cls.__name__, item
+
+    return Local
+
+
+def change(cls, name, value=None):
+    if value is None:
+        delattr(cls, name)
+    else:
+        setattr(cls, name, value)
+    return cls.__name__, cls.__qualname__, [name for name in vars(cls) if "name" in name], repr(cls)
+
+
+print("- names")
+Local = named()
+Given = type("Given", (nativesub.WithArgs,), {"__module__": "m", "__qualname__": "k.Given"})
+print(Local, Local.__qualname__, "__qualname__" in vars(Local), Local(8).value, Local[3], Given, Given.__qualname__, "__qualname__" in vars(Given))
+print([type(vars(Local)[name]).__name__ for name in ("__new__", "__class_getitem__")], hasattr(Local(8), "__qualname__"))
+tries(lambda: change(Local, "__qualname__", "a.b"))
+tries(lambda: change(Local, "__name__", "New"))
+for name, value in (("__qualname__", 3), ("__name__", 3.5), ("__qualname__", None)):
+    tries(lambda: change(Given, name, value))
+tries(lambda: type("Bad", (nativesub.WithArgs,), {"__qualname__": 5}))
 """
 OUTPUT = """\
 - pickle and copy
@@ -540,6 +571,15 @@ UnicodeEncodeError 'utf-8' codec can't encode character '\\udfff' in position 2:
 UnicodeEncodeError 'utf-8' codec can't encode characters in position 0-1: surrogates not allowed
 RecursionError
 still works
+- names
+<class '__main__.named.<locals>.Local'> named.<locals>.Local False 8 ('Local', 3) <class 'm.k.Given'> k.Given False
+['staticmethod', 'classmethod'] False
+('Local', 'a.b', [], "<class '__main__.a.b'>")
+('New', 'a.b', [], "<class '__main__.a.b'>")
+TypeError can only assign string to Given.__qualname__, not 'int'
+TypeError can only assign string to Given.__name__, not 'float'
+TypeError cannot delete '__qualname__' attribute of type 'Given'
+TypeError type __qualname__ must be a str, not int
 """
 
 

@@ -2280,7 +2280,9 @@ def _signed_i32(value: int) -> int:
 
 # --- type's tp_setattro ------------------------------------------------
 
+PyType_GetQualName = extern("PyType_GetQualName", (c_ptr,), c_ptr)
 PyUnicode_AsUTF8 = extern("PyUnicode_AsUTF8", (c_ptr,), c_ptr)
+pcc_capi_type = extern("pcc_capi_type", (c_ptr,), c_ptr)
 strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 PyDict_SetItem = extern("PyDict_SetItem", (c_ptr, c_ptr, c_ptr), c_int32)
 PyDict_DelItem = extern("PyDict_DelItem", (c_ptr, c_ptr), c_int32)
@@ -2328,8 +2330,8 @@ def pcc_capi_type_setattro(type_obj, name, value) -> int:
     type_dict = _type_dict(type_obj)
     if ptr_is_null(type_dict):
         return -1
-    if strcmp(name_text, cstr("__name__")) == 0:
-        return _set_type_name(type_obj, value)
+    if strcmp(name_text, cstr("__name__")) == 0 or strcmp(name_text, cstr("__qualname__")) == 0:
+        return _set_type_name(type_obj, name_text, value)
     if ptr_is_null(value):
         if PyDict_DelItem(type_dict, name) != 0:
             py_clear_exception()
@@ -2353,16 +2355,31 @@ pcc_capi_raise_joined = extern(
 )
 
 
-def _set_type_name(type_obj, value) -> int:
+def _set_type_name(type_obj, name_text, value) -> int:
+    """Set or refuse to delete ``__name__`` or ``__qualname__``."""
     if ptr_is_null(value):
         pcc_capi_raise_joined(
-            3, cstr("cannot delete '__name__' attribute of type '"), load_ptr(type_obj, 32),
-            cstr("'"), null(), null(),
+            3, cstr("cannot delete '"), name_text, cstr("' attribute of type '"), load_ptr(type_obj, 32), cstr("'"),
         )
         return -1
+    qualified: int = 1 if strcmp(name_text, cstr("__qualname__")) == 0 else 0
     if is_tagged_int(value) or load_i32(value, 8) != PY_TYPE_STR:
-        _type_error(cstr("can only assign string to __name__"))
+        pcc_capi_raise_joined(
+            3, cstr("can only assign string to "), load_ptr(type_obj, 32),
+            cstr(".__qualname__, not '") if qualified != 0 else cstr(".__name__, not '"),
+            load_ptr(pcc_capi_type(value), 32), cstr("'"),
+        )
         return -1
+    previous = load_ptr(type_obj, 872)  # ht_qualname
+    if qualified != 0:
+        py_incref(value)
+        store_ptr(type_obj, 872, value)
+        if not ptr_is_null(previous):
+            py_decref(previous)
+        return 0
+    if ptr_is_null(previous):
+        # The qualified name stays what it was, also where it was the name.
+        store_ptr(type_obj, 872, PyType_GetQualName(type_obj))
     text = _strdup(PyUnicode_AsUTF8(value))
     if ptr_is_null(text):
         PyErr_NoMemory()
@@ -2653,7 +2670,8 @@ def pcc_capi_type_new(metatype, args, kwds) -> c_ptr:
     py_incref(bases)
     store_ptr(type_obj, 344, bases)  # tp_bases
     if (
-        _implicit_method(type_dict, cstr("__new__"), 0) != 0
+        _type_new_qualname(type_obj, name, type_dict) != 0
+        or _implicit_method(type_dict, cstr("__new__"), 0) != 0
         or _implicit_method(type_dict, cstr("__init_subclass__"), 1) != 0
         or _implicit_method(type_dict, cstr("__class_getitem__"), 1) != 0
         or _type_new_instance_dict(type_obj, solid, type_dict) != 0
@@ -2704,6 +2722,28 @@ py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
 py_func_kind = extern("py_func_kind", (c_ptr,), c_int64)
 py_staticmethod_new = extern("py_staticmethod_new", (c_ptr,), c_ptr)
 py_classmethod_new = extern("py_classmethod_new", (c_ptr,), c_ptr)
+
+
+def _type_new_qualname(type_obj, name, type_dict) -> int:
+    """Take ``__qualname__`` out of the namespace. Without one the qualified name
+    is the name."""
+    key = py_str_new(cstr("__qualname__"), 12)
+    if ptr_is_null(key):
+        return -1
+    declared = py_dict_get(type_dict, key)
+    status: int = 0
+    if ptr_is_null(declared):
+        status = -1 if py_err_occurred() != 0 else 0
+        declared = name
+        py_incref(declared)
+    elif is_tagged_int(declared) or load_i32(declared, 8) != PY_TYPE_STR:
+        pcc_capi_raise_type_named(3, cstr("type __qualname__ must be a str, not "), declared, cstr(""))
+        status = -1
+    else:
+        status = PyDict_DelItem(type_dict, key)
+    py_decref(key)
+    store_ptr(type_obj, 872, declared)  # ht_qualname
+    return status
 
 
 def _implicit_method(type_dict, name, of_class: int) -> int:
