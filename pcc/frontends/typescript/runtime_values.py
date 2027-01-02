@@ -488,6 +488,11 @@ function reference_error(message) {
   report(concat("ReferenceError: ", message))
 }
 
+function eval_error(message) {
+  if ($catches()) $raise(construct1($error("EvalError"), message))
+  report(concat("EvalError: ", message))
+}
+
 function syntax_error(message) {
   if ($catches()) $raise(construct1($error("SyntaxError"), message))
   report(concat("SyntaxError: ", message))

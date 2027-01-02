@@ -31,7 +31,12 @@ FUNCTIONS = {
     "Reflect.ownKeys": ("reflect_own_keys", 1, None), "Reflect.has": ("reflect_has", 2, "boolean"),
     "Reflect.get": ("reflect_get", PACKED, None), "Reflect.apply": ("reflect_apply", 3, None),
     "Reflect.construct": ("reflect_construct", PACKED, None),
-    "Reflect.getPrototypeOf": ("object_get_prototype_of", 1, None),
+    "Reflect.getPrototypeOf": ("reflect_prototype", 1, None),
+    "Reflect.setPrototypeOf": ("reflect_set_prototype", 2, "boolean"), "Reflect.set": ("reflect_set", PACKED, "boolean"),
+    "Reflect.defineProperty": ("reflect_define", 3, "boolean"),
+    "Reflect.getOwnPropertyDescriptor": ("reflect_descriptor", 2, None),
+    "Reflect.isExtensible": ("reflect_extensible", 1, "boolean"),
+    "Reflect.preventExtensions": ("reflect_prevent", 1, "boolean"),
     "Reflect.deleteProperty": ("reflect_delete", 2, "boolean"),
     "String": ("global_string", PACKED, "string"), "Number": ("global_number", PACKED, "number"),
     "Boolean": ("global_boolean", 1, "boolean"), "parseInt": ("global_parse_int", 2, "number"),
@@ -194,10 +199,12 @@ MISSING_MEMBERS = frozenset(name for kind, names in STANDARD_MEMBERS.items() for
 
 CLASSES = ("Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "EvalError", "URIError", "AggregateError",
            "RegExp", "Date", "ArrayBuffer", "DataView", "Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array",
-           "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array", "WeakMap", "WeakSet")
+           "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array", "WeakMap", "WeakSet", "Proxy")
 # How a class of the library differs: 1 for Error, 2 for Date, 4 if it needs `new`. Typed arrays are 3.
-CLASS_KINDS = {"Error": 1, "Date": 2, "ArrayBuffer": 4, "DataView": 4, "WeakMap": 4, "WeakSet": 4}
-CONSTRUCTORS = {"Array": "new_array_object", "Map": "new_map", "Set": "new_set", "Promise": "new_promise_object"}
+CLASS_KINDS = {"Error": 1, "Date": 2, "ArrayBuffer": 4, "DataView": 4, "WeakMap": 4, "WeakSet": 4,
+               "Proxy": 4}
+CONSTRUCTORS = {"Array": "new_array_object", "Map": "new_map", "Set": "new_set", "Promise": "new_promise_object",
+                "Function": "new_function"}
 WRAPPERS = ("String", "Number", "Boolean", "Symbol")  # No program can make an object of these.
 INSTANCES = {"Array": "is_array_object", "Map": "is_map", "Set": "is_set", "Object": "has_object_prototype",
              "Function": "is_function_object", "Promise": "is_promise"}

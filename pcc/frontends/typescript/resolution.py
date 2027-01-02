@@ -4,10 +4,11 @@ import os.path
 from ..source_tree import SourceError
 from . import tree
 from .commonjs import required_name
+from .function_texts import function_node, with_parts
 from .module_paths import of_node
 from .modules import DYNAMIC, File, Required, dynamic_name, is_global_object
 from .namespaces import REQUIRED, SPACE, import_source
-from .names import CONSTANTS, ERASED, UNSUPPORTED, NameResolver, number_text, unsupported
+from .names import CONSTANTS, ERASED, UNSUPPORTED, NameResolver, Scope, number_text, unsupported
 from .tree import UNDEFINED, Binding, Constant, Name, Parameter
 
 
@@ -86,7 +87,8 @@ class ExpressionResolver(NameResolver):
             if child.kind == "spread":
                 members.append(tree.Member("spread", None, self.expression(child.children[0])))
                 continue
-            key = self.member_key(child.children[0])
+            # `async` stands in front of the name of a method.
+            key = self.member_key(next(part for part in child.children if part.kind != "modifier"))
             self.note_defined(key)
             if child.kind == "property":
                 if key == "__proto__" and child.children[0].kind != "computed_name":
@@ -246,7 +248,7 @@ class ExpressionResolver(NameResolver):
         inner = callee
         while inner.kind in ERASED:
             inner = inner.children[0]
-        found = self.require(node)
+        found = self.require(node) or self.function_from_text(node, inner)
         if found is not None:
             return found
         if inner.kind == "identifier":
@@ -320,7 +322,27 @@ class ExpressionResolver(NameResolver):
 
     def on_new(self, node):
         arguments = node.children[-1].children if node.children[-1].kind == "arguments" else []
+        found = self.function_from_text(node, node.children[0]) if arguments else None
+        if found is not None:
+            return found
         return tree.New(node.position, self.expression(node.children[0]), self.items(arguments))
+
+    def function_from_text(self, node, callee):
+        """The function of `Function(...)` if the compiler knows its text, see `function_texts.py`."""
+        if callee.kind != "identifier" or callee.value != "Function" or self.scope.find("Function") is not None:
+            return None
+        made = function_node(node.children[-1].children, node.position.filename)
+        if made is None:
+            return None
+        function, parts = made
+        names = "scope", "function", "targets", "defining", "privates", "this_state", "home", "super_call"
+        saved = [getattr(self, name) for name in names]
+        for name, value in zip(names, (Scope(Scope(None, None), None), None, [], [], [], None, None, None)):
+            setattr(self, name, value)
+        value = self.expression(with_parts(function, len(parts)) if parts else function)
+        for name, old in zip(names, saved):
+            setattr(self, name, old)
+        return tree.Call(node.position, value, [self.expression(part) for part in parts], False) if parts else value
 
     # Targets of assignments.
 

@@ -5,6 +5,8 @@ lowers the module and the routines of the runtime that it needs. Nothing here
 checks types: a program means what JavaScript gives it after its types are
 removed. What cannot be compiled is a SourceError at its position.
 """
+import itertools
+import struct
 import sys
 
 from pcc.ir.functional import Call, Global, If, Int, Lambda, Make, Program, Special, Switch, Text, Var, compile_program
@@ -47,6 +49,8 @@ class ProgramTerms:
         self.values = []       # (prefix of its members, global, standard names) of objects of the library
         self.texts = set()     # Strings in the program that can be the names of properties.
         self.infos = {}        # (name, length, kind) of a function -> its number
+        self.sources = {}      # SourceText -> its number
+        self.places = []       # (number of the source, start, end) of the functions with a text
         self.privates = {}     # number of a private name -> its spelling
         self.definitions = []  # Of the module being lowered.
         self.library = []      # Values of the standard library.
@@ -74,9 +78,14 @@ class ProgramTerms:
     def key(self, name):
         return self.keys.setdefault(name, len(self.keys))
 
-    def info(self, name, length, kind=""):
-        """Name, `length` and kind of a function in one integer. The kind is that of an unusual one."""
-        return self.infos.setdefault((name, length, kind), len(self.infos)) * 256 + min(length, 255)
+    def info(self, name, length, kind="", text=None):
+        """Name, `length`, kind and text of a function in one integer. The kind is that of an unusual one."""
+        number = self.infos.setdefault((name, length, kind), len(self.infos)) * 256 + min(length, 255)
+        if text is not None:
+            source, start, end = text
+            self.places.append((self.sources.setdefault(source, len(self.sources)), start, end))
+            number += len(self.places) << 40
+        return number
 
     # The runtime.
 
@@ -97,6 +106,10 @@ class ProgramTerms:
                 self.library.append((name, Make(TUPLE, (self.call("new_list"), Int(0), self.call("new_list"), UNDEFINED))))
             elif name not in runtime.GENERATED:
                 self.pending.append(name)
+
+    def proxies(self):
+        """Whether the program can make a Proxy. Nothing asks before all of its files are lowered."""
+        return "Proxy" in self.classes or "Proxy" in self.keys
 
     def library_function(self, path):
         """The function object of a function or method of the standard library."""
@@ -184,6 +197,8 @@ class ProgramTerms:
     def library_class(self, name):
         """A class of the standard library that is written in TypeScript."""
         if name not in self.classes:
+            if name == "Proxy":
+                self.symbols.add(0)  # A loop asks for the method `Symbol.iterator` of what is behind it.
             module = resolve(parse_source(runtime.class_source(name), f"<{name}>"))
             saved, self.definitions = self.definitions, []
             # The parent of another error class comes first.
@@ -252,6 +267,7 @@ class ProgramTerms:
             ("function_constructs", Lambda(("id",), Switch(Var("id"), tuple(
                 (("int", number), Int(1)) for (_, _, kind), number in self.infos.items() if kind == "constructor"),
                 Int(0)))),
+            *self.source_tables(),
             ("constructor_key", Special(KEY, self.keys["constructor"]) if "constructor" in self.keys else MISSING),
             ("private_name", Lambda(("id",), Switch(Var("id"), tuple(
                 (("int", number), text_of(name)) for number, name in self.privates.items()), text_of("")))),
@@ -285,6 +301,23 @@ class ProgramTerms:
             result.append((name, Lambda(("key",), Switch(Var("key"), tuple(cases), self.call(
                 "absent_member", Var("key"), text_of(f" {missing} "), text_of(builtins.PROTOTYPES[kind]))))))
         return result
+
+    def source_tables(self):
+        """The files with functions, whose characters have one byte if all fit, and where each function stands."""
+        if "function_to_text" not in self.known:
+            return []
+        texts, places = [], []
+        for source in self.sources:
+            wide = any(character > "\xff" for character in source.text)
+            texts.append((text_of(source.text) if wide else Text(source.text.encode("latin-1")), wide))
+        for number, start, end in self.places:
+            wide = texts[number][1]
+            if wide:
+                text = next(source for source in itertools.islice(self.sources, number, None)).text
+                start, end = (len(text_of(text[:offset]).data) // 2 for offset in (start, end))
+            places.append(struct.pack(">III", number * 2 + wide, start, end))
+        return [("function_places", Text(b"".join(places))), ("source_text", Lambda(("id",), Switch(Var("id"), tuple(
+            (("int", number), text) for number, (text, _) in enumerate(texts)), text_of(""))))]
 
     def call(self, name, *arguments):
         self.need(name)

@@ -3,6 +3,12 @@ from ..source_tree import Node, SourceError, SourceText
 from .lexer import Scanner
 
 
+class Code(Node):
+    """A function or class. `text` is where it stands: (SourceText, start, end) in characters."""
+
+    __slots__ = ("text",)
+
+
 class Cursor:
     """One token of look-ahead over the scanner.
 
@@ -30,6 +36,7 @@ class Cursor:
         self.await_name = False  # `await` was read as a name where a module has an operator.
         self.not_arrows = set()  # Where an attempt to read an arrow function failed.
         self.arrow_failure = None  # The error of the attempt that got farthest.
+        self.end = 0  # Where the last token passed ends.
         self.trailing_commas = set()  # The spreads with a comma after them, which a pattern does not allow.
         self.token = self.scanner.scan()
 
@@ -46,6 +53,7 @@ class Cursor:
     def advance(self):
         """Move to the next token and return the one passed."""
         passed = self.token
+        self.end = self.scanner.offset
         self.token = self.scanner.scan()
         return passed
 
@@ -89,6 +97,13 @@ class Cursor:
     def node(self, kind, value=None, children=()):
         """A node at the current token."""
         return Node(kind, self.token.position, value, children)
+
+    def code(self, kind, position, value, children, start):
+        """A node that ends with the last token passed. Its text starts where `async` stands, or else at `start`."""
+        node = Code(kind, position, value, children)
+        start = next((child.position for child in children if child.kind == "modifier" and child.value == "async"), start)
+        node.text = self.source, self.source.line_starts[start.line - 1] + start.column - 1, self.end
+        return node
 
     # Names.
 

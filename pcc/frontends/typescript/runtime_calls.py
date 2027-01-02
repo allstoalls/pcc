@@ -126,8 +126,8 @@ function is_library(f) {
 
 function build(f, values) {
   const made = own_entry(f[3], BUILD)
-  if (text_equal(function_name(f[2] / 256), "Symbol")) type_error("Symbol is not a constructor")
-  if (made === MISSING) unsupported(join4("builtin: 'new ", function_name(f[2] / 256), "'", ""))
+  if (text_equal(function_name(name_index(f[2])), "Symbol")) type_error("Symbol is not a constructor")
+  if (made === MISSING) unsupported(join4("builtin: 'new ", function_name(name_index(f[2])), "'", ""))
   return $call(made[0], values)
 }
 
@@ -135,10 +135,10 @@ function need_callable_class(f) {
   // The classes of errors and RegExp are also functions.
   if (f[3] !== undefined) {
     if (f[3][4] & 512) return undefined
-    if (f[3][4] & 32768) type_error(join4("Constructor ", function_name(f[2] / 256), " requires 'new'", ""))
+    if (f[3][4] & 32768) type_error(join4("Constructor ", function_name(name_index(f[2])), " requires 'new'", ""))
     if (f[3][4] & 2048) unsupported("builtin: Date without 'new'")
   }
-  type_error(join4("Class constructor ", function_name(f[2] / 256), " cannot be invoked without 'new'", ""))
+  type_error(join4("Class constructor ", function_name(name_index(f[2])), " cannot be invoked without 'new'", ""))
 }
 
 function class_call0(f) {
@@ -215,7 +215,9 @@ function no_other_object(result) {
 
 function instance_prototype(f) {
   const prototype = $is(f, CLASS) ? f[4] : function_prototype(f)
-  return $is(prototype, OBJECT) ? prototype : OBJECT_PROTOTYPE
+  if ($is(prototype, OBJECT)) return prototype
+  if (is_object(prototype)) unsupported("prototype: new objects whose prototype is an array, a function or a Proxy")
+  return OBJECT_PROTOTYPE
 }
 
 function constructs(f) {
@@ -223,7 +225,7 @@ function constructs(f) {
   if (is_library(f)) return 1
   if (f[1] === PACKED && f[3] !== undefined) if (own_entry(f[3], NAME) !== MISSING)
     unsupported("function-constructor: 'new' with the result of 'bind'")
-  return function_constructs(f[2] / 256)
+  return function_constructs(name_index(f[2]))
 }
 
 function function_prototype(f) {
@@ -233,7 +235,7 @@ function function_prototype(f) {
     const entry = own_entry(f[3], key)
     if (entry !== MISSING) return property_get_plain(entry, f)
   }
-  if (!function_constructs(f[2] / 256)) return undefined
+  if (!function_constructs(name_index(f[2]))) return undefined
   const prototype = new_object(OBJECT_PROTOTYPE)
   insert(prototype, NAME, $make(PROPERTY, f[2], undefined, 1))
   if (constructor_key !== MISSING) insert(prototype, constructor_key, $make(PROPERTY, f, undefined, 1))
@@ -247,7 +249,7 @@ function not_constructor(value, name) {
 
 function check_parent(value) {
   if ($is(value, CLASS)) return value
-  if (is_library(value)) unsupported(concat("class-parent: a class that extends ", function_name(value[2] / 256)))
+  if (is_library(value)) unsupported(concat("class-parent: a class that extends ", function_name(name_index(value[2]))))
   if ($is(value, FUNCTION)) if (constructs(value)) {
     const prototype = function_prototype(value)
     if ($is(prototype, OBJECT) || prototype === null) return value
@@ -299,6 +301,7 @@ function has_instance(value, f) {
     type_error(is_object(f) ? "Right-hand side of 'instanceof' is not callable" :
       "Right-hand side of 'instanceof' is not an object")
   }
+  if ($proxies()) if ($is(value, PROXY)) return proxy_inherits(value, prototype)
   let holder = undefined
   if ($is(value, OBJECT)) holder = value[0]
   else if ($is(value, FUNCTION)) if (value[3] !== undefined) holder = value[3][0]

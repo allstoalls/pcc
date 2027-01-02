@@ -1,0 +1,9 @@
+true 3 [ 1, 2, 3 ] undefined
+string undefined true
+function anonymous(a,b
+) {
+return a
+} 3 anonymous 8
+3 [ 9, 1, 2, 3 ] 0 5 [ [ 'T', 'old' ], [ 'T', 'old' ] ] 
+3 7
+mine

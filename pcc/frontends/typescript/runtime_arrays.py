@@ -372,7 +372,7 @@ function array_flat_map(self, f, receiver) {
 }
 
 function array_values(self) {
-  if (!$is(self, OBJECT)) need_array(self)
+  if (!$is(self, OBJECT)) if (!$proxies() || !$is(self, PROXY)) need_array(self)
   return $make(ITERATOR, 0, self, 0, undefined, undefined)
 }
 
@@ -501,6 +501,7 @@ function array_with(self, index, value) {
 }
 
 function array_is_array(self, value) {
+  if ($proxies()) if ($is(value, PROXY)) return proxy_is_array(value) ? true : false
   return $is(value, ARRAY) ? true : false
 }
 

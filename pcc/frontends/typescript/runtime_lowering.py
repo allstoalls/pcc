@@ -27,7 +27,7 @@ OPERATORS = {
 LAYOUT = {name: Int(getattr(blocks, name)) for name in (
     "CELL", "OBJECT", "ARRAY", "FUNCTION", "CLASS", "PROPERTY", "MAP", "ITERATOR", "PACKED", "KEY", "SYMBOL",
     "PRIVATE", "SAFE", "SUSPENDED", "FINISHED", "THROWN", "RETURNED", "TUPLE", "PROMISE",
-    "NAMED")}
+    "NAMED", "PROXY")}
 LAYOUT.update({name: getattr(blocks, name) for name in ("UNREADY", "OBJECT_PROTOTYPE", "MISSING", "HOLE", "NAME", "OTHERS",
                                                          "BUILD", "TEST", "DATA")})
 LAYOUT.update(UNLIMITED=Int(1 << 40), TEXT=Int(-2), FLOAT=Int(-3), NAN=Float(float("nan")), INFINITY=Float(float("inf")),
@@ -181,6 +181,8 @@ class RuntimeLowering(FrameLowering):
         value, = self.atoms(arguments)
         tags = (blocks.OBJECT, blocks.ARRAY, blocks.FUNCTION, blocks.CLASS, blocks.MAP, blocks.ITERATOR,
                 blocks.PROMISE, blocks.PROPERTY, -2, -3)
+        if self.program.proxies():
+            tags += blocks.PROXY,
         return self.let(Switch(value, tuple((("tag", tag), Int(tag)) for tag in tags), Int(0)))
 
     def special_make(self, arguments):
@@ -211,6 +213,10 @@ class RuntimeLowering(FrameLowering):
     def special_catches(self, arguments):
         """Whether the program can handle errors. If not, one ends it at once."""
         return Value(Int(1 if self.program.catches else 0))
+
+    def special_proxies(self, arguments):
+        """Whether the program can make a Proxy."""
+        return Value(Int(1 if self.program.proxies() else 0))
 
     def special_mentions(self, arguments):
         """Whether the program has this symbol of the language, so that its objects can have such a property."""

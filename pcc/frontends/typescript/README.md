@@ -97,6 +97,14 @@ A program does what the same text does as a module in Node.js 22, and `console.l
   of `Object` that read and change descriptors and prototypes work for objects, functions and classes.
 - **Functions as constructors**: `new`, `instanceof`, `prototype` and `constructor` of ordinary functions, and
   classes that extend them. A constructor of a class without `extends` can return another object.
+- **The text of a function** is its source between the first and the last token, and `function NAME() { [native code] }`
+  for the standard library. The executable contains the sources of its functions only if something in the program can ask
+  for such a text. A TypeScript function keeps its types there, where Node shows what its own conversion made.
+- **`Function(...)` and `new Function(...)`** with texts that are constants in the source become ordinary functions of the
+  program that see nothing but the global names. The list of parameters of a function inside such a text can be
+  computed if the body does not use them. Every other text throws the `EvalError` of a host that does not allow strings as code.
+- **`Proxy`** with all traps for objects and arrays, `Proxy.revocable`, and the functions of `Reflect`. The checks of what a
+  trap returns are those of the specification. Programs without the name `Proxy` contain nothing of this.
 - **Classes**: fields, methods, accessors, private names, static members and blocks, parameter properties,
   `extends`, `super`, and classes that extend `Error`.
 - **Generators**: functions, methods and expressions with `yield` and `yield*`, and the methods `next`, `return` and
@@ -193,7 +201,8 @@ no `catch` sees them:
 
 - `number-format`: a fraction in another radix than 10.
 - `time-zone`: the name of the local time zone in the text of a date, unless it is UTC.
-- `function-text`, `function-constructor`: the text of a function, and `new` with the result of `bind`.
+- `function-text`, `function-constructor`: the text of a function whose list of parameters was computed, and `new` with the result of `bind`.
+- `proxy-function`: a `Proxy` of a function or class.
 - `letter-case`: the upper or lower case of a letter beyond ASCII, also for the flag `i`. `console-width`: a table of unusual characters.
 - `console-object`, `console-format`, `json-reviver`, `iterator-return`,
   `sparse-array`, `prototype`, `computed-constructor`, `class-name`, `class-parent`, `builtin`,

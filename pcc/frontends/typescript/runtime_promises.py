@@ -28,6 +28,7 @@ function new_promise() {
 }
 
 function is_promise(value) {
+  if ($proxies()) if ($is(value, PROXY)) return proxy_inherits(value, $prototype("Promise"))
   return $is(value, PROMISE)
 }
 

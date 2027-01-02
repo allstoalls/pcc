@@ -1,0 +1,68 @@
+1 2 symbol true false undefined
+8 5 true false
+[ 'a', 'twice', 'half' ] [ 8, 16, undefined ] 3 {"a":8,"twice":16} 8 { a: 8, twice: [Getter], half: [Setter], [Symbol(s)]: 'symbol' } object [object Object] [ 'a', 'twice', 'half' ] [ Symbol(s) ]
+in a
+in twice
+in half
+true true { value: 8, writable: true, enumerable: true, configurable: true } true true false
+get x; set x; getOwnPropertyDescriptor x; defineProperty x
+set z; getOwnPropertyDescriptor z; defineProperty z
+has x; deleteProperty z
+ownKeys ; getOwnPropertyDescriptor x; getOwnPropertyDescriptor y
+ownKeys ; getOwnPropertyDescriptor x; get x; getOwnPropertyDescriptor y; get y
+get toJSON; ownKeys ; getOwnPropertyDescriptor x; getOwnPropertyDescriptor y; get x; get y
+ownKeys ; getOwnPropertyDescriptor x; get x; getOwnPropertyDescriptor y; get y
+ownKeys ; getOwnPropertyDescriptor x; get x; getOwnPropertyDescriptor y; get y
+defineProperty w
+getPrototypeOf ; isExtensible 
+getPrototypeOf 
+setPrototypeOf {} null
+setPrototypeOf {}; preventExtensions ; ownKeys ; getOwnPropertyDescriptor x; defineProperty x; getOwnPropertyDescriptor y; defineProperty y; getOwnPropertyDescriptor w; defineProperty w
+true true
+isExtensible ; ownKeys ; getOwnPropertyDescriptor x; getOwnPropertyDescriptor y; getOwnPropertyDescriptor w
+1 { p: 2, q: 3 }
+get x; ownKeys ; getOwnPropertyDescriptor p; get p; getOwnPropertyDescriptor q; get q
+[ 'foo', 'object' ] true [ 'b', 'a' ]
+TypeError: 'get' on proxy: property 'c' is a read-only and non-configurable data property on the proxy target but the proxy did not return its actual value (expected '1' but got '2')
+TypeError: 'set' on proxy: trap returned falsish for property 'k'
+TypeError: 'set' on proxy: trap returned truish for property 'c' which exists in the proxy target as a non-configurable and non-writable data property with a different value
+TypeError: 'has' on proxy: trap returned falsish for property 'c' which exists in the proxy target as non-configurable
+TypeError: 'deleteProperty' on proxy: trap returned falsish for property 'v'
+TypeError: 'deleteProperty' on proxy: trap returned truish for property 'c' which is non-configurable in the proxy target
+TypeError: 'ownKeys' on proxy: trap result did not include 'c'
+TypeError: 'ownKeys' on proxy: trap returned duplicate entries
+TypeError: 1 is not a valid property name
+TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned undefined for property 'c' which is non-configurable in the proxy target
+TypeError: 'getOwnPropertyDescriptor' on proxy: trap returned neither object nor undefined for property 'c'
+TypeError: 'getOwnPropertyDescriptor' on proxy: trap reported non-configurability for property 'c' which is either non-existent or configurable in the proxy target
+{ value: 1, writable: false, enumerable: false, configurable: true }
+TypeError: 'defineProperty' on proxy: trap returned falsish for property 'c'
+false
+TypeError: 'getPrototypeOf' on proxy: trap returned neither object nor null
+TypeError: 'setPrototypeOf' on proxy: trap returned falsish for property 'undefined'
+TypeError: 'isExtensible' on proxy: trap result does not reflect extensibility of proxy target (which is 'true')
+TypeError: 'preventExtensions' on proxy: trap returned falsish
+TypeError: 'preventExtensions' on proxy: trap returned truish but the proxy target is extensible
+TypeError: '5' returned for property 'get' of object '#<Object>' is not a function
+TypeError: Cannot create proxy with a non-object as target or handler
+TypeError: Constructor Proxy requires 'new'
+proxied proxied! true Counter { label: 'L' }
+TypeError: Cannot read private member #n from an object whose class did not declare it
+20 { v: 1 }
+true 3 [ 3, 1, 2 ] 1 {"list":[3,1,2]} [ 3, 1, 2 ] [object Array] true
+[ 3, 1 ]
+key value
+set 1 7
+TypeError: prop must be 1
+1
+TypeError: Cannot perform 'get' on a proxy that has been revoked
+TypeError: Cannot perform 'ownKeys' on a proxy that has been revoked
+TypeError: Cannot perform 'IsArray' on a proxy that has been revoked
+object
+kept false true false
+true false false true 1 false false true false { value: 1, writable: true, enumerable: true, configurable: true } true false
+{ got: 4 } 4
+1 { a: 1 }
+Error: Can not update "port"
+Error: Can not add "other"
+true false true true false true

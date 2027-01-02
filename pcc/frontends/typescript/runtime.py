@@ -3,7 +3,7 @@ from . import (
     runtime_arrays, runtime_async, runtime_calls, runtime_inspect, runtime_iteration, runtime_json, runtime_library, runtime_maps,
     runtime_dates, runtime_numbers, runtime_objects, runtime_promises, runtime_regexp_match, runtime_strings,
     runtime_system, runtime_values,
-    runtime_views, runtime_weak,
+    runtime_proxies, runtime_views, runtime_weak,
 )
 from .resolution_statements import resolve
 from .statements import parse_source
@@ -13,10 +13,10 @@ MODULES = {
     "calls": runtime_calls, "iteration": runtime_iteration, "arrays": runtime_arrays, "maps": runtime_maps,
     "library": runtime_library, "inspect": runtime_inspect, "json": runtime_json,
     "promises": runtime_promises, "matching": runtime_regexp_match, "dates": runtime_dates, "views": runtime_views,
-    "weak": runtime_weak, "async": runtime_async, "system": runtime_system,
+    "weak": runtime_weak, "proxies": runtime_proxies, "async": runtime_async, "system": runtime_system,
 }
 # Routines that `lowering` makes from the names in the program, and its global variables.
-GENERATED = ("key_text", "known_key", "function_name", "function_kind", "function_constructs", "private_name", "constructor_key", "array_member", "text_member",
+GENERATED = ("key_text", "known_key", "function_places", "source_text", "function_name", "function_kind", "function_constructs", "private_name", "constructor_key", "array_member", "text_member",
              "number_member", "boolean_member", "object_member", "function_member", "map_member", "set_member",
              "iterator_member", "generator_member", "promise_member", "symbol_member", "identity_counter",
              "job_queue", "global_object", "symbol_registry", "random_state", "end_calls")
@@ -114,6 +114,8 @@ def class_source(name):
         return runtime_async.CLASSES[name]
     if name in runtime_weak.CLASSES:
         return runtime_weak.CLASSES[name]
+    if name in runtime_proxies.CLASSES:
+        return runtime_proxies.CLASSES[name]
     if name == "CallSite":
         return CALL_SITE
     if name == "AggregateError":

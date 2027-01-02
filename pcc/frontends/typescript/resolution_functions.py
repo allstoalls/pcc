@@ -84,7 +84,7 @@ class FunctionResolver(ExpressionResolver):
         function = Function(node.position, name if isinstance(name, str) else "", arrow=arrow,
                             constructor=constructor, parent=self.function, generator=node.value == "generator",
                             waits=waits, constructs=node.value != "generator" and not waits and node.kind in (
-                                "function_declaration", "function_expression"))
+                                "function_declaration", "function_expression"), text=self.text_of(node))
         self.suspends = self.suspends or function.generator
         self.promises = self.promises or waits
         parameters = next(child for child in node.children if child.kind == "parameters")
@@ -98,6 +98,10 @@ class FunctionResolver(ExpressionResolver):
             function.body = self.expression(body)
         self.leave_function(saved)
         return function
+
+    def text_of(self, node):
+        """Where the text of a function or class stands, unless it is one of the library."""
+        return None if self.file is None or self.file.library else getattr(node, "text", None)
 
     def enter_function(self, function, keeps_this):
         saved = self.function, self.targets, self.scope, self.this_state, self.super_call, self.home
@@ -138,7 +142,7 @@ class FunctionResolver(ExpressionResolver):
     def class_of(self, node, name, binding):
         if any(child.kind == "decorator" for child in node.children):
             raise unsupported(node.position, "decorator", "decorators")
-        found = tree.Class(node.position, name, binding)
+        found = tree.Class(node.position, name, binding, text=self.text_of(node))
         heritage = next((child for child in node.children if child.kind == "extends"), None)
         if heritage is not None:
             found.parent = self.expression(heritage.children[0].children[0])

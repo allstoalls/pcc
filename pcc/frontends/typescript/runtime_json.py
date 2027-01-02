@@ -60,12 +60,13 @@ function json_write(state, holder, value, key, indentation) {
   append(around, item)
   const inner = concat(indentation, gap)
   const start = gap.length === 0 ? "" : concat("\n", inner)
-  const list = $is(item, ARRAY)
+  const proxy = $proxies() && $is(item, PROXY)
+  const list = proxy ? proxy_is_array(item) : $is(item, ARRAY)
   append(parts, list ? "[" : "{")
   let count = 0
-  if (list) for (let i = 0; i < item[1]; i++) {
+  if (list) for (let i = 0; i < (proxy ? json_length(item) : item[1]); i++) {
     append(parts, i === 0 ? start : concat(",", start))
-    if (!json_write(state, item, element(item, i), i, inner)) append(parts, "null")
+    if (!json_write(state, item, proxy ? get(item, i) : element(item, i), i, inner)) append(parts, "null")
     count = count + 1
   } else {
     const names = state[4] === undefined ? visit_own(item, 0) : state[4]
@@ -81,6 +82,11 @@ function json_write(state, holder, value, key, indentation) {
   if (count > 0 && gap.length > 0) append(parts, concat("\n", indentation))
   set_length(around, around[1] - 2)
   return json_put(parts, list ? "]" : "}")
+}
+
+function json_length(list) {
+  const length = to_integer(get(list, $key("length")))
+  return $is_integer(length) ? length : 0
 }
 
 function json_cycle(around, place, key) {

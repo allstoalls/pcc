@@ -196,6 +196,28 @@ def test_a_program_prints_what_node_prints(tmp_path, name, monkeypatch):
 
 
 @native
+@pytest.mark.parametrize("name", programs(PROGRAMS, ".js"))
+def test_a_javascript_program_prints_what_node_prints(tmp_path, name):
+    """Node changes the text of TypeScript functions before it runs them, and so these programs have no types."""
+    path = PROGRAMS / (name + ".js")
+    outcome = execute(compile_source(path.read_text(), str(path), HOST, read_import), tmp_path, 2)
+    expected = (PROGRAMS / (name + ".expected")).read_text()
+    assert (outcome.output, outcome.errors, outcome.status) == (expected * 2, "", 0)
+    assert name in CYCLIC or outcome.growth == (0, 0)
+
+
+@native
+def test_text_that_only_the_running_program_knows_makes_no_function(tmp_path):
+    """HostEnsureCanCompileStrings: this host has no compiler at run time."""
+    source = """function attempt(make: () => unknown) { try { make() } catch (e: any) { console.log(e.name, e.message, e instanceof EvalError) } }
+        const body = ["return", "1"].join(" "), make = Function
+        attempt(() => new Function(body)); attempt(() => Function("a", body)); attempt(() => make("return 1"))"""
+    outcome = run(source, tmp_path)
+    line = "EvalError Code generation from strings disallowed for this context true\n"
+    assert (outcome.output, outcome.errors, outcome.status) == (line * 3, "", 0)
+
+
+@native
 def test_functions_of_c_take_numbers_and_bytes(tmp_path):
     """Every kind of parameter and result, arguments after `...`, and what runs after the last statement."""
     library = c_object("library.c", "library.c", """

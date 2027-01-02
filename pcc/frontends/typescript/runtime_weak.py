@@ -22,6 +22,7 @@ function weak_holder(key) {
   const tag = $tag_of(key)
   if (tag === OBJECT) return key
   if (tag === ARRAY) return key[2]
+  if ($proxies()) if (tag === PROXY) return key[2]
   return tag === FUNCTION || tag === CLASS ? key[3] : undefined
 }
 
@@ -29,7 +30,7 @@ function weak_set(self, name, key, value) {
   const token = weak_token(self, name)
   if (!is_object(key)) type_error(concat("Invalid value used ", $is_text(name) && text_equal(name, "WeakSet.prototype.add")
     ? "in weak set" : "as weak map key"))
-  if ($is(key, ARRAY)) if (key[2] === undefined) key[2] = new_object(null)
+  if ($is(key, ARRAY) || $proxies() && $is(key, PROXY)) if (key[2] === undefined) key[2] = new_object(null)
   if (is_function_object(key)) properties_of(key)
   const holder = weak_holder(key)
   if (holder === undefined) unsupported("weak-key: a key of this kind in a WeakMap or WeakSet")

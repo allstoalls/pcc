@@ -139,12 +139,12 @@ class DeclarationParser(ExpressionParser):
     def parse_function_declaration(self, position, children, *, needs_name=True):
         """A function with its body, or an overload or ambient signature without one."""
         is_async = any(child.kind == "modifier" and child.value == "async" for child in children)
-        self.expect("function")
+        start = self.expect("function").position
         generator = "generator" if self.accept("*") else None
         if needs_name or not (self.at("(") or self.at_less()):
             children.append(self.identifier())
         self.parse_optional_body(children, is_async, generator is not None)
-        return Node("function_declaration", position, generator, children)
+        return self.code("function_declaration", position, generator, children, start)
 
     def parse_optional_body(self, children, is_async, is_generator, *, constructor=False):
         """A signature, and a block or the end of the statement."""
@@ -197,7 +197,7 @@ class DeclarationParser(ExpressionParser):
         return decorators
 
     def parse_class(self, kind, position, children, *, needs_name=False):
-        self.expect("class")
+        start = self.expect("class").position
         names_class = self.at_identifier()
         if self.at("implements"):  # `class implements A {}` has no name.
             names_class = not self.names_something(self.peek())
@@ -211,7 +211,7 @@ class DeclarationParser(ExpressionParser):
             children.append(self.parse_heritage("implements"))
         abstract = any(child.kind == "modifier" and child.value == "abstract" for child in children)
         children.append(self.parse_class_body(abstract))
-        return Node(kind, position, None, children)
+        return self.code(kind, position, None, children, start)
 
     def parse_superclass(self):
         node = self.parse_left_hand_side()
@@ -305,6 +305,7 @@ class DeclarationParser(ExpressionParser):
             node = self.parse_index_signature(position, children)
             self.end_statement()
             return node
+        start = self.token.position
         generator = "generator" if self.accept("*") else None
         name = self.parse_member_name(private=True)
         self.check_private_name(name, children)
@@ -318,7 +319,7 @@ class DeclarationParser(ExpressionParser):
         if generator or self.at("(") or self.at_less():
             is_async = any(child.kind == "modifier" and child.value == "async" for child in children)
             self.parse_optional_body(children, is_async, generator is not None)
-            return Node("method", position, generator, children)
+            return self.code("method", position, generator, children, start)
         definite = children[-1] is name and self.parse_definite(children)
         self.parse_type_annotation(children)
         if self.at("=") and not definite:
@@ -338,7 +339,8 @@ class DeclarationParser(ExpressionParser):
                 raise SourceError(child.position, f"a private name cannot have the modifier '{child.value}'")
 
     def parse_class_accessor(self, position, children):
-        kind = "getter" if self.advance().text == "get" else "setter"
+        start = self.advance()
+        kind = "getter" if start.text == "get" else "setter"
         name = self.parse_member_name(private=True)
         self.check_private_name(name, children)
         if name.kind == "identifier" and name.value == "constructor":
@@ -346,7 +348,7 @@ class DeclarationParser(ExpressionParser):
         children.append(name)
         self.parse_optional_body(children, False, False)
         self.check_accessor(kind, children)
-        return Node(kind, position, None, children)
+        return self.code(kind, position, None, children, start.position)
 
     # Types with a name.
 

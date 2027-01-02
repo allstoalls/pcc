@@ -123,6 +123,7 @@ class Function(Expression):
     generator: bool = False
     waits: bool = False  # It is async.
     constructs: bool = False  # `new` works with it: a declaration or expression with `function`.
+    text: object = None  # (SourceText, start, end). Functions of the library have none and say that they are native.
 
     @property
     def expected(self):
@@ -143,6 +144,7 @@ class Class(Expression):
     constructor: object = None  # A Function, or None.
     members: list = field(default_factory=list)  # Methods, accessors and fields, in order.
     statics: list = field(default_factory=list)  # Static fields and blocks, each run as a Function.
+    text: object = None  # As that of a Function.
 
 
 @dataclass(eq=False)

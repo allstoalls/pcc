@@ -158,6 +158,7 @@ function enumerable(object, entry) {
 function visit_own(value, kind) {
   // The own enumerable properties: 0 their names, 1 their values, 2 pairs, 3 all names, 4 their keys.
   need_object(value)
+  if ($proxies()) if ($is(value, PROXY)) return visit_proxy(value, kind)
   const members = $is(value, OBJECT) ? value : $is(value, FUNCTION) ? value[3] : undefined
   if (members !== undefined) if (members[4] & 32) if (kind === 3 || members[4] & 256)
     unsupported("builtin: the names in an object of the standard library")
@@ -221,6 +222,7 @@ function object_names(self, value) {
 function assign_all(target, source) {
   // The spread in an object literal: own properties, defined in the target.
   if (!is_object(source) && !$is_text(source)) return undefined
+  if ($proxies()) if ($is(source, PROXY)) return copy_proxy(target, source, undefined, 0)
   const keys = visit_own(source, 4)
   for (let i = 0; i < keys[1]; i++) define(target, keys[0][i], get(source, keys[0][i]))
   const symbols = shown_symbols(source)
@@ -235,6 +237,11 @@ function shown_symbols(source) {
 
 function visit_symbols(found, value, all) {
   // Add the symbols of the own properties, or only of those that are enumerable.
+  if ($proxies()) if ($is(value, PROXY)) {
+    const keys = proxy_keys(value)
+    for (let i = 0; i < keys[1]; i++) if (is_symbol(keys[0][i])) if (all || shows(value, keys[0][i])) append(found, keys[0][i])
+    return found
+  }
   const holder = $is(value, OBJECT) ? value : $is(value, ARRAY) ? value[2] : is_function_object(value) ? value[3]
     : undefined
   if (holder === undefined) return found
@@ -246,6 +253,10 @@ function visit_symbols(found, value, all) {
 
 function object_rest(source, taken) {
   const found = new_object(OBJECT_PROTOTYPE)
+  if ($proxies()) if ($is(source, PROXY)) {
+    copy_proxy(found, source, taken, 0)
+    return found
+  }
   assign_all(found, source)
   for (let i = 0; i < taken.length; i++) delete_own(found, taken[i])
   return found
@@ -256,7 +267,8 @@ function object_assign(self, values) {
   need_object(target)
   for (let i = 1; i < values.length; i++) {
     const source = values[i]
-    if (source !== undefined && source !== null) {
+    if ($proxies() && $is(source, PROXY)) copy_proxy(target, source, undefined, 1)
+    else if (source !== undefined && source !== null) {
       const keys = visit_own(source, 4)
       for (let k = 0; k < keys[1]; k++) set(target, keys[0][k], get(source, keys[0][k]))
       const symbols = shown_symbols(source)
@@ -298,10 +310,12 @@ function limit_object(value, flags) {
 }
 
 function object_freeze(self, value) {
+  if ($proxies()) if ($is(value, PROXY)) return proxy_limit(value, 12)
   return limit_object(value, 6)
 }
 
 function object_prevent_extensions(self, value) {
+  if ($proxies()) if ($is(value, PROXY)) return proxy_limit(value, 2)
   return limit_object(value, 2)
 }
 
@@ -315,6 +329,7 @@ function object_is_sealed(self, value) {
 
 function is_limited(value, flags) {
   // Whether an object takes no new properties and all that it has are fixed (8) and also read-only (12).
+  if ($proxies()) if ($is(value, PROXY)) return proxy_limited(value, flags)
   if ($is(value, ARRAY)) return value[3] & 4 || value[3] & 2 && value[1] === 0 ? true : false
   if (!$is(value, OBJECT)) return is_object(value) ? false : true
   if (value[4] & 4) return true
@@ -327,6 +342,7 @@ function is_limited(value, flags) {
 }
 
 function object_seal(self, value) {
+  if ($proxies()) if ($is(value, PROXY)) return proxy_limit(value, 8)
   if ($is(value, ARRAY)) if (value[1] > 0 || value[2] !== undefined) unsupported("builtin: Object.seal of an array")
   limit_object(value, 2)
   if ($is(value, OBJECT)) for (let i = 0; i < value[2]; i++) {
@@ -338,6 +354,7 @@ function object_seal(self, value) {
 }
 
 function object_is_extensible(self, value) {
+  if ($proxies()) if ($is(value, PROXY)) return proxy_extensible(value)
   if ($is(value, OBJECT)) return value[4] & 2 ? false : true
   if ($is(value, ARRAY)) return value[3] & 2 ? false : true
   return is_object(value) ? true : false
@@ -359,12 +376,13 @@ function object_create(self, prototype, properties) {
 function object_get_prototype_of(self, value) {
   need_object(value)
   const tag = $tag_of(value)
+  if ($proxies()) if (tag === PROXY) return proxy_prototype(value)
   if (tag === OBJECT) return value[0] === OBJECT_PROTOTYPE ? $prototype("Object") : value[0]
   if (tag === CLASS) return value[5] === undefined ? $prototype("Function") : value[5]
   if (tag === ARRAY) return $prototype("Array")
   if (tag === FUNCTION) {
     if (value[3] !== undefined) if (value[3][0] !== null) return value[3][0]
-    if (text_equal(function_kind(value[2] / 256), "Function")) return $prototype("Function")
+    if (text_equal(function_kind(name_index(value[2])), "Function")) return $prototype("Function")
   }
   if (tag === MAP) return value[1] === undefined ? $prototype("Set") : $prototype("Map")
   if (tag === PROMISE) return $prototype("Promise")
@@ -386,7 +404,12 @@ function array_called(self, values) {
 }
 
 function function_of(self, values) {
-  unsupported("builtin: a function from a text")
+  // As an engine that is told to make no code from texts. What the compiler can read, it has compiled.
+  eval_error("Code generation from strings disallowed for this context")
+}
+
+function new_function(values) {
+  return function_of(undefined, values)
 }
 
 function promise_called(self, value) {
@@ -414,6 +437,11 @@ function reflect_own_keys(self, value) {
   return found
 }
 
+function reflect_prototype(self, value) {
+  reflect_target(value, "getPrototypeOf")
+  return object_get_prototype_of(undefined, value)
+}
+
 function reflect_has(self, value, key) {
   reflect_target(value, "has")
   return has_property(value, to_key(key)) ? true : false
@@ -423,6 +451,8 @@ function reflect_get(self, values) {
   const value = argument(values, 0)
   reflect_target(value, "get")
   if (values.length < 3) return get_index(value, argument(values, 1))
+  if ($proxies()) if ($is(value, PROXY)) return proxy_get(value, to_key(values[1]), values[2])
+  if ($is(value, ARRAY)) if ($is_integer(to_key(values[1])) || $identical(value, values[2])) return get_index(value, values[1])
   if (!$is(value, OBJECT)) unsupported("builtin: Reflect.get with a receiver from this kind of object")
   return object_get(value, to_key(values[1]), values[2])
 }
@@ -449,7 +479,7 @@ function reflect_construct(self, values) {
 
 function reflect_delete(self, value, key) {
   reflect_target(value, "deleteProperty")
-  return delete_property(value, to_key(key)) ? true : false
+  return try_delete(value, to_key(key)) ? true : false
 }
 
 function object_is(self, a, b) {
@@ -569,8 +599,19 @@ function described_function(descriptor, key, old, what) {
 }
 
 function define_described(target, key, descriptor) {
-  // ValidateAndApplyPropertyDescriptor.
+  const wrong = define_own(target, key, descriptor)
+  if (wrong === 0) return undefined
+  if (wrong === 1) type_error(concat("Cannot redefine property: ", key_name(key)))
+  if (wrong === 2) type_error(join4("Cannot define property ", key_name(key), ", object is not extensible", ""))
+  trap_returned($key("defineProperty"), key, "falsish", "")
+}
+
+function define_own(target, key, descriptor) {
+  // ValidateAndApplyPropertyDescriptor: 0, or why not: 1 the old property is fixed, 2 there can be no new one,
+  // 3 the trap of a Proxy does not want it.
   if (!is_object(descriptor)) type_error(concat("Property description must be an object: ", to_text(descriptor)))
+  if ($proxies()) if ($is(target, PROXY)) return proxy_define(target, key, descriptor)
+  if ($is(target, ARRAY)) if ($is_integer(key) || key === $key("length")) return define_element(target, key, descriptor)
   const holder = holder_of(target, key)
   const entry = own_entry(holder, key)
   let old = entry === MISSING ? 13 : entry_flags(holder, entry)
@@ -584,8 +625,8 @@ function define_described(target, key, descriptor) {
   const kind = accessor ? 2 : plain ? 0 : old & 2
   if (entry !== MISSING && old & 16) {
     if (accessor || describes(descriptor, $key("value")) && !same_value(get(descriptor, $key("value")), property_get(entry, target)))
-      type_error(concat("Cannot redefine property: ", key_name(key)))
-    return undefined
+      return 1
+    return 0
   }
   const same = entry !== MISSING && kind === (old & 2)
   let flags = kind | described_flag(descriptor, $key("enumerable"), 1, old)
@@ -600,16 +641,34 @@ function define_described(target, key, descriptor) {
   if (entry !== MISSING && old & 8) {
     const fixed = kind === 2 || (old & 4) !== 0
     if (!same || (flags & 9) !== (old & 9) || (old & 4) !== 0 && (flags & 4) === 0 ||
-        fixed && (!same_value(value, before) || !same_value(setter, second)))
-      type_error(concat("Cannot redefine property: ", key_name(key)))
+        fixed && (!same_value(value, before) || !same_value(setter, second))) return 1
   }
-  if (entry === MISSING && holder[4] & 2)
-    type_error(join4("Cannot define property ", key_name(key), ", object is not extensible", ""))
+  if (entry === MISSING && holder[4] & 2) return 2
   if ($is(target, CLASS)) if (key === $key("name")) rename_class(target, kind === 2 ? undefined : value)
   const made = flags === (holder[4] & 1) ? value : $make(PROPERTY, value, setter, flags)
   if (entry === MISSING) insert(holder, key, made)
   else holder[1][find(holder[1], holder[2] * 2, key)] = made
-  return undefined
+  return 0
+}
+
+function define_element(array, key, descriptor) {
+  // `define_own` of an element of an array or its length, which can only become what an assignment makes of it.
+  const length = key === $key("length")
+  const old = own_property(array, key) !== MISSING
+  const other = length || !old || array[3] & 4 ? 1 : 0
+  const accessor = describes(descriptor, $key("get")) || describes(descriptor, $key("set"))
+  const hidden = described_flag(descriptor, $key("enumerable"), 1, length || !old ? 1 : 0)
+  const fixed = described_flag(descriptor, $key("configurable"), 1, other)
+  const still = described_flag(descriptor, $key("writable"), 1, !old || array[3] & 4 ? 1 : 0)
+  const given = describes(descriptor, $key("value"))
+  const value = get(descriptor, $key("value"))
+  if (!old && array[3] & 2) return 2
+  if (array[3] & 4) return accessor || !fixed || !still || (length ? !hidden : hidden) ||
+    given && !same_value(get(array, key), value) ? 1 : 0
+  if (length && (accessor || !hidden || !fixed)) return 1
+  if (accessor || still || !length && (hidden || fixed)) unsupported("builtin: Object.defineProperty of this kind of object")
+  if (given || !old) set(array, key, value)
+  return 0
 }
 
 function object_own_descriptor(self, value, name) {
@@ -625,6 +684,7 @@ function object_own_descriptors(self, value) {
 }
 
 function own_descriptor(value, key) {
+  if ($proxies()) if ($is(value, PROXY)) return proxy_descriptor(value, key)
   let entry = own_property(value, key)
   if (entry === MISSING) return undefined
   let flags = 0
@@ -664,6 +724,10 @@ function object_set_prototype_of(self, target, prototype) {
   if (prototype !== null && !is_object(prototype))
     type_error(concat("Object prototype may only be an Object or null: ", to_text(prototype)))
   if (!is_object(target)) return target
+  if ($proxies()) if ($is(target, PROXY)) {
+    if (!proxy_set_prototype(target, prototype)) type_error("'setPrototypeOf' on proxy: trap returned falsish for property 'undefined'")
+    return target
+  }
   if (is_object(prototype)) {
     if ($is(target, OBJECT)) if ($identical(prototype, $prototype("Object")))
       return set_prototype(target, OBJECT_PROTOTYPE)
@@ -709,6 +773,10 @@ function object_property_is_enumerable(self, key) {
 
 function shows(value, key) {
   // Whether a value has an own property with this key that is enumerable.
+  if ($proxies()) if ($is(value, PROXY)) {
+    const own = proxy_descriptor(value, key)
+    return own === undefined ? 0 : get(own, $key("enumerable")) === true
+  }
   const entry = own_property(value, key)
   if (entry === MISSING) return 0
   const others = $is(value, OBJECT) ? value : $is(value, ARRAY) ? value[2]
@@ -736,6 +804,7 @@ function object_to_text(self) {
   if (self === undefined) return "[object Undefined]"
   if (self === null) return "[object Null]"
   if (tag === ARRAY) return "[object Array]"
+  if ($proxies()) if (tag === PROXY) return proxy_is_array(self) ? "[object Array]" : "[object Object]"
   if (tag === OBJECT) if (self[4] & 32) {
     const text = own_entry(self, $symbol(4))
     if (text !== MISSING) return join4("[object ", text, "]", "")
@@ -745,7 +814,7 @@ function object_to_text(self) {
   if (tag === OBJECT && self[4] & 16) return "[object RegExp]"
   if (tag === OBJECT && self[4] & 128) return "[object Date]"
   if (tag === CLASS) return "[object Function]"
-  if (tag === FUNCTION) return join4("[object ", $is_integer(self[2]) ? function_kind(self[2] / 256) : "Function", "]", "")
+  if (tag === FUNCTION) return join4("[object ", $is_integer(self[2]) ? function_kind(name_index(self[2])) : "Function", "]", "")
   if (is_symbol(self)) return "[object Symbol]"
   if (tag === TEXT) return "[object String]"
   if (self === true || self === false) return "[object Boolean]"
@@ -765,7 +834,30 @@ function object_value_of(self) {
 }
 
 function function_to_text(self) {
-  unsupported("function-text: the source text of a function")
+  if (!is_function_object(self)) type_error("Function.prototype.toString requires that 'this' be a Function")
+  const place = self[2] / 1099511627776 * 12 - 12
+  if (place < 0) {
+    const bound = self[1] === PACKED && self[3] !== undefined && own_entry(self[3], NAME) !== MISSING
+    const name = bound ? "" : function_name(name_index(self[2]))
+    return join4("function ", name, "() { [native code] }", "")
+  }
+  if (four_bytes(function_places, place + 8) === 0) unsupported("function-text: a function with a computed list of parameters")
+  const source = four_bytes(function_places, place)
+  const start = four_bytes(function_places, place + 4)
+  const end = four_bytes(function_places, place + 8)
+  const text = source_text(source / 2)
+  if (source % 2) return slice_text(text, start, end)
+  const found = $new_text((end - start) * 2)
+  for (let i = start; i < end; i++) {
+    $set_text_byte(found, (i - start) * 2, 0)
+    $set_text_byte(found, (i - start) * 2 + 1, $text_byte(text, i))
+  }
+  return found
+}
+
+function four_bytes(text, at) {
+  return (($text_byte(text, at) * 256 + $text_byte(text, at + 1)) * 256 + $text_byte(text, at + 2)) * 256 +
+    $text_byte(text, at + 3)
 }
 
 function function_call(self, values) {
@@ -808,7 +900,7 @@ function function_bind(self, values) {
   })
   const length = self[2] % 256 - first.length
   const others = new_object(null)
-  define_hidden(others, $key("name"), concat("bound ", function_name(self[2] / 256)))
+  define_hidden(others, $key("name"), concat("bound ", function_name(name_index(self[2]))))
   define_hidden(others, NAME, self)
   return $make(FUNCTION, code, PACKED, length < 0 ? 0 : length, others)
 }

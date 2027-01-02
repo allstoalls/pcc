@@ -115,6 +115,13 @@ function shown(c, value, level) {
   if ($is_text(value)) return text_shown(c, value)
   if (is_symbol(value)) return symbol_name(value)
   if (!is_object(value)) return number_shown(value)
+  if ($proxies()) if ($is(value, PROXY)) return value[1] === undefined ? "<Revoked Proxy>" : shown_of(c, value[0], level, value)
+  return shown_of(c, value, level, value)
+}
+
+function shown_of(c, value, level, self) {
+  // The text of an object that the program knows as `self`, which can be a Proxy of it.
+  if ($proxies()) if ($is(value, PROXY)) return value[1] === undefined ? "<Revoked Proxy>" : shown_of(c, value[0], level, self)
   const custom = registered_symbol("nodejs.util.inspect.custom")
   if (custom !== MISSING) {
     const own = get(value, custom)
@@ -122,7 +129,7 @@ function shown(c, value, level) {
       const options = new_object(OBJECT_PROTOTYPE)
       insert(options, $key("depth"), c[4] === UNLIMITED ? INFINITY : c[4])
       insert(options, $key("stylize"), $library("pcc:system.stylize"))
-      const found = call3(own, value, c[4] === UNLIMITED ? INFINITY : c[4] - level, options, $library("pcc:system.inspect"))
+      const found = call3(own, self, c[4] === UNLIMITED ? INFINITY : c[4] - level, options, $library("pcc:system.inspect"))
       if (found !== value) {
         if (found !== null) if (!is_object(found) || is_symbol(found) || $is(found, FUNCTION) || $is(found, CLASS))
           return text_replace_all(to_text(found), "\n", concat("\n", text_repeat(" ", c[0])))
@@ -347,7 +354,7 @@ function own_constructor(holder) {
 function function_shown(value) {
   const name = name_shown(value)
   if ($is(value, FUNCTION)) {
-    const kind = $is_integer(value[2]) ? function_kind(value[2] / 256) : "Function"
+    const kind = $is_integer(value[2]) ? function_kind(name_index(value[2])) : "Function"
     return name.length === 0 ? join4("[", kind, " (anonymous)]", "") : join4("[", kind, ": ", concat(name, "]"))
   }
   const own = name.length === 0 ? "(anonymous)" : name

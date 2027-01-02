@@ -299,7 +299,7 @@ class StatementLowering(CallLowering):
         kind = ("AsyncGeneratorFunction" if function.generator and function.waits
                 else "GeneratorFunction" if function.generator else "AsyncFunction" if function.waits
                 else "constructor" if function.constructs else "")
-        info = self.program.info(function.name, function.expected, kind)
+        info = self.program.info(function.name, function.expected, kind, function.text)
         return self.let(Make(FUNCTION, (code, Int(self.kind_of(function)), Int(info), UNDEFINED)))
 
     def code(self, function, before=None):

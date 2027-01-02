@@ -284,7 +284,7 @@ class ExpressionParser(PatternParser):
             self.awaits, self.yields, self.top_level = is_async, False, False
             children.append(self.parse_assignment(in_branch))
             self.awaits, self.yields, self.top_level = saved
-        return Node("arrow_function", position, None, children)
+        return self.code("arrow_function", position, None, children, position)
 
     def parse_function_body(self, is_async, is_generator):
         """The block of a function, in which its own `await`, `yield` and `return` are valid."""
@@ -629,7 +629,7 @@ class ExpressionParser(PatternParser):
             children.append(self.identifier())
         self.awaits, self.yields = saved
         self.parse_function_rest(children, is_async, generator is not None)
-        return Node("function_expression", position, generator, children)
+        return self.code("function_expression", position, generator, children, position)
 
     def parse_function_rest(self, children, is_async, is_generator):
         """The signature and the body, both under the function's own `await` and `yield`."""
@@ -664,7 +664,7 @@ class ExpressionParser(PatternParser):
             children.append(self.parse_member_name())
             self.parse_function_rest(children, False, False)
             self.check_accessor(kind, children)
-            return Node(kind, position, None, children)
+            return self.code(kind, position, None, children, position)
         is_async = False
         if self.at("async"):
             following = self.peek()
@@ -676,7 +676,7 @@ class ExpressionParser(PatternParser):
         children.append(self.parse_member_name())
         if is_async or generator or self.at("(") or self.at_less():
             self.parse_function_rest(children, is_async, generator is not None)
-            return Node("method", position, generator, children)
+            return self.code("method", position, generator, children, position)
         if self.accept(":"):
             children.append(self.parse_assignment_or_pattern())
             return Node("property", position, None, children)

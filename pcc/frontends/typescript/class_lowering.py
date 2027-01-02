@@ -48,7 +48,8 @@ class ClassLowering(FrameLowering):
         # A name computed for a field starts a new definition, which sees only globals.
         split = any(member.kind == "field" and isinstance(member.key, tree.Expression) for member in node.members)
         above = parent.term if node.parent is not None else OBJECT_PROTOTYPE
-        info = Int(self.program.info(node.name, node.constructor.expected if node.constructor is not None else 0))
+        info = Int(self.program.info(node.name, node.constructor.expected if node.constructor is not None else 0,
+                                     text=node.text))
         prototype = self.let(self.runtime("new_prototype", above, info), None, "prototype")
         prototype = (self.shared(prototype, binding, "prototype") if split else prototype).term
         statics = None

@@ -99,7 +99,7 @@ function iterate(source, name) {
   if ($is(source, ARRAY) || $is(source, ITERATOR)) return source
   if ($is_text(source)) return code_points(source)
   if ($is(source, MAP)) return map_iterator(source, source[1] === undefined ? 3 : 5)
-  if ($is(source, OBJECT)) {
+  if ($is(source, OBJECT) || $proxies() && $is(source, PROXY)) {
     const method = get(source, $symbol(0))
     if ($is(method, FUNCTION)) {
       const iterator = call0(method, source)
@@ -389,6 +389,7 @@ function includes_text(array, text) {
 }
 
 function is_array_object(value) {
+  if ($proxies()) if ($is(value, PROXY)) return proxy_inherits(value, $prototype("Array"))
   return $is(value, ARRAY)
 }
 
@@ -399,6 +400,7 @@ function is_function_object(value) {
 
 function has_object_prototype(value) {
   // Whether a value is an instance of Object.
+  if ($proxies()) if ($is(value, PROXY)) return proxy_inherits(value, $prototype("Object"))
   if (!is_object(value)) return 0
   let holder = value
   while ($is(holder, OBJECT)) holder = holder[0]
@@ -406,11 +408,13 @@ function has_object_prototype(value) {
 }
 
 function is_map(value) {
+  if ($proxies()) if ($is(value, PROXY)) return proxy_inherits(value, $prototype("Map"))
   if (!$is(value, MAP)) return 0
   return value[1] !== undefined
 }
 
 function is_set(value) {
+  if ($proxies()) if ($is(value, PROXY)) return proxy_inherits(value, $prototype("Set"))
   if (!$is(value, MAP)) return 0
   return value[1] === undefined
 }

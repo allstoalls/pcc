@@ -51,8 +51,13 @@ function rename_class(c, name) {
   return undefined
 }
 
+function name_index(info) {
+  // The number of a name in what describes a function, without the number of its text above it.
+  return info / 256 % 4294967296
+}
+
 function name_of_class(info) {
-  if ($is_integer(info)) return function_name(info / 256)
+  if ($is_integer(info)) return function_name(name_index(info))
   if ($is(info, PROPERTY)) return name_of_class(info[0])
   if (!$is_text(info)) unsupported("class-name: showing a class whose name is no string")
   return info
@@ -155,6 +160,7 @@ function get(value, key) {
   if (tag === MAP) return map_get_property(value, key)
   if (tag === ITERATOR) return value[0] === 8 ? generator_member(key) : iterator_member(key)
   if (tag === PROMISE) return promise_member(key)
+  if ($proxies()) if (tag === PROXY) return proxy_get(value, key, value)
   if (value === undefined || value === null)
     type_error(join4("Cannot read properties of ", to_text(value), " (reading '", concat(key_name(key), "')")))
   if (is_symbol(value)) return key === $key("description") ? symbol_description(value) : symbol_member(key)
@@ -242,15 +248,15 @@ function function_get(value, key, self) {
       const at = find(others[1], others[2] * 2, key)
       if (at >= 0) return property_get_plain(others[1][at], self)
     }
-    if (key === $key("name")) return function_name(holder[2] / 256)
+    if (key === $key("name")) return function_name(name_index(holder[2]))
     if (key === $key("length")) return holder[2] % 256
     if (others !== undefined) if (others[4] & 32) absent_static(others, key)
     if (!$is(holder, CLASS)) {
-      if (key === $key("prototype")) if (function_constructs(holder[2] / 256)) return function_prototype(holder)
+      if (key === $key("prototype")) if (function_constructs(name_index(holder[2]))) return function_prototype(holder)
       const above = others === undefined ? null : others[0]
       if (above === null) {
         if (key === $key("prototype")) return undefined
-        if (key === constructor_key) if (!text_equal(function_kind(holder[2] / 256), "Function"))
+        if (key === constructor_key) if (!text_equal(function_kind(name_index(holder[2])), "Function"))
           unsupported("builtin: the constructor of async functions and generators")
         return function_member(key)
       }
@@ -360,6 +366,7 @@ function set(value, key, element) {
   if (tag === OBJECT) return object_set(value, key, element, value)
   if (tag === ARRAY) return array_set(value, key, element)
   if (tag === FUNCTION || tag === CLASS) return function_set(value, key, element)
+  if ($proxies()) if (tag === PROXY) return proxy_set_strict(value, key, element)
   if (value === undefined || value === null)
     type_error(join4("Cannot set properties of ", to_text(value), " (setting '", concat(key_name(key), "')")))
   if (tag === MAP || tag === ITERATOR || tag === PROMISE)
@@ -430,6 +437,7 @@ function outline(value) {
   // An object in a message.
   if ($is(value, ARRAY)) return "[object Array]"
   if ($is(value, FUNCTION) || $is(value, CLASS)) return "[object Function]"
+  if ($proxies()) if ($is(value, PROXY)) return proxy_class(value)
   if ($is(value, OBJECT)) if (value[4] & 65536) return "[object Module]"
   return join4("#<", class_name(value), ">", "")
 }
@@ -699,6 +707,10 @@ function define_setter(target, key, getter, setter, flags) {
 
 function delete_property(value, name) {
   const tag = $tag_of(value)
+  if ($proxies()) if (tag === PROXY) {
+    if (!proxy_delete(value, name)) trap_returned($key("deleteProperty"), name, "falsish", "")
+    return 1
+  }
   if (tag === OBJECT) return delete_own(value, name)
   if (tag === ARRAY) {
     if ($is_integer(name)) {
@@ -743,6 +755,7 @@ function remove_entry(object, key, at) {
 function own_property(value, key) {
   // The entry of an own property, or MISSING.
   const tag = $tag_of(value)
+  if ($proxies()) if (tag === PROXY) return proxy_descriptor(value, key) === undefined ? MISSING : 1
   if (tag === OBJECT) {
     if (value[4] & 4096) if ($is_integer(key))
       return $below(key, value[1][1][2]) ? view_get(value[1][1], key) : MISSING
@@ -778,6 +791,7 @@ function own_entry(object, key) {
 function has_property(value, key) {
   if (!is_object(value)) type_error(join4("Cannot use 'in' operator to search for '", key_name(key), "' in ",
     to_text(value)))
+  if ($proxies()) if ($is(value, PROXY)) return proxy_has(value, key)
   if (own_property(value, key) !== MISSING) return 1
   if ($is(value, OBJECT)) {
     let holder = value[0]
