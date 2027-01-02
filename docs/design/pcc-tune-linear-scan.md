@@ -75,3 +75,29 @@ uv run --frozen --python 3.15.3 python -m scripts.pcc_tune audit-registers \
 Audit reconstructs candidate identities from the recorded decisions, checks
 the generation chain and recomputes all scores. It never executes saved
 source or repeats timing.
+
+## Whole-stage observations
+
+The [recorded experiment](../../benchmarks/results/tune-410/README.md)
+includes two patches against the same study revision. Apply each to an
+independent checkout and commit the exact change locally. Include the
+same deferred C API export fix (`9a0321e4df`) in both checkouts. With explicit
+bootstrap approval and matching runtime archives, collect one
+[ordinary self build](../development-tools.md#measure-the-ordinary-self-build)
+in each checkout. Keep the runtime build time separate. Run the comparison
+from a checkout containing this reader and the original study definitions,
+with the recorded report and its SHA-256.
+
+```sh
+uv run --frozen --python 3.15.3 python -m scripts.research.compare_scan_self_builds \
+  "$REPORT" --seal "$SEAL" --first "$FIRST" --tenth "$TENTH"
+```
+
+The reader verifies the ten selections and both Stage1 to Stage2 pairs.
+It reconstructs the selected allocator source, compares every other source
+file, and checks the target, worker routes, module counts, images and
+fallback counters. Images must match within each generation. The report
+also records the runtime archive hashes and the eligibility of each
+observation. A positive change means the tenth value was larger. Use
+Stage2 wall time including execution checks to describe native self-build
+cost. Even two admitted single observations cannot establish a speedup.
