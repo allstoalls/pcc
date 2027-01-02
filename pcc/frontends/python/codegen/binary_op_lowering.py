@@ -24,7 +24,7 @@ from pcc.frontends.python.py_ast import (
     Name,
     Type,
 )
-from pcc.frontends.python.codegen.float_tree_lowering import emit_boxed_float_tree, float_tree_names
+from pcc.frontends.python.codegen.float_tree_lowering import emit_boxed_float_tree, float_tree_leaves
 from pcc.frontends.python.codegen.numeric_query_lowering import emit_query_tree, query_tree_names
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.call_object_lowering import (
@@ -350,7 +350,7 @@ class BinaryOpLoweringMixin:
 
     def _emit_slot_call_binary(self, expr, label, runtime_name):
         """The NEW result of a binary operation in a root of its own."""
-        names = float_tree_names(self, expr)
+        names = float_tree_leaves(self, expr)
         queries = None if names is not None else query_tree_names(self, expr)
         output = self._new_slot_call_root(label + ".result")
         if names is None and queries is None:

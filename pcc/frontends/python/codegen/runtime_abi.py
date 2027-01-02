@@ -779,6 +779,13 @@ def _runtime_signatures_part_17():
     "py_weakref_invalidate": (_VOID, [_PYOBJ], False),
     "py_obj_getattr": (_PYOBJ, [_PYOBJ, _CSTR], False),
     "py_obj_getattr_at": (_PYOBJ, [_PYOBJ, _CSTR, _PTR], False),
+    # Borrowed reads for float_tree_lowering.py, NULL where they cannot tell.
+    "pcc_attr_borrow_alone": (_PYOBJ, [_PYOBJ, _CSTR, _PTR], False),
+    "pcc_field_borrow_alone": (_PYOBJ, [_PYOBJ, _I32, _CSTR], False),
+    "pcc_item_borrow_alone": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
+    "pcc_attr_float_write_over": (_I64, [_PYOBJ, _CSTR, _PTR, _DOUBLE], False),
+    "pcc_field_float_write_over": (_I64, [_PYOBJ, _I32, _CSTR, _DOUBLE], False),
+    "pcc_item_float_write_over": (_I64, [_PYOBJ, _PYOBJ, _DOUBLE], False),
     "py_obj_getattr_with_default": (_PYOBJ, [_PYOBJ, _PYOBJ, _CSTR], False),
     "py_obj_load_method": (_PYOBJ, [_PYOBJ, _CSTR, _CSTR_PTR], False),
     "py_obj_load_method_at": (_PYOBJ, [_PYOBJ, _CSTR, _CSTR_PTR, _PTR], False),

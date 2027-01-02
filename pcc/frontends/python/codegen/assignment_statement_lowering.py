@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from pcc.frontends.python.codegen.float_tree_lowering import (
-    emit_boxed_float_tree, emit_float_tree_store, emit_float_update, float_tree_names,
+    emit_boxed_float_tree, emit_float_place_store, emit_float_tree_store, emit_float_update, float_store_leaves,
+    float_tree_leaves,
 )
 from pcc.frontends.python.codegen.attr_store_lowering import (
     rooted_attribute_store,
@@ -245,7 +246,7 @@ def _emit_float_assignment(host, stmt, target) -> bool:
     of the local ``x``. Other values of its locals take the ordinary way."""
     if host._module_uses_raw_int_scaffold:
         return False
-    names = float_tree_names(host, stmt.value)
+    names = float_tree_leaves(host, stmt.value)
     slot = None if names is None else _stored_local_slot(host, target)
     if slot is None:
         return False
@@ -261,6 +262,37 @@ def _emit_float_assignment(host, stmt, target) -> bool:
         host._float_tree_general = False
     if host.env[target.ident][0] is not slot or target.ident not in host._owned_local_names:
         raise L1CodegenError("assignment moved its local: " + target.ident)
+    host.builder.branch(done)
+    host.builder.position_at_end(done)
+    return True
+
+
+def _emit_float_place_assignment(host, stmt, target, value, again) -> bool:
+    """``target = value`` for a field or an item, where ``value`` is an
+    expression over floats; ``again`` lowers the whole statement the ordinary
+    way."""
+    if host._module_uses_raw_int_scaffold:
+        return False
+    leaves = float_store_leaves(host, value, target)
+    if leaves is None:
+        return False
+    general = host.current_function.append_basic_block(name=host._fresh("place.general"))
+    done = host.current_function.append_basic_block(name=host._fresh("place.done"))
+    boxed = emit_float_place_store(host, value, leaves, target, general, done)
+    host._note_owned_object_value(boxed)
+    host._guard_cpy_value_not_null(boxed)
+    if isinstance(target, Attr):
+        host._emit_attr_store_value(target, boxed, DynType(name="dyn"), release_on_error=(boxed,))
+        host._gc_release(boxed, host._release_context_label("float.place"))
+    else:
+        host._emit_subscript_store_value(target, boxed, DynType(name="dyn"), release_expr=value)
+    host.builder.branch(done)
+    host.builder.position_at_end(general)
+    host._float_tree_general = True
+    try:
+        again(stmt)
+    finally:
+        host._float_tree_general = False
     host.builder.branch(done)
     host.builder.position_at_end(done)
     return True
@@ -332,7 +364,7 @@ def _emit_local_augassign(host, stmt, op, slot):
     its slot keeps the object, as in an in-place binary operation.
     """
     combined = BinOp(span=stmt.span, ty=DynType(name="dyn"), op=op, lhs=stmt.target, rhs=stmt.value)
-    names = float_tree_names(host, combined)
+    names = float_tree_leaves(host, combined)
     done = host.current_function.append_basic_block(name=host._fresh("augassign.done"))
     if names is not None:
         general = host.current_function.append_basic_block(name=host._fresh("augassign.general"))
@@ -395,7 +427,7 @@ def _emit_rooted_name_augassign(host, stmt, op, declared):
     code = _INPLACE_OP_CODES.get(op)
     combined = BinOp(span=stmt.span, ty=DynType(name="dyn"), op=op,
                      lhs=stmt.target, rhs=stmt.value)
-    names = None if code is None else float_tree_names(host, combined)
+    names = None if code is None else float_tree_leaves(host, combined)
     if code is None:
         result = host._emit_slot_call_operand(combined, "augassign.result")
         roots = [result]
@@ -1125,6 +1157,8 @@ class AssignmentStatementLoweringMixin:
                 return
 
         if emit_local_str_append(self, stmt):
+            return
+        if _emit_float_place_assignment(self, stmt, target, stmt.value, self._emit_assign_unchecked_lowered):
             return
 
         # Tuple-unpacking assignment: ``a, b = x, y`` where the RHS is a
@@ -2468,6 +2502,11 @@ class AssignmentStatementLoweringMixin:
         if isinstance(stmt.target, Name):
             check_local_bound(self, stmt.target)
         op_bare = stmt.op.rstrip("=")
+        if isinstance(stmt.target, (Attr, Subscript)) and _emit_float_place_assignment(
+                self, stmt, stmt.target,
+                BinOp(span=stmt.span, ty=DynType(name="dyn"), op=op_bare, lhs=stmt.target, rhs=stmt.value),
+                self._emit_augassign):
+            return
         if isinstance(stmt.target, Name):
             if live_import_name_slot(self, stmt.target.ident) is not None:
                 _emit_rooted_name_augassign(

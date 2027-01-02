@@ -21,7 +21,7 @@ C-header-derived py_abi_constants module.
 __pcc_runtime_port__ = True
 
 from pcc import i64
-from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_int64, c_void
+from pcc.extern import extern, c_abi_export, c_ptr, c_double, c_int32, c_int64, c_void
 from pcc.runtime.py.py_abi_constants import PYLISTOBJECT_CAPACITY_OFFSET, PYLISTOBJECT_ITEMS_OFFSET, PYLISTOBJECT_LENGTH_OFFSET, PYLISTOBJECT_SIZE, PYOBJECTHEADER_TYPE_TAG_OFFSET, PYTUPLEOBJECT_ITEMS_OFFSET, PYTUPLEOBJECT_LEN_OFFSET, PY_TYPE_INT, PY_TYPE_LIST, PY_TYPE_TUPLE
 from pcc.runtime.py.py_abi_constants import PYBYTESOBJECT_BYTE_LEN_OFFSET, PYBYTESOBJECT_DATA_OFFSET
 from pcc.runtime.py.py_abi_constants import PY_TYPE_BYTEARRAY, PY_TYPE_BYTES, PY_TYPE_DICT, PY_TYPE_SET, PY_TYPE_STR
@@ -81,6 +81,7 @@ py_list_len = extern("py_list_len", (c_ptr,), c_int64)
 pcc_gc_counts_alone = extern("pcc_gc_counts_alone", (), c_int64)
 pcc_gc_hold_alone = extern("pcc_gc_hold_alone", (c_ptr,), c_int64)
 pcc_gc_store_alone = extern("pcc_gc_store_alone", (c_ptr, c_ptr), c_int64)
+pcc_float_write_over = extern("pcc_float_write_over", (c_ptr, c_double), c_int64)
 pcc_gc_release_nonterminal_tail = extern("pcc_gc_release_nonterminal_tail", (c_ptr, c_int64), c_int64)
 pcc_gc_share_steps = extern("pcc_gc_share_steps", (c_ptr, c_int64, c_int64, c_ptr, c_int64), c_void)
 pcc_gc_share_run = extern("pcc_gc_share_run", (c_ptr, c_int64, c_int64, c_ptr), c_void)
@@ -870,6 +871,45 @@ def pcc_list_item_alone(lst, i: int):
     if ptr_is_null(item) != 0 or pcc_gc_hold_alone(item) == 0:
         return null()
     return item
+
+
+@c_abi_export("pcc_item_borrow_alone")
+def pcc_item_borrow_alone(box, index):
+    """``box[index]`` of a list or a tuple, BORROWED, for a program that looks
+    at it before it does anything else; NULL when the ordinary way has to
+    decide, and then nothing has happened: another container, an index that is
+    no small int, or no such item. pcc/proof/borrowed_reads.py."""
+    if pcc_gc_counts_alone() == 0 or ptr_is_null(box) != 0 or is_tagged_int(box) != 0 or is_tagged_int(index) == 0:
+        return null()
+    if (load_i32(box, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GC_DEALLOCATING) != 0:
+        return null()
+    length: int = 0
+    items = null()
+    tag: int = load_i32(box, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag == PY_TYPE_LIST:
+        length = load_i64(box, PYLISTOBJECT_LENGTH_OFFSET)
+        items = load_ptr(box, PYLISTOBJECT_ITEMS_OFFSET)
+    elif tag == PY_TYPE_TUPLE:
+        length = load_i64(box, PYTUPLEOBJECT_LEN_OFFSET)
+        items = ptr_add(box, PYTUPLEOBJECT_ITEMS_OFFSET)
+    else:
+        return null()
+    i: int = untag_int(index)
+    if i < 0:
+        i = i + length
+    if i < 0 or i >= length:
+        return null()
+    return load_ptr(items, i * C_POINTER_SIZE)
+
+
+@c_abi_export("pcc_item_float_write_over")
+def pcc_item_float_write_over(box, index, value: float) -> int:
+    """``box[index] = value`` where the float in the list takes the value: 1. 0
+    when the ordinary store has to do it, and then nothing has happened."""
+    held = pcc_item_borrow_alone(box, index)
+    if ptr_is_null(held) != 0 or load_i32(box, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_LIST:
+        return 0
+    return pcc_float_write_over(held, value)
 
 
 def _bytes_extreme(source, want_max: int):

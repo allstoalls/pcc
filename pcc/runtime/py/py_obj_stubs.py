@@ -295,6 +295,22 @@ def py_float_store_local(slot, owned: int, value: float) -> int:
     return 0
 
 
+@c_abi_export("pcc_float_write_over")
+def pcc_float_write_over(held, value: float) -> int:
+    """Give the float ``held`` another value, when the place that holds it has
+    its only reference and is about to hold a new float of this value: 1. 0 for
+    any other object, and then nothing has happened. As py_float_store_local,
+    for a caller that has asked pcc_gc_counts_alone. pcc/proof/float_slot.py."""
+    if ptr_is_null(held) != 0 or is_tagged_int(held) != 0:
+        return 0
+    if load_i32(held, 8) != PY_TYPE_FLOAT or (load_i32(held, 12) & PY_FLAG_IMMORTAL) != 0:
+        return 0
+    if load_i64(held, 0) != 1:
+        return 0
+    store_f64(held, 16, value)
+    return 1
+
+
 @c_abi_export("py_float_update_local")
 def py_float_update_local(slot, owned: int, right, op_code: int) -> int:
     """``x = x + right``, ``x - right`` or ``x * right`` (``op_code`` 0, 1, 2)

@@ -17,7 +17,7 @@ handles its own int width.
 __pcc_runtime_port__ = True
 
 from pcc import i64
-from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_int64, c_void
+from pcc.extern import extern, c_abi_export, c_ptr, c_double, c_int32, c_int64, c_void
 from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_CLASS_ATTRS_EXPOSED,
     PY_FLAG_INSTANCE_DICT_EXPOSED,
@@ -281,6 +281,7 @@ pcc_gc_pointer_is_managed = extern(
 pcc_gc_granule_is_object_start = extern("pcc_gc_granule_is_object_start", (c_ptr,), c_int64)
 pcc_gc_retain_alone = extern("pcc_gc_retain_alone", (c_ptr,), c_int64)
 pcc_gc_store_alone = extern("pcc_gc_store_alone", (c_ptr, c_ptr), c_int64)
+pcc_float_write_over = extern("pcc_float_write_over", (c_ptr, c_double), c_int64)
 pcc_attribute_error_context = extern("pcc_attribute_error_context", (c_ptr, c_ptr), c_void)
 pcc_func_call_one = extern("pcc_func_call_one", (c_ptr, c_ptr, c_ptr), c_ptr)
 pcc_func_call_two = extern("pcc_func_call_two", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
@@ -1770,6 +1771,57 @@ def py_obj_getattr_at(o, name, site):
                 py_incref(function)
                 return function
     return pcc_obj_getattr_by_record(o, name, site)
+
+
+@c_abi_export("pcc_attr_borrow_alone")
+def pcc_attr_borrow_alone(o, name, site):
+    """What the field ``o.name`` holds, BORROWED, for a program that looks at it
+    before it does anything else; NULL where something else would answer
+    py_obj_getattr_at, and then nothing has happened. pcc/proof/borrowed_reads.py."""
+    if _site_knows(o, site) == 0 and _site_learns(o, name, site) == 0:
+        return null()
+    if load_i32(site, 12) != _ATTR_RES_FIELD:
+        return null()
+    return load_ptr(o, PYINSTANCEOBJECT_FIELDS_OFFSET + load_i64(site, 16) * C_POINTER_SIZE)
+
+
+def _stores_are_plain(inst) -> int:
+    """Whether a store to a field of ``inst`` runs no hook of its class and has
+    no dict to tell."""
+    cls = load_ptr(inst, PYINSTANCEOBJECT_CLS_OFFSET)
+    if load_i32(global_addr("pcc_class_store_hooks"), 0) != 0 and _class_may_hook_stores(cls) != 0:
+        return 0
+    return ptr_is_null(_instance_fields_dict(inst, cls))
+
+
+@c_abi_export("pcc_attr_float_write_over")
+def pcc_attr_float_write_over(o, name, site, value: float) -> int:
+    """``o.name = value`` where the float in the field takes the value: 1. 0
+    when the ordinary store has to do it, and then nothing has happened."""
+    held = pcc_attr_borrow_alone(o, name, site)
+    if ptr_is_null(held) != 0 or _stores_are_plain(o) == 0:
+        return 0
+    return pcc_float_write_over(held, value)
+
+
+@c_abi_export("pcc_field_float_write_over")
+def pcc_field_float_write_over(inst, idx: int, name, value: float) -> int:
+    """pcc_attr_float_write_over for the field in slot ``idx`` of ``self``."""
+    held = pcc_field_borrow_alone(inst, idx, name)
+    if ptr_is_null(held) != 0 or _stores_are_plain(inst) == 0:
+        return 0
+    return pcc_float_write_over(held, value)
+
+
+def _site_learns(o, name, site) -> int:
+    """Whether the site has the live record for the class of the instance `o`
+    from the table now, in a process with one thread."""
+    if pcc_gc_counts_alone() == 0 or ptr_is_null(o) != 0 or is_tagged_int(o) != 0:
+        return 0
+    tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag != PY_TYPE_INSTANCE and (tag < PY_TYPE_USER_CLASS_START or tag >= PY_TYPE_CEXT_TAG_BASE):
+        return 0
+    return 0 if ptr_is_null(_attr_res_at(load_ptr(o, PYINSTANCEOBJECT_CLS_OFFSET), name, site, 0)) != 0 else 1
 
 
 def _nothing_own(o, name, site) -> int:
@@ -6039,6 +6091,27 @@ def py_instance_get_field_named(inst, idx: int, name):
     if (word & 1) != 0 or (word != 0 and pcc_gc_retain_alone(int_to_ptr(word)) != 0):
         return int_to_ptr(word)
     return _field_read(inst, idx, name)
+
+
+@c_abi_export("pcc_field_borrow_alone")
+def pcc_field_borrow_alone(inst, idx: int, name):
+    """What py_instance_get_field_named finds in the slot, BORROWED, for a
+    program that looks at it before it does anything else; NULL where that has
+    to look further, and then nothing has happened. pcc/proof/borrowed_reads.py."""
+    if pcc_gc_counts_alone() == 0 or ptr_is_null(inst) != 0 or is_tagged_int(inst) != 0 or idx < 0:
+        return null()
+    tag: int = load_i32(inst, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag != PY_TYPE_INSTANCE and (tag < PY_TYPE_USER_CLASS_START or tag >= PY_TYPE_CEXT_TAG_BASE):
+        return null()
+    cls = load_ptr(inst, PYINSTANCEOBJECT_CLS_OFFSET)
+    place: int = idx * C_POINTER_SIZE
+    if idx >= load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET) or (
+            ptr_to_int(name) != 0
+            and ptr_to_int(load_ptr(load_ptr(cls, PYCLASSOBJECT_FIELD_NAMES_OFFSET), place)) != ptr_to_int(name)):
+        return null()
+    if (load_i32(global_addr("pcc_class_store_hooks"), 0) & 0x404) != 0 and (_class_store_flags(cls) & _FIELD_MAY_BE_DESCRIPTOR) != 0:
+        return null()
+    return load_ptr(inst, PYINSTANCEOBJECT_FIELDS_OFFSET + place)
 
 
 def _field_read(inst, idx: int, name):
