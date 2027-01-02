@@ -18,7 +18,8 @@ SYMBOLS = {"Symbol.iterator": 0}  # path -> number of the constant
 # What each kind of value has under `Symbol.iterator`.
 ITERATION = {"array": "Array.prototype.values", "text": "String.prototype.[Symbol.iterator]",
              "map": "Map.prototype.entries", "set": "Set.prototype.values",
-             "iterator": "Iterator.prototype.[Symbol.iterator]"}
+             "iterator": "Iterator.prototype.[Symbol.iterator]",
+             "generator": "Generator.prototype.[Symbol.iterator]"}
 
 # path -> (routine, how it takes its arguments, kind of the result)
 FUNCTIONS = {
@@ -99,7 +100,8 @@ SET_METHODS = {name: item for name, item in MAP_METHODS.items() if name not in (
 SET_METHODS["add"] = ("set_add", 1, 1)
 
 PROTOTYPES = {"array": "Array", "text": "String", "number": "Number", "boolean": "Boolean", "object": "Object",
-              "function": "Function", "map": "Map", "set": "Set", "iterator": "Iterator"}
+              "function": "Function", "map": "Map", "set": "Set", "iterator": "Iterator",
+              "generator": "Generator"}
 MEMBERS = {
     "array": {**OBJECT_METHODS, **ARRAY_METHODS}, "text": {**OBJECT_METHODS, **TEXT_METHODS},
     "number": {**OBJECT_METHODS, "toString": ("number_to_text", 1, 1), "valueOf": ("number_value_of", 0, 0),
@@ -110,6 +112,8 @@ MEMBERS = {
                  "bind": ("function_bind", PACKED, 1), "toString": ("function_to_text", 0, 0)},
     "map": {**OBJECT_METHODS, **MAP_METHODS}, "set": {**OBJECT_METHODS, **SET_METHODS},
     "iterator": {**OBJECT_METHODS, "next": ("iterator_next", 0, 0)},
+    "generator": {**OBJECT_METHODS, "next": ("generator_next", 1, 1), "return": ("generator_return", 1, 1),
+                  "throw": ("generator_throw", 1, 1)},
 }
 
 # The names that JavaScript defines on each prototype, with those that only V8 or old programs use.
@@ -133,6 +137,7 @@ symmetricDifference isSubsetOf isSupersetOf isDisjointFrom""".split(),
     "iterator": OBJECT_NAMES + """next map filter take drop flatMap reduce toArray forEach some every
 find return""".split(),
 }
+STANDARD_MEMBERS["generator"] = STANDARD_MEMBERS["iterator"] + ["throw"]
 
 # Methods that no object of the runtime has. A program that uses one must define it itself.
 MISSING_MEMBERS = frozenset(name for kind, names in STANDARD_MEMBERS.items() for name in names) - frozenset(

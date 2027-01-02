@@ -80,6 +80,10 @@ A program does what the same text does as a module in Node.js 22, and `console.l
 - **Objects**: literals, computed names, accessors, methods with `super`, and the order of enumeration.
 - **Classes**: fields, methods, accessors, private names, static members and blocks, parameter properties,
   `extends`, `super`, and classes that extend `Error`.
+- **Generators**: functions, methods and expressions with `yield` and `yield*`, and the methods `next`, `return` and
+  `throw` of their objects. What follows a `yield` is a closure of the layer, so a generator costs no stack.
+- **Iteration**: `for`-`of`, patterns, spread and `yield*` over arrays, strings, `Map`, `Set`, generators and objects with
+  `Symbol.iterator`. A loop or pattern that ends early calls `return` of its source.
 - **Enums**, constant ones too, whose values are constants or earlier members.
 - **Imports** of local source files, with `export *`, default exports, namespaces whose members are used by
   name, and cycles. The nearest `tsconfig.json` supplies `baseUrl`, `paths`, local `extends`, `allowJs` and
@@ -94,6 +98,9 @@ Of the standard library, `builtins.py` is the exact list: most methods of arrays
 `Math` without `random` and `hypot`, `JSON`, `Number`, `Object`, the error classes, `Symbol.iterator`,
 `parseInt`, `parseFloat`, and `console.log` with its relatives.
 
+`yield*` over an object of the program gives a new result object for each value, and not the object that `next` of
+the other iterator returned.
+
 Values: a number is an integer word if it is integral, at most 2^53 - 1 and not `-0`, and otherwise a double.
 Digits are the shortest that read back as the number. A string holds UTF-16 code units. Objects are freed when
 the last reference goes. Objects that refer to each other in a cycle are left to a collector.
@@ -104,7 +111,7 @@ the last reference goes. Objects that refer to each other in a cycle are left to
 
 | Code | Construct |
 | --- | --- |
-| `async`, `generator` | `async`, `await`, `for await`, `function*`, `yield` |
+| `async` | `async`, `await`, `for await` |
 | `regular-expression` | Unsupported patterns and flags, including groups, backreferences and counted repetitions |
 | `bigint`, `tagged-template` | The literals |
 | `decorator`, `accessor`, `using`, `namespace` | Decorators, `accessor` fields, `using`, namespaces with values |

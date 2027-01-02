@@ -36,6 +36,7 @@ class Resolver(FunctionResolver):
         super().__init__(file)
         self.mentioned = {}  # id of a syntax node -> the identifiers in it
         self.catches = False  # The program has a `try`.
+        self.suspends = False  # It has a generator.
 
     def declare_module(self, node):
         """Declare the names at the top of a file, which other files can refer to before it is resolved."""
@@ -379,6 +380,12 @@ class Resolver(FunctionResolver):
         no = self.nested(node.children[2]) if len(node.children) > 2 else None
         return tree.If(node.position, test, yes, no)
 
+    def on_yield(self, node):
+        for target in self.targets:
+            target.returns = True  # The method `return` of the generator ends it here.
+        value = self.expression(node.children[0]) if node.children else None
+        return tree.Yield(node.position, value, node.value == "*")
+
     def do_return(self, node):
         for target in self.targets:
             target.returns = True
@@ -543,7 +550,8 @@ def resolve(node):
 
 
 def resolve_files(files):
-    """(modules, names of properties that they define, whether they catch errors) of a whole program."""
+    """(modules, names of properties that they define, whether they catch errors, whether a loop can have to
+    close its source) of a whole program."""
     resolvers = [Resolver(file) for file in files]
     for file, resolver in zip(files, resolvers):
         resolver.declare_module(file.node)
@@ -557,4 +565,5 @@ def resolve_files(files):
             if binding.code is not None and binding.code.uses_this:
                 raise unsupported(position, "namespace-object", "a namespace as the value of 'this'")
     defined = set().union(*(resolver.defined for resolver in resolvers))
-    return modules, defined, any(resolver.catches for resolver in resolvers)
+    closes = "return" in defined or any(resolver.suspends for resolver in resolvers)
+    return modules, defined, closes or any(resolver.catches for resolver in resolvers), closes

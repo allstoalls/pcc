@@ -30,14 +30,15 @@ def text_hash(data):
 class ProgramTerms:
     """The definitions of one program: its own, and those of the runtime that it needs."""
 
-    def __init__(self, defined, catches):
+    def __init__(self, defined, catches, closes):
         self.defined = defined
         self.catches = catches  # Errors are values that a handler gets.
+        self.closes = closes  # A loop that ends early can have to close its source.
         self.codes = {}        # Binding of a known function inside of another -> the term that names its code
         self.names = {}        # Binding at the top of the module -> the name of its global
         self.keys = {}         # name of a property -> its number
         self.iterates = False  # The program mentions `Symbol.iterator`.
-        self.infos = {}        # (name, length) of a function -> its number
+        self.infos = {}        # (name, length, kind) of a function -> its number
         self.privates = {}     # number of a private name -> its spelling
         self.definitions = []  # Of the module being lowered.
         self.library = []      # Values of the standard library.
@@ -65,9 +66,9 @@ class ProgramTerms:
     def key(self, name):
         return self.keys.setdefault(name, len(self.keys))
 
-    def info(self, name, length):
-        """Name and `length` of a function in one integer."""
-        return self.infos.setdefault((name, length), len(self.infos)) * 256 + min(length, 255)
+    def info(self, name, length, kind=""):
+        """Name, `length` and kind of a function in one integer. The kind is that of an unusual one."""
+        return self.infos.setdefault((name, length, kind), len(self.infos)) * 256 + min(length, 255)
 
     # The runtime.
 
@@ -124,7 +125,10 @@ class ProgramTerms:
                 (("int", number), text_of(name)) for name, number in self.keys.items()), text_of("")))),
             ("known_key", self.known_key()),
             ("function_name", Lambda(("id",), Switch(Var("id"), tuple(
-                (("int", number), text_of(name)) for (name, _), number in self.infos.items()), text_of("")))),
+                (("int", number), text_of(name)) for (name, _, _), number in self.infos.items()), text_of("")))),
+            ("function_kind", Lambda(("id",), Switch(Var("id"), tuple(
+                (("int", number), text_of(kind)) for (_, _, kind), number in self.infos.items() if kind),
+                text_of("Function")))),
             ("constructor_key", Special(KEY, self.keys["constructor"]) if "constructor" in self.keys else MISSING),
             ("private_name", Lambda(("id",), Switch(Var("id"), tuple(
                 (("int", number), text_of(name)) for number, name in self.privates.items()), text_of("")))),
@@ -240,8 +244,8 @@ class ModuleLowering(ClassLowering):
 
 def lower_source(text, filename, load=None):
     """The Program of a source text."""
-    modules, defined, catches = resolve_files(load_files(text, filename, load))
-    program = ProgramTerms(defined, catches)
+    modules, defined, catches, closes = resolve_files(load_files(text, filename, load))
+    program = ProgramTerms(defined, catches, closes)
     if catches:
         program.need("uncaught")
     lowerings = [(ModuleLowering(program), module) for module in modules]

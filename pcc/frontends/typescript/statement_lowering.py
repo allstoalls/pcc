@@ -1,11 +1,14 @@
 """Statements and functions as terms of the functional layer."""
 from dataclasses import dataclass, field
 
-from pcc.ir.functional import Global, If, Int, Jump, Lambda, Make, Raise, Stop, Var
+from pcc.ir.functional import (
+    Call, Field, Global, If, Int, Jump, Lambda, Let, LetRec, Make, Raise, Steps, Stop, Suspend, Switch, Var,
+)
 
 from . import tree
 from .blocks import (
-    CELL, FUNCTION, LEFT, MISSING, NOTHING, OBJECT_PROTOTYPE, PACKED, RETURNED, UNDEFINED, UNREADY, Block, Value,
+    CELL, FINISHED, FUNCTION, LEFT, MISSING, NOTHING, OBJECT_PROTOTYPE, PACKED, RETURNED, SUSPENDED, THROWN, TUPLE,
+    UNDEFINED, UNREADY, Block, Value, text_of,
 )
 from .call_lowering import CallLowering
 from .tree import Name
@@ -21,6 +24,7 @@ class Frame:
     exits: list = field(default_factory=list)  # (kind, target) of the jumps that leave a loop.
     returned: bool = False  # A `return` leaves it.
     escapes: bool = False  # The loop gives back objects that say where control goes.
+    source: object = None  # What a `for...of` must close if it ends early.
 
 
 @dataclass(eq=False)
@@ -175,6 +179,7 @@ class StatementLowering(CallLowering):
         self.give_back(value)
 
     def give_back(self, value):
+        self.close_source()
         self.frame.returned = True
         self.block.end(value.term if self.frame.direct else Make(RETURNED, (value.term,)))
 
@@ -196,6 +201,8 @@ class StatementLowering(CallLowering):
 
     def jump(self, kind, target):
         landing = self.landings[target]
+        if landing.frame is not self.frame or kind == "break" and landing.after is None:
+            self.close_source()
         if landing.frame is not self.frame:
             if (kind, target) not in self.frame.exits:
                 self.frame.exits.append((kind, target))
@@ -206,6 +213,10 @@ class StatementLowering(CallLowering):
         else:
             name = landing.after if kind == "break" else landing.again
             self.block.end(Jump(name, tuple(self.current(landing.changed))))
+
+    def close_source(self):
+        if self.frame.source is not None:
+            self.do(self.runtime("close_iterator", self.frame.source))
 
     def run_labeled(self, node):
         if not node.broken:
@@ -285,7 +296,7 @@ class StatementLowering(CallLowering):
         return self.function_object(self.code(function), function)
 
     def function_object(self, code, function):
-        info = self.program.info(function.name, function.expected)
+        info = self.program.info(function.name, function.expected, "GeneratorFunction" if function.generator else "")
         return self.let(Make(FUNCTION, (code, Int(self.kind_of(function)), Int(info), UNDEFINED)))
 
     def code(self, function, before=None):
@@ -302,14 +313,47 @@ class StatementLowering(CallLowering):
             self.start(binding, NOTHING)
         if before is not None:
             before()
+        if function.generator:
+            outer, self.block = self.block, Block()
+            steps = Lambda((self.fresh("start"),), Steps(self.body_of(function), SUSPENDED, FINISHED), "steps")
+            self.block = outer
+            self.block.last = self.runtime("new_generator", steps)
+            body = self.block.close()
+        else:
+            body = self.body_of(function)
+        (self.block, self.names, self.frame, self.this, self.around, self.ends_function, self.landings) = saved
+        self.celled = cells
+        return Lambda((this, *parameters), body, function.name or "function")
+
+    def body_of(self, function):
         if isinstance(function.body, tree.Block):
             self.run_block(function.body)
         elif function.body is not None:
             self.block.last = self.plain(self.expression(function.body)).term
-        body = self.block.close(self.end_of_function().term)
-        (self.block, self.names, self.frame, self.this, self.around, self.ends_function, self.landings) = saved
-        self.celled = cells
-        return Lambda((this, *parameters), body, function.name or "function")
+        return self.block.close(self.end_of_function().term)
+
+    # Generators. What a `yield` evaluates to is the argument of `next`, or an object with the tag THROWN or
+    # RETURNED for the methods `throw` and `return`.
+
+    def lower_yield(self, node):
+        value = NOTHING if node.value is None else self.plain(self.expression(node.value))
+        if node.delegate:
+            return self.delegate(value.term, self.describe(node.value))
+        sent = self.let(Suspend(value.term))
+        self.follow(sent.term, THROWN, self.branch(lambda: self.throw(Field(sent.term, 0))))
+        self.follow(sent.term, RETURNED, self.branch(lambda: self.give_back(Value(Field(sent.term, 0)))))
+        return sent
+
+    def delegate(self, source, name):
+        """`yield*` as a loop that passes on what the other iterator gives and what the caller sends."""
+        source = self.let(self.runtime("delegate", source, text_of(name))).term
+        loop, sent, found = self.fresh("loop"), self.fresh("sent"), self.fresh("found")
+        again = Call(Var(loop), (Suspend(Field(Var(found), 0)),))
+        body = Let(found, self.runtime("delegated", source, Var(sent)),
+                   Switch(Var(found), ((("tag", TUPLE), again),), Var(found)))
+        result = self.let(LetRec(((loop, Lambda((sent,), body, "loop")),), Call(Var(loop), (UNDEFINED,)))).term
+        self.follow(result, RETURNED, self.branch(lambda: self.give_back(Value(Field(result, 0)))))
+        return self.let(Field(result, 0))
 
     def end_of_function(self):
         return NOTHING

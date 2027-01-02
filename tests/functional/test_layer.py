@@ -5,7 +5,7 @@ import pytest
 
 from pcc.ir.functional import (
     Call, Capture, Delay, Field, Float, Force, Global, If, Int, Join, Jump, Lambda, Let, LetRec, Make, Primitive, Program,
-    Raise, Special, Spread, Stop, Switch, Text, Try, Var, compile_program,
+    Raise, Special, Spread, Steps, Stop, Suspend, Switch, Text, Try, Var, compile_program,
 )
 
 from pcc.ir.functional.memory import c_address, c_function
@@ -533,3 +533,63 @@ def test_a_continuation_leaves_nested_calls_and_functions_stay_direct(tmp_path):
     outcome = execute(module, tmp_path, 2)
     assert (outcome.status, outcome.output, outcome.growth) == (0, "99\n4501500\n" * 2, (0, 0))
     assert "next" not in str(module).split("upto")[1].split("\n}")[0]
+
+
+# Functions that stop and go on. A step is 5 (value, function) or 6 (value).
+
+def drive(steps, answers=()):
+    """Print the value of each step and answer with the next of `answers`, or with 0."""
+    body = Call(V("go"), (Field(V("s"), 1), p("add", V("n"), I(1))))
+    answer = I(0)
+    for index, value in enumerate(answers):
+        answer = If(p("equal", V("n"), I(index + 1)), I(value), answer)
+    return LetRec((("go", L(("f", "n"), Let("s", Call(V("f"), (answer,)), Let("_", show(Field(V("s"), 0)), Switch(
+        V("s"), ((("tag", 5), body), (("tag", 6), I(0)))))))),), Call(V("go"), (steps, I(0))))
+
+
+def steps(body):
+    return L(("start",), Steps(body, 5, 6))
+
+
+def test_a_loop_stops_in_the_middle_and_goes_on(tmp_path):
+    loop = LetRec((("loop", L(("i", "sum"), If(p("equal", V("i"), I(3)), V("sum"), Call(
+        V("loop"), (p("add", V("i"), I(1)), p("add", V("sum"), Suspend(Make(1, (V("i"),)))))))),),),
+        Call(V("loop"), (I(0), I(0))))
+    numbers = L(("l",), Switch(V("l"), ((("tag", 1), Field(V("l"), 0)),), V("l")))
+    shown = LetRec((("go", L(("f", "sent"), Let("s", Call(V("f"), (V("sent"),)), Let(
+        "_", show(Call(numbers, (Field(V("s"), 0),))), Switch(V("s"), (
+            (("tag", 5), Call(V("go"), (Field(V("s"), 1), p("multiply", V("sent"), I(10))))), (("tag", 6), I(0)))))))),),
+        Call(V("go"), (steps(p("add", loop, I(1))), I(1))))
+    check(tmp_path, "0\n1\n2\n1111\n", (None, shown))
+
+
+def test_rounds_without_a_stop_do_not_grow_the_stack(tmp_path):
+    loop = LetRec((("loop", L(("i",), If(p("equal", V("i"), I(1000000)), V("i"), Let("_", If(
+        p("equal", p("remainder", V("i"), I(400000)), I(0)), Suspend(V("i")), I(0)),
+        Call(V("loop"), (p("add", V("i"), I(1)),)))))),), Call(V("loop"), (I(1),)))
+    check(tmp_path, "400000\n800000\n1000000\n", (None, drive(steps(loop))))
+
+
+def test_a_try_protects_every_part_of_its_body(tmp_path):
+    part = Let("a", Suspend(I(1)), If(V("a"), Raise(p("add", V("a"), I(40))), Suspend(I(2))))
+    body = Try(part, "e", Let("b", Suspend(V("e")), p("add", V("b"), I(100))), "v", p("add", V("v"), I(200)))
+    for answers, expected in (((7, 5), "1\n47\n105\n"), ((0, 5), "1\n2\n205\n")):
+        check(tmp_path, expected, (None, drive(steps(body), answers)))
+
+
+def test_an_error_leaves_a_stopped_function(tmp_path):
+    inner = Try(Let("a", Suspend(I(1)), Raise(V("a"))), "e", Raise(p("add", V("e"), I(1))))
+    term = Try(drive(steps(Try(inner, "e", Raise(p("add", V("e"), I(1))))), (5,)), "e", show(V("e")))
+    check(tmp_path, "1\n7\n", (None, term))
+
+
+def test_steps_inside_of_steps_are_their_own(tmp_path):
+    inner = Let("a", Call(steps(p("add", Suspend(I(10)), I(1))), (I(0),)), Let(
+        "b", Suspend(Field(V("a"), 0)), Field(Call(Field(V("a"), 1), (V("b"),)), 0)))
+    check(tmp_path, "10\n6\n", (None, drive(steps(inner), (5,))))
+
+
+def test_a_function_that_stops_is_not_a_value():
+    loop = Let("f", L(("x",), Suspend(V("x"))), Make(1, (V("f"),)))
+    with pytest.raises(ValueError, match="used as a value"):
+        compile_program(Program(((None, Call(steps(loop), (I(0),))),)), HOST)

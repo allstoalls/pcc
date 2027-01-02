@@ -5,7 +5,7 @@ assigns as its parameters. It gives back their values, or an object that says
 where control goes if a `return` or a jump leaves it early. What follows the
 loop is not part of that function, so the function captures little.
 """
-from pcc.ir.functional import Call, Field, Int, Jump, Lambda, LetRec, Make, Try, Var
+from pcc.ir.functional import Call, Field, Int, Jump, Lambda, LetRec, Make, Raise, Try, Var
 
 from . import tree
 from .blocks import CELL, LEFT, LOOP_REGISTERS, MISSING, RETURNED, THROWN, TUPLE, Block, Value, primitive, text_of
@@ -42,6 +42,8 @@ class FrameLowering(StatementLowering):
                    if binding in node.assigned and self.storage(binding) == "value" or binding in fresh]
         kept = tuple(binding for binding in changed if self.is_used_after(binding, node))
         frame = Frame(self.frame, kept, rest is not None, rest or (), escapes=node.returns or node.escapes)
+        if position and not node.keys and self.program.closes:
+            frame.source = source
         name = self.fresh("loop")
         initial = self.current(changed)
         saved = self.block, self.names, self.frame, self.around, self.ends_function
@@ -63,10 +65,19 @@ class FrameLowering(StatementLowering):
                 del self.names[binding]  # Its value stayed in the loop.
         code = Lambda(*self.pack(parameters, body), name="loop")
         term = LetRec(((name, code),), self.again(name, [*position, *initial]))
+        if frame.source is not None:
+            term = self.closing(term, source)
         if rest is not None:
             self.block.end(term)
             return
         self.after_loop(frame, term)
+
+    def closing(self, loop, source):
+        """Close the source also when an error leaves the loop. That error wins over one of the closing."""
+        error, value = self.fresh("error"), self.fresh("value")
+        again = Raise(Var(error))
+        close = Try(self.runtime("close_iterator", source), self.fresh("other"), again, self.fresh("closed"), again)
+        return Try(loop, error, close, value, Var(value))
 
     def is_used_after(self, binding, node):
         """Whether the value of a variable can matter after the loop, or in the next round of an outer one."""

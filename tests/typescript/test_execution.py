@@ -299,7 +299,7 @@ console.log(Object.getOwnPropertyNames(B.prototype), Object.keys(B.prototype))
 
 @pytest.mark.parametrize("source, slug, column", [
     ("async function f() {}", "async", 1),
-    ("function* f() { yield 1 }", "generator", 1),
+    ("async function* f() { yield 1 }", "async", 1),
     (r"/\p{Letter}/u.test('a')", "regular-expression", 1),
     ("@dec class A {}", "decorator", 1),
     ("import { a } from './a.ts'; a()", "import", 10),

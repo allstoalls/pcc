@@ -116,7 +116,8 @@ class VariableLowering:
         if kind is None:
             first.value, second.value = self.plain(first.value), self.plain(second.value)
         changed = self.changed(first, second)
-        if not changed:
+        leaves = first.block.leaves or second.block.leaves
+        if not changed and not leaves:
             term = If(test, first.block.close(first.value.term), second.block.close(second.value.term))
             if kind == "condition" and not first.block.steps and not second.block.steps:
                 return Value(term, kind)
@@ -124,6 +125,7 @@ class VariableLowering:
         name, result = self.fresh("join"), self.fresh("t")
         ends = [branch.block.close(Jump(name, (branch.value.term, *self.current(changed, branch.names))))
                 for branch in (first, second)]
+        self.block.leaves = self.block.leaves or leaves
         self.enter_join(name, changed, If(test, *ends), (result,))
         return Value(Var(result), kind)
 

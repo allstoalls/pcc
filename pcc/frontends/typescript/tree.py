@@ -119,6 +119,7 @@ class Function(Expression):
     constructor: bool = False
     uses_this: bool = False  # Itself or an arrow function inside.
     arguments: object = None  # The implicit binding, only for functions that use it.
+    generator: bool = False
 
     @property
     def expected(self):
@@ -212,6 +213,12 @@ class SuperCall(Expression):
 class New(Expression):
     callee: object
     arguments: list
+
+
+@dataclass(eq=False)
+class Yield(Expression):
+    value: object  # An expression or None.
+    delegate: bool = False  # `yield*`
 
 
 @dataclass(eq=False)

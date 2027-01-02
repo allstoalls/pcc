@@ -88,6 +88,30 @@ class Capture(Term):
 
 
 @dataclass(frozen=True, eq=False)
+class Steps(Term):
+    """Evaluate `body` up to its next `Suspend` or its end.
+
+    The result is an object with the tag `suspended` and the fields value and
+    function, or one with the tag `finished` and the value of the body. The
+    function takes what the `Suspend` evaluates to, goes on from there, and its
+    result is the next such object. It is called once at most.
+    """
+    body: Term
+    suspended: int
+    finished: int
+
+
+@dataclass(frozen=True, eq=False)
+class Suspend(Term):
+    """Leave the nearest `Steps` around with a value, until its function is called.
+
+    It can stand in the body itself or in a local function that the body only
+    calls, such as one of its loops.
+    """
+    value: Term
+
+
+@dataclass(frozen=True, eq=False)
 class Make(Term):
     """A new object with a tag of the language, at least zero."""
     tag: int
@@ -245,7 +269,7 @@ class Program:
 _FIXED = {
     Field: ("value",), If: ("test", "yes", "no"), Force: ("value",), Delay: ("body",),
     Call: ("function", "arguments"), Make: ("fields",), Jump: ("arguments",), Primitive: ("arguments",),
-    Direct: ("arguments",), Raise: ("value",), Spread: ("function", "list"),
+    Direct: ("arguments",), Raise: ("value",), Spread: ("function", "list"), Steps: ("body",), Suspend: ("value",),
 }
 
 

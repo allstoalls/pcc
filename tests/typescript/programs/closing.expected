@@ -1,0 +1,35 @@
+closed break
+closed return
+3
+closed last
+1
+closed throw
+Error: body
+closed inner 0
+closed outer 1
+closed inner 0
+closed outer 2
+finally 0
+finally 1
+closed tried
+left
+closed pattern
+0 2
+undefined 2 1
+1 [ 2, 3 ]
+0
+1
+2
+return at 2
+0
+Error: next fails
+return at 2
+0 1 0 1 undefined
+Error: return fails
+Error: body wins
+return at 1
+{ value: 0, done: false } { value: 'closed', done: true }
+return at 1
+TypeError: The iterator does not provide a 'throw' method.
+closed chain
+[ 3, 4 ]

@@ -82,10 +82,9 @@ class FunctionResolver(ExpressionResolver):
         """A function from any node with parameters and a body."""
         if any(child.kind == "modifier" and child.value == "async" for child in node.children):
             raise unsupported(node.position, "async", "an async function")
-        if node.value == "generator":
-            raise unsupported(node.position, "generator", "a generator")
         function = Function(node.position, name if isinstance(name, str) else "", arrow=arrow,
-                            constructor=constructor, parent=self.function)
+                            constructor=constructor, parent=self.function, generator=node.value == "generator")
+        self.suspends = self.suspends or function.generator
         parameters = next(child for child in node.children if child.kind == "parameters")
         with_this = arrow or constructor
         saved = self.enter_function(function, with_this)

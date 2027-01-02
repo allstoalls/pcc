@@ -21,6 +21,7 @@ layer, `pcc/ir/functional`, provides each of them once:
 | Type inference with levels (`pcc/frontends/inference.py`) | OCaml | Haskell |
 | Raised values and handlers | OCaml | Scheme, TypeScript, Haskell |
 | Continuations that can be entered again | Scheme | |
+| Functions that stop and go on (`suspension.py`) | TypeScript | |
 | Values that are computed when needed, once | OCaml's `lazy` | Haskell, everywhere |
 | Integers of all 64 bits (`wide.py`) | Haskell | |
 | Bytes, addresses, files in parts and C functions (`memory.py`) | Haskell | |
@@ -125,6 +126,12 @@ cannot raise have no test.
 **Continuations.** Only a program that captures one is put into
 continuation-passing style, and in it only the functions that can reach a capture.
 Its recursion then uses the heap.
+
+**Functions that stop.** The body of a generator is a `Steps` term, and a `yield`
+in it is a `Suspend`. Only this body is put into continuation-passing style, with
+the loops in it that can stop. The result is an object with the value and a
+closure for the rest. The rest of the program keeps its direct form, also code
+that calls a generator. A `try` whose body can stop protects each part of it anew.
 
 **Delayed values** know their code until they are first needed, then the value.
 Haskell's frontend finds the arguments that are always needed and does not delay

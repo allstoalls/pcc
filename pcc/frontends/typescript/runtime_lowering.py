@@ -8,7 +8,7 @@ declared is a constant of the object layout or another routine. A routine has
 no `this`, and is called with exactly its parameters.
 """
 from pcc.ir.functional import (
-    Call, Field, Float, Global, Int, Lambda, Make, Primitive, Raise, Special, Stop, Switch, Text,
+    Call, Field, Float, Global, Int, Lambda, Let, Make, Primitive, Raise, Special, Stop, Switch, Text, Try, Var,
 )
 from pcc.ir.functional.primitives import CONDITIONS, OPERATIONS
 
@@ -25,7 +25,7 @@ OPERATORS = {
 }
 LAYOUT = {name: Int(getattr(blocks, name)) for name in (
     "CELL", "OBJECT", "ARRAY", "FUNCTION", "CLASS", "PROPERTY", "MAP", "ITERATOR", "PACKED", "KEY", "SYMBOL",
-    "PRIVATE", "SAFE")}
+    "PRIVATE", "SAFE", "SUSPENDED", "FINISHED", "THROWN", "RETURNED", "TUPLE")}
 LAYOUT.update({name: getattr(blocks, name) for name in ("UNREADY", "OBJECT_PROTOTYPE", "MISSING", "HOLE", "NAME")})
 LAYOUT.update(TEXT=Int(-2), FLOAT=Int(-3), NAN=Float(float("nan")), INFINITY=Float(float("inf")),
               MINUS_INFINITY=Float(float("-inf")), MINUS_ZERO=Float(-0.0))
@@ -208,6 +208,17 @@ class RuntimeLowering(FrameLowering):
     def special_catches(self, arguments):
         """Whether the program can handle errors. If not, one ends it at once."""
         return Value(Int(1 if self.program.catches else 0))
+
+    def special_closes(self, arguments):
+        """Whether a source of values can have a method `return` that a loop must call."""
+        return Value(Int(1 if self.program.closes else 0))
+
+    def special_step(self, arguments):
+        """`$step(generator, code, sent)`: run the code of a generator, which an error ends."""
+        generator, code, sent = self.atoms(arguments)
+        error, value = self.fresh("error"), self.fresh("value")
+        ended = Let("_", primitive("assign_field", generator, Int(2), Int(1)), Raise(Var(error)))
+        return self.let(Try(Call(code, (sent,)), error, ended, value, Var(value)))
 
     def special_error(self, arguments):
         """A class of errors of the standard library."""

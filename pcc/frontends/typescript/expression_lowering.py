@@ -286,7 +286,10 @@ class ExpressionLowering(VariableLowering):
                 bind(pattern.rest, self.let(self.runtime("object_rest", value.term, self.raw_array(taken))))
             return
         text = text_of(self.describe(source)) if isinstance(source, Name) else UNDEFINED
-        source = self.let(self.runtime("to_array", value.term, text)).term
+        if pattern.rest is None:
+            source = self.let(self.runtime("first_items", value.term, text, Int(len(pattern.items)))).term
+        else:
+            source = self.let(self.runtime("to_array", value.term, text)).term
         for index, item in enumerate(pattern.items):
             if item is not None:
                 self.bind_part(item, self.let(self.runtime("element", source, Int(index))), bind)

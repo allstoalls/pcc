@@ -134,6 +134,10 @@ function object_shown(c, value, level) {
     name = constructor_name(value)
     if (!text_equal(name, "Object")) open = concat(name, " {")
     if (places[1] === 0) return concat(open, "}")
+  } else if (value[0] === 8) {
+    name = "Object [Generator]"
+    open = "Object [Generator] {"
+    if (places[1] === 0) return "Object [Generator] {}"
   } else unsupported("console-object: console.log of an iterator")
   if (level > c[4]) return unit_at(name, 0) === 91 ? name : join4("[", name, "]", "")
   append(c[2], value)
@@ -193,7 +197,10 @@ function check_constructor(holder) {
 
 function function_shown(value) {
   const name = name_shown(value)
-  if ($is(value, FUNCTION)) return name.length === 0 ? "[Function (anonymous)]" : join4("[Function: ", name, "]", "")
+  if ($is(value, FUNCTION)) {
+    const kind = $is_integer(value[2]) ? function_kind(value[2] / 256) : "Function"
+    return name.length === 0 ? join4("[", kind, " (anonymous)]", "") : join4("[", kind, ": ", concat(name, "]"))
+  }
   const own = name.length === 0 ? "(anonymous)" : name
   const above = value[5] === undefined ? "" : name_shown(value[5])
   return join4("[class ", own, above.length === 0 ? "" : concat(" extends ", above), "]")

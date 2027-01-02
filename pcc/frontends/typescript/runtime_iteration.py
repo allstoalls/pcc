@@ -3,8 +3,10 @@
     ITERATOR  kind, source, position, current value, record
 
 The kinds are 0 to 2 for the values, places and entries of an array, 3 to 5 for
-the keys, values and entries of a map or set, 6 for an object of the program
-and 7 for the names of properties.
+the keys, values and entries of a map or set, 6 for an object of the program,
+7 for the names of properties and 8 for a generator. The source of a generator
+is the function that goes on with it, or undefined at its end, and its position
+is 0 before the start, 2 while it runs and otherwise 1.
 """
 
 SOURCE = r'''
@@ -91,7 +93,7 @@ function iterate(source, name) {
       const iterator = call0(method, source)
       if ($is(iterator, ITERATOR) || $is(iterator, ARRAY)) return iterator
       if (!$is(iterator, OBJECT)) type_error("Result of the Symbol.iterator method is not an object")
-      if (get(iterator, $key("return")) !== undefined)
+      if (!$closes()) if (get(iterator, $key("return")) !== undefined)
         unsupported("iterator-return: an iterator with a method 'return'")
       return $make(ITERATOR, 6, iterator, get(iterator, $key("next")), undefined, undefined)
     }
@@ -140,11 +142,16 @@ function advance(iterator) {
                           : get(source, at)
     return 1
   }
+  if (kind === 8) return generator_resume(iterator, undefined)
   if (kind === 6) {
+    if (source === undefined) return 0
+    // An iterator that fails is at its end, and a loop does not close it.
+    iterator[1] = undefined
     const found = call0(iterator[2], source)
     if (!is_object(found)) type_error(join4("Iterator result ", to_text(found), " is not an object", ""))
     if (truthy(get(found, $key("done")))) return 0
     iterator[3] = get(found, $key("value"))
+    iterator[1] = source
     return 1
   }
   if (source === undefined) return 0
@@ -196,6 +203,132 @@ function iterator_next(self) {
   define(found, $key("value"), more ? self[3] : undefined)
   define(found, $key("done"), more ? false : true)
   return found
+}
+
+function first_items(source, name, count) {
+  // What a pattern with this many elements takes from a source, which it closes then.
+  if ($is(source, ARRAY)) return source
+  const items = iterate(source, name)
+  if ($is(items, ARRAY)) return items
+  const found = new_list()
+  let i = 0
+  while (i < count) {
+    if (!advance(items)) return found
+    append(found, items[3])
+    i = i + 1
+  }
+  close_iterator(items)
+  return found
+}
+
+function close_iterator(source) {
+  // Nobody asks for the rest of the values.
+  if (!$is(source, ITERATOR)) return undefined
+  const iterator = source[1]
+  if (iterator === undefined) return undefined
+  if (source[0] === 8) {
+    generator_resume(source, $make(RETURNED, undefined))
+    source[3] = undefined
+    return undefined
+  }
+  if (source[0] !== 6) return undefined
+  source[1] = undefined
+  const method = get(iterator, $key("return"))
+  if (is_nothing(method)) return undefined
+  const found = call0(method, iterator)
+  if (!is_object(found)) type_error(concat(to_text(found), " is not an object"))
+  return undefined
+}
+
+function new_generator(code) {
+  return $make(ITERATOR, 8, code, 0, undefined, undefined)
+}
+
+function generator_resume(generator, sent) {
+  // Go on to the next `yield` and give 1, or to the end and give 0.
+  if (generator[2] === 2) type_error("Generator is already running")
+  const code = generator[1]
+  const begins = generator[2] === 0
+  generator[1] = undefined
+  generator[3] = undefined
+  generator[2] = 1
+  if (code === undefined || begins && ($is(sent, THROWN) || $is(sent, RETURNED))) {
+    if ($is(sent, THROWN)) throw_value(sent[0])
+    if ($is(sent, RETURNED)) generator[3] = sent[0]
+    return 0
+  }
+  generator[2] = 2
+  const step = $step(generator, code, sent)
+  generator[2] = 1
+  generator[3] = step[0]
+  if ($is(step, FINISHED)) return 0
+  generator[1] = step[1]
+  return 1
+}
+
+function throw_value(value) {
+  throw value
+}
+
+function generator_next(self, value) {
+  return generator_result(self, value, "next")
+}
+
+function generator_return(self, value) {
+  return generator_result(self, $make(RETURNED, value), "return")
+}
+
+function generator_throw(self, value) {
+  return generator_result(self, $make(THROWN, value), "throw")
+}
+
+function generator_result(self, sent, name) {
+  if (!$is(self, ITERATOR) || self[0] !== 8)
+    type_error(join4(name, " method called on incompatible receiver ", brief(self), ""))
+  const more = generator_resume(self, sent)
+  const found = new_object(OBJECT_PROTOTYPE)
+  define(found, $key("value"), self[3])
+  define(found, $key("done"), more ? false : true)
+  self[3] = undefined
+  return found
+}
+
+function delegate(source, name) {
+  // The iterator of a `yield*`.
+  const found = iterate(source, name)
+  return $is(found, ARRAY) ? array_values(found) : found
+}
+
+function delegated(source, sent) {
+  // One step of a `yield*`: TUPLE with a value to pass on, CELL with the value of the whole expression, or
+  // RETURNED with the value that ends the generator around it.
+  const kind = source[0]
+  const returns = $is(sent, RETURNED)
+  if (kind === 8) {
+    const more = generator_resume(source, sent)
+    const value = source[3]
+    source[3] = undefined
+    return more ? $make(TUPLE, value) : returns ? $make(RETURNED, value) : $make(CELL, value)
+  }
+  if (returns || $is(sent, THROWN)) {
+    const method = kind === 6 ? get(source[1], returns ? $key("return") : $key("throw")) : undefined
+    if (is_nothing(method)) {
+      if (returns) return sent
+      close_iterator(source)
+      type_error("The iterator does not provide a 'throw' method.")
+    }
+    return delegated_result(source, call1(method, source[1], sent[0]), returns)
+  }
+  if (kind === 6) return delegated_result(source, call1(source[2], source[1], sent), 0)
+  return advance(source) ? $make(TUPLE, source[3]) : $make(CELL, undefined)
+}
+
+function delegated_result(source, found, returns) {
+  if (!is_object(found)) type_error(join4("Iterator result ", to_text(found), " is not an object", ""))
+  const done = truthy(get(found, $key("done")))
+  const value = get(found, $key("value"))
+  if (!done) return $make(TUPLE, value)
+  return returns ? $make(RETURNED, value) : $make(CELL, value)
 }
 
 function iterator_self(self) {

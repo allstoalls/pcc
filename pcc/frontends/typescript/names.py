@@ -17,7 +17,6 @@ UNSUPPORTED = {
     "bigint": ("bigint", "bigint values"),
     "tagged_template": ("tagged-template", "tagged templates"),
     "await": ("async", "'await'"),
-    "yield": ("generator", "generators"),
     "import_call": ("import", "a dynamic import"),
     "meta_property": ("meta-property", "'new.target' and 'import.meta'"),
 }

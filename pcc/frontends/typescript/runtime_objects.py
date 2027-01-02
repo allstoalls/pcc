@@ -125,7 +125,7 @@ function get(value, key) {
   if (tag === TEXT) return text_get(value, key)
   if (tag === FUNCTION || tag === CLASS) return function_get(value, key, value)
   if (tag === MAP) return map_get_property(value, key)
-  if (tag === ITERATOR) return iterator_member(key)
+  if (tag === ITERATOR) return value[0] === 8 ? generator_member(key) : iterator_member(key)
   if (value === undefined || value === null)
     type_error(join4("Cannot read properties of ", to_text(value), " (reading '", concat(key_name(key), "')")))
   if ($special_kind(value) === SYMBOL) return object_member(key)

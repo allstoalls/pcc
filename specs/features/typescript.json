@@ -31,6 +31,16 @@
       "id": "ecma.arguments",
       "title": "Unmapped arguments objects",
       "url": "https://tc39.es/ecma262/multipage/ordinary-and-exotic-objects-behaviours.html#sec-createunmappedargumentsobject"
+    },
+    {
+      "id": "ecma.generators",
+      "title": "Generator objects",
+      "url": "https://tc39.es/ecma262/multipage/control-abstraction-objects.html#sec-generator-objects"
+    },
+    {
+      "id": "ecma.iteration",
+      "title": "Operations on iterator objects",
+      "url": "https://tc39.es/ecma262/multipage/abstract-operations.html#sec-operations-on-iterator-objects"
     }
   ],
   "features": [
@@ -49,27 +59,27 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "05c75257ab355a05e0d5a48f058cc7aeab9c40bc",
+        "source_revision": "sha256:a8d6749c633265156c9a047008119a59379859632e1fd0414f91d535655bd9f6",
         "sources": [
           {
             "path": "pcc/driver/cli_language_entry.py",
-            "sha256": "825957fdb4cfe28577429aba370a7a3c3ba32372a1799df414923f0e12f8fcae"
+            "sha256": "6a6088246c6893543c44a86f63af3687b6c0b96aa22f67440e2d8fbad0eb577c"
           },
           {
             "path": "pcc/driver/cli_core.py",
-            "sha256": "5f9dc79d1e2b948711225158c099b444efb03591a9601c0fd3538a54707a4003"
+            "sha256": "928c1f2265b6dc600f24e0f9a67d5d4bdc8925ae86e19dd9acc74e7cb302feed"
           },
           {
             "path": "pcc/driver/cli_functional_program.py",
-            "sha256": "27f3907cfcaaab3f67d830b9841a236e25753fb09d025105f98defbdc8b5e82a"
+            "sha256": "10bd6f07f96f276659d36ebce2f54d3e472998b0f804db37447f5e872f1c38e5"
           },
           {
             "path": "pcc/driver/cli_functional_link.py",
-            "sha256": "80d42852bdf1fa1a391bdb8f0290246424f39a275b847a7c8f0e4ef92e5e3683"
+            "sha256": "3f46067e93f60645dd277be4f88bc99f59f90456451d261010172d6dc52b3092"
           },
           {
             "path": "pcc/frontends/typescript/lowering.py",
-            "sha256": "d94de961e26c00a193de982e409819d99da5968d20caa6893463bc4b8e816077"
+            "sha256": "e41659b07f3547b27e2b96c8522202e464ed25358d16eaed05d3b6ac5e45478a"
           }
         ]
       },
@@ -130,15 +140,15 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:14fbca807fdc657414c32b9b4f6c7a272c5e5e6782cb48b555cca5111571b4ea",
+        "source_revision": "sha256:27a8aad63f5c8375afb6b6492a55ac0593f6fa5d59f59b715dd043fa4ea271a7",
         "sources": [
           {
             "path": "pcc/frontends/typescript/builtins.py",
-            "sha256": "4f64a37d12afbf6314e107274dff3cdb47db4e3bea80d11f882caf189c107f22"
+            "sha256": "9803e1964d2dfa102d8a8eda106f81d5be733eccfa3a7238a76abd398e0e94a9"
           },
           {
             "path": "pcc/frontends/typescript/names.py",
-            "sha256": "1782f5629857a515185ef03e554b432bf56751cc3199cdb8a7b219c79fdd9e8d"
+            "sha256": "7312aca610109b24317d3b4b3fa0cfe360457e56bfed1dfee8faf3c1ebb986d5"
           },
           {
             "path": "pcc/frontends/typescript/resolution.py",
@@ -146,7 +156,7 @@
           },
           {
             "path": "pcc/frontends/typescript/runtime.py",
-            "sha256": "a5188fdd947a0de8670a225ed1f1d2bc0db5c80004b3f2ef7a5ae8c6dc40a632"
+            "sha256": "e075c9fbbcc18f2ddabcdc70cc636ecbb5488d5233f8d8d86097276f02689746"
           },
           {
             "path": "pcc/frontends/typescript/runtime_regexp.py",
@@ -171,7 +181,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:59400cf1a8ed4c9a12abe1f460a24b210716ddbc7b498b8b38ebf822ce536975",
+        "source_revision": "sha256:dc9cf3b66fd57293a677161658dd9833719300c1b6422e5559abb628a94d2b5e",
         "sources": [
           {
             "path": "pcc/frontends/typescript/call_lowering.py",
@@ -179,7 +189,7 @@
           },
           {
             "path": "pcc/frontends/typescript/names.py",
-            "sha256": "1782f5629857a515185ef03e554b432bf56751cc3199cdb8a7b219c79fdd9e8d"
+            "sha256": "7312aca610109b24317d3b4b3fa0cfe360457e56bfed1dfee8faf3c1ebb986d5"
           },
           {
             "path": "pcc/frontends/typescript/runtime_arrays.py",
@@ -191,7 +201,7 @@
           },
           {
             "path": "pcc/frontends/typescript/runtime_iteration.py",
-            "sha256": "a85bdedf62067aa452e6ecccf18ea3bb839ab18fc3ad3157ef7e72da6d44612d"
+            "sha256": "4ba2068ccb5f683862707e5c89fb23110524bc7125a3c0c43ec6374139cbc981"
           },
           {
             "path": "pcc/frontends/typescript/runtime_library.py",
@@ -199,15 +209,85 @@
           },
           {
             "path": "pcc/frontends/typescript/runtime_objects.py",
-            "sha256": "c2997735bc74d002508f2ab4f1728fa0d26672a35991137b42fb700e691583d4"
+            "sha256": "ab51df43b8b7a9a040d3b0610fccaf8c01d77db81973fbf18e8bf2869b305c6f"
           },
           {
             "path": "pcc/frontends/typescript/statement_lowering.py",
-            "sha256": "b941a7acdc80fd064c923567490d63f96dd96b6aa3e5b51d3d343266f1b96e03"
+            "sha256": "67a3029b1ea8dc51535d553564fa6133c496bee336d865d70e4ecf4a2c5ff0c5"
           },
           {
             "path": "pcc/frontends/typescript/tree.py",
-            "sha256": "8fde1d5beed2086152d1ae9327f17f056486eb9691c9e873393faa971ee474af"
+            "sha256": "b4e6d75f02ad9b4254f9feb8faff8a4d2fe171e4d4266788d5a0c905b2c2a092"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "typescript.runtime.generators",
+      "title": "Generators and delegation",
+      "chapter_ids": [
+        "ecma.generators"
+      ],
+      "scope": "Run a generator up to each yield and go on with the value, the error or the end that the caller sends. Delegate to another iterator with yield*.",
+      "tests": [
+        "tests/typescript/test_execution.py::test_a_program_prints_what_node_prints",
+        "tests/functional/test_layer.py::test_a_loop_stops_in_the_middle_and_goes_on",
+        "tests/functional/test_layer.py::test_a_try_protects_every_part_of_its_body"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:fc30d8b8fcbe555934d69ce87de08477257b987c0fbfa3d717a7023770253e02",
+        "sources": [
+          {
+            "path": "pcc/frontends/typescript/resolution_functions.py",
+            "sha256": "da68bb8b7db5462b8ac03964270e9920cc44423448c417f62c2f2b6f24867ef9"
+          },
+          {
+            "path": "pcc/frontends/typescript/runtime_iteration.py",
+            "sha256": "4ba2068ccb5f683862707e5c89fb23110524bc7125a3c0c43ec6374139cbc981"
+          },
+          {
+            "path": "pcc/frontends/typescript/statement_lowering.py",
+            "sha256": "67a3029b1ea8dc51535d553564fa6133c496bee336d865d70e4ecf4a2c5ff0c5"
+          },
+          {
+            "path": "pcc/ir/functional/suspension.py",
+            "sha256": "594272f24675a398005a15bda4bb619c7225afec2f551dcffd31fe8d388b63ef"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "typescript.runtime.iterator-close",
+      "title": "Closing the source of a loop or pattern",
+      "chapter_ids": [
+        "ecma.iteration"
+      ],
+      "scope": "Call the method return of a source of values when a loop, a pattern or a delegation ends before the source does.",
+      "tests": [
+        "tests/typescript/test_execution.py::test_a_program_prints_what_node_prints"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:d937e2b34861e66987e0f23c2d392bef3693686201d55c092278cdb6ab4ecc35",
+        "sources": [
+          {
+            "path": "pcc/frontends/typescript/expression_lowering.py",
+            "sha256": "9914e99b351621fb795fde1d3628f6ce34cc7560349eec310fed47d2fbcf1aa9"
+          },
+          {
+            "path": "pcc/frontends/typescript/frame_lowering.py",
+            "sha256": "156b9bd183ad92095500e3f3c21294c4504d29a047267b6a844f8844f393ab85"
+          },
+          {
+            "path": "pcc/frontends/typescript/runtime_iteration.py",
+            "sha256": "4ba2068ccb5f683862707e5c89fb23110524bc7125a3c0c43ec6374139cbc981"
           }
         ]
       },

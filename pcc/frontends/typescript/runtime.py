@@ -12,9 +12,9 @@ MODULES = {
     "library": runtime_library, "inspect": runtime_inspect, "json": runtime_json,
 }
 # Routines that `lowering` makes from the names in the program, and its one global variable.
-GENERATED = ("key_text", "known_key", "function_name", "private_name", "constructor_key", "array_member", "text_member",
+GENERATED = ("key_text", "known_key", "function_name", "function_kind", "private_name", "constructor_key", "array_member", "text_member",
              "number_member", "boolean_member", "object_member", "function_member", "map_member", "set_member",
-             "iterator_member", "identity_counter")
+             "iterator_member", "generator_member", "identity_counter")
 
 ERROR = '''
 class Error {

@@ -1,0 +1,51 @@
+{ value: 1, done: false } { value: 2, done: false } { value: 3, done: false } { value: 'end', done: true } { value: undefined, done: true }
+{ value: 4, done: false } { value: 8, done: false } { value: 'end', done: true }
+[ 5, 6, 7 ] 8 3
+{ value: 'a', done: false }
+{ value: 'b', done: false }
+{ value: 'c', done: false }
+{ value: 'd', done: false }
+{ value: 45, done: true }
+[
+  'yes',  'missing',
+  'and',  'more',
+  'more', 'y+-',
+  'y+--', 'which',
+  'one'
+]
+[ 'more', 'no-', 'which', 'case', 'computed' ]
+[ 'more', 'no-', 'which', 'case', 'default', [ 'no-', false ] ]
+{ value: 1, done: false } { value: 2, done: false } { value: 100, done: false } { value: 3, done: false } { value: 'handled', done: true } { value: undefined, done: true }
+[
+  'caught one',
+  'finally 1',
+  'after 2',
+  'finally 2',
+  'caught last',
+  'finally 3'
+]
+{ value: 1, done: false } { value: 2, done: false } { value: 100, done: false } { value: 'early', done: true } { value: 'late', done: true }
+{ value: 'never ran', done: true } { value: undefined, done: true }
+RangeError: at once { value: undefined, done: true }
+Error: inside { value: undefined, done: true }
+TypeError: Generator is already running
+{ value: 'instead', done: true }
+inner ends
+inner ends
+{ value: 'first', done: false } { value: 'second', done: false } { value: 'first', done: false } { value: 'é', done: false }
+[
+  '𝄞',
+  'x',
+  'y',
+  'z',
+  { value: 'got 12; error thrown; ', done: true }
+]
+inner ends
+{ value: 'out', done: true } { value: undefined, done: true }
+[ 1, 2, 3, 4 ] [ [ 1, 1 ], [ 2, 4 ], [ 3, 9 ], [ 4, 16 ] ] Map(4) { 1 => 1, 2 => 4, 3 => 9, 4 => 16 }
+[ 'n2', 'n1', 'n0' ]
+[ 1, 'two', null ]
+[ 0, 10, 20 ]
+[ 0, 1, 2, 3, 4 ]
+199990000
+true object Object [Generator] {} [GeneratorFunction: naturals] [ [GeneratorFunction: naturals] ] 1

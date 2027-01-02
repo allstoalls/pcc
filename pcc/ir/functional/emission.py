@@ -20,6 +20,7 @@ from .continuations import with_continuations
 from .lifting import Lifting
 from .primitives import CONDITIONS, OPERATIONS
 from .runtime import FunctionalRuntime, integer_word, special_word
+from .suspension import with_steps
 from .terms import (
     Call, Closure, Direct, Field, Float, Force, FreeNames, Global, If, Int, Join, Jump, Let, LetRec, Make,
     Primitive, Raise, Special, Spread, Stop, Switch, Text, Try, Var, parts,
@@ -64,7 +65,7 @@ def raising(functions, values):
 
 def compile_program(program, triple, *, name="program", prefix="__pcc_ml_", entry="run"):
     """A text module with `void entry(i32)`, which runs the definitions in order."""
-    program = with_continuations(program)
+    program = with_continuations(with_steps(program))
     module = ir.Module(name=name)
     module.triple = triple
     registers = register_arguments(triple)
