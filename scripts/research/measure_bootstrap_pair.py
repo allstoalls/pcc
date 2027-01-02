@@ -33,6 +33,8 @@ from scripts.research.compare_bootstrap_workers import compare
 FILES = ("pcc", "scripts", "utils", ".python-version", "run.py", "pyproject.toml", "uv.lock", "hatch_build.py")
 RUNTIME = "libpy_runtime_pcc_py.a"
 CAP = 12 << 30
+RESERVE = 8 << 30
+DEFAULT_LIMITS = dict(tree_cap_bytes=CAP, reserve_bytes=RESERVE)
 
 
 def _write(path, value):
@@ -74,7 +76,23 @@ def freeze(directory):
     return expected
 
 
-def environment(directory, run):
+def limits(run):
+    """The memory limits of one observation. A run without the record used the defaults.
+
+    The cap also bounds how many workers each stage admits, so a time measured
+    under one cap says nothing about another.
+    """
+    path = run / "limits.json"
+    if not path.is_file():
+        return dict(DEFAULT_LIMITS)
+    row = json.loads(path.read_bytes())
+    require(isinstance(row, dict) and row.keys() == DEFAULT_LIMITS.keys()
+            and all(type(v) is int and v > 0 for v in row.values()) and row != DEFAULT_LIMITS,
+            f"invalid memory limits at {run}")
+    return row
+
+
+def environment(directory, run, cap=CAP):
     # Do not inherit experimental compiler controls or a host compiler override.
     env = {key: value for key, value in os.environ.items()
            if not key.startswith(("PCC_", "PYTHON", "UV_"))}
@@ -83,7 +101,7 @@ def environment(directory, run):
         PYTHONPATH=str(directory / "source"), PYTHONPYCACHEPREFIX=str(run / "bytecode"),
         PYTHONUNBUFFERED="1", PYTHONNOUSERSITE="1", UV_NO_SYNC="1", UV_PROJECT_ENVIRONMENT=sys.prefix,
         PCC_BOOTSTRAP_EXTERNAL_MEMORY_GUARD="1", PCC_BOOTSTRAP_MEASURE_COMPILE_WINDOW="1",
-        PCC_BOOTSTRAP_MAX_TREE_RSS_BYTES=str(CAP), PCC_BOOTSTRAP_STAGE_TIMEOUT="1800",
+        PCC_BOOTSTRAP_MAX_TREE_RSS_BYTES=str(cap), PCC_BOOTSTRAP_STAGE_TIMEOUT="1800",
         PCC_BOOTSTRAP_KEEP_PROCESS_SAMPLES="1",
         PCC_BOOTSTRAP_PROFILE_DIR=str(run / "profile"), PCC_BOOTSTRAP_PYTHON_IR_PASSES="off",
         PCC_BOOTSTRAP_STAGE1_PY_FRONTEND_JOBS="6", PCC_BOOTSTRAP_PY_FRONTEND_JOBS="6",
@@ -100,12 +118,12 @@ def environment(directory, run):
     return env
 
 
-def _guard(folder):
+def _guard(folder, cap=CAP):
     row = json.loads((folder / "result.json").read_bytes())
     require(row["schema"] == "pcc.process_tree_sample.v1"
             and row["status"] == "COMPLETE" and row["returncode"] == 0
             and not row.get("terminal_processes") and not row.get("post_exit_cleanup_pids")
-            and 0 < row["peak_tree_rss_bytes"] <= row["max_tree_rss_bytes"] == CAP,
+            and 0 < row["peak_tree_rss_bytes"] <= row["max_tree_rss_bytes"] == cap,
             f"incomplete guard at {folder}")
     return row
 
@@ -113,7 +131,7 @@ def _guard(folder):
 def _stage(run, number):
     name = f"stage{number}"
     folder = run / "images" / (name + ".compile-process")
-    guard = _guard(folder)
+    guard = _guard(folder, limits(run)["tree_cap_bytes"])
     env = guard["environment"]
     require(all(env.get(key) == value for key, value in {
         "PCC_PY_FRONTEND_JOBS": "6", "PCC_SELF_BACKEND_JOBS": "6", "PCC_MACHO_LINK_JOBS": "8",
@@ -152,7 +170,8 @@ def _stage(run, number):
 
 
 def summarize(run):
-    guard = _guard(run)
+    chosen = limits(run)
+    guard = _guard(run, chosen["tree_cap_bytes"])
     first, second = [_stage(run, n) for n in (1, 2)]
     require(first["image_sha256"] == second["image_sha256"], "compiler images differ")
     require(first["modules"] == second["modules"] > 0, "module inventories differ")
@@ -160,10 +179,13 @@ def summarize(run):
                         for n in (1, 2)), first["modules"], width=6)
     require(workers["matching_ir_counts"] == first["modules"]
             and workers["counters"]["fallback_records"]["stage1"] == 0, "worker counter drift or fallback")
-    return dict(schema="pcc.self_compile_pair.v1", scope="single observation including execution checks",
-                stage1=first, stage2=second, workers=workers, pair_peak_rss_bytes=guard["peak_tree_rss_bytes"],
-                wall_delta_ms=second["wall_ms"] - first["wall_ms"],
-                cpu_delta_ms=second["compile_cpu_ms"] - first["compile_cpu_ms"])
+    report = dict(schema="pcc.self_compile_pair.v1", scope="single observation including execution checks",
+                  stage1=first, stage2=second, workers=workers, pair_peak_rss_bytes=guard["peak_tree_rss_bytes"],
+                  wall_delta_ms=second["wall_ms"] - first["wall_ms"],
+                  cpu_delta_ms=second["compile_cpu_ms"] - first["compile_cpu_ms"])
+    if chosen != DEFAULT_LIMITS:
+        report["limits"] = chosen
+    return report
 
 
 def _admit_observation():
@@ -257,9 +279,12 @@ def review(directory):
         stages = [workers["stage1"], workers["stage2"]]
         current = dict(image=a["image_sha256"], modules=a["modules"], target=stages[0]["target"],
                        routes=[s["routes"] for s in stages], logical_cpus=load["logical_cpus"])
+        if "limits" in result:
+            current["limits"] = result["limits"]
         if identity is None:
             identity = current
-        require(identity == current, "compiler, module count, route or machine differs between runs")
+        require(identity == current,
+                "compiler, module count, route, machine or memory limits differ between runs")
         retried = any(s.get("worker_window", {}).get("attempts", {}).get("cancel") for s in stages)
         rows.append(dict(sample=number, pair_sha256=sha(run / "pair.json"),
                          load_status=load["status"], max_background_percent=load["max_background_percent"],
@@ -277,30 +302,35 @@ def review(directory):
                 median_delta_ms=median(r["delta_ms"] for r in valid) if valid else None)
 
 
-def measure(directory, sample):
+def measure(directory, sample, cap=CAP, reserve=RESERVE):
     directory = directory.resolve()
     require(not directory.is_relative_to(ROOT) and sample > 0, "use an external directory and positive sample")
+    chosen = dict(tree_cap_bytes=cap, reserve_bytes=reserve)
+    require(type(cap) is int and type(reserve) is int and 0 < reserve <= RESERVE and 0 < cap <= CAP,
+            "memory limits above the defaults are not allowed")
     shortage = build_runtime_archive.host_shortage()
     require(not shortage, shortage)
     with exclusive_file_lock(performance_lock_path(ROOT), blocking=False):
         inputs = freeze(directory)
         run = directory / f"pair-{sample}"
         run.mkdir()
+        if chosen != DEFAULT_LIMITS:
+            _write(run / "limits.json", chosen)
         source = directory / "source"
         command = [sys.executable, str(ROOT / "scripts/run_process_tree_sample.py"),
                    "--no-performance-lock", "--cwd", str(source), "--timeout", "3600",
-                   "--max-tree-rss-bytes", str(CAP), "--result", str(run / "result.json"),
+                   "--max-tree-rss-bytes", str(cap), "--result", str(run / "result.json"),
                    "--samples", str(run / "samples.tsv"), "--stdout", str(run / "stdout"),
                    "--stderr", str(run / "stderr")]
         if sys.platform == "darwin":
-            command.extend(["--darwin-preflight-reserve-bytes", str(8 << 30)])
+            command.extend(["--darwin-preflight-reserve-bytes", str(reserve)])
         command.extend(["--", sys.executable, "-B", str(source / "scripts/bootstrap.py"),
                         "--stage", "2", "--backend", "self", "--out-dir", str(run / "images")])
         preflight = _admit_observation()
         load = perf_host_load.HostLoad()
         load.start()
         before = perf_host_load.sample()
-        process = subprocess.run(command, cwd=ROOT, env=environment(directory, run))
+        process = subprocess.run(command, cwd=ROOT, env=environment(directory, run, cap))
         load.record(before, "pair")
         if process.returncode == 0:
             _include_stage_loads(run, load)
@@ -322,12 +352,17 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--sample", type=int, default=1)
     mode.add_argument("--review", action="store_true", help="audit all numbered observations offline")
+    parser.add_argument("--tree-cap-gib", type=float, default=CAP / (1 << 30),
+                        help="cap of the process tree, at most the default; it also bounds worker admission")
+    parser.add_argument("--reserve-gib", type=float, default=RESERVE / (1 << 30),
+                        help="reclaimable memory Darwin must have beyond the cap before the launch")
     args = parser.parse_args()
     try:
         if args.review:
             print(json.dumps(review(args.directory), indent=2, sort_keys=True, allow_nan=False))
             return
-        report = measure(args.directory, args.sample)
+        report = measure(args.directory, args.sample, cap=round(args.tree_cap_gib * (1 << 30)),
+                         reserve=round(args.reserve_gib * (1 << 30)))
     except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError) as error:
         parser.error(str(error))
     print(json.dumps({k: report[k] for k in ("stage1", "stage2", "wall_delta_ms", "cpu_delta_ms", "load")}))

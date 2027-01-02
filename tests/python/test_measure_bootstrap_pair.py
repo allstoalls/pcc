@@ -237,3 +237,52 @@ def test_snapshot_matches_the_revision_and_runtime_on_reuse(tmp_path, monkeypatc
     (directory / "source/pcc/__init__.py").write_text("different")
     with pytest.raises(ValueError, match="inputs changed"):
         pair.freeze(directory)
+
+
+def _smaller_host(run, cap):
+    """Rewrite a sealed observation as one taken under a smaller tree cap."""
+    pair._write(run / "limits.json", dict(tree_cap_bytes=cap, reserve_bytes=1 << 30))
+    for path in (run / "result.json", *(run / "images").glob("stage*.compile-process/result.json")):
+        row = json.loads(path.read_text())
+        row["max_tree_rss_bytes"] = cap
+        if "environment" in row:
+            row["environment"]["PCC_BOOTSTRAP_MAX_TREE_RSS_BYTES"] = str(cap)
+        path.write_text(json.dumps(row))
+
+
+def test_a_smaller_host_records_its_memory_limits(run):
+    assert "limits" not in pair.summarize(run)
+    cap = 4 << 30
+    assert pair.environment(run.parent, run, cap)["PCC_BOOTSTRAP_MAX_TREE_RSS_BYTES"] == str(cap)
+    _smaller_host(run, cap)
+    assert pair.summarize(run)["limits"] == dict(tree_cap_bytes=cap, reserve_bytes=1 << 30)
+    # The recorded cap has to be the one the guards enforced.
+    (run / "limits.json").write_text(json.dumps(dict(tree_cap_bytes=cap // 2, reserve_bytes=1 << 30)))
+    with pytest.raises(ValueError, match="incomplete guard"):
+        pair.summarize(run)
+    (run / "limits.json").write_text(json.dumps(pair.DEFAULT_LIMITS))
+    with pytest.raises(ValueError, match="invalid memory limits"):
+        pair.summarize(run)
+
+
+def test_review_keeps_observations_under_different_caps_apart(run):
+    _seal_runs(run, [(0, False, 30000), (0, False, 30000)])
+    other = run.parent / "pair-2"
+    _smaller_host(other, 4 << 30)
+    report = json.loads((other / "pair.json").read_text())
+    (other / "pair.json").write_text(json.dumps(dict(
+        pair.summarize(other), inputs=report["inputs"], load=report["load"])))
+    with pytest.raises(ValueError, match="memory limits differ"):
+        pair.review(run.parent)
+    _smaller_host(run, 4 << 30)
+    (run / "pair.json").write_text(json.dumps(dict(
+        pair.summarize(run), inputs=report["inputs"], load=report["load"])))
+    checked = pair.review(run.parent)
+    assert checked["identity"]["limits"]["tree_cap_bytes"] == 4 << 30 and checked["eligible"] == 2
+
+
+def test_limits_above_the_defaults_are_refused(tmp_path):
+    with pytest.raises(ValueError, match="above the defaults"):
+        pair.measure(tmp_path / "outside", 1, cap=pair.CAP + 1)
+    with pytest.raises(ValueError, match="above the defaults"):
+        pair.measure(tmp_path / "outside", 1, reserve=pair.RESERVE * 2)

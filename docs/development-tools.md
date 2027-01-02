@@ -180,6 +180,13 @@ uses the normal deferred native continuation and keeps the Python IR tier
 off in both stages. Each stage has a 1,800 s compile deadline. The full
 chain has a 3,600 s deadline and a 12 GiB tree cap.
 
+The guard asks Darwin for the cap plus an 8 GiB reserve of reclaimable
+memory before the launch, which a 16 GiB host never has. There, pass smaller
+limits such as `--tree-cap-gib 4 --reserve-gib 1.5`. The run records them in
+`limits.json` and in `pair.json`. The cap also bounds how many workers each
+stage admits, so the review refuses to mix observations taken under different
+limits, and such a pair does not continue a series measured under the defaults.
+
 Read `pair-1/pair.json` with the phase profiles and the two compile guards
 under `pair-1/images`. Wall time includes the execution barrier, CPU and
 per-stage tree peaks cover compilation, and the outer peak covers both
