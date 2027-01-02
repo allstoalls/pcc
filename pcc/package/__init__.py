@@ -4,7 +4,6 @@ from __future__ import annotations
 
 __all__ = [
     "execute_build_actions",
-    "array_core_report",
     "build_plan_for_artifact",
     "campaign_dashboard",
     "campaign_selection",
@@ -34,10 +33,6 @@ def __getattr__(name: str):
         from .build_exec import execute_build_actions
 
         return execute_build_actions
-    if name == "array_core_report":
-        from .array_core import array_core_report
-
-        return array_core_report
     if name == "extension_abi_plan":
         from pcc.frontends.c.capi_surface import extension_abi_plan
 

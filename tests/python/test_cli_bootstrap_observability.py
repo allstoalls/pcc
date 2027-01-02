@@ -536,52 +536,6 @@ def test_bootstrap_cli_capi_symbol_tables_match_representative_symbols():
     assert cli._native_capi_implemented("TotallyMissingSymbol") is False
 
 
-def test_bootstrap_array_core_split_module_keeps_native_report_shape(capsys):
-    from pcc.driver.cli_bootstrap_array_core import _run_native_package_array_core_from_pcc1
-
-    status = _run_native_package_array_core_from_pcc1([
-        "--literal",
-        "[[1,2,3],[4,5,6]]",
-        "--json",
-    ])
-
-    assert status == 0
-    report = json.loads(capsys.readouterr().out)
-    assert report["schema"] == "pcc.array-core.v1"
-    assert report["ok"] is True
-    assert report["shape"] == [2, 3]
-    assert report["strides"] == [24, 8]
-    assert report["dtype"] == "int64"
-
-
-def test_bootstrap_cli_routes_array_core_to_split_native_module(monkeypatch):
-    import pcc.driver.cli_bootstrap as cli
-
-    calls = []
-
-    def fake_array_core(args):
-        calls.append(args)
-        return 17
-
-    monkeypatch.setattr(cli, "_run_native_package_array_core_from_pcc1", fake_array_core)
-
-    assert cli._run_python_module_from_pcc1([
-        "-m",
-        "pcc.package.array_core",
-        "--literal",
-        "[1]",
-    ]) == 17
-    assert cli._run_python_module_from_pcc1([
-        "-m",
-        "pcc.package",
-        "array-core",
-        "--shape",
-        "2,3",
-    ]) == 17
-
-    assert calls == [["--literal", "[1]"], ["--shape", "2,3"]]
-
-
 @pytest.mark.parametrize("diagnostic_format", ["json", "text"])
 @pytest.mark.parametrize("explain_fallback", [False, True])
 def test_bootstrap_compile_error_fallback_explanation_is_opt_in(

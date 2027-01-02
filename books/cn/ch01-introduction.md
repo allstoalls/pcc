@@ -97,7 +97,6 @@ host pcc pass          != pcc1 pass
 cpython-compat pass    != pcc-native pass
 libpython mode pass    != no-libpython pass
 fake package pass      != real package pass
-array-core pass        != import numpy pass
 stage1 self-backed     != pcc1->pcc2->pcc3 self-backed
 metadata exists        != runtime implementation complete
 microbenchmark win     != whole-program performance win

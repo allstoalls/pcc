@@ -48,17 +48,14 @@ CPython binary ABI            任意 .so/.pyd 假设 CPython 对象布局、PyOb
 AGENTS.md "Package / NumPy Claim Hygiene" 一节把规则写死:
 
 - `pcc1 -m pip install numpy ...` 成功,**仅当**真实包工件被安装进目标 site、且其包元数据可用;
-- `import numpy` 是**另一个闸门(gate)**。不得从安装成功、从 array-core-only 测试、或从一个恰好叫 `numpy` 的合成包推出"支持 NumPy"。
+- `import numpy` 是**另一个闸门(gate)**。不得从安装成功、或从一个恰好叫 `numpy` 的合成包推出"支持 NumPy"。
 
 拆分的理由是两个闸门失败的子系统完全不同。install 闸考验的是工件解析、wheel 标签兼容、解包、清单写入、链接扫描——全部在 [pcc/package/](../../pcc/package) 里;import 闸考验的是模块解析、低层化(lowering)、扩展加载、C-API shim、对象模型——分布在 `pipeline.py`、`import_lowering.py`、运行时 C 代码里。一个"NumPy 支持"的合并声明会把两组证据搅成一团,而 §0.10 的声明卫生表正是为防止这种搅拌而存在:
 
 ```text
 fake package pass      != real package pass
-array-core pass        != import numpy pass
 metadata exists        != runtime implementation complete
 ```
-
-[pcc/package/array_core.py](../../pcc/package/array_core.py) 是 `array-core pass != import numpy pass` 这行的具体注脚:它是一套通用数组核心语义的报告前门(arange/reshape/matmul 等布局语义),无论它多完整,都不构成 `import numpy` 证据——它根本没有碰 NumPy 的 C 代码。
 
 ### 17.2.2 install 闸的证据标准
 
@@ -214,7 +211,7 @@ cpython-compat 模式有一个对象图难题:挂起的生成器帧只能持有 
 包与扩展子系统是 pcc 的诚实边界最受考验的地方,本章的机制与纪律可以收拢为五条:
 
 1. **兼容是梯度。** 源码兼容、pcc-native 扩展 ABI、CPython C-API 兼容、CPython 二进制 ABI 兼容是四级不同的声明;pcc-native 与 cpython-compat 是两种接受面,`py_libpython.c` 用两个不相交的指针命名空间把后者与 pcc 对象图隔开。
-2. **双闸独立。** pip install 闸的证据是真实工件进入 site 且元数据可用(`PCC_HOST_PYTHON=/usr/bin/false` 封死宿主逃逸);import 闸另证,合成包、array-core、命令形状都不外推。
+2. **双闸独立。** pip install 闸的证据是真实工件进入 site 且元数据可用(`PCC_HOST_PYTHON=/usr/bin/false` 封死宿主逃逸);import 闸另证,合成包、命令形状都不外推。
 3. **机制必须通用。** 准入看 wheel 标签与 ABI 模式(`pcc_native_wheel_tag()`),拒绝看命名规范(`PCC-PKG-003`/`PCC-PKG-004`),构建重定向看 include 目录模式——没有任何判定以包名为输入。
 4. **shim 用 pcc 对象扮演 C-API 概念,并明说天花板。** 模块、capsule 是 pcc 实例;buffer 是一维窄实现;类型桥用动态 type_tag,直到 `ob_type` 字段访问逼出一次以自举不动点验证的头布局变更。
 5. **测量与撤回同受声明卫生约束。** 过期头给出的假 gap 0 以书面 CORRECTION 撤销;看似包特定的失败用最小隔离实验上移为通用 bug。

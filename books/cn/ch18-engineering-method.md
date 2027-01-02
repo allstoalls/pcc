@@ -124,14 +124,13 @@ def _isolate_env_and_caches(tmp_path_factory):
 
 ## 18.5 声明卫生:模式是命题的一部分
 
-pcc 的七义务之一是"兼容性必须模式标注"。操作化它的是 [goal-prompt.md](../../docs/goal/goal-prompt.md) §0.10 的声明卫生表,原文八行,值得整段抄录:
+pcc 的七义务之一是"兼容性必须模式标注"。操作化它的是 [goal-prompt.md](../../docs/goal/goal-prompt.md) §0.10 的声明卫生表,下面七行值得整段抄录:
 
 ```text
 host pcc pass          != pcc1 pass
 cpython-compat pass    != pcc-native pass
 libpython mode pass    != no-libpython pass
 fake package pass      != real package pass
-array-core pass        != import numpy pass
 stage1 self-backed     != pcc1->pcc2->pcc3 self-backed
 metadata exists        != runtime implementation complete
 microbenchmark win     != whole-program performance win

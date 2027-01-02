@@ -41,7 +41,6 @@ from pcc.package.wheel_payload import (
 )
 from pcc.package.configure_header import main as _configure_header_main
 
-from pcc.driver.cli_bootstrap_array_core import _run_native_package_array_core_from_pcc1
 from pcc.driver.cli_bootstrap_pytest import run_pcc1_pytest as _run_pcc1_pytest_harness
 
 _DEFAULT_EMIT_LL = DEFAULT_EMIT_LL
@@ -701,18 +700,6 @@ def _json_str_list(items) -> str:
         parts.append(_json_str(str(items[i])))
         i += 1
     return "[" + ", ".join(parts) + "]"
-
-
-def _json_int_list(items) -> str:
-    out = "["
-    i = 0
-    while i < len(items):
-        if i > 0:
-            out += ", "
-        out += str(int(items[i]))
-        i += 1
-    out += "]"
-    return out
 
 
 def _sanitize_tag(text: str) -> str:
@@ -9293,8 +9280,6 @@ def _run_python_module_from_pcc1(argv) -> int:
         return _run_native_package_inspect_from_pcc1(module_args)
     if module_name == "pcc.package.campaign":
         return _run_native_package_campaign_from_pcc1(module_args)
-    if module_name == "pcc.package.array_core":
-        return _run_native_package_array_core_from_pcc1(module_args)
     if module_name == "pcc.package.toolchain":
         return _run_native_package_toolchain_from_pcc1(module_args)
     if module_name == "pcc.package.wheel_repo":
@@ -9316,8 +9301,6 @@ def _run_python_module_from_pcc1(argv) -> int:
             return _configure_header_main(module_args[1:])
         if len(module_args) > 0 and module_args[0] == "campaign":
             return _run_native_package_campaign_from_pcc1(module_args[1:])
-        if len(module_args) > 0 and module_args[0] == "array-core":
-            return _run_native_package_array_core_from_pcc1(module_args[1:])
         if len(module_args) > 0 and module_args[0] == "toolchain":
             return _run_native_package_toolchain_from_pcc1(module_args[1:])
         if len(module_args) > 0 and module_args[0] == "wheel-repo":

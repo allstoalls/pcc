@@ -1,9 +1,8 @@
 """Native ``ast.literal_eval`` agrees with CPython's.
 
-pcc/stdlib/ast.py accepted only integers and flat integer tuples, so the
-array-core tooling (pcc -m pcc.package array-core --literal "[[1,2],[3,4]]")
-lost its literal natively: value_from_literal caught the ValueError and
-returned an empty array. The provider now parses CPython's literal grammar.
+pcc/stdlib/ast.py accepted only integers and flat integer tuples, so a program
+lost a literal such as "[[1,2],[3,4]]" natively. The provider now parses
+CPython's literal grammar.
 The first test keeps the original integer/tuple surface ("(2,,3)" is a
 SyntaxError in CPython, as it now is here); the second prints each case's
 value or exception type and must match CPython under every collector.

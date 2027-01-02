@@ -126,14 +126,13 @@ That one file demonstrates every element of an evidence chain: observations arch
 
 ## 18.5 Claim Hygiene: The Mode Is Part of the Proposition
 
-One of pcc's seven obligations reads "compatibility must be mode-labeled." It is operationalized by the claim-hygiene table in [goal-prompt.md](../../docs/goal/goal-prompt.md) §0.10 — eight lines, worth quoting whole:
+One of pcc's seven obligations reads "compatibility must be mode-labeled." It is operationalized by the claim-hygiene table in [goal-prompt.md](../../docs/goal/goal-prompt.md) §0.10 — seven lines worth quoting whole:
 
 ```text
 host pcc pass          != pcc1 pass
 cpython-compat pass    != pcc-native pass
 libpython mode pass    != no-libpython pass
 fake package pass      != real package pass
-array-core pass        != import numpy pass
 stage1 self-backed     != pcc1->pcc2->pcc3 self-backed
 metadata exists        != runtime implementation complete
 microbenchmark win     != whole-program performance win

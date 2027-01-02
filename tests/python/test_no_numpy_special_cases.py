@@ -97,7 +97,6 @@ SCAN_ROOTS = (
     REPO / "pcc" / "runtime",
     REPO / "pcc" / "frontends" / "c" / "codegen",
     REPO / "pcc" / "package",
-    REPO / "pcc" / "array_core.py",
     REPO / "pcc" / "package" / "compat.py",
     REPO / "pcc" / "driver" / "cli_bootstrap.py",
 )

@@ -2,8 +2,7 @@
 
 Both the typed lowering and the runtime's dyn ``py_obj_abs`` computed
 ``-x if x < 0.0 else x``.  ``-0.0 < 0.0`` is false, so ``abs(-0.0)`` returned
-``-0.0`` (pcc1's array-core ``abs`` printed ``-0x0.0p+0``).  The typed path now
-calls ``llvm.fabs.f64`` (one ``fabs``) and the runtime uses it too.
+``-0.0``.  The typed path now calls ``llvm.fabs.f64`` (one ``fabs``) and the runtime uses it too.
 """
 
 import os

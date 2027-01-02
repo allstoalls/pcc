@@ -1473,13 +1473,6 @@ def _populate_static_native_exports_3(out):
             ),
         ),
     }
-    out["pcc.driver.cli_bootstrap_array_core"] = {
-        "_run_native_package_array_core_from_pcc1": _function_export(
-            ("int",),
-            (("dyn",),),
-            (_export_arg("module_args", ("dyn",)),),
-        ),
-    }
     out["pcc.frontends.python.compile_cache"] = {
         "acquire_python_frontend_ir_cache": _function_export(
             ("bool",),
@@ -2486,7 +2479,6 @@ _PCC_FRONTEND_STATIC_NATIVE_MODULES = frozenset(
         "pcc.frontends.python.types",
         "pcc.driver.cli_bootstrap",
         "pcc.driver.cli_bootstrap_pytest",
-        "pcc.driver.cli_bootstrap_array_core",
         "pcc.frontends.python.codegen._l1_codegen_static_methods",
         "pcc.backend.self_backend_aarch64_darwin_flow",
         "pcc.backend.self_backend_aarch64_darwin_regalloc",

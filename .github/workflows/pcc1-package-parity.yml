@@ -2107,8 +2107,7 @@ jobs:
             tests/python/test_package_toolchain.py \
             tests/python/test_package_build_exec.py \
             tests/python/test_package_wheel_repo.py \
-            tests/python/test_package_build_plan.py \
-            tests/python/test_package_array_core.py
+            tests/python/test_package_build_plan.py
 
   pytest-markers:
     name: Complete pytest / ${{ matrix.platform }} / ${{ matrix.marker }} / ${{ matrix.name }}

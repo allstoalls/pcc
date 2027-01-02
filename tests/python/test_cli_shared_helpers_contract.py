@@ -76,26 +76,21 @@ def test_bytes_hash_matches_the_request_encoding(tmp_path, data, monkeypatch):
     assert key == expected.hexdigest()
 
 
-import pcc.driver.cli_bootstrap_array_core as array_core
-
-def test_package_and_array_search_share_the_string_cursor():
+def test_package_search_shares_the_string_cursor():
     from pcc.driver.cli_contract import _native_find_from
 
-    assert cli_bootstrap._native_find_from is array_core._native_find_from is _native_find_from
+    assert cli_bootstrap._native_find_from is _native_find_from
     text = "π𐐀\0π𐐀α"
     assert _native_find_from(text, "π𐐀", 1) == 3
     assert _native_find_from(text, "\0π", 2) == 2
     assert _native_find_from(text, "𐐀", len(text)) == -1
     assert _native_find_from(text, "", 12) == 12
     assert cli_bootstrap._native_json_string_after('{"α":"略","id":"结果"}', '"id":"', 5) == "结果"
-    assert array_core._native_array_literal_dtype("[False, True]") == "bool"
 
 
 # These helpers still live in more than one translation unit.
 OTHER_COPIES = (
-    ("_json_int_list", cli_bootstrap, array_core),
     ("_should_consume_emit_llvm_value", cli_bootstrap, cli_core),
-    ("_write_text", array_core, cli_core),
 )
 
 

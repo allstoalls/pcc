@@ -53,17 +53,14 @@ The third design decision is written into north-star obligation 3 in AGENTS.md: 
 The "Package / NumPy Claim Hygiene" section of AGENTS.md fixes the rule in writing:
 
 - `pcc1 -m pip install numpy ...` succeeds **only** when a real package artifact is installed into the target site and its package metadata is usable;
-- `import numpy` is **a separate gate**. "NumPy support" must never be inferred from install success, from an array-core-only test, or from a synthetic package that happens to be named `numpy`.
+- `import numpy` is **a separate gate**. "NumPy support" must never be inferred from install success or from a synthetic package that happens to be named `numpy`.
 
 The reason for the split is that the two gates fail in entirely different subsystems. The install gate exercises artifact resolution, wheel-tag compatibility, unpacking, manifest writing, and linkage scanning — all of it inside [pcc/package/](../../pcc/package). The import gate exercises module resolution, lowering, extension loading, the C-API shim, and the object model — spread across `pipeline.py`, `import_lowering.py`, and the runtime C code. A merged "NumPy support" claim would stir the two bodies of evidence into one, and the §0.10 claim-hygiene table exists to prevent exactly that mixing:
 
 ```text
 fake package pass      != real package pass
-array-core pass        != import numpy pass
 metadata exists        != runtime implementation complete
 ```
-
-[pcc/package/array_core.py](../../pcc/package/array_core.py) is the concrete footnote to the `array-core pass != import numpy pass` line: it is a reporting front door for a generic set of array-core semantics (layout semantics for arange/reshape/matmul and friends). No matter how complete it becomes, it constitutes zero evidence for `import numpy` — it never touches NumPy's C code at all.
 
 ### 17.2.2 The Evidence Standard for the Install Gate
 
@@ -219,7 +216,7 @@ The conclusion rewrote the problem itself: this was not a NumPy bug but a **gene
 The package and extension subsystem is where pcc's honesty boundaries are tested hardest. This chapter's mechanism and discipline fold into five points:
 
 1. **Compatibility is a gradient.** Source compatibility, the pcc-native extension ABI, CPython C-API compatibility, and CPython binary ABI compatibility are four claims of different rank; pcc-native and cpython-compat are two acceptance surfaces, and `py_libpython.c` keeps the latter out of pcc's object graph with two disjoint pointer namespaces.
-2. **The two gates are independent.** The pip-install gate's evidence is a real artifact landing in the site with usable metadata (`PCC_HOST_PYTHON=/usr/bin/false` seals the host escape); the import gate is proved separately, and synthetic packages, array-core, and command shapes extrapolate to nothing.
+2. **The two gates are independent.** The pip-install gate's evidence is a real artifact landing in the site with usable metadata (`PCC_HOST_PYTHON=/usr/bin/false` seals the host escape); the import gate is proved separately, and synthetic packages and command shapes extrapolate to nothing.
 3. **Mechanisms must be generic.** Admission looks at wheel tags and the ABI mode (`pcc_native_wheel_tag()`), rejection looks at naming conventions (`PCC-PKG-003`/`PCC-PKG-004`), build redirection looks at include-directory patterns — no decision anywhere takes a package name as input.
 4. **The shim plays C-API concepts with pcc objects, and states its ceiling.** Modules and capsules are pcc instances; the buffer implementation is a narrow one-dimensional one; the type bridge uses dynamic type_tags — until direct `ob_type` field access forced a header layout change that only the bootstrap fixed point was qualified to validate.
 5. **Measurement and retraction are both governed by claim hygiene.** The false gap-0 born of stale headers was withdrawn with a written CORRECTION; the failure that looked package-specific was promoted to a generic bug by a minimal isolation experiment.

@@ -4,7 +4,6 @@ import sys
 
 from .build_exec import main as build_exec_main
 from .build_plan import main as build_plan_main
-from .array_core import main as array_core_main
 from .campaign import main as campaign_main
 from .configure_header import main as configure_header_main
 from .extension_abi import main as extension_abi_main
@@ -24,8 +23,6 @@ if __name__ == "__main__":
         raise SystemExit(extension_abi_main(argv[1:]))
     if argv and argv[0] == "campaign":
         raise SystemExit(campaign_main(argv[1:]))
-    if argv and argv[0] == "array-core":
-        raise SystemExit(array_core_main(argv[1:]))
     if argv and argv[0] == "toolchain":
         raise SystemExit(toolchain_main(argv[1:]))
     if argv and argv[0] == "linkage":
