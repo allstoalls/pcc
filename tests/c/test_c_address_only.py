@@ -435,9 +435,6 @@ POINTER_TO_VLA_ORIGINAL = 'int main(void){int n=3;int a[n];int(*p)[n]=&a;if(size
 
 BOUNDARY_ORIGINALS = (
     ('generic-unmodeled-completed-scalar-continuation', 'struct S{int a[2];int b[3];};int main(void){return _Generic(&(struct S){.a[0]=1,2,{[2]=3}},struct S*:42,default:1);}', 'c11', 'nested initializer continuation type query'),
-    ('generic-unmodeled-array-element', 'int main(void){int a[1];return _Generic(a[0],int:42,default:1);}', 'c11', 'unsupported _Generic controlling expression type inference'),
-    ('generic-unmodeled-field-arithmetic', 'struct S{double d;};int main(void){struct S s;return _Generic(s.d+0,double:42,default:1);}', 'c11', 'unsupported _Generic controlling expression type inference'),
-    ('generic-unmodeled-field-conditional', 'struct S{double d;};int main(void){struct S s;return _Generic(1?s.d:0,double:42,default:1);}', 'c11', 'unsupported _Generic controlling expression type inference'),
     ('whole-vla-address-stride', 'int main(void){int n=3;int a[n];if((char*)(&a+1)-(char*)&a!=sizeof(a))return 1;return 42;}', 'c11', 'whole VLA object address requires variably modified pointer semantics'),
     ('pointer-to-vla', POINTER_TO_VLA_ORIGINAL, 'c11', "Not a constant expression: identifier 'n'"),
 )
@@ -586,12 +583,26 @@ def test_query_layout_gap_is_reported_before_module_mutation():
 
 @pytest.mark.parametrize('source', (
     'int main(void){int a[1];return _Generic(a[0],int:42,default:1);}',
+    'int main(void){int a[1];return _Generic(0[a],int:42,default:1);}',
+    'int main(void){int a[2][3];return _Generic(a[1],int*:42,default:1);}',
+    'int main(void){int a[2][3];return _Generic(&a[1],int(*)[3]:42,default:1);}',
     'struct S{double d;};int main(void){struct S s;return _Generic(s.d+0,double:42,default:1);}',
     'struct S{double d;};int main(void){struct S s;return _Generic(1?s.d:0,double:42,default:1);}',
+    'struct S{union{int a;unsigned short b;};};int main(void){struct S s;return _Generic(s.b,unsigned short:42,default:1);}',
+    'struct S{int a;};int main(void){const struct S s={1},*p=&s;return _Generic(&p->a,const int*:42,default:1);}',
+    'struct __attribute__((packed)) S{char c;long l;};int main(void){struct S s;return _Generic(s.l,long:42,default:1);}',
+    'int main(void){return _Generic(1<<1ul,int:42,default:1);}',
+    'int main(void){return _Generic(1+1.0L,long double:42,default:1);}',
 ))
-def test_unmodeled_generic_control_does_not_silently_select_default(source):
-    # Valid C with a currently unmodeled Generic expression-key shape: default
-    # is not permission to substitute a missing controlling type or operand.
+def test_generic_control_has_the_type_of_an_element_member_or_operator(source):
+    run = compile_and_run_owned_c(source)
+    assert run.returncode == 42, run.stderr
+
+
+def test_unmodeled_generic_control_does_not_silently_select_default():
+    # GCC and Clang do not agree on the type of a bit-field: default is not
+    # permission to substitute a missing controlling type or operand.
+    source = 'struct S{unsigned b:3;};int main(void){struct S s;return _Generic(s.b,unsigned:42,default:1);}'
     with pytest.raises(CodegenError, match='unsupported _Generic controlling expression type inference'):
         compile_unit(source, 'generic-unmodeled-control.c')
 

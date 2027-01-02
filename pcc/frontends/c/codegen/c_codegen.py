@@ -5002,18 +5002,19 @@ class CCodeGenerator(
                 raise
         current = self._infer_member_aggregate_type(node)
         for index in self._aggregate_field_path(current, node.field.name):
-            layout = getattr(current, "bitfield_layouts", {}).get(index)
-            if layout is None and getattr(current, "has_custom_layout", False):
-                layout = self._aggregate_layout_by_index(current, index)
-            if layout is not None and layout.is_bitfield:
-                current = self._bitfield_value_type(
-                    layout.bit_width, layout.semantic_ir_type, layout.is_unsigned)[0]
-            elif layout is not None:
-                current = layout.semantic_ir_type
-            else:
-                current = self._refine_member_ir_type(
-                    current, index, self._aggregate_member_ir_type(current, index))
+            layout, current = self._member_layout_and_type(current, index)
+        if layout is not None and layout.is_bitfield:
+            current = self._bitfield_value_type(layout.bit_width, current, layout.is_unsigned)[0]
         return self._integer_promotion_ir_type(current)
+
+    def _member_layout_and_type(self, aggregate, index):
+        """The explicit layout of a direct member, if it has one, and its declared IR type."""
+        layout = getattr(aggregate, "bitfield_layouts", {}).get(index)
+        if layout is None and getattr(aggregate, "has_custom_layout", False):
+            layout = self._aggregate_layout_by_index(aggregate, index)
+        if layout is not None:
+            return layout, layout.semantic_ir_type
+        return None, self._refine_member_ir_type(aggregate, index, self._aggregate_member_ir_type(aggregate, index))
 
     def _infer_member_aggregate_type(self, node):
         """The structure or union that a member access selects from."""
@@ -5453,7 +5454,7 @@ class CCodeGenerator(
             raise CodegenError("C complex types are not implemented for this generic type query")
 
         if "double" in lhs_names or "double" in rhs_names:
-            return ("base", (), ("double",))
+            return ("base", (), lhs_names if "long" in lhs_names else rhs_names if "long" in rhs_names else ("double",))
         if "float" in lhs_names or "float" in rhs_names:
             return ("base", (), ("float",))
 
@@ -5586,6 +5587,26 @@ class CCodeGenerator(
             return (key[0], (), *key[2:])
         return key
 
+    def _generic_pointee_key(self, key, value_context):
+        if not isinstance(key, tuple) or key[0] != "ptr":
+            return None
+        return self._generic_value_context_key(key[2]) if value_context else key[2]
+
+    def _generic_member_key(self, node, value_context):
+        """The type of a member, except for a bit-field, whose type has no one spelling."""
+        aggregate = self._infer_member_aggregate_type(node)
+        for index in self._aggregate_field_path(aggregate, node.field.name):
+            declared = self._aggregate_member_decl_type(aggregate, index)
+            layout, aggregate = self._member_layout_and_type(aggregate, index)
+            if layout is not None and layout.is_bitfield:
+                return None
+        object_key = self._generic_expr_type_key(node.name, value_context=False)
+        if node.type == "->":
+            object_key = self._generic_pointee_key(self._generic_value_context_key(object_key), False)
+        quals = object_key[1] if isinstance(object_key, tuple) and object_key[0] in ("struct", "union") else ()
+        return self._generic_type_key_from_type(declared, inherited_quals=quals,
+            strip_top_level_quals=value_context, decay_top_level=value_context)
+
     def _generic_expr_type_key(self, node, *, value_context=True):
         if node is None:
             return None
@@ -5650,6 +5671,15 @@ class CCodeGenerator(
         if isinstance(node, c_ast.Cast):
             return self._generic_type_key_from_type(node.to_type.type)
 
+        if isinstance(node, c_ast.ArrayRef):
+            array = self._generic_expr_type_key(node.name)
+            if not isinstance(array, tuple) or array[0] != "ptr":
+                array = self._generic_expr_type_key(node.subscript)
+            return self._generic_pointee_key(array, value_context)
+
+        if isinstance(node, c_ast.StructRef):
+            return self._generic_member_key(node, value_context)
+
         if isinstance(node, c_ast.UnaryOp):
             if node.op in ("__real__", "__imag__"):
                 key = self._generic_expr_type_key(node.expr, value_context=value_context)
@@ -5663,11 +5693,7 @@ class CCodeGenerator(
                 expr_key = self._generic_expr_type_key(node.expr, value_context=False)
                 return ("ptr", (), expr_key) if expr_key is not None else None
             if node.op == "*":
-                expr_key = self._generic_expr_type_key(node.expr)
-                if isinstance(expr_key, tuple) and expr_key[0] == "ptr":
-                    key = expr_key[2]
-                    return self._generic_value_context_key(key) if value_context else key
-                return None
+                return self._generic_pointee_key(self._generic_expr_type_key(node.expr), value_context)
             if node.op == "!":
                 return self._generic_type_key_from_type(
                     self._make_identifier_type(["int"])
@@ -5689,7 +5715,9 @@ class CCodeGenerator(
             rhs_key = self._generic_expr_type_key(node.right)
             if lhs_key is None or rhs_key is None:
                 return None
-            if node.op in ("+", "-", "*", "/", "%", "<<", ">>", "&", "|", "^"):
+            if node.op in ("<<", ">>"):
+                return self._generic_integer_promotion_key(lhs_key)
+            if node.op in ("+", "-", "*", "/", "%", "&", "|", "^"):
                 return self._generic_usual_arithmetic_conversion_key(lhs_key, rhs_key)
             return lhs_key
 
@@ -6068,19 +6096,39 @@ class CCodeGenerator(
             try:
                 current = self._infer_member_aggregate_type(node)
                 for index in self._aggregate_field_path(current, node.field.name):
-                    layout = getattr(current, "bitfield_layouts", {}).get(index)
-                    if layout is None and getattr(current, "has_custom_layout", False):
-                        layout = self._aggregate_layout_by_index(current, index)
-                    if layout is not None:
-                        if layout.is_bitfield and int32_t.width < layout.bit_width < layout.semantic_ir_type.width:
-                            return True
-                        current = layout.semantic_ir_type
-                    else:
-                        current = self._refine_member_ir_type(current, index,
-                            self._aggregate_member_ir_type(current, index))
+                    layout, current = self._member_layout_and_type(current, index)
+                    if layout is not None and layout.is_bitfield and int32_t.width < layout.bit_width < current.width:
+                        return True
             except (CodegenError, SemanticError):
                 pass
         return any(self._has_wide_bitfield_expression(child) for _name, child in node.children())
+
+    def _convert_to_common_arm_type(self, value, other):
+        """Give the chosen arm of a constant conditional the type both arms have in common.
+
+        The other arm is not evaluated, and only its type is read (C17 6.5.15p5)."""
+        try:
+            key = self._generic_expr_type_key(other)
+        except (CodegenError, SemanticError):
+            return value
+        if not self._generic_is_base_key(key) or "void" in key[2] or "_Complex" in key[2]:
+            return value
+        names = list(key[2])
+        other_type = self._integer_promotion_ir_type(self._get_ir_type(names))
+        value_is_float = self._is_floating_ir_type(value.type)
+        if value_is_float or self._is_floating_ir_type(other_type):
+            if not (value_is_float or isinstance(value.type, ir.IntType)):
+                return value
+            return self._implicit_convert(value, self._usual_arithmetic_conversion_ir_type(value.type, other_type))
+        if not isinstance(value.type, ir.IntType) or not isinstance(other_type, ir.IntType):
+            return value
+        value = self._integer_promotion(value)
+        other_is_unsigned = self._is_unsigned_type_names(names) and self._get_ir_type(names).width >= int32_t.width
+        decision = _decide_usual_integer_conversion(
+            self._integer_precision(value), self._is_unsigned_val(value), other_type.width, other_is_unsigned)
+        if decision.source == "lhs":
+            return value
+        return self._convert_int_value(value, other_type, result_unsigned=decision.is_unsigned)
 
     def codegen_TernaryOp(self, node):
         try:
@@ -6089,13 +6137,15 @@ class CCodeGenerator(
             cond_const = None
 
         if cond_const is not None and not self._has_wide_bitfield_expression(node):
-            if cond_const:
-                chosen = node.iftrue if node.iftrue is not None else node.cond
-            else:
-                chosen = node.iffalse
+            chosen, other = (node.iftrue if node.iftrue is not None else node.cond), node.iffalse
+            if not cond_const:
+                chosen, other = other, chosen
             result = self._codegen_value_context_operand(chosen)
             result_val, _ = result
             if result_val is not None:
+                converted = self._convert_to_common_arm_type(result_val, other)
+                if converted is not result_val:
+                    return converted, None
                 semantic_type = self._get_expr_ir_type(
                     chosen, getattr(result_val, "type", None)
                 )

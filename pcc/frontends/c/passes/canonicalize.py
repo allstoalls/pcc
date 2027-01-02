@@ -11,6 +11,10 @@ Combines in a single AST walk:
   8. Associativity Exploit    — (a+C1)+C2 → a+(C1+C2)
 
 Runs iteratively until fixpoint (like Graal).
+
+Types are not resolved yet, and C gives a result the common type of its
+operands: an unsigned `x * 0` is not the int 0, and -0.0 + 0 is not -0.0. An
+identity is used only where the operand's type shows that it keeps both.
 """
 
 from __future__ import annotations
@@ -22,16 +26,17 @@ from pcc.frontends.c.ast import c_ast
 from pcc.frontends.c.passes.ast_utils import ASTTransformer, has_type_sensitive_introspection, is_constant_float, get_safe_int_value, is_plain_decimal_int_constant, make_int_constant, make_float_constant, nodes_equal, is_side_effect_free
 from pcc.frontends.c.passes.base import ASTPass
 from pcc.frontends.c.passes.context import PassContext
+from pcc.frontends.c.passes.integer_types import LARGEST_INT, IntegerTypes
 
 
 _INT_OPS = {
     "+": operator.add,
     "-": operator.sub,
     "*": operator.mul,
-    "/": lambda a, b: int(a / b) if b != 0 else None,
+    "/": lambda a, b: a // b if b != 0 else None,
     "%": lambda a, b: a % b if b != 0 else None,
-    "<<": lambda a, b: a << b if 0 <= b < 64 else None,
-    ">>": lambda a, b: a >> b if 0 <= b < 64 else None,
+    "<<": lambda a, b: a << b if b < 32 else None,
+    ">>": lambda a, b: a >> b if b < 32 else None,
     "&": operator.and_,
     "|": operator.or_,
     "^": operator.xor,
@@ -59,6 +64,7 @@ class _Canonicalizer(ASTTransformer):
     def __init__(self, ctx: PassContext):
         self.ctx = ctx
         self.changed = False
+        self.types = IntegerTypes()
 
     def _mark(self, action, node):
         self.changed = True
@@ -66,6 +72,18 @@ class _Canonicalizer(ASTTransformer):
         loc = f"{coord}" if coord else "?"
         self.ctx.record("canonicalize", action, loc)
         self.ctx.bump(f"canonicalize.{action}")
+
+    def visit_FileAST(self, node):
+        self.types.enter_unit(node)
+        self._visit_children(node)
+        return node
+
+    def _is_integer(self, node) -> bool:
+        return self.types.of(node) is not None
+
+    def _vanishes(self, node) -> bool:
+        """Whether the int 0 may stand for an expression over `node` that is always zero."""
+        return self.types.of(node) == "int" and is_side_effect_free(node)
 
     def visit_FuncDef(self, node):
         if has_type_sensitive_introspection(node):
@@ -77,7 +95,9 @@ class _Canonicalizer(ASTTransformer):
             self.ctx.bump("canonicalize.skipped_functions")
             return node
 
+        self.types.enter_function(node)
         self._visit_children(node)
+        self.types.enter_function(None)
         return node
 
     def visit_StaticAssert(self, node):
@@ -99,8 +119,8 @@ class _Canonicalizer(ASTTransformer):
         result = fn(lv, rv)
         if result is None:
             return None
-        # Clamp to 64-bit signed range for sanity
-        if isinstance(result, int) and (result > 2**63 - 1 or result < -(2**63)):
+        # The result is an int too: `1 << 31` is negative, and a larger literal is a long.
+        if max(lv, rv, abs(result)) > LARGEST_INT:
             return None
         self._mark("const_fold", node)
         return make_int_constant(result, coord=node.coord)
@@ -138,10 +158,10 @@ class _Canonicalizer(ASTTransformer):
 
         # x + 0 → x, 0 + x → x
         if node.op == "+":
-            if rv == 0:
+            if rv == 0 and self._is_integer(node.left):
                 self._mark("alg_add_zero", node)
                 return node.left
-            if lv == 0:
+            if lv == 0 and self._is_integer(node.right):
                 self._mark("alg_add_zero", node)
                 return node.right
 
@@ -159,12 +179,12 @@ class _Canonicalizer(ASTTransformer):
                 self._mark("alg_mul_one", node)
                 return node.right
 
-        # x * 0 → 0, 0 * x → 0 (only if side-effect free)
+        # x * 0 → 0, 0 * x → 0
         if node.op == "*":
-            if rv == 0 and is_side_effect_free(node.left):
+            if rv == 0 and self._vanishes(node.left):
                 self._mark("alg_mul_zero", node)
                 return make_int_constant(0, node.coord)
-            if lv == 0 and is_side_effect_free(node.right):
+            if lv == 0 and self._vanishes(node.right):
                 self._mark("alg_mul_zero", node)
                 return make_int_constant(0, node.coord)
 
@@ -173,8 +193,8 @@ class _Canonicalizer(ASTTransformer):
             self._mark("alg_div_one", node)
             return node.left
 
-        # x % 1 → 0 (if side-effect free)
-        if node.op == "%" and rv == 1 and is_side_effect_free(node.left):
+        # x % 1 → 0
+        if node.op == "%" and rv == 1 and self._vanishes(node.left):
             self._mark("alg_mod_one", node)
             return make_int_constant(0, node.coord)
 
@@ -223,7 +243,7 @@ class _Canonicalizer(ASTTransformer):
         # `inf - inf`, which must evaluate to NaN instead of 0.
 
         # x ^ x → 0
-        if node.op == "^" and is_side_effect_free(node.left):
+        if node.op == "^" and self._vanishes(node.left):
             self._mark("identity_xor_self", node)
             return make_int_constant(0, node.coord)
 
@@ -250,10 +270,10 @@ class _Canonicalizer(ASTTransformer):
 
         # x & 0 → 0
         if node.op == "&":
-            if (rv == 0 and is_side_effect_free(node.left)):
+            if rv == 0 and self._vanishes(node.left):
                 self._mark("absorb_and_zero", node)
                 return make_int_constant(0, node.coord)
-            if (lv == 0 and is_side_effect_free(node.right)):
+            if lv == 0 and self._vanishes(node.right):
                 self._mark("absorb_and_zero", node)
                 return make_int_constant(0, node.coord)
 
@@ -300,13 +320,13 @@ class _Canonicalizer(ASTTransformer):
         if not isinstance(node.left, c_ast.BinaryOp) or node.left.op != node.op:
             return None
         inner_rv = get_safe_int_value(node.left.right)
-        if inner_rv is None:
+        if inner_rv is None or not self._is_integer(node.left.left):
             return None
         fn = _INT_OPS.get(node.op)
         if fn is None:
             return None
         combined = fn(inner_rv, rv)
-        if combined is None:
+        if combined is None or max(inner_rv, rv, combined) > LARGEST_INT:
             return None
         self._mark("associativity", node)
         return c_ast.BinaryOp(
@@ -380,6 +400,8 @@ class _Canonicalizer(ASTTransformer):
             and isinstance(node.iftrue, c_ast.Constant)
             and isinstance(node.iffalse, c_ast.Constant)
             and node.iftrue.type == node.iffalse.type
+            # A suffix or the size gives a number its type, which the node does not name.
+            and (node.iftrue.type in ("char", "string", "wstring") or self.types.common(node.iftrue, node.iffalse))
         ):
             if cv != 0:
                 self._mark("ternary_true", node)

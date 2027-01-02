@@ -14,6 +14,7 @@ from pcc.frontends.c.ast import c_ast
 from pcc.frontends.c.passes.ast_utils import ASTTransformer, collect_ids, contains_node_type, get_safe_int_value, has_type_sensitive_introspection, has_unstructured_control_flow, is_side_effect_free, make_int_constant
 from pcc.frontends.c.passes.base import ASTPass, FunctionAnalysisPass
 from pcc.frontends.c.passes.context import PassContext
+from pcc.frontends.c.passes.integer_types import LARGEST_INT, IntegerTypes
 
 
 class _CopyPropagator(ASTTransformer):
@@ -251,11 +252,14 @@ class _ExpressionReassociator(ASTTransformer):
     enabling subsequent constant folding.
 
     Example: (a + 1) + 2 → a + (1 + 2) → a + 3  (after const fold)
+
+    Only an expression whose every step is done in one integer type is changed.
     """
 
     def __init__(self, ctx: PassContext):
         self.ctx = ctx
         self.changed = False
+        self.types = IntegerTypes()
 
     _COMMUTATIVE_OPS = {"+", "*", "&", "|", "^"}
 
@@ -263,6 +267,11 @@ class _ExpressionReassociator(ASTTransformer):
         self.changed = True
         self.ctx.record("reassociate", action, "?")
         self.ctx.bump(f"reassociate.{action}")
+
+    def visit_FileAST(self, node):
+        self.types.enter_unit(node)
+        self._visit_children(node)
+        return node
 
     def visit_FuncDef(self, node):
         if has_type_sensitive_introspection(node):
@@ -276,7 +285,9 @@ class _ExpressionReassociator(ASTTransformer):
             self.ctx.bump("reassociate.skipped_functions")
             return node
 
+        self.types.enter_function(node)
         self._visit_children(node)
+        self.types.enter_function(None)
         return node
 
     def _rank(self, node) -> int:
@@ -352,7 +363,7 @@ class _ExpressionReassociator(ASTTransformer):
 
         original_operands: list = []
         self._flatten_operands(node, node.op, original_operands)
-        if len(original_operands) < 2:
+        if len(original_operands) < 2 or self.types.common(*original_operands) is None:
             return node
 
         constants = []
@@ -365,6 +376,8 @@ class _ExpressionReassociator(ASTTransformer):
                 non_constants.append(operand)
 
         combined_constant = self._combine_constants(node.op, constants)
+        if combined_constant is not None and combined_constant > LARGEST_INT:
+            return node
         if len(non_constants) > 1:
             non_constants = sorted(non_constants, key=self._rank, reverse=True)
 
@@ -372,7 +385,9 @@ class _ExpressionReassociator(ASTTransformer):
         if combined_constant is not None and not (
             rebuilt_operands and self._is_identity_constant(node.op, combined_constant)
         ):
-            rebuilt_operands.append(make_int_constant(combined_constant, coord=node.coord))
+            rebuilt_operands.append(
+                make_int_constant(combined_constant, coord=node.coord) if len(constants) > 1
+                else next(operand for operand in original_operands if get_safe_int_value(operand) is not None))
 
         if not rebuilt_operands:
             rebuilt_operands = [make_int_constant(combined_constant or 0, coord=node.coord)]
