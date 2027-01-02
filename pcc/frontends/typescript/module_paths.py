@@ -204,23 +204,39 @@ def _export_target(exports, key, condition):
         return None
     # Preserve the order of conditions. A declaration-only "types" branch
     # does not contain the implementation the program will execute.
-    while isinstance(exports, dict):
-        exports = next(
-            (
-                value
-                for name, value in exports.items()
-                if name in ("node", condition, "default")
-            ),
-            None,
-        )
+    found = _condition_target(exports, condition, key)
+    if found is None:
+        return None
+    target = found[2:].replace("*", star)
+    if not _valid_parts(target):
+        raise ProjectError("invalid package export target for " + key)
+    return target
+
+
+def _condition_target(exports, condition, key):
+    """The text that a target of a package stands for, or None, as PACKAGE_TARGET_RESOLVE of Node finds it."""
+    if isinstance(exports, dict):
+        for name, value in exports.items():
+            if name in ("node", condition, "default"):
+                found = _condition_target(value, condition, key)
+                # A condition whose targets all fail lets the next one try, but null ends the search.
+                if found is not None or value is None:
+                    return found
+        return None
+    if isinstance(exports, list):
+        # The first target that is valid counts, whether or not the file exists.
+        for value in exports:
+            if isinstance(value, str) and not value.startswith("./"):
+                continue
+            found = _condition_target(value, condition, key)
+            if found is not None:
+                return found
+        return None
     if exports is None:
         return None
     if not isinstance(exports, str) or not exports.startswith("./"):
         raise ProjectError("expected a relative package export target for " + key)
-    target = exports[2:].replace("*", star)
-    if not _valid_parts(target):
-        raise ProjectError("invalid package export target for " + key)
-    return target
+    return exports
 
 
 def _valid_parts(name):
@@ -282,7 +298,7 @@ def _node_names(path, implicit):
         yield os.path.join(path, "index.json")
 
 
-def _candidates(specifier, filename, options):
+def _candidates(specifier, filename, options, dynamic=False):
     directory = os.path.dirname(filename)
     if of_node(specifier):
         for name in (specifier, "node:" + specifier.removeprefix("node:")):
@@ -291,7 +307,7 @@ def _candidates(specifier, filename, options):
         return
     if _is_javascript(filename):
         # Node runs these files and knows no tsconfig.json.
-        implicit = not _node_esm(filename)
+        implicit = not _node_esm(filename) and not dynamic
         if specifier.startswith(("./", "../")) or specifier in (".", ".."):
             yield os.path.join(directory, specifier), implicit
         else:
@@ -326,13 +342,15 @@ def project_imports(entry):
         "node"     the default import is the value, as in a module that Node runs
         "default"  it is the property `default` of a value with a true `__esModule`, else the value
         "none"     it is the property `default` of any value
+
+    The function `dynamic` finds the file of an `import()`.
     """
     config = _nearest(os.path.dirname(os.path.abspath(entry)), "tsconfig.json")
     options = _options(config) if config else {}
 
-    def load(specifier, filename):
+    def load(specifier, filename, dynamic=False):
         for candidate, implicit in _candidates(
-            specifier, os.path.abspath(filename), options
+            specifier, os.path.abspath(filename), options, dynamic
         ):
             path = os.path.normpath(candidate)
             names = []
@@ -357,4 +375,5 @@ def project_imports(entry):
         return "default" if options.get("esModuleInterop", node) else "none"
 
     load.interop = interop
+    load.dynamic = lambda specifier, filename: load(specifier, filename, True)
     return load

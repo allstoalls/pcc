@@ -527,8 +527,6 @@ FILES = {
     ("import { missing } from './b.ts'; missing", None, 10),
     ("import { one } from './stars.ts'; one", None, 10),
     ("import { two } from './b.ts'; two = 3", "typescript.unsupported.import-assignment", 31),
-    ("import * as b from './b.ts'; console.log(b)", "typescript.unsupported.namespace-object", 8),
-    ("import * as b from './b.ts'; b.f()", "typescript.unsupported.namespace-object", 30),
     ("import { x } from 'other'; x", "typescript.unsupported.import", 10),
 ])
 @pytest.mark.parametrize("target", TARGETS)

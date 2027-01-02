@@ -1,0 +1,6 @@
+{"value":"first","writable":true,"enumerable":false,"configurable":true} {"value":1,"writable":true,"enumerable":false,"configurable":true}
+second true false
+true "" undefined
+{"value":"third","writable":true,"enumerable":true,"configurable":true} {"value":"Own","writable":true,"enumerable":true,"configurable":true} message,name
+{"value":[1,2],"writable":true,"enumerable":false,"configurable":true} true undefined
+<x> {"value":"<x>","writable":true,"enumerable":false,"configurable":true}

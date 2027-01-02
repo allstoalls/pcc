@@ -83,6 +83,8 @@ class ProgramTerms:
     def need(self, name):
         if name not in self.known:
             self.known.add(name)
+            if name in ("system_seal", "system_common"):
+                self.symbols.add(4)  # Namespaces have a `Symbol.toStringTag`.
             if name == "identity_counter":
                 self.library.append((name, Make(CELL, (Int(0),))))
             elif name == "random_state":

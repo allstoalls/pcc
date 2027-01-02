@@ -15,8 +15,8 @@ that occurs in the program, or a text. The value is a PROPERTY if it is an
 accessor or differs from its object in being enumerable or writable.
 
 Flags of an OBJECT or ARRAY: 1, its plain properties are not enumerable; 2, it takes no new ones; 4, it is
-frozen; 8, an arguments object. Flags of a PROPERTY: 1, not enumerable; 2, an accessor; 4, read-only; 8, not
-configurable.
+frozen; 8, an arguments object; 65536, the namespace of a module. Flags of a PROPERTY: 1, not enumerable; 2, an
+accessor; 4, read-only; 8, not configurable; 16, of a namespace: it looks writable, but only the module changes it.
 
 The object with the properties of a function holds the prototype that the program gave the function, if it did.
 """
@@ -385,7 +385,7 @@ function object_set(object, key, value, self) {
     return undefined
   }
   const inherited = inherited_property(object[0], key)
-  if (inherited !== undefined) if (inherited[2] & 6) return property_set(inherited, key, value, self)
+  if (inherited !== undefined) if (inherited[2] & 22) return property_set(inherited, key, value, self)
   if (object[4] & 2) not_extensible(key)
   if (key === $key("__proto__")) if (inherits_object(object)) return literal_prototype(self, value)
   insert(object, key, object[4] & 1 ? $make(PROPERTY, value, undefined, 0) : value)
@@ -407,6 +407,7 @@ function inherited_property(prototype, key) {
 
 function property_set(property, key, value, self) {
   const flags = property[2]
+  if (flags & 16) read_only(key, self)
   if (flags & 2) {
     const setter = property[1]
     if (setter === undefined)
@@ -429,6 +430,7 @@ function outline(value) {
   // An object in a message.
   if ($is(value, ARRAY)) return "[object Array]"
   if ($is(value, FUNCTION) || $is(value, CLASS)) return "[object Function]"
+  if ($is(value, OBJECT)) if (value[4] & 65536) return "[object Module]"
   return join4("#<", class_name(value), ">", "")
 }
 
@@ -615,7 +617,7 @@ function function_set(value, key, element) {
       const at = find(others[1], others[2] * 2, key)
       if (at >= 0) {
         const old = others[1][at]
-        if ($is(old, PROPERTY)) if (old[2] & 6) return property_set(old, key, element, value)
+        if ($is(old, PROPERTY)) if (old[2] & 22) return property_set(old, key, element, value)
       }
     }
     if (holder[5] === undefined) break

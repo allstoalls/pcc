@@ -108,8 +108,9 @@ A program does what the same text does as a module in Node.js 22, and `console.l
 - **Iteration**: `for`-`of`, patterns, spread and `yield*` over arrays, strings, `Map`, `Set`, generators and objects with
   `Symbol.iterator`. A loop or pattern that ends early calls `return` of its source.
 - **Enums**, constant ones too, whose values are constants or earlier members.
-- **Imports** of local source files, with `export *`, default exports, namespaces whose members are used by
-  name, and cycles. The nearest `tsconfig.json` supplies `baseUrl`, `paths`, local `extends`, `allowJs` and
+- **Imports** of local source files, with `export *`, default exports, namespaces, which are objects where a program
+  uses them as values, and cycles. `import()` gives a promise of the namespace; the module runs with the program, and
+  a module that nothing but `import()` reaches is refused unless it is one of Node's. The nearest `tsconfig.json` supplies `baseUrl`, `paths`, local `extends`, `allowJs` and
   module resolution settings. A `.js` import can resolve to a `.ts` file. Local `node_modules` packages can
   supply entry points through `main` and conditional `exports`. Declaration files never supply executable code.
 - **CommonJS**: a `.js` or `.cjs` file without imports and exports runs when `require` first asks for it, with
@@ -120,7 +121,8 @@ A program does what the same text does as a module in Node.js 22, and `console.l
 - **The modules of Node** are not part of this frontend. A project names their sources in `paths`, for example
   `"node:*": ["./library/*.ts"]`, which also serves `require("http")`. Such a module gives `require` the value of
   its export `"module.exports"`. If the project has a source for `node:globals`, that runs before all others, and what
-  it assigns to members of `globalThis`, for example `globalThis.setTimeout = ...`, every file sees by name.
+  it assigns to members of `globalThis`, for example `globalThis.setTimeout = ...`, every file sees by name. A source
+  for `node:globals/blob` supplies `Blob`, and is a part of the program only if something mentions that name.
 - **Symbols**: `Symbol()`, `Symbol.for`, `keyFor` and `description`, symbols as keys everywhere, and the symbols
   `iterator`, `hasInstance`, `toPrimitive` and `toStringTag` and `asyncIterator` with their effect.
 - **The standard library as values**: `Object`, `Promise`, `Math` and the others can be stored, passed, compared,
@@ -176,9 +178,9 @@ the last reference goes. Objects that refer to each other in a cycle are left to
 | `bigint`, `tagged-template` | The literals |
 | `decorator`, `accessor`, `using`, `namespace` | Decorators, `accessor` fields, `using`, namespaces with values |
 | `arguments`, `meta-property` | `arguments` without an enclosing binding, `new.target`, `import.meta` |
-| `import` | An import of a value that `load` does not find, a dynamic import, `export =` |
+| `import` | An import of a value that `load` does not find, `import()` of a module of the project that no import names, `export =` |
 | `node-module` | `require` of a module of Node that the project has no source for |
-| `import-assignment`, `namespace-object` | An assignment to an import, an imported namespace as a value |
+| `import-assignment`, `namespace-object` | An assignment to an import, `import *` from `pcc:system` as a value |
 | `global`, `builtin`, `builtin-method` | A name, a member or a method of the standard library that is not in `builtins.py` |
 | `enum-value` | A member of an enum whose value needs a computation |
 | `super`, `super-call` | Assignments to `super.x`; `super(...)` that is not a statement of its own in the constructor |

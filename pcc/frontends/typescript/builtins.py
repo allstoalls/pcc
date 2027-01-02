@@ -62,6 +62,7 @@ FUNCTIONS = {
     "Object.entries": ("object_entries", 1, None), "Object.getOwnPropertyNames": ("object_names", 1, None),
     "Object.assign": ("object_assign", PACKED, None), "Object.fromEntries": ("object_from_entries", 1, None),
     "Object.freeze": ("object_freeze", 1, None), "Object.isFrozen": ("object_is_frozen", 1, "boolean"),
+    "Object.seal": ("object_seal", 1, None), "Object.isSealed": ("object_is_sealed", 1, "boolean"),
     "Object.preventExtensions": ("object_prevent_extensions", 1, None),
     "Object.isExtensible": ("object_is_extensible", 1, "boolean"), "Object.create": ("object_create", 2, None),
     "Object.getPrototypeOf": ("object_get_prototype_of", 1, None), "Object.is": ("object_is", 2, "boolean"),
@@ -79,6 +80,8 @@ FUNCTIONS = {
     "console.warn": ("console_error", PACKED, "undefined"),
 }
 
+FUNCTIONS["pcc:system.seal"] = ("system_seal", 1, None)  # Only for the compiler, as the next one.
+FUNCTIONS["pcc:system.common"] = ("system_common", 2, None)
 FUNCTIONS["pcc:system.textOf"] = ("system_text", 2, "string")
 FUNCTIONS["pcc:system.argumentBytes"] = ("system_arguments", 0, None)
 FUNCTIONS["pcc:system.inspect"] = ("inspect_with", 2, "string")

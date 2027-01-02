@@ -4,6 +4,7 @@ from . import tree
 from .for_await import rewritten
 from .modules import DEFAULT, Start, note_exports
 from .names import ERASED, Scope, unsupported
+from .namespaces import space_source
 from .resolution_functions import FunctionResolver
 from .tree import Function, Name
 
@@ -55,6 +56,18 @@ class Resolver(FunctionResolver):
             position = self.file.node.position
             known[specifier] = self.declare(f"*{specifier}*", "const", position)
         return known[specifier]
+
+    def add_space(self, name, binding):
+        """The statements of a function that makes an object with all exports of the file."""
+        calls = {call: tree.GlobalName(self.file.node.position, "pcc:system." + call) for call in ("seal", "common")}
+        source = space_source(self.file, name, calls)
+        saved, self.file.shared = self.file.shared, True  # The object can exist before the file runs.
+        self.scope.names[name] = binding
+        kept = source[0].children[0].children[0]
+        kept = self.declare(kept.value, "var", kept.position, ready=True)
+        found = self.statements(source)
+        self.file.shared = saved
+        return found, [binding, kept]
 
     def module(self, node):
         """The statements of a file, as a Block."""
@@ -599,7 +612,7 @@ def resolve(node):
 
 def resolve_files(order):
     """(modules, Traits) of a whole program."""
-    resolvers = {file: Resolver(file) for file in order if not isinstance(file, Start)}
+    resolvers, blocks, made = {file: Resolver(file) for file in order if not isinstance(file, Start)}, {}, set()
     for file, resolver in resolvers.items():
         resolver.declare_module(file.node)
     modules, serial = [], 0
@@ -611,13 +624,30 @@ def resolve_files(order):
             continue
         resolver = resolvers[file]
         resolver.serial = serial
-        modules.append(resolver.module(file.node))
+        blocks[file] = resolver.module(file.node)
+        modules.append(blocks[file])
         serial = resolver.serial
+    for resolver in resolvers.values():
+        for binding, callee, call in resolver.space_calls:
+            if binding.kind not in ("function", "class") or binding.code is not None and binding.code.uses_this:
+                # The namespace is the value of `this`.
+                call.callee = tree.Property(call.position, resolver.expression(callee.children[0]), callee.children[1].value)
+    while missing := [(file, name) for file in resolvers for name in file.spaces if (file, name) not in made]:
+        for file, name in missing:
+            made.add((file, name))
+            resolver = resolvers[file]
+            resolver.serial = serial
+            statements, bindings = resolver.add_space(name, file.spaces[name])
+            serial = resolver.serial
+            blocks[file].statements.extend(statements)
+            blocks[file].bindings.extend(bindings)
+    for file, resolver in resolvers.items():
+        position = file.node.position
+        # The names of a namespace are those that the CommonJS file has when the import runs it.
+        blocks[file].statements[len(file.captures):len(file.captures)] = [
+            tree.Evaluate(position, tree.Call(position, resolver.use(source.space(name), position, called=True), []))
+            for source, name in file.stars_used]
     resolvers = list(resolvers.values())
-    for resolver in resolvers:
-        for binding, position in resolver.space_calls:
-            if binding.code is not None and binding.code.uses_this:
-                raise unsupported(position, "namespace-object", "a namespace as the value of 'this'")
     defined = set().union(*(resolver.defined for resolver in resolvers))
     closes = "return" in defined or any(resolver.suspends for resolver in resolvers)
     promises = any(resolver.promises for resolver in resolvers)

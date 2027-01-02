@@ -20,6 +20,29 @@ functions `pcc_units_*` of the runtime turn it into others. What follows `...` i
 """
 
 SOURCE = r'''
+function system_seal(self, object) {
+  // Turn an object with a getter for each export into the namespace of a module.
+  for (let i = 0; i < object[2]; i++) object[1][i * 2 + 1][2] = 26
+  insert(object, $symbol(4), $make(PROPERTY, "Module", undefined, 13))
+  object[4] = object[4] | 65538
+  return object
+}
+
+function system_common(self, value, names) {
+  // The namespace of a CommonJS file. Its default export is the value, the others are what the value has now.
+  const found = new_object(null)
+  for (let i = 0; i < names[1]; i++) {
+    const key = to_key(names[0][i])
+    let element = value
+    if (key !== $key("default"))
+      element = is_object(value) && own_property(value, key) !== MISSING ? get(value, key) : undefined
+    insert(found, key, $make(PROPERTY, element, undefined, 24))
+  }
+  insert(found, $symbol(4), $make(PROPERTY, "Module", undefined, 13))
+  found[4] = 65538
+  return found
+}
+
 function system_run_jobs(self) {
   return run_jobs()
 }

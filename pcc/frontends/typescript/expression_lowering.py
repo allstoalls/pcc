@@ -169,6 +169,8 @@ class ExpressionLowering(VariableLowering):
 
     def delete(self, node):
         target = node.operand
+        if isinstance(target, tree.Chain) and isinstance(target.expression, tree.Property):
+            return self.lower_chain(target, True)
         if not isinstance(target, tree.Property):
             raise unsupported(node.position, "delete", "'delete' of this expression")
         holder = self.atom(self.expression(target.object))

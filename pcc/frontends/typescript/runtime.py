@@ -25,27 +25,27 @@ ERROR = '''
 class Error {
   constructor(message, options) {
     $add_stack(this)
-    if (message !== undefined) Object.defineProperty(this, "message", { value: String(message), writable: true })
+    if (message !== undefined) Object.defineProperty(this, "message", { value: String(message), writable: true, configurable: true })
     if (options !== undefined && options !== null && "cause" in options)
-      Object.defineProperty(this, "cause", { value: options.cause, writable: true })
+      Object.defineProperty(this, "cause", { value: options.cause, writable: true, configurable: true })
   }
   static stackTraceLimit = 0
   static captureStackTrace(target, above) { $capture_stack(target) }
   toString() { return $error_text(this) }
   get message() { return "" }
-  set message(value) { Object.defineProperty(this, "message", { value, writable: true, enumerable: true }) }
+  set message(value) { Object.defineProperty(this, "message", { value, writable: true, enumerable: true, configurable: true }) }
   get name() { return "Error" }
-  set name(value) { Object.defineProperty(this, "name", { value, writable: true, enumerable: true }) }
+  set name(value) { Object.defineProperty(this, "name", { value, writable: true, enumerable: true, configurable: true }) }
 }
 '''
 AGGREGATE = '''
 class AggregateError extends Error {
   constructor(errors, message, options) {
     super(message, options)
-    Object.defineProperty(this, "errors", { value: [...errors], writable: true })
+    Object.defineProperty(this, "errors", { value: [...errors], writable: true, configurable: true })
   }
   get name() { return "AggregateError" }
-  set name(value) { Object.defineProperty(this, "name", { value, writable: true, enumerable: true }) }
+  set name(value) { Object.defineProperty(this, "name", { value, writable: true, enumerable: true, configurable: true }) }
 }
 '''
 # What `Error.prepareStackTrace` gets. Programs keep no list of their calls, so nothing is known about one.
@@ -74,7 +74,7 @@ class CallSite {
 DERIVED = '''
 class NAME extends Error {
   get name() { return "NAME" }
-  set name(value) { Object.defineProperty(this, "name", { value, writable: true, enumerable: true }) }
+  set name(value) { Object.defineProperty(this, "name", { value, writable: true, enumerable: true, configurable: true }) }
 }
 '''
 

@@ -50,7 +50,7 @@ const _body = function (exports, require, module, __filename, __dirname) {}
 '''
 
 
-def _nodes(root):
+def nodes(root):
     pending = [root]
     while pending:
         node = pending.pop()
@@ -60,7 +60,7 @@ def _nodes(root):
 
 def required(node):
     """The texts for which a file calls `require`, in the order of the source."""
-    found = [(child.position.line, child.position.column, text) for child in _nodes(node)
+    found = [(child.position.line, child.position.column, text) for child in nodes(node)
              if (text := required_name(child)) is not None]
     return list(dict.fromkeys(text for _, _, text in sorted(found)))
 
@@ -84,7 +84,7 @@ def wrap(node, filename):
     """(the module that holds the statements of a file, the parameter `require` in it)."""
     texts = {"FILE": filename, "DIRECTORY": os.path.dirname(filename)}
     module = parse_source(WRAPPER, filename)
-    for child in _nodes(module):
+    for child in nodes(module):
         if child.kind == "identifier" and child.value in texts:
             child.kind, child.value = "string", texts[child.value]
         elif child.kind == "identifier" and child.value.startswith("_") and not child.value.startswith("__"):
@@ -92,6 +92,6 @@ def wrap(node, filename):
     function = module.children[-1].children[0].children[-1]
     while function.kind != "function_expression":
         function = function.children[0]
-    parameter = next(child for child in _nodes(function) if child.kind == "identifier" and child.value == "require")
+    parameter = next(child for child in nodes(function) if child.kind == "identifier" and child.value == "require")
     function.children[-1] = Node("block", node.position, None, node.children)
     return module, parameter

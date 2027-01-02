@@ -306,7 +306,7 @@ function shown_tag(value, name) {
   // What `Symbol.toStringTag` adds to the name of the constructor.
   if (!$mentions(4)) return ""
   const text = get(value, $symbol(4))
-  if (!$is_text(text)) return ""
+  if (!$is_text(text) || $is(value, OBJECT) && value[4] & 65536) return ""
   if (text.length === 0 || text_equal(text, name) || shows(value, $symbol(4))) return ""
   return join4(" [", text, "]", "")
 }
@@ -331,7 +331,7 @@ function constructor_name(value) {
   if (found !== undefined) return found
   if (holder === OBJECT_PROTOTYPE) return "Object"
   if (value[0] !== null) unsupported("console-object: console.log of an object whose prototype has no constructor")
-  return "[Object: null prototype]"
+  return value[4] & 65536 ? "[Module: null prototype]" : "[Object: null prototype]"
 }
 
 function own_constructor(holder) {
@@ -410,8 +410,8 @@ function property_shown(c, key, entry, level) {
   let value = entry
   if ($is(entry, PROPERTY)) {
     if (entry[2] & 1 && !is_symbol(key)) name = join4("[", name, "]", "")
-    value = entry[0]
-    if (entry[2] & 2)
+    value = entry[2] & 16 ? property_get(entry, undefined) : entry[0]
+    if ((entry[2] & 18) === 2)
       return concat(name, value === undefined ? ": [Setter]" : entry[1] === undefined ? ": [Getter]" :
         ": [Getter/Setter]")
   }

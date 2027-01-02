@@ -8,6 +8,7 @@ whenever that function runs, and needs neither a cell nor a check.
 from ..source_tree import SourceError
 from . import tree
 from .modules import AMBIGUOUS, File, Required, missing_export
+from .namespaces import SPACE, STAR
 from .tree import UNDEFINED, Binding, Constant, Name
 
 SYSTEM = "pcc:system"  # The module for functions of the system. `runtime_system.py` describes it.
@@ -19,7 +20,6 @@ CONSTANTS = {"null": None, "true": True, "false": False}
 UNSUPPORTED = {
     "bigint": ("bigint", "bigint values"),
     "tagged_template": ("tagged-template", "tagged templates"),
-    "import_call": ("import", "a dynamic import"),
     "meta_property": ("meta-property", "'new.target' and 'import.meta'"),
 }
 
@@ -128,10 +128,12 @@ class NameResolver:
             if binding.origin[0] == SYSTEM:
                 return self.system_value(binding, node.position, assigned)
             binding = self.imported(binding)
+            if isinstance(binding, (Required, File)) and assigned:
+                raise unsupported(node.position, "import-assignment", "an assignment to an import")
             if isinstance(binding, Required):
-                if assigned:
-                    raise unsupported(node.position, "import-assignment", "an assignment to an import")
                 return self.required_value(binding, node.position, called)
+            if isinstance(binding, File):
+                return self.space_value(binding, node.position)
         return self.use(binding, node.position, called, assigned)
 
     def system_value(self, binding, position, assigned):
@@ -156,7 +158,7 @@ class NameResolver:
         if found.name == "=" or found.name == "default" and found.interop == "node":
             return value
         if found.name == "*":
-            raise unsupported(position, "namespace-object", "a namespace as a value")
+            return self.space_value(found, position)
         self.defined.add(found.name)
         part = tree.Property(position, value, found.name)
         if found.name == "default" and found.interop == "default":
@@ -164,6 +166,17 @@ class NameResolver:
             return tree.Conditional(position, marked, part, value)
         # The call of an import has no receiver.
         return tree.Sequence(position, [Constant(position, None), part]) if called else part
+
+    def space_value(self, found, position):
+        """The expression for the object with all exports of a File, or of the CommonJS file of a Required."""
+        if isinstance(found, File):
+            return tree.Call(position, self.use(found.space(SPACE), position, called=True), [])
+        if found.interop == "none":
+            return self.use(found.binding, position)
+        name = SPACE if found.interop == "node" else STAR
+        if found.binding is not None and (found.source, name) not in found.owner.stars_used:
+            found.owner.stars_used.append((found.source, name))
+        return tree.Call(position, self.use(found.source.space(name), position, called=True), [])
 
     def imported(self, binding):
         """The variable of another file that an import names."""
@@ -173,14 +186,13 @@ class NameResolver:
         found = self.file.follow(binding)
         if found is None or found is AMBIGUOUS:
             raise missing_export(binding.position, specifier, export)
-        if isinstance(found, File):
-            raise unsupported(binding.position, "namespace-object", "a namespace as a value")
         return found
 
     def namespace_member(self, node):
         """The variable that `space.name` stands for if `space` names all exports of a file, or None.
 
-        It is `undefined` for a name that the file does not export, and a Required for a CommonJS file.
+        It is `undefined` for a name that the file does not export, a Required for a CommonJS file, and a File
+        for a name that stands for another namespace.
         """
         first, key = node.children[0], node.children[1]
         binding = self.scope.find(first.value) if first.kind == "identifier" else None
@@ -188,14 +200,12 @@ class NameResolver:
             return None
         file = self.file.follow(binding)
         if isinstance(file, Required) and file.name == "*":
-            return Required(file.binding, key.value, file.interop)
+            return Required(file.binding, key.value, file.owner, file.source)
         if not isinstance(file, File):
             return None
         found = file.exported(key.value)
         if found is None or found is AMBIGUOUS:
             return UNDEFINED
-        if isinstance(found, File):
-            raise unsupported(key.position, "namespace-object", "a namespace as a value")
         return found
 
     def use(self, binding, position, called=False, assigned=False):

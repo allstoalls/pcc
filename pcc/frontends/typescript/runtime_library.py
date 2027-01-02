@@ -305,16 +305,36 @@ function object_prevent_extensions(self, value) {
   return limit_object(value, 2)
 }
 
-function no_member(object) {
-  // Whether an object has nothing but private entries.
-  for (let i = 0; i < object[2]; i++) if (is_name(object[1][i * 2]) || is_symbol(object[1][i * 2])) return 0
-  return 1
+function object_is_frozen(self, value) {
+  return is_limited(value, 12)
 }
 
-function object_is_frozen(self, value) {
-  if ($is(value, OBJECT)) return value[4] & 4 || value[4] & 2 && no_member(value) ? true : false
+function object_is_sealed(self, value) {
+  return is_limited(value, 8)
+}
+
+function is_limited(value, flags) {
+  // Whether an object takes no new properties and all that it has are fixed (8) and also read-only (12).
   if ($is(value, ARRAY)) return value[3] & 4 || value[3] & 2 && value[1] === 0 ? true : false
-  return is_object(value) ? false : true
+  if (!$is(value, OBJECT)) return is_object(value) ? false : true
+  if (value[4] & 4) return true
+  if (!(value[4] & 2)) return false
+  for (let i = 0; i < value[2]; i++) if (is_name(value[1][i * 2]) || is_symbol(value[1][i * 2])) {
+    const found = entry_flags(value, value[1][i * 2 + 1])
+    if ((found & (found & 2 && !(found & 16) ? 8 : flags)) !== (found & 2 && !(found & 16) ? 8 : flags)) return false
+  }
+  return true
+}
+
+function object_seal(self, value) {
+  if ($is(value, ARRAY)) if (value[1] > 0 || value[2] !== undefined) unsupported("builtin: Object.seal of an array")
+  limit_object(value, 2)
+  if ($is(value, OBJECT)) for (let i = 0; i < value[2]; i++) {
+    const entry = value[1][i * 2 + 1]
+    if ($is(entry, PROPERTY)) entry[2] = entry[2] | 8
+    else value[1][i * 2 + 1] = $make(PROPERTY, entry, undefined, value[4] & 1 | 8)
+  }
+  return value
 }
 
 function object_is_extensible(self, value) {
@@ -562,6 +582,11 @@ function define_described(target, key, descriptor) {
     type_error(concat("Invalid property descriptor. Cannot both specify accessors and a value or writable attribute, ",
       outline(descriptor)))
   const kind = accessor ? 2 : plain ? 0 : old & 2
+  if (entry !== MISSING && old & 16) {
+    if (accessor || describes(descriptor, $key("value")) && !same_value(get(descriptor, $key("value")), property_get(entry, target)))
+      type_error(concat("Cannot redefine property: ", key_name(key)))
+    return undefined
+  }
   const same = entry !== MISSING && kind === (old & 2)
   let flags = kind | described_flag(descriptor, $key("enumerable"), 1, old)
   flags = flags | described_flag(descriptor, $key("configurable"), 8, old)
@@ -619,7 +644,10 @@ function own_descriptor(value, key) {
     entry = get(value, key)
   }
   const found = new_object(OBJECT_PROTOTYPE)
-  if (flags & 2) {
+  if (flags & 16) {
+    define(found, $key("value"), property_get(entry, value))
+    define(found, $key("writable"), true)
+  } else if (flags & 2) {
     define(found, $key("get"), entry[0])
     define(found, $key("set"), entry[1])
   } else {

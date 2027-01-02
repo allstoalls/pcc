@@ -1,9 +1,12 @@
 """Remove the types and bind every name: expressions and the targets of assignments."""
+import os.path
+
 from ..source_tree import SourceError
 from . import tree
 from .commonjs import required_name
 from .module_paths import of_node
-from .modules import Required, is_global_object
+from .modules import DYNAMIC, File, Required, dynamic_name, is_global_object
+from .namespaces import REQUIRED, SPACE, import_source
 from .names import CONSTANTS, ERASED, UNSUPPORTED, NameResolver, number_text, unsupported
 from .tree import UNDEFINED, Binding, Constant, Name, Parameter
 
@@ -123,10 +126,16 @@ class ExpressionResolver(NameResolver):
     def on_unary(self, node):
         operand = node.children[0]
         if node.value == "delete":
-            target = self.expression(operand)
-            if isinstance(target, tree.Name):
+            while operand.kind in ERASED:
+                operand = operand.children[0]
+            if operand.kind == "identifier":
                 raise SourceError(node.position, "a variable cannot be deleted")
-            if isinstance(target, tree.Property) and isinstance(target.key, tree.PrivateName):
+            if operand.kind == "member" and self.namespace_member(operand) is not None:
+                target = tree.Property(node.position, self.expression(operand.children[0]), self.property_key(operand))
+            else:
+                target = self.expression(operand)
+            last = target.expression if isinstance(target, tree.Chain) else target
+            if isinstance(last, tree.Property) and isinstance(last.key, tree.PrivateName):
                 raise SourceError(node.position, "a private name cannot be deleted")
             return tree.Unary(node.position, "delete", target)
         return tree.Unary(node.position, node.value, self.expression(operand))
@@ -203,6 +212,8 @@ class ExpressionResolver(NameResolver):
             return Constant(node.position, UNDEFINED)
         if isinstance(binding, Required):
             return self.required_value(binding, node.position)
+        if isinstance(binding, File):
+            return self.space_value(binding, node.position)
         if binding is not None:
             return self.use(binding, node.position)
         if node.kind == "member" and is_global_object(first) and self.scope.find("globalThis") is None:
@@ -244,9 +255,13 @@ class ExpressionResolver(NameResolver):
             binding = self.namespace_member(callee) if callee.kind == "member" else None
             if isinstance(binding, Required):
                 function = self.required_value(binding, callee.position)
+            elif isinstance(binding, File):
+                function = self.space_value(binding, callee.position)
             elif binding is not None and binding is not UNDEFINED:
-                self.space_calls.append((binding, callee.position))
                 function = self.use(binding, callee.position, called=not optional)
+                found = tree.Call(node.position, function, self.items(arguments), optional)
+                self.space_calls.append((binding, callee, found))
+                return found
             else:
                 function = self.link(callee, links)
         else:
@@ -272,9 +287,36 @@ class ExpressionResolver(NameResolver):
         if file.require is not None:
             return self.load_call(file, node.position)
         found = file.exported("module.exports")
-        if not isinstance(found, Binding):
-            raise unsupported(node.position, "namespace-object", f"the module '{name}' as a value")
-        return self.use(found, node.position)
+        if isinstance(found, Binding):
+            return self.use(found, node.position)
+        name = REQUIRED if file.exported("default") is not None and file.exported("__esModule") is None else SPACE
+        return tree.Call(node.position, self.use(file.space(name), node.position, called=True), [])
+
+    def on_import_call(self, node):
+        if node.value is not None:
+            raise unsupported(node.position, "import", "'import.defer'")
+        first, *options = node.children[0].children
+        if options and options[0].kind != "object":
+            raise unsupported(node.position, "import", "a dynamic import with computed options")
+        name, found = dynamic_name(node), None
+        if name is not None:
+            source = self.file.links.get((DYNAMIC, name)) if self.file is not None else None
+            if source is None and of_node(name):
+                raise unsupported(node.position, "node-module", f"the module '{name}' of Node")
+            found = source if source is None or source.require is None else Required(None, "*", self.file, source)
+        self.promises = True
+        filename = self.file.filename if self.file is not None else node.position.filename
+        promise = tree.GlobalName(node.position, "Promise")
+        return self.expression(import_source(filename, os.path.dirname(filename), promise, found, first))
+
+    def on_bound(self, node):
+        """What the compiler put into the syntax: see `namespaces.py`."""
+        found = node.value
+        if isinstance(found, File) or isinstance(found, Required) and found.name == "*":
+            return self.space_value(found, node.position)
+        if isinstance(found, Required):
+            return self.required_value(found, node.position)
+        return self.use(found, node.position) if isinstance(found, Binding) else found
 
     def on_new(self, node):
         arguments = node.children[-1].children if node.children[-1].kind == "arguments" else []
@@ -298,7 +340,8 @@ class ExpressionResolver(NameResolver):
         if node.kind == "object":
             return self.object_target(node)
         if node.kind == "member" and self.namespace_member(node) is not None:
-            raise unsupported(node.position, "import-assignment", "an assignment to an import")
+            # The object refuses it when the program runs.
+            return tree.Property(node.position, self.expression(node.children[0]), self.property_key(node))
         found = self.expression(node)
         if isinstance(found, tree.GlobalName):
             self.note_defined(found.name)

@@ -18,7 +18,8 @@ class CallLowering(ExpressionLowering):
 
     # Optional chains.
 
-    def lower_chain(self, node):
+    def lower_chain(self, node, removed=False):
+        """The value of a chain. With `removed` it is that of `delete`, which removes the last member."""
         links, base = [], node.expression
         while isinstance(base, (tree.Property, tree.Call)):
             links.append(base)
@@ -30,16 +31,18 @@ class CallLowering(ExpressionLowering):
             start -= 1
         link = links[start]
         first = self.atom(self.expression(link.object if isinstance(link, tree.Property) else link.callee))
-        return self.links(links[start:], first, NOTHING)
+        return self.links(links[start:], first, NOTHING, removed)
 
-    def links(self, links, value, receiver):
+    def links(self, links, value, receiver, removed=False):
         """The rest of a chain from an evaluated value, which was read from `receiver`."""
         for index, link in enumerate(links):
             if link.optional:
                 rest = tree.Property(link.position, link.object, link.key) if isinstance(link, tree.Property) else \
                     tree.Call(link.position, link.callee, link.arguments)
-                return self.select(self.is_nullish(value), lambda: NOTHING,
-                                   lambda: self.links([rest, *links[index + 1:]], value, receiver))
+                return self.select(self.is_nullish(value), lambda: Value(Int(1), "condition") if removed else NOTHING,
+                                   lambda: self.links([rest, *links[index + 1:]], value, receiver, removed))
+            if removed and index == len(links) - 1:
+                return self.let(self.runtime("delete_property", value.term, self.property_key(link.key)), "condition")
             if isinstance(link, tree.Property):
                 key = None
                 if isinstance(link.key, tree.Expression):
