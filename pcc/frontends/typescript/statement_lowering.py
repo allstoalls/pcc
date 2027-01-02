@@ -296,7 +296,8 @@ class StatementLowering(CallLowering):
         return self.function_object(self.code(function), function)
 
     def function_object(self, code, function):
-        kind = ("GeneratorFunction" if function.generator else "AsyncFunction" if function.waits
+        kind = ("AsyncGeneratorFunction" if function.generator and function.waits
+                else "GeneratorFunction" if function.generator else "AsyncFunction" if function.waits
                 else "constructor" if function.constructs else "")
         info = self.program.info(function.name, function.expected, kind)
         return self.let(Make(FUNCTION, (code, Int(self.kind_of(function)), Int(info), UNDEFINED)))
@@ -315,15 +316,17 @@ class StatementLowering(CallLowering):
             self.start(binding, NOTHING)
         if before is not None:
             before()
-        if function.waits:
+        if function.waits and not function.generator:
             # Also an error of a parameter settles the promise.
             steps = Lambda((self.fresh("start"),), Steps(self.body_of(function), SUSPENDED, FINISHED), "steps")
             body = self.runtime("start_async", steps)
         elif function.generator:
+            if function.waits:
+                self.program.library_class("AsyncGenerator")  # The routines have to know of its `Symbol.toStringTag`.
             outer, self.block = self.block, Block()
             steps = Lambda((self.fresh("start"),), Steps(self.body_of(function), SUSPENDED, FINISHED), "steps")
             self.block = outer
-            self.block.last = self.runtime("new_generator", steps)
+            self.block.last = self.runtime("new_async_generator" if function.waits else "new_generator", steps)
             body = self.block.close()
         else:
             body = self.body_of(function)
@@ -345,13 +348,21 @@ class StatementLowering(CallLowering):
         value = NOTHING if node.value is None else self.plain(self.expression(node.value))
         if node.delegate:
             return self.delegate(value.term, self.describe(node.value))
-        sent = self.let(Suspend(value.term))
+        sent = self.let(Suspend(self.let(Make(TUPLE, (value.term,))).term if node.waits else value.term))
         self.follow(sent.term, THROWN, self.branch(lambda: self.throw(Field(sent.term, 0))))
-        self.follow(sent.term, RETURNED, self.branch(lambda: self.give_back(Value(Field(sent.term, 0)))))
+        self.follow(sent.term, RETURNED, self.branch(lambda: self.give_back(
+            self.wait(self.let(Field(sent.term, 0)).term) if node.waits else Value(Field(sent.term, 0)))))
         return sent
 
     def lower_await(self, node):
-        sent = self.let(Suspend(self.plain(self.expression(node.value)).term))
+        return self.wait(self.plain(self.expression(node.value)).term)
+
+    def lower_asyncsource(self, node):
+        value = self.plain(self.expression(node.value))
+        return self.let(self.runtime("async_open", value.term, text_of(self.describe(node.value))))
+
+    def wait(self, term):
+        sent = self.let(Suspend(term))
         self.follow(sent.term, THROWN, self.branch(lambda: self.throw(Field(sent.term, 0))))
         return sent
 

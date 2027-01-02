@@ -1,0 +1,71 @@
+0 1 a 2 3 b 4 5 - 6 7 x 8 9 y 10 11 - 12 13 a 14 15 end 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44
+got a
+got b
+closing
+closed
+Object [AsyncGenerator] {} [AsyncGeneratorFunction: count] { value: 0, done: false } { value: 1, done: false } { value: 'end', done: true } { value: undefined, done: true } { value: 5, done: true } true [object AsyncGenerator]
+0
+closing
+closed
+closing
+closed
+0
+closing
+closed
+Error: body
+closing
+closed
+gave r0
+closing
+closed
+2 0
+2 1
+closing
+closed
+1
+2
+3
+1 [ [ 2, 3 ] ]
+2
+0
+h
+é
+é
+closing
+closed
+[
+  { value: 0, done: false },
+  { value: 1, done: false },
+  { value: 'end', done: true },
+  { value: 'x', done: true },
+  { value: undefined, done: true }
+]
+{ value: 'v', done: true } { value: undefined, done: true }
+Error: t
+closing
+closed
+TypeError: mid
+{ value: undefined, done: true }
+1
+Error: no
+sync closed
+0
+1
+own closed
+own closed
+thrown
+TypeError: x is not async iterable
+TypeError: o is not async iterable
+TypeError: Cannot read properties of undefined (reading 'Symbol(Symbol.asyncIterator)')
+TypeError: Result of the Symbol.asyncIterator method is not an object
+TypeError: Iterator result 1 is not an object
+TypeError: Iterator result 2 is not an object
+TypeError: Method [AsyncGenerator].prototype.next called on incompatible receiver #<Object>
+10
+30
+a
+b
+closing
+closed
+[ 0, 1, 2 ]
+done

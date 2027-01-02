@@ -1,6 +1,7 @@
 """Remove the types and bind every name: statements, blocks and the module."""
 from ..source_tree import Node, SourceError
 from . import tree
+from .for_await import rewritten
 from .modules import DEFAULT, Start, note_exports
 from .names import ERASED, Scope, unsupported
 from .resolution_functions import FunctionResolver
@@ -407,12 +408,20 @@ class Resolver(FunctionResolver):
         for target in self.targets:
             target.returns = True  # The method `return` of the generator ends it here.
         value = self.expression(node.children[0]) if node.children else None
-        return tree.Yield(node.position, value, node.value == "*")
+        if not self.function.waits:
+            return tree.Yield(node.position, value, node.value == "*")
+        if node.value == "*":
+            raise unsupported(node.position, "async", "'yield*' in an async generator")
+        return tree.Yield(node.position, tree.Await(node.position, value or tree.Constant(node.position, tree.UNDEFINED)),
+                          waits=True)
 
     def on_await(self, node):
         if self.function is None:
             raise unsupported(node.position, "async", "'await' outside a function")
         return tree.Await(node.position, self.expression(node.children[0]))
+
+    def on_async_source(self, node):
+        return tree.AsyncSource(node.position, self.expression(node.children[0]))
 
     def on_identifier(self, node):
         found = super().on_identifier(node)
@@ -426,6 +435,8 @@ class Resolver(FunctionResolver):
         if self.function.constructor and value is not None and self.home.parent is not None:
             if not isinstance(value, tree.Constant) or value.value is not tree.UNDEFINED:
                 raise unsupported(node.position, "constructor-result", "a constructor that returns a value")
+        if value is not None and self.function.generator and self.function.waits:
+            value = tree.Await(node.position, value)
         return tree.Return(node.position, value)
 
     def do_throw(self, node):
@@ -497,7 +508,7 @@ class Resolver(FunctionResolver):
 
     def do_for(self, node, labels=()):
         first, test, update, body = node.children
-        loop = tree.Loop(node.position, labels)
+        loop = tree.Loop(node.position, node.value or labels)
         self.scope = Scope(self.scope, self.function)
         if first.kind == "variables":
             self.declare_block([first], False)
@@ -514,7 +525,10 @@ class Resolver(FunctionResolver):
 
     def do_for_of(self, node, labels=()):
         if node.value == "await":
-            raise unsupported(node.position, "async", "'for await'")
+            if self.function is None:
+                raise unsupported(node.position, "async", "'for await' outside a function")
+            self.suspends = True
+            return self.statement(rewritten(node, labels))
         first, source, body = node.children
         loop = tree.ForOf(node.position, labels, keys=node.kind == "for_in")
         self.scope = Scope(self.scope, self.function)

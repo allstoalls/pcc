@@ -222,10 +222,18 @@ class New(Expression):
 class Yield(Expression):
     value: object  # An expression or None.
     delegate: bool = False  # `yield*`
+    waits: bool = False  # In an async generator.
 
 
 @dataclass(eq=False)
 class Await(Expression):
+    value: object
+
+
+@dataclass(eq=False)
+class AsyncSource(Expression):
+    """What a `for await` goes through."""
+
     value: object
 
 

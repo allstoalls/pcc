@@ -25,6 +25,7 @@ with a type error compiles and runs. Use `pcc FILE.ts -o OUT` to load a local pr
 | `tree.py` | The program without types, with every name bound |
 | `names.py`, `resolution.py`, `resolution_functions.py`, `resolution_statements.py` | From the syntax tree to `tree.py` |
 | `blocks.py` | How values look in a running program, and blocks of terms |
+| `for_await.py` | `for await` in terms of other statements |
 | `variable_lowering.py`, `expression_lowering.py`, `call_lowering.py`, `statement_lowering.py`, `frame_lowering.py`, `class_lowering.py` | From `tree.py` to terms, one part of the language each |
 | `lowering.py` | The whole program, the tables of its names and `compile_source` |
 | `builtins.py` | The part of the standard library that programs can use |
@@ -108,7 +109,7 @@ A program does what the same text does as a module in Node.js 22, and `console.l
   its export `"module.exports"`. If the project has a source for `node:globals`, that runs before all others, and what
   it assigns to members of `globalThis`, for example `globalThis.setTimeout = ...`, every file sees by name.
 - **Symbols**: `Symbol()`, `Symbol.for`, `keyFor` and `description`, symbols as keys everywhere, and the symbols
-  `iterator`, `hasInstance`, `toPrimitive` and `toStringTag` with their effect. `asyncIterator` is only a key.
+  `iterator`, `hasInstance`, `toPrimitive` and `toStringTag` and `asyncIterator` with their effect.
 - **The standard library as values**: `Object`, `Promise`, `Math` and the others can be stored, passed, compared,
   called and constructed, and `constructor`, `prototype` and `Object.getPrototypeOf` lead to them. `Error` and `RegExp`
   work without `new`, also with `call`. A member that Node has and pcc lacks is refused when the program uses it, and
@@ -116,6 +117,8 @@ A program does what the same text does as a module in Node.js 22, and `console.l
 - **Typed arrays**: `ArrayBuffer`, `DataView` and the arrays of 8, 16 and 32-bit integers and of both kinds of
   floating-point numbers, with their methods. Classes can extend them. The arrays of 64-bit integers, which hold
   `bigint` values, and buffers that change their size are refused.
+- **Async iteration**: async generators with their queue of requests, and `for await` over async and ordinary
+  iterables.
 - **Weak collections**: `WeakMap` and `WeakSet`. Each entry is kept in its key, so it ends with the key. Keys are
   objects, arrays, functions and classes; a symbol, `Map`, `Set` or promise as a key is refused (`weak-key`).
 - **Dates**: the class `Date` in the time zone of the system. `Date.parse` reads the format of the specification and
@@ -149,7 +152,7 @@ the last reference goes. Objects that refer to each other in a cycle are left to
 
 | Code | Construct |
 | --- | --- |
-| `async` | Async generators, `for await`, `await` outside a function |
+| `async` | `yield*` in an async generator, `await` and `for await` outside a function |
 | `regular-expression` | The flag `v`. When the program runs, also `\p{...}` |
 | `bigint`, `tagged-template` | The literals |
 | `decorator`, `accessor`, `using`, `namespace` | Decorators, `accessor` fields, `using`, namespaces with values |

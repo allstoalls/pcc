@@ -121,8 +121,11 @@ function object_shown(c, value, level) {
   let base = ""
   let open = "{"
   let array = list ? value : undefined
-  const views = tag === OBJECT ? value[4] & 61440 : 0
-  if (views) {
+  const views = tag === OBJECT ? value[4] & 63488 : 0
+  if (views === 2048) {
+    open = "Object [AsyncGenerator] {"
+    if (places[1] === 0) return concat(open, "}")
+  } else if (views) {
     name = constructor_name(value)
     const view = value[1][1]
     if (views === 4096) {
