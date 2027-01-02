@@ -1,8 +1,11 @@
 """Host checks for C API benchmark inputs. No compiler or extension is invoked."""
 import ast
+from contextlib import nullcontext
 import hashlib
 import importlib
 import json
+import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -69,7 +72,7 @@ def test_changed_capi_producer_and_nonempty_output_are_rejected_before_build(tmp
     assert not (tmp_path / "out").exists()
 
 
-def test_feature_timing_requires_matching_separate_extension_receipts(tmp_path):
+def test_feature_timing_requires_matching_separate_extension_receipts(tmp_path, monkeypatch):
     case = capi.cases()["python.capi-matrix-slots"]
     sites = []
     for owner in ("CPython reference", "pcc0"):
@@ -87,7 +90,14 @@ def test_feature_timing_requires_matching_separate_extension_receipts(tmp_path):
     assert tuple(p.parent.parent for p in libraries) == tuple(sites)
     source = (tmp_path / "subject.py").read_text()
     ast.parse(source)
-    assert case.program in source and f"{case.module}.__file__ != sys.argv[3]" in source
+    assert case.program in source
+    # The runner reads names of cases behind the sizes, so the path must be gone by then.
+    for loaded, error in ((str(libraries[1]), None), ("another.so", "unexpected extension path")):
+        monkeypatch.setitem(sys.modules, case.module, SimpleNamespace(__file__=loaded, Matrix=object))
+        monkeypatch.setattr(sys, "argv", ["run.py", "64", "1", str(libraries[1])])
+        with pytest.raises(RuntimeError, match=error) if error else nullcontext():
+            exec(source, {})
+        assert sys.argv == ["run.py", "64", "1"]
     with pytest.raises(ValueError, match="unexpected CPython"):
         capi.measured_sources(case.feature, tmp_path, *reversed(sites))
     with pytest.raises(ValueError, match="sleeps"):

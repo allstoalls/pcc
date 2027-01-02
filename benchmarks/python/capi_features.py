@@ -415,8 +415,9 @@ def measured_sources(feature: str, directory: Path, reference: Path, owned: Path
     native = checked_library(case, owned, cpython=False)
     if baseline.samefile(native):
         raise ValueError("the two engines need separately built extensions")
+    # The runner takes the arguments that are left as the names of its cases.
     source = case.program + "\nimport sys\n"
-    source += f"if {case.module}.__file__ != sys.argv[3]:\n"
+    source += f"if {case.module}.__file__ != sys.argv.pop(3):\n"
     source += "    raise RuntimeError('unexpected extension path')\n"
     source += f"CASES = {{{feature!r}: (op, {case.expected_64})}}\n"
     (directory / "subject.py").write_text(source, encoding="utf-8")
