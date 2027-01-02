@@ -35,7 +35,8 @@ def text_hash(data):
 class ProgramTerms:
     """The definitions of one program: its own, and those of the runtime that it needs."""
 
-    def __init__(self, traits):
+    def __init__(self, traits, target):
+        self.target = target
         self.defined, self.catches, self.closes = traits.defined, traits.catches, traits.closes
         self.globals = traits.globals
         self.codes = {}        # Binding of a known function inside of another -> the term that names its code
@@ -83,6 +84,8 @@ class ProgramTerms:
             self.known.add(name)
             if name == "identity_counter":
                 self.library.append((name, Make(CELL, (Int(0),))))
+            elif name == "random_state":
+                self.library.append((name, Make(CELL, (Int(0),) * 4)))
             elif name == "global_object":
                 self.library.append((name, self.call("new_object", OBJECT_PROTOTYPE)))
             elif name == "symbol_registry":
@@ -184,7 +187,8 @@ class ProgramTerms:
             binding = next(binding for binding in module.bindings if binding.name == name)
             self.classes[name] = self.global_name(binding)
             self.library += self.definitions
-            self.library.append((None, self.call("mark_class", Global(self.classes[name]))))
+            self.library.append((None, self.call("mark_class", Global(self.classes[name]), Int(
+                {"Error": 1, "Date": 2}.get(name, 0)))))
             self.definitions = saved
         return self.classes[name]
 
@@ -362,10 +366,10 @@ class ModuleLowering(ClassLowering):
                 self.store(binding, self.function_object(code, function))
 
 
-def lower_source(text, filename, load=None):
+def lower_source(text, filename, load=None, target=""):
     """The Program of a source text."""
     modules, traits = resolve_files(load_files(text, filename, load))
-    program = ProgramTerms(traits)
+    program = ProgramTerms(traits, str(target))
     if traits.catches:
         program.need("uncaught")
     lowerings = [(ModuleLowering(program), module) for module in modules]
@@ -386,7 +390,7 @@ def compile_source(text, filename, target, load=None):
     """
     limit = sys.getrecursionlimit()
     try:
-        program = lower_source(text, filename, load)
+        program = lower_source(text, filename, load, target)
         # What follows an `await` or a `yield` is a function inside of what comes before it.
         sys.setrecursionlimit(max(limit, 30000))
         return compile_program(program, target, name=filename)

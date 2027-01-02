@@ -5,6 +5,7 @@
 under an observer that counts references, so it also shows that a program
 without reference cycles gives back every object.
 """
+import time
 from pathlib import Path
 
 import pytest
@@ -12,10 +13,10 @@ import pytest
 from pcc.frontends.source_tree import SourceError
 from pcc.frontends.typescript.lowering import compile_source
 from pcc.frontends.typescript.modules import read_import
-from tests.functional.execution import HOST, UNAVAILABLE, execute, programs
+from tests.functional.execution import HOST, NO_LIBRARY, UNAVAILABLE, execute, programs
 
 PROGRAMS = Path(__file__).with_name("programs")
-CYCLIC = ("constructor_links", "library_values")  # Their objects refer to each other, which counting alone does not free.
+CYCLIC = ("constructor_links", "errors_shown", "library_values")  # Their objects refer to each other, which counting alone does not free.
 TARGETS = ("arm64-apple-macosx", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu")
 native = pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
 
@@ -183,13 +184,45 @@ def test_a_broken_project_diagnoses_the_configuration(tmp_path):
 
 
 @native
-@pytest.mark.parametrize("name", programs(PROGRAMS, ".ts", "mathematics"))
-def test_a_program_prints_what_node_prints(tmp_path, name):
+@pytest.mark.parametrize("name", programs(PROGRAMS, ".ts", "mathematics", "dates"))
+def test_a_program_prints_what_node_prints(tmp_path, name, monkeypatch):
+    monkeypatch.setenv("TZ", "UTC")
     path = PROGRAMS / (name + ".ts")
     outcome = execute(compile_source(path.read_text(), str(path), HOST, read_import), tmp_path, 2)
     expected = (PROGRAMS / (name + ".expected")).read_text()
     assert (outcome.output, outcome.errors, outcome.status) == (expected * 2, "", 0)
     assert name in CYCLIC or outcome.growth == (0, 0)
+
+
+@native
+@pytest.mark.parametrize("zone, output", [
+    ("America/New_York", "300 240 2024-03-10T07:30:00.000Z 2024-11-03T05:30:00.000Z 2024-03-10T07:00:00.000Z\n"),
+    ("Asia/Kolkata", "-330 -330 2024-03-09T21:00:00.000Z 2024-11-02T20:00:00.000Z 2024-03-09T20:30:00.000Z\n"),
+])
+@pytest.mark.pcc_gate(unavailable=NO_LIBRARY)
+def test_local_times_follow_the_time_zone(tmp_path, monkeypatch, zone, output):
+    """New York has no 02:30 on the first of these days, and 01:30 twice on the second one."""
+    monkeypatch.setenv("TZ", zone)
+    outcome = run("""
+const winter = new Date(2024, 0, 1), summer = new Date(2024, 6, 1)
+console.log(winter.getTimezoneOffset(), summer.getTimezoneOffset(), new Date(2024, 2, 10, 2, 30).toISOString(),
+  new Date(2024, 10, 3, 1, 30).toISOString(), new Date("2024-03-10T02:00:00").toISOString())
+""", tmp_path)
+    assert (outcome.output, outcome.errors) == (output, "")
+
+
+@native
+@pytest.mark.pcc_gate(unavailable=NO_LIBRARY)
+def test_the_clock_and_random_numbers(tmp_path):
+    started = int(time.time() * 1000)
+    outcome = run("const start = " + str(started) + """
+const ages = [Date.now(), new Date().getTime()].map((now) => now - start)
+console.log(ages.every((age) => age >= 0 && age < 300000))
+const found = Array.from({ length: 2000 }, () => Math.random())
+console.log(found.every((x) => x >= 0 && x < 1), new Set(found).size > 1990,
+  Math.abs(found.reduce((a, b) => a + b, 0) / 2000 - 0.5) < 0.05)
+""", tmp_path)
+    assert (outcome.output, outcome.errors) == ("true\ntrue true true\n", "")
 
 
 @native
@@ -219,7 +252,8 @@ def test_an_uncaught_error_ends_the_program(tmp_path, source, message):
 @native
 @pytest.mark.parametrize("source, slug", [
     ("console.log([1].values())", "console-object"),
-    ("console.log(new Error('x').stack)", "error-stack"),
+    ("console.log([TypeError])", "console-object"),
+    ("const name = 'toLocale' + 'String'; (new Date(0) as any)[name]()", "builtin-method"),
     ("const name = 'loc' + 'aleCompare'; console.log('a'[name]('b'))", "builtin-method"),
     ("const math: any = Math, name = 'hy' + 'pot'; console.log(math[name])", "builtin"),
     ("const kind: any = Array; console.log(kind.fromAsync([]))", "builtin"),

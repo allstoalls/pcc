@@ -86,8 +86,9 @@ class ExpressionResolver(NameResolver):
             key = self.member_key(child.children[0])
             self.note_defined(key)
             if child.kind == "property":
-                if key == "__proto__":
-                    raise unsupported(child.position, "prototype", "'__proto__' in an object literal")
+                if key == "__proto__" and child.children[0].kind != "computed_name":
+                    members.append(tree.Member("prototype", key, self.expression(child.children[1])))
+                    continue
                 value = self.named(child.children[1], key)
                 members.append(tree.Member("field", key, value))
             elif child.kind == "shorthand":

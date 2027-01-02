@@ -374,6 +374,9 @@ class ExpressionLowering(VariableLowering):
             if member.kind == "spread":
                 self.do(self.runtime("assign_all", found, self.term(member.value)))
                 continue
+            if member.kind == "prototype":
+                self.do(self.runtime("literal_prototype", found, self.term(member.value)))
+                continue
             key = self.member_key(member.key)
             if member.kind in ("getter", "setter"):
                 self.accessor(found, member, key, Int(0))
@@ -418,6 +421,8 @@ class ExpressionLowering(VariableLowering):
             return self.runtime("get_private", holder, self.private(node.key))
         if node.key == "length":
             return self.runtime("get_length", holder)
+        if node.key == "__proto__":
+            return self.runtime("get_proto", holder)
         return self.runtime("get", holder, self.key(node.key))
 
     def check_method(self, node):

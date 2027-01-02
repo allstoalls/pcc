@@ -70,6 +70,7 @@ function to_text(value) {
 function to_primitive(value, text_first) {
   // `text_first` is 1 for a text, 0 for a number, 2 if either will do.
   if (!is_object(value)) return value
+  if (text_first === 2) if ($is(value, OBJECT)) if (value[4] & 128) return to_primitive(value, 1)
   if ($mentions(3)) {
     const method = get(value, $symbol(3))
     if (!is_nothing(method)) {

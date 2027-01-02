@@ -175,7 +175,10 @@ function object_get(object, key, self) {
     }
     if (holder[4] & 32) absent_static(holder, key)
     const above = holder[0]
-    if (!$is(above, OBJECT)) return above === null ? undefined : object_member(key)
+    if (!$is(above, OBJECT)) {
+      if (above !== null && key === $key("__proto__")) return object_get_prototype_of(undefined, self)
+      return above === null ? undefined : object_member(key)
+    }
     holder = above
   }
 }
@@ -374,7 +377,7 @@ function object_set(object, key, value, self) {
   const inherited = inherited_property(object[0], key)
   if (inherited !== undefined) if (inherited[2] & 6) return property_set(inherited, key, value, self)
   if (object[4] & 2) not_extensible(key)
-  if (key === $key("__proto__")) unsupported("prototype: an assignment to '__proto__'")
+  if (key === $key("__proto__")) if (inherits_object(object)) return literal_prototype(self, value)
   insert(object, key, object[4] & 1 ? $make(PROPERTY, value, undefined, 0) : value)
   return undefined
 }
@@ -420,14 +423,80 @@ function outline(value) {
 }
 
 function is_error(value) {
-  // The prototype of all errors has an accessor `stack`.
+  // The prototype of all errors has a mark.
   let holder = value
   while ($is(holder, OBJECT)) {
-    const stack = own_entry(holder, $key("stack"))
-    if ($is(stack, PROPERTY)) if (stack[2] & 2) return 1
+    if (holder[4] & 1024) return 1
     holder = holder[0]
   }
   return 0
+}
+
+function error_text(value) {
+  const name = get(value, $key("name"))
+  const message = get(value, $key("message"))
+  const first = name === undefined ? "Error" : to_text(name)
+  const last = message === undefined ? "" : to_text(message)
+  return first.length === 0 ? last : last.length === 0 ? first : join4(first, ": ", last, "")
+}
+
+function add_stack(target) {
+  // The property `stack`, whose text is formed when somebody reads it first. There are no lines for the calls.
+  const getter = $make(FUNCTION, $code((self) => stack_of(self)), 0, $info("", 0), undefined)
+  const setter = $make(FUNCTION, $code((self, value) => set_stack(self, value)), 1, $info("", 1), undefined)
+  return define(target, $key("stack"), $make(PROPERTY, getter, setter, 3))
+}
+
+function capture_stack(target) {
+  if (!is_object(target)) type_error("Invalid argument")
+  add_stack(target)
+  return undefined
+}
+
+function set_stack(object, value) {
+  return define(object, $key("stack"), $make(PROPERTY, value, undefined, 1))
+}
+
+function stack_of(error) {
+  if ($defines("prepareStackTrace")) {
+    const kind = $error("Error")
+    const prepare = get(kind, $key("prepareStackTrace"))
+    if ($is(prepare, FUNCTION)) {
+      set_stack(error, undefined)
+      const sites = new_list()
+      const count = to_integer(get(kind, $key("stackTraceLimit")))
+      for (let i = 0; i < count; i++) append(sites, construct0($error("CallSite")))
+      const made = call2(prepare, kind, error, sites)
+      set_stack(error, made)
+      return made
+    }
+  }
+  const text = error_text(error)
+  set_stack(error, text)
+  return text
+}
+
+function get_proto(value) {
+  // The property `__proto__`, which is the prototype unless the program made an ordinary one.
+  const key = $key("__proto__")
+  if (value === undefined || value === null) return get(value, key)
+  let holder = value
+  while ($is(holder, OBJECT)) {
+    if (own_entry(holder, key) !== MISSING) return get(value, key)
+    holder = holder[0]
+  }
+  return holder === null ? undefined : object_get_prototype_of(undefined, value)
+}
+
+function literal_prototype(object, prototype) {
+  if (prototype !== null && !is_object(prototype)) return undefined
+  return object_set_prototype_of(undefined, object, prototype)
+}
+
+function inherits_object(value) {
+  let holder = value
+  while ($is(holder, OBJECT)) holder = holder[0]
+  return holder !== null
 }
 
 function class_name(value) {
@@ -519,6 +588,7 @@ function properties_of(value) {
 
 function function_set(value, key, element) {
   if (key === $key("name") || key === $key("length")) read_only(key, value)
+  if (key === $key("__proto__")) return literal_prototype(value, element)
   if (key === $key("prototype")) {
     if ($is(value, CLASS)) read_only(key, value)
     function_prototype(value)

@@ -45,6 +45,9 @@ FUNCTIONS = {
     "String.fromCodePoint": ("text_from_code_points", PACKED, "string"),
     "Array.isArray": ("array_is_array", 1, "boolean"), "Array.from": ("array_from", 3, None),
     "Array.of": ("array_from_values", PACKED, None),
+    "encodeURIComponent": ("encode_uri_component", 1, "string"), "encodeURI": ("encode_uri", 1, "string"),
+    "decodeURIComponent": ("decode_uri_component", 1, "string"), "decodeURI": ("decode_uri", 1, "string"),
+    "Math.random": ("math_random", 0, "number"),
     "Math.floor": ("math_floor", 1, "number"), "Math.ceil": ("math_ceil", 1, "number"),
     "Math.trunc": ("math_trunc", 1, "number"), "Math.round": ("math_round", 1, "number"),
     "Math.abs": ("math_abs", 1, "number"), "Math.sign": ("math_sign", 1, "number"),
@@ -175,7 +178,7 @@ MISSING_MEMBERS = frozenset(name for kind, names in STANDARD_MEMBERS.items() for
     name for members in MEMBERS.values() for name in members) - {"constructor", "prototype", "size", "return", "description"}
 
 CLASSES = ("Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "EvalError", "URIError", "AggregateError",
-           "RegExp")
+           "RegExp", "Date")
 CONSTRUCTORS = {"Array": "new_array_object", "Map": "new_map", "Set": "new_set", "Promise": "new_promise_object"}
 INSTANCES = {"Array": "is_array_object", "Map": "is_map", "Set": "is_set", "Object": "has_object_prototype",
              "Function": "is_function_object", "Promise": "is_promise"}
@@ -214,7 +217,7 @@ STANDARD_NAMES = frozenset(name for table in (STANDARD_MEMBERS, STATIC_MEMBERS) 
 TAGS = {"Math": "Math", "JSON": "JSON", "Reflect": "Reflect", "console": "console", "Promise.prototype": "Promise",
         "Map.prototype": "Map", "Set.prototype": "Set", "Symbol.prototype": "Symbol"}
 # The members of classes that are written in TypeScript.
-CLASS_MEMBERS = {"Error": ("captureStackTrace", "stackTraceLimit", "prepareStackTrace")}
+CLASS_MEMBERS = {"Error": ("captureStackTrace", "stackTraceLimit", "prepareStackTrace"), "Date": ("now", "parse", "UTC")}
 # Objects that are no functions, and functions. A program can use them as values.
 OBJECTS = ("Math", "JSON", "console", "Reflect")
 VALUE_FUNCTIONS = ("Object", "Array", "String", "Number", "Boolean", "Function", "Symbol", "Promise", "Map", "Set")
@@ -232,7 +235,8 @@ URLSearchParams Uint16Array Uint32Array Uint8Array Uint8ClampedArray WeakMap Wea
 WritableStream atob btoa clearImmediate clearInterval clearTimeout crypto decodeURI decodeURIComponent encodeURI
 encodeURIComponent escape eval fetch global navigator performance process queueMicrotask setImmediate setInterval
 setTimeout structuredClone unescape""".split())
-KNOWN = NAMESPACES + CLASSES + ("parseInt", "parseFloat", "isNaN", "isFinite", "NaN", "Infinity")
+KNOWN = NAMESPACES + CLASSES + ("parseInt", "parseFloat", "isNaN", "isFinite", "encodeURIComponent",
+                              "encodeURI", "decodeURIComponent", "decodeURI", "NaN", "Infinity")
 
 
 def function(path):

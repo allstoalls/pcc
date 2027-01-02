@@ -113,6 +113,9 @@ A program does what the same text does as a module in Node.js 22, and `console.l
   called and constructed, and `constructor`, `prototype` and `Object.getPrototypeOf` lead to them. `Error` and `RegExp`
   work without `new`, also with `call`. A member that Node has and pcc lacks is refused when the program uses it, and
   so are a change of a member, a new member of a prototype, and a list of their names.
+- **Dates**: the class `Date` in the time zone of the system. `Date.parse` reads the format of the specification and
+  the other texts that V8 reads. The name of a time zone other than UTC and the forms of a locale are refused. The
+  clock, the time zone and the seed of `Math.random` come from the C library.
 - **The global object**: `globalThis` as a value, names that the program gives it, and `ReferenceError` for names that
   nobody has. A name that Node defines and nobody supplies is refused, so it never looks `undefined`.
 - **Regular expressions** with the flags `d`, `g`, `i`, `m`, `s`, `u` and `y`: groups with and without names, back
@@ -120,10 +123,12 @@ A program does what the same text does as a module in Node.js 22, and `console.l
   `exec`, `test`, `match`, `matchAll`, `replace`, `replaceAll`, `search` and `split` use them. A pattern is compiled
   once, and a match needs no recursion.
 - **Errors**: those of the language have the class and, with rare exceptions, the message of V8. An error that
-  nothing catches prints `Uncaught` and its text to standard error, and the exit status is 1.
+  nothing catches prints `Uncaught` and its text to standard error, and the exit status is 1. The `stack` of an error
+  is its text without lines for the calls, as in Node.js with `--stack-trace-limit=0`. `Error.prepareStackTrace` gets
+  as many calls as `Error.stackTraceLimit` says, and nothing is known about them.
 
 Of the standard library, `builtins.py` is the exact list: most methods of arrays and strings, `Map`, `Set`,
-`Math` without `random` and `hypot`, `JSON`, `Number`, `Object`, the error classes, `Symbol.iterator`,
+`Math` without `hypot`, `JSON`, `Number`, `Object`, the error classes, `Symbol.iterator`,
 most of `Reflect`, `parseInt`, `parseFloat`, and `console.log` with its relatives.
 
 `yield*` over an object of the program gives a new result object for each value, and not the object that `next` of
@@ -151,7 +156,6 @@ the last reference goes. Objects that refer to each other in a cycle are left to
 | `enum-value` | A member of an enum whose value needs a computation |
 | `super`, `super-call` | Assignments to `super.x`; `super(...)` that is not a statement of its own in the constructor |
 | `constructor-result`, `class-assignment`, `static-name` | A constructor of a class with `extends` that returns a value, an assignment to the name of a class, a static method `name` |
-| `prototype` | `__proto__` in a literal |
 | `parameter-scope`, `switch-scope`, `function-scope`, `delete` | Rare forms whose scope or effect differs from the plain ones |
 | `nesting-depth` | A program nested more deeply than the Python stack allows |
 
@@ -159,7 +163,7 @@ Some constructs show only when they run. They stop the program with status 1 and
 no `catch` sees them:
 
 - `number-format`: a fraction in another radix than 10.
-- `error-stack`: the `stack` of an error, also through `console.log` of the error.
+- `time-zone`: the name of the local time zone in the text of a date, unless it is UTC.
 - `function-text`, `function-constructor`: the text of a function, and `new` with the result of `bind`.
 - `letter-case`: the upper or lower case of a letter beyond ASCII, also for the flag `i`. `console-width`: a table of unusual characters.
 - `console-object`, `console-format`, `json-cycle`, `json-replacer`, `json-reviver`, `iterator-return`,

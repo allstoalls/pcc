@@ -484,7 +484,7 @@ function symbol_value_of(self) {
 }
 
 function mark(object, flag) {
-  // 8 for the arguments of a function, 16 for a regular expression.
+  // 8 for the arguments of a function, 16 for a regular expression, 128 for a date.
   object[4] = object[4] | flag
   return undefined
 }
@@ -698,6 +698,7 @@ function object_to_text(self) {
   }
   if (tag === OBJECT && self[4] & 8) return "[object Arguments]"
   if (tag === OBJECT && self[4] & 16) return "[object RegExp]"
+  if (tag === OBJECT && self[4] & 128) return "[object Date]"
   if (tag === CLASS) return "[object Function]"
   if (tag === FUNCTION) return join4("[object ", $is_integer(self[2]) ? function_kind(self[2] / 256) : "Function", "]", "")
   if (is_symbol(self)) return "[object Symbol]"

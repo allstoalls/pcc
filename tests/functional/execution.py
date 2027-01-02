@@ -37,8 +37,11 @@ def programs(directory, suffix, *calling):
 
 
 def math_imports(module):
+    """The functions of the C library that a program calls: those for numbers, and on macOS all others too."""
+    from pcc.backend.darwin_c_library import DARWIN_C_LIBRARY
     return tuple(sorted(
-        item.name for item in module.functions if item.is_declaration and item.name in LIBRARY
+        item.name for item in module.functions if item.is_declaration and (
+            item.name in LIBRARY or HOST == DARWIN and "_" + item.name in DARWIN_C_LIBRARY)
     ))
 
 

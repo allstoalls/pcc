@@ -1,0 +1,68 @@
+"Error: b"
+P0 P0
+"Error: now"
+[Error: b]
+[ [Error: b] ] { x: [Error: b] }
+"Error: b" Error: b
+[My: m]
+[ [My: m] ] { x: [My: m] }
+"My: m" My: m
+[Your [YourError]: y]
+[ [Your [YourError]: y] ] { x: [Your [YourError]: y] }
+"YourError: y" YourError: y
+[TheirError [TypeError]: t]
+[ [TheirError [TypeError]: t] ] { x: [TheirError [TypeError]: t] }
+"TypeError: t" TypeError: t
+[TheirError [TypeError]]
+[ [TheirError [TypeError]] ] { x: [TheirError [TypeError]] }
+"TypeError" TypeError
+[Old [OldError]: o]
+[ [Old [OldError]: o] ] { x: [Old [OldError]: o] }
+"OldError: o" OldError: o
+[Error: c] { code: 'E', n: [ 1 ] }
+[ [Error: c] { code: 'E', n: [ 1 ] } ] { x: [Error: c] { code: 'E', n: [ 1 ] } }
+"Error: c" Error: c
+[Other: q]
+[ [Other: q] ] { x: [Other: q] }
+"Other: q" Other: q
+[Error]
+[ [Error] ] { x: [Error] }
+"Error" Error
+[Error: two
+lines]
+[
+  [Error: two
+  lines]
+] {
+  x: [Error: two
+  lines]
+}
+"Error: two\nlines" Error: two
+lines
+[Error: w] { [cause]: [Error: in] }
+[ [Error: w] { [cause]: [Error: in] } ] { x: [Error: w] { [cause]: [Error: in] } }
+"Error: w" Error: w
+[AggregateError: ag] { [errors]: [ [Error: i] ] }
+[ [AggregateError: ag] { [errors]: [ [Error: i] ] } ] { x: [AggregateError: ag] { [errors]: [ [Error: i] ] } }
+"AggregateError: ag" AggregateError: ag
+[Error]
+[ [Error] ] { x: [Error] }
+undefined Error
+[Error: gone]
+[text] []
+[Error: gone] undefined
+Error: t %s [My: x]
+[Error: fmt] 1
+[object Error] N: M
+true number
+a%20b%26c%2F%C3%A9%E2%82%AC%F0%9F%98%80~*'() http://x/a%20b?q=%C3%A9#h%5B%5D a bé😀 A%2F%3fé
+URIError: URI malformed true
+URIError: URI malformed true
+URIError: URI malformed true
+URIError: URI malformed true
+URIError: URI malformed true
+URIError: URI malformed true
+URIError: URI malformed
+{ own: 2 } 1 { inherited: 1 } null undefined [Object: null prototype] { a: 1 } { inherited: 1 } [ 'own' ] true
+3 undefined true
+[Object: null prototype] { a: 1, ['__proto__']: 5 }

@@ -10,6 +10,7 @@ no `this`, and is called with exactly its parameters.
 from pcc.ir.functional import (
     Call, Field, Float, Global, Int, Lambda, Let, Make, Primitive, Raise, Special, Stop, Switch, Text, Try, Var,
 )
+from pcc.ir.functional.memory import c_function
 from pcc.ir.functional.primitives import CONDITIONS, OPERATIONS
 
 from . import blocks, tree
@@ -223,6 +224,18 @@ class RuntimeLowering(FrameLowering):
     def special_closes(self, arguments):
         """Whether a source of values can have a method `return` that a loop must call."""
         return Value(Int(1 if self.program.closes else 0))
+
+    def special_defines(self, arguments):
+        """Whether the program gives any object a property with this name."""
+        return Value(Int(1 if arguments[0].value in self.program.defined else 0))
+
+    def special_c(self, arguments):
+        """`$c(name, parameters, result, ...)`: call a function of the C library."""
+        name, parameters, result = (item.value for item in arguments[:3])
+        if any(system in self.program.target for system in ("windows", "wasm")):
+            raise unsupported(arguments[0].position, "system", f"'{name}' of the C library on this system")
+        kinds = tuple(parameters.split(",")) if parameters else ()
+        return self.let(primitive(c_function(name, kinds, result or None), *self.atoms(arguments[3:])))
 
     def special_step(self, arguments):
         """`$step(generator, code, sent)`: run the code of a generator, which an error ends."""

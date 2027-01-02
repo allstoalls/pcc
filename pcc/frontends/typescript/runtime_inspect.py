@@ -68,15 +68,15 @@ function formatted(unit, value) {
   if (unit === 106) return to_text(json_stringify(undefined, value, undefined, undefined))
   if (unit !== 115) unsupported("console-format: the format %o in console.log")
   if ($is_text(value)) return value
-  if ($is(value, OBJECT)) if (find_property(value, $key("toString"))) return to_text(value)
+  if ($is(value, OBJECT)) if (own_text(value)) return to_text(value)
   return is_function_object(value) ? to_text(value) : inspect(value, 0)
 }
 
-function find_property(value, key) {
-  // Whether an object of the program or one of its prototypes has the property.
+function own_text(value) {
+  // Whether the program itself says what the text of an object is.
   let holder = value
   while ($is(holder, OBJECT)) {
-    if (own_entry(holder, key) !== MISSING) return 1
+    if (own_entry(holder, $key("toString")) !== MISSING) return !(holder[4] & 1024)
     holder = holder[0]
   }
   return 0
@@ -136,6 +136,16 @@ function object_shown(c, value, level) {
     base = to_text(call0(get(value, $key("toString")), value))
     if (!text_equal(name, "RegExp")) base = join4(name, " ", base, "")
     if (places[1] === 0) return base
+  } else if (tag === OBJECT && value[4] & 128) {
+    name = constructor_name(value)
+    const wrong = same_value(call0(get(value, $key("getTime")), value), NAN)
+    base = to_text(call0(get(value, wrong ? $key("toString") : $key("toISOString")), value))
+    if (!text_equal(name, "Date")) base = join4(name, " ", base, "")
+    if (places[1] === 0) return base
+  } else if (tag === OBJECT && is_error(value)) {
+    name = constructor_name(value)
+    base = error_shown(c, value, concat(name, shown_tag(value, name)), places)
+    if (places[1] === 0) return base
   } else if (tag === OBJECT) {
     name = constructor_name(value)
     const tagged = shown_tag(value, name)
@@ -172,6 +182,58 @@ function object_shown(c, value, level) {
   return joined_parts(c, parts, base, open, list ? value : undefined, level + 1)
 }
 
+function error_shown(c, value, name, places) {
+  // An error without its properties. Those that its text contains are taken out of the list.
+  const stack = get(value, $key("stack"))
+  if (!$is_text(stack) && truthy(stack)) unsupported("console-object: console.log of an error whose stack is no string")
+  const header = $is_text(stack) && stack.length > 0 ? stack : error_text(value)
+  const message = get(value, $key("message"))
+  const given = get(value, $key("name"))
+  const all = places[1]
+  places[1] = 0
+  for (let i = 0; i < all; i++) {
+    const at = places[0][i]
+    const key = value[1][at]
+    if (i >= places[1]) places[0][i] = HOLE
+    if (key === $key("stack") || key === $key("message") && is_inside(header, message) ||
+      key === $key("name") && is_inside(header, given)) continue
+    places[0][places[1]] = at
+    places[1] = places[1] + 1
+  }
+  show_hidden(value, $key("cause"), places)
+  const errors = own_entry(value, $key("errors"))
+  if ($is(errors, PROPERTY)) if ($is(errors[0], ARRAY)) show_hidden(value, $key("errors"), places)
+  const kind = is_nothing(given) ? "Error" : given
+  if (!$is_text(kind)) unsupported("console-object: console.log of an error whose name is no string")
+  let text = header
+  const size = kind.length
+  if (is_error_name(kind) && text_equal_at(header, 0, kind, size))
+    if (header.length === size || unit_at(header, size / 2) === 58 || unit_at(header, size / 2) === 10) {
+      const rest = slice_text(header, size / 2, header.length / 2)
+      if (text_find(name, kind, 0) >= 0) text = concat(name, rest)
+      else text = join4(name, " [", kind, concat("]", rest))
+    }
+  const found = $is_text(message) && message.length > 0 ? text_find(text, message, 0) : -1
+  if (text_find(text, "\n    at", found > 0 ? found + message.length / 2 : 0) < 0) text = join4("[", text, "]", "")
+  return c[0] === 0 ? text : text_replace_all(text, "\n", concat("\n", text_repeat(" ", c[0])))
+}
+
+function is_inside(text, part) {
+  return $is_text(part) ? text_find(text, part, 0) >= 0 : 1
+}
+
+function is_error_name(name) {
+  return name.length < 10 ? 0 : text_equal_at(name, name.length - 10, "Error", 10)
+}
+
+function show_hidden(value, key, places) {
+  const at = find(value[1], value[2] * 2, key) - 1
+  if (at < 0) return undefined
+  for (let i = 0; i < places[1]; i++) if (places[0][i] === at) return undefined
+  append(places, at)
+  return undefined
+}
+
 function shown_places(object) {
   // Where the slots have the properties to show, the names before the symbols.
   const found = new_list()
@@ -193,7 +255,6 @@ function shown_tag(value, name) {
 }
 
 function constructor_name(value) {
-  if (is_error(value)) unsupported("error-stack: console.log of an error, which has a stack")
   let holder = value
   let found = undefined
   while ($is(holder, OBJECT)) {
@@ -233,22 +294,15 @@ function function_shown(value) {
     return name.length === 0 ? join4("[", kind, " (anonymous)]", "") : join4("[", kind, ": ", concat(name, "]"))
   }
   const own = name.length === 0 ? "(anonymous)" : name
+  if (value[3] !== undefined) if (value[3][4] & 2560) unsupported("console-object: console.log of a class of errors")
   const above = value[5] === undefined ? "" : name_shown(value[5])
   return join4("[class ", own, above.length === 0 ? "" : concat(" extends ", above), "]")
 }
 
 function name_shown(value) {
-  if ($is(value, CLASS)) if (is_library_class(function_name(value[2] / 256)))
-    unsupported("console-object: console.log of a class of errors")
   const name = function_get(value, $key("name"), value)
   if (!$is_text(name)) unsupported("console-object: console.log of a function whose name is no string")
   return name
-}
-
-function is_library_class(name) {
-  const names = ["Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "EvalError", "URIError"]
-  for (let i = 0; i < names.length; i++) if (text_equal(name, names[i])) return 1
-  return 0
 }
 
 function show_elements(c, array, level, parts) {
@@ -295,9 +349,10 @@ function value_shown(c, value, level) {
 }
 
 function property_shown(c, key, entry, level) {
-  const name = property_name(key)
+  let name = property_name(key)
   let value = entry
   if ($is(entry, PROPERTY)) {
+    if (entry[2] & 1 && !is_symbol(key)) name = join4("[", name, "]", "")
     value = entry[0]
     if (entry[2] & 2)
       return concat(name, value === undefined ? ": [Setter]" : entry[1] === undefined ? ": [Getter]" :

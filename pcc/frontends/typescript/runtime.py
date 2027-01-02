@@ -1,7 +1,7 @@
 """Finds the source of a routine or class of the runtime by its name, and parses it when a program needs it."""
 from . import (
     runtime_arrays, runtime_calls, runtime_inspect, runtime_iteration, runtime_json, runtime_library, runtime_maps,
-    runtime_numbers, runtime_objects, runtime_promises, runtime_regexp_match, runtime_strings, runtime_values,
+    runtime_dates, runtime_numbers, runtime_objects, runtime_promises, runtime_regexp_match, runtime_strings, runtime_values,
 )
 from .resolution_statements import resolve
 from .statements import parse_source
@@ -10,29 +10,25 @@ MODULES = {
     "values": runtime_values, "numbers": runtime_numbers, "strings": runtime_strings, "objects": runtime_objects,
     "calls": runtime_calls, "iteration": runtime_iteration, "arrays": runtime_arrays, "maps": runtime_maps,
     "library": runtime_library, "inspect": runtime_inspect, "json": runtime_json,
-    "promises": runtime_promises, "matching": runtime_regexp_match,
+    "promises": runtime_promises, "matching": runtime_regexp_match, "dates": runtime_dates,
 }
 # Routines that `lowering` makes from the names in the program, and its global variables.
 GENERATED = ("key_text", "known_key", "function_name", "function_kind", "function_constructs", "private_name", "constructor_key", "array_member", "text_member",
              "number_member", "boolean_member", "object_member", "function_member", "map_member", "set_member",
              "iterator_member", "generator_member", "promise_member", "symbol_member", "identity_counter",
-             "job_queue", "global_object", "symbol_registry")
+             "job_queue", "global_object", "symbol_registry", "random_state")
 
 ERROR = '''
 class Error {
   constructor(message, options) {
+    $add_stack(this)
     if (message !== undefined) Object.defineProperty(this, "message", { value: String(message), writable: true })
     if (options !== undefined && options !== null && "cause" in options)
       Object.defineProperty(this, "cause", { value: options.cause, writable: true })
   }
-  get stack() { return $unsupported("error-stack: the property 'stack' of an error") }
-  set stack(value) { Object.defineProperty(this, "stack", { value, writable: true }) }
-  toString() {
-    const name = this.name === undefined ? "Error" : String(this.name)
-    const message = this.message === undefined ? "" : String(this.message)
-    if (name === "") return message
-    return message === "" ? name : name + ": " + message
-  }
+  static stackTraceLimit = 0
+  static captureStackTrace(target, above) { $capture_stack(target) }
+  toString() { return $error_text(this) }
   get message() { return "" }
   set message(value) { Object.defineProperty(this, "message", { value, writable: true, enumerable: true }) }
   get name() { return "Error" }
@@ -47,6 +43,29 @@ class AggregateError extends Error {
   }
   get name() { return "AggregateError" }
   set name(value) { Object.defineProperty(this, "name", { value, writable: true, enumerable: true }) }
+}
+'''
+# What `Error.prepareStackTrace` gets. Programs keep no list of their calls, so nothing is known about one.
+CALL_SITE = '''
+class CallSite {
+  getThis() { return undefined }
+  getTypeName() { return null }
+  getFunction() { return undefined }
+  getFunctionName() { return null }
+  getMethodName() { return null }
+  getFileName() { return undefined }
+  getLineNumber() { return null }
+  getColumnNumber() { return null }
+  getEvalOrigin() { return undefined }
+  getScriptNameOrSourceURL() { return undefined }
+  getPromiseIndex() { return null }
+  isToplevel() { return false }
+  isEval() { return false }
+  isNative() { return false }
+  isConstructor() { return false }
+  isAsync() { return false }
+  isPromiseAll() { return false }
+  toString() { return "<anonymous>" }
 }
 '''
 DERIVED = '''
@@ -84,6 +103,10 @@ def class_source(name):
         from .runtime_regexp import SOURCE
 
         return SOURCE
+    if name == "Date":
+        return runtime_dates.CLASS
+    if name == "CallSite":
+        return CALL_SITE
     if name == "AggregateError":
         return AGGREGATE
     return ERROR if name == "Error" else DERIVED.replace("NAME", name)
