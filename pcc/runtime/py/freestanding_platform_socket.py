@@ -194,83 +194,55 @@ def _parse_ipv6_span(value, start: i64, end: i64, output) -> i64:
         store_i8(output, index, 0)
         index = index + 1
 
-    compression: i64 = -1
+    group: i64 = 0
+    compression: i64 = -1  # the group where "::" stands
     cursor = start
-    while cursor + 1 < end:
-        if load_i8(value, cursor) == 58 and load_i8(value, cursor + 1) == 58:
-            if compression >= 0:
-                return 0
-            compression = cursor
-            cursor = cursor + 2
-        else:
-            cursor = cursor + 1
-
-    if compression < 0:
-        group: i64 = 0
-        cursor = start
-        while cursor < end and group < 8:
-            token_end = cursor
-            while token_end < end and load_i8(value, token_end) != 58:
-                token_end = token_end + 1
-            parsed = _parse_hex_group(value, cursor, token_end)
-            if parsed < 0:
-                return 0
-            _store_ipv6_group(output, group, parsed)
-            group = group + 1
-            if token_end == end:
-                cursor = end
-            else:
-                cursor = token_end + 1
-        if cursor != end or group != 8:
+    if cursor < end and load_i8(value, cursor) == 58:
+        if cursor + 1 == end or load_i8(value, cursor + 1) != 58:
             return 0
-        return 1
-
-    left_count: i64 = 0
-    cursor = start
-    while cursor < compression:
+        compression = 0
+        cursor = cursor + 2
+    while cursor < end:
+        if group == 8:
+            return 0
         token_end = cursor
-        while token_end < compression and load_i8(value, token_end) != 58:
+        while token_end < end and load_i8(value, token_end) != 58:
             token_end = token_end + 1
+        if token_end == end and group <= 6:
+            # The last four bytes can have the form of an IPv4 address.
+            if _parse_ipv4_span(value, cursor, end, ptr_add(output, group * 2)) != 0:
+                group = group + 2
+                cursor = end
+                continue
         parsed = _parse_hex_group(value, cursor, token_end)
         if parsed < 0:
             return 0
-        _store_ipv6_group(output, left_count, parsed)
-        left_count = left_count + 1
-        if token_end < compression:
-            cursor = token_end + 1
-        else:
-            cursor = compression
-
-    right_start = compression + 2
-    right_count: i64 = 0
-    cursor = right_start
-    while cursor < end:
-        token_end = cursor
-        while token_end < end and load_i8(value, token_end) != 58:
-            token_end = token_end + 1
-        if _parse_hex_group(value, cursor, token_end) < 0:
-            return 0
-        right_count = right_count + 1
-        if token_end < end:
-            cursor = token_end + 1
-        else:
-            cursor = end
-    if left_count + right_count >= 8:
-        return 0
-
-    group = 8 - right_count
-    cursor = right_start
-    while cursor < end:
-        token_end = cursor
-        while token_end < end and load_i8(value, token_end) != 58:
-            token_end = token_end + 1
-        parsed = _parse_hex_group(value, cursor, token_end)
         _store_ipv6_group(output, group, parsed)
         group = group + 1
-        if token_end < end:
-            cursor = token_end + 1
-        else:
+        if token_end == end:
             cursor = end
+            continue
+        cursor = token_end + 1
+        if cursor == end:
+            return 0
+        if load_i8(value, cursor) == 58:
+            if compression >= 0:
+                return 0
+            compression = group
+            cursor = cursor + 1
+    if compression < 0:
+        if group == 8:
+            return 1
+        return 0
+    if group == 8:
+        return 0
+    at: i64 = group * 2 - 1
+    to: i64 = 15
+    while at >= compression * 2:
+        store_i8(output, to, load_i8(output, at))
+        store_i8(output, at, 0)
+        at = at - 1
+        to = to - 1
     return 1
 
 
@@ -656,22 +628,18 @@ def pcc_platform_tcp_listen_with_backlog(
         level: i64 = 65535
         reuse_address_option: i64 = 4
         reuse_port_option: i64 = 512
-    if socket_setsockopt(fd, level, reuse_address_option, one, 4) < 0:
+    result: i64 = socket_setsockopt(fd, level, reuse_address_option, one, 4)
+    if result >= 0 and reuse_port != 0:
+        result = socket_setsockopt(fd, level, reuse_port_option, one, 4)
+    if result >= 0:
+        result = socket_bind(fd, address, address_len)
+    if result >= 0:
+        result = socket_listen(fd, backlog)
+    if result >= 0:
+        result = pcc_platform_socket_set_nonblocking(fd)
+    if result < 0:
         close(fd)
-        return -1
-    if reuse_port != 0:
-        if socket_setsockopt(fd, level, reuse_port_option, one, 4) < 0:
-            close(fd)
-            return -1
-    if socket_bind(fd, address, address_len) < 0:
-        close(fd)
-        return -1
-    if socket_listen(fd, backlog) < 0:
-        close(fd)
-        return -1
-    if pcc_platform_socket_set_nonblocking(fd) < 0:
-        close(fd)
-        return -1
+        return result
     return fd
 
 
