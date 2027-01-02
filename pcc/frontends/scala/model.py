@@ -52,6 +52,12 @@ def startup_method(method):
             and not ({"private", "protected"} & method.modifiers.keys()))
 
 
+def _math_qualifier(node):
+    if node.kind == "invoke" and node.children[0].kind == "name":
+        return node.children[0].value in ("Math", "math")
+    return False
+
+
 def needs_managed_model(template):
     if template.kind != "object":
         return True
@@ -63,7 +69,7 @@ def needs_managed_model(template):
         pending = [method.body] if method.body else []
         while pending:
             node = pending.pop()
-            if _array_type(node.value):
+            if _array_type(node.value) or _math_qualifier(node):
                 return True
             pending.extend(node.children)
     return False
@@ -135,6 +141,12 @@ class Body:
                     fail(node.token, "calling the erased startup method", "startup-arguments")
                 node.kind = "call"
                 node.value = receiver.value + "." + node.value
+                node.children = node.children[1:]
+            elif (_math_qualifier(node) and receiver.value not in self.locals
+                  and receiver.value not in self.scope.members):
+                # The java.lang.Math static surface and the matching scala.math functions.
+                node.kind = "call"
+                node.value = "java.lang.Math." + node.value
                 node.children = node.children[1:]
             else:
                 if not self.scope.managed:

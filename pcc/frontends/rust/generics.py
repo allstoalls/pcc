@@ -18,7 +18,7 @@ from .types import (
 
 # Source names that older consumers recognize before lexical lookup. The
 # separate unspellable u8 identity must never enter import/generic name checks.
-PRIMITIVES = (INTEGER_TYPES - {RUST_U8}) | {"bool", "()"}
+PRIMITIVES = (INTEGER_TYPES - {RUST_U8}) | {"bool", "()", "f64"}
 MAX_TYPE_NODES = 128
 MAX_LAYOUT_STEPS = 4096
 MAX_INSTANCES = 128

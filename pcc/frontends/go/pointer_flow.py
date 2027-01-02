@@ -389,6 +389,20 @@ class PointerFlow:
             return PointerFact(NONNULL, frozenset(StaticLifetime(symbol) for symbol in expr.catalog_pointees))
         if kind == 'address':
             return self.address(expr.args[0], state, check, saved)
+        if kind == 'library_array_bytes':
+            array = expr.args[0]
+            if array.addressable:
+                return self.address(array, state, check, saved)
+            # A composite literal has a private slot in this function's frame.
+            self.evaluate(array, state, check, saved)
+            return PointerFact(NONNULL, frozenset({LocalLifetime(self.owner, id(array), 0)}))
+        if kind == 'library_string_bytes':
+            text = expr.args[0]
+            self.evaluate(text, state, check, saved)
+            # Retain unsafe.String's original region. An ordinary string has
+            # process-lifetime backing. Neither may escape the read-only call.
+            regions = self.string_region(text, state) or frozenset({StaticLifetime(id(text))})
+            return PointerFact(UNKNOWN, regions)
         if kind == 'dereference':
             self.address(expr, state, check, saved)
             return UNPROVEN

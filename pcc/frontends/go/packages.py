@@ -19,6 +19,7 @@ from pcc.frontends.go.generics import GenericSession
 from pcc.frontends.go.lowering import GO_MAIN_SYMBOL, Lowerer
 from pcc.frontends.go.records import NativeFunctionBinding
 from pcc.frontends.go.sema import Analyzer, PREDECLARED, validate_value_types
+from pcc.frontends.go.standard_library import package as library_package
 from pcc.frontends.go.syntax import GoDiagnostic, GoParser, Program
 from pcc.frontends.go.types import supported_target
 from pcc.frontends.go.unsafe_ops import UNSAFE
@@ -85,7 +86,7 @@ def parse_package(units, *, require_main):
 
 def _analyze_packages(packages, *, main_package, target_triple, standard_library=None, instances=None,
                       prove_scalar_slice_owners=False, cmpstring_assembly=None, countstring_assembly=None,
-                      source_loader=None):
+                      source_loader=None, managed_main=None):
     from .source_plan import runtime_owner
     if cmpstring_assembly is not None:
         from .native_cmpstring import (BYTEALG_PACKAGE, COMPARE_SOURCE, STRINGS_COMPARE_SOURCE,
@@ -132,6 +133,8 @@ def _analyze_packages(packages, *, main_package, target_triple, standard_library
         if locked:
             standard_used.add(path)
         owned = path not in packages and path in OWNED_PACKAGES
+        # The managed owner proof refers to nodes of this exact parse.
+        program = managed_main if path == main_package else None
         if instances is not None:
             instance = instances.get(path)
             if instance is None:
@@ -154,13 +157,17 @@ def _analyze_packages(packages, *, main_package, target_triple, standard_library
                 raise UnsupportedGo(import_token, "go.unsupported.owned-runtime-surface",
                                     "original source is supplied but PCC runtime/intrinsic owner is unavailable: "+path)
             units=standard_library.units(path)
+        elif path not in packages and standard_library is None and (program := library_package(path)) is not None:
+            owned = True
+            units = ()
         else:
             units = packages.get(path)
             if units is None and source_loader is not None:
                 units = source_loader(path)
             if units is None:
                 raise GoDiagnostic(import_token, "import source unavailable: " + path + "; provide original package sources")
-        program = parse_package(units, require_main=path == main_package)
+        if program is None:
+            program = parse_package(units, require_main=path == main_package)
         component_native = {}
         component_cmpstring = None
         component_count = {}
@@ -288,6 +295,7 @@ def _analyze_packages(packages, *, main_package, target_triple, standard_library
         analyzer = Analyzer(program, imports=imports, require_main=path == main_package,
                             package_path=None if path == main_package else path, generics=generics,
                             source_only=instances is not None,
+                            managed_scalar_execution=program is managed_main,
                             prove_scalar_slice_owners=(prove_scalar_slice_owners or
                                 (instances is not None and instance.prove_scalar_slice_owners)),
                             native_functions=instance.native_functions if instances is not None else component_native,
@@ -316,7 +324,8 @@ def _analyze_packages(packages, *, main_package, target_triple, standard_library
     generics.materialize()
     link_object_symbols(order, analyzed)
     for program in order:
-        validate_value_types(program, source_only=instances is not None)
+        validate_value_types(program, source_only=instances is not None,
+                             managed_scalar_execution=program is managed_main)
     # One closed check includes every concrete function plus all independently
     # typed generic declarations/signature selections, including unused ones.
     # Filtering non-emitted declarations afterward does not weaken the proof.
@@ -450,6 +459,14 @@ def analyze_source_instances(instances, *, main_instance, target_triple, prove_s
     return analyzed
 
 
+def linked_program(main, order):
+    """Retain a library adapter only if an expression references it."""
+    functions = [fn for program in order for fn in program.functions
+                 if not fn.type_parameters and (fn.library_binding is None or fn.references)]
+    return Program(main.token, functions, [],
+                   variables=[variable for program in order for variable in program.variables])
+
+
 def compile_packages(packages, *, main_package, target_triple, standard_library=None, cmpstring_assembly=None,
                      countstring_assembly=None, source_loader=None):
     main, analyzed, order, standard_used = _analyze_packages(packages, main_package=main_package,
@@ -467,9 +484,7 @@ def compile_packages(packages, *, main_package, target_triple, standard_library=
         # targets main's own body and does not initialize again.
         main_function.abi_symbol = GO_MAIN_SYMBOL + "_body"
     # Declarations and signature-only abstract selections never reach IR.
-    linked = Program(main.token, [function for program in order for function in program.functions], [],
-                     variables=[variable for program in order for variable in program.variables])
-    linked.functions = [function for function in linked.functions if not function.type_parameters]
+    linked = linked_program(main, order)
     if standard_library is not None:
         standard_library.check_completion(standard_used, main_package)
     return Lowerer(linked, target_triple, main.token.filename,

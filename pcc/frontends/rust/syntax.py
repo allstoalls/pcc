@@ -41,7 +41,7 @@ _OPERATORS = ("<<=", ">>=", "->", "=>", "::", "==", "!=", "<=", ">=", "&&", "||"
 
 
 _RANGE_GAP = "range expressions outside a for loop are not implemented"
-_FLOAT_GAP = "floating-point literals are not implemented"
+_FLOAT_GAP = "floating-point patterns are not implemented"
 
 
 def _number(source: str, start: int) -> tuple[int, str]:
@@ -2516,7 +2516,16 @@ class Parser:
         if token.kind in {"integer", "byte"}:
             expr = integer_expression(token)
         elif token.kind == "float":
-            raise token.error(_FLOAT_GAP)
+            if text.endswith("f32"):
+                raise token.error("f32 literals are not implemented")
+            digits = text.removesuffix("f64").replace("_", "")
+            try:
+                number = float(digits)
+            except ValueError:
+                raise token.error("invalid floating-point literal")
+            if not number < float("inf"):
+                raise token.error("floating-point literal out of range for f64")
+            expr = Expr("float", token, number)
         elif text in {"..", "..="}:
             raise token.error(_RANGE_GAP)
         elif token.kind == "character":

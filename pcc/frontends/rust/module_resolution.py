@@ -666,7 +666,7 @@ class ModuleResolution(ModuleNamespaces):
     def associated_function(self, owner, name, requester, token):
         if isinstance(owner, TypeApplication):
             return None
-        if owner in PRIMITIVES:
+        if owner in PRIMITIVES or owner == "u8":
             # Rust resolves a real module member before primitive associated
             # items, but an absent member can fall back to the primitive. Keep
             # privacy errors and nominal type shadowing out of that fallback.

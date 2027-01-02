@@ -610,6 +610,70 @@
   ],
   "features": [
     {
+      "id": "rust.stdlib.shared-numeric",
+      "title": "Shared PCC Python numeric bindings",
+      "chapter_ids": [
+        "rust.ref.8"
+      ],
+      "scope": "Integer bit methods and binary64 methods with typed receivers, scalar arithmetic and comparisons. Excludes f32, float patterns and float Display.",
+      "tests": [
+        "tests/multilanguage/test_stdlib_bindings.py::test_providers_have_real_pcc_python_exports",
+        "tests/multilanguage/test_stdlib_bindings.py::test_offline_program[rust]",
+        "tests/multilanguage/test_go_rust_library.py::test_offline_library_program[rs]",
+        "tests/multilanguage/test_go_rust_library.py::test_independent_toolchain_output[rs]",
+        "tests/multilanguage/test_stdlib_bindings.py::test_word_and_math_provider_objects"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:2a0043cac162a1e5638168234765bb7e0fe075c88d80b4b2ef7cc2b146c730e1",
+        "sources": [
+          {
+            "path": "pcc/driver/cli_program_link.py",
+            "sha256": "2f07d8c9f446e08a839d25ebe48c2533bdc653c0e86eac90e07353020e03a678"
+          },
+          {
+            "path": "pcc/frontends/rust/generics.py",
+            "sha256": "1798b229cd44b20f9262fd6248fccd7a58953a9b771bd6a43309ae4c3db9c881"
+          },
+          {
+            "path": "pcc/frontends/rust/lowering.py",
+            "sha256": "cc432de1a158a2ca2cf5704ac530ddb5ad5304121feb37b0ec8c16816b376bf5"
+          },
+          {
+            "path": "pcc/frontends/rust/module_resolution.py",
+            "sha256": "a124369e27aa45e84bf1a282b7a0f28176d4e33ef3f5e05cae70a052b05343f6"
+          },
+          {
+            "path": "pcc/frontends/rust/semantics.py",
+            "sha256": "258199f2eb878a036d8af1c2c58e075827da36cbbc964ed7a3d541977999e44e"
+          },
+          {
+            "path": "pcc/frontends/rust/standard_library.py",
+            "sha256": "0db86505172a126674f1d22e962c8b4790758d10886b4f7d69a7076ff451ee8b"
+          },
+          {
+            "path": "pcc/frontends/rust/syntax.py",
+            "sha256": "5c8fa405ea9f918a01b79ac8ced711f7751c0874233bd52ba8c3e63bcae0a25e"
+          },
+          {
+            "path": "pcc/ir/stdlib_bindings.py",
+            "sha256": "64f3117f04c648d77c9a2510340082bbb774a05c42369336466befa1b7706ad3"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_bits.py",
+            "sha256": "a94cd91047520275bd70f2f30c93226bc682e7ae17ec0c9ec3dd714bf583bcd5"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_libc_numeric.py",
+            "sha256": "c78bae0b19d58f0a5582290c737b3419a48bfc58da532782b338ebecb8be32b3"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
       "id": "rust.use.private-single-path-owned-modules",
       "title": "Private single-path use bindings in supplied modules, awaiting CI",
       "chapter_ids": [

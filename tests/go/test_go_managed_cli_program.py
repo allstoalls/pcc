@@ -61,6 +61,48 @@ def test_managed_program_compiles_for_every_target(target):
     assert p.target==target and "pcc_rt_managed_alloc" in p.module.globals
 
 
+WITH_LIBRARY = SOURCE.replace("package main", """package main
+import b "math/bits"
+import "math"
+import "hash/crc32"
+""").replace("println(Observe(77,-4))", """
+ println(b.OnesCount64(uint64(Observe(77,0))), math.Sqrt(4)==2, crc32.ChecksumIEEE([]byte("abc")))
+""")
+
+
+def test_standard_calls_preserve_managed_owner_release():
+    module = compiled(WITH_LIBRARY).module
+    assert {"pcc_rt_managed_alloc", "pcc_bits_ones", "sqrt", "pcc_zlib_crc32_update"} <= set(module.globals)
+    consumer = module.globals["__pcc_go_main_4f627365727665"].render()
+    assert consumer.count("@pcc_rt_managed_drop") == 7
+    assert "pcc_bits_ones" not in consumer
+
+
+@pytest.mark.parametrize("replacement", [
+    'import . "math/bits"', 'import append "math/bits"', 'import b "example.org/bits"',
+])
+def test_library_imports_cannot_hide_owner_operations(replacement):
+    with pytest.raises(UnsupportedGo, match="closed same-package"):
+        compiled(WITH_LIBRARY.replace('import b "math/bits"', replacement))
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("index, status, error", [
+    (0, 0, "3 true 891568578\n"),
+    (77, 2, "panic: runtime error: index out of range [77] with length 77\n"),
+])
+def test_standard_calls_with_managed_backing(index, status, error, tmp_path, pcc_runtime_archive, monkeypatch):
+    from tests.go.test_go_cli_program import build, run
+
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setenv("GOROOT", str(tmp_path / "absent"))
+    monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(pcc_runtime_archive))
+    source = WITH_LIBRARY.replace("Observe(77,0)", f"Observe(77,{index})")
+    built, binary = build(tmp_path, "managed", source)
+    assert built == 0
+    assert run(binary) == (status, "", error)
+
+
 @pytest.mark.parametrize("old,new",[
     ("return a[index]", "b := a; return b[index]"),
     ("return a[index]", "a = Build(n); return a[index]"),

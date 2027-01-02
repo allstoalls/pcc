@@ -140,6 +140,47 @@
   ],
   "features": [
     {
+      "id": "typescript.stdlib.shared-numeric",
+      "title": "Shared PCC Python numeric bindings",
+      "chapter_ids": [
+        "ecma.library"
+      ],
+      "scope": "Math operations on the common runtime and registered pcc:system signatures checked before dispatch.",
+      "tests": [
+        "tests/multilanguage/test_stdlib_bindings.py::test_providers_have_real_pcc_python_exports",
+        "tests/multilanguage/test_stdlib_bindings.py::test_offline_program[typescript]"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:e68975fef1f4d841ed132939434bacb1b7dfa67bf9f82a33f5f2ef19960a02cf",
+        "sources": [
+          {
+            "path": "pcc/frontends/typescript/call_lowering.py",
+            "sha256": "b31e7759ea98c29994bfece667318778bf4c77eee49dbd3952bb305e53af55bc"
+          },
+          {
+            "path": "pcc/ir/functional/memory.py",
+            "sha256": "8af8ccddb96c52530f5844394c680fba7d42cc7994b5883668066da23539379b"
+          },
+          {
+            "path": "pcc/ir/functional/primitives.py",
+            "sha256": "07739e8f936bbc084052bb95103cf00dd89345b26b329a321116ad86342f9f02"
+          },
+          {
+            "path": "pcc/ir/stdlib_bindings.py",
+            "sha256": "64f3117f04c648d77c9a2510340082bbb774a05c42369336466befa1b7706ad3"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_libc_numeric.py",
+            "sha256": "c78bae0b19d58f0a5582290c737b3419a48bfc58da532782b338ebecb8be32b3"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
       "id": "typescript.cli.program-entry",
       "title": "TypeScript program entry through the shared CLI",
       "chapter_ids": [

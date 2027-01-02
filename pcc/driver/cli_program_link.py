@@ -158,6 +158,13 @@ def _linux_start(symbol, ignore_broken_pipe, arm64):
             + "  call " + symbol + "\n  mov rax, 60\n  mov rdi, 0\n  syscall\n")
 
 
+def link_source_program(module, program, symbol, target):
+    """Use the archive only for a source program with bound runtime calls."""
+    if getattr(module, "requires_stdlib_runtime", False):
+        return link_with_runtime([program, main_object(symbol, target)], runtime_archive(target), target)
+    return link_started_program(program, symbol, target)
+
+
 def link_started_program(program, symbol, target, *, ignore_broken_pipe=False):
     """An executable that calls the object's `void SYMBOL()` and exits 0.
 

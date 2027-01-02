@@ -230,6 +230,87 @@
   ],
   "features": [
     {
+      "id": "go.stdlib.shared-numeric",
+      "title": "Shared PCC Python numeric bindings",
+      "chapter_ids": [
+        "imports"
+      ],
+      "scope": "Offline math and math/bits constants and functions and hash/crc32.ChecksumIEEE borrowed inputs. An exclusive managed uintptr slice can coexist with these calls. General escaping slice allocation and other packages remain separate.",
+      "tests": [
+        "tests/multilanguage/test_stdlib_bindings.py::test_providers_have_real_pcc_python_exports",
+        "tests/multilanguage/test_stdlib_bindings.py::test_offline_program[go]",
+        "tests/multilanguage/test_go_rust_library.py::test_offline_library_program[go]",
+        "tests/multilanguage/test_go_rust_library.py::test_independent_toolchain_output[go]",
+        "tests/multilanguage/test_stdlib_bindings.py::test_word_and_math_provider_objects",
+        "tests/go/test_go_managed_cli_program.py::test_standard_calls_with_managed_backing"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:794077f1c0c191dbc919b0d6884f4c0dcbfb4325e1784da5c601bd08ece10131",
+        "sources": [
+          {
+            "path": "pcc/driver/cli_program_link.py",
+            "sha256": "2f07d8c9f446e08a839d25ebe48c2533bdc653c0e86eac90e07353020e03a678"
+          },
+          {
+            "path": "pcc/frontends/go/lowering.py",
+            "sha256": "5235f3d4edc547007f9f9d922e532bd758a942ebc632a82f27354b7808ba60b3"
+          },
+          {
+            "path": "pcc/frontends/go/module_sources.py",
+            "sha256": "c5c568a69baf2bf3afcc0a2ca057180313e7d8fa384d28d04cb10a3bad298f73"
+          },
+          {
+            "path": "pcc/frontends/go/packages.py",
+            "sha256": "cd96a993eda653c7e8d8adb806db68b10aee857d841b8493914a8e03d669d4b6"
+          },
+          {
+            "path": "pcc/frontends/go/pointer_flow.py",
+            "sha256": "d8db9c6d45d5323a63bd03f071ae10d5db983f84ec0bb9d4cbc9bfbba571a0b8"
+          },
+          {
+            "path": "pcc/frontends/go/scalar_slice_group.py",
+            "sha256": "4583601a1aa1222f273402a6f92fb4c5dc3c885aca8999c86b63837c16349876"
+          },
+          {
+            "path": "pcc/frontends/go/sema.py",
+            "sha256": "f835d6af6f954a1d50b324e9beedcaea597ea631ff528d810ebad214a78529c0"
+          },
+          {
+            "path": "pcc/frontends/go/slice_proof.py",
+            "sha256": "428bac7adfd99541d7cbee495e9960c7513279f0cd5671701e0ac9f90a0dde4d"
+          },
+          {
+            "path": "pcc/frontends/go/standard_library.py",
+            "sha256": "6475e8187a0334f82cd26a4780db626538c68a179e5fe083e5b00ad7d3b08edb"
+          },
+          {
+            "path": "pcc/frontends/go/syntax.py",
+            "sha256": "6b34de79b9e5d2be65a141c18115c3fda1128b6362e625fccc294935980d2f05"
+          },
+          {
+            "path": "pcc/ir/stdlib_bindings.py",
+            "sha256": "64f3117f04c648d77c9a2510340082bbb774a05c42369336466befa1b7706ad3"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_bits.py",
+            "sha256": "a94cd91047520275bd70f2f30c93226bc682e7ae17ec0c9ec3dd714bf583bcd5"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_crc32.py",
+            "sha256": "708ab6e12dc00b7738ece4b9449b68db23427fdd197c016b54edf773d3967818"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_libc_numeric.py",
+            "sha256": "c78bae0b19d58f0a5582290c737b3419a48bfc58da532782b338ebecb8be32b3"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
       "chapter_ids": [
         "types",
         "properties",
@@ -4009,12 +4090,12 @@
         "imports",
         "packages"
       ],
-      "scope": "Compile a named .go file or a target-selected main package directory. Resolve the nearest go.mod, its listed pins and local replacements, verified GOMODCACHE zips checked against go.sum, and the pinned Go 1.27.3 sources under GOROOT. Exclude tests and cgo. Version solving, downloads, workspaces and assembly are outside this scope.",
+      "scope": "Compile a named .go file or a target-selected main package directory. Resolve the nearest go.mod, its listed pins and local replacements, verified GOMODCACHE zips checked against go.sum, and compiler-owned standard packages. Only explicit reference loaders consult a pinned Go source tree. Exclude tests and cgo. Version solving, downloads, workspaces and assembly are outside this scope.",
       "tests": [
         "tests/go/test_go_cli_program.py::test_go_command_finds_original_packages_in_the_main_module",
-        "tests/go/test_go_cli_program.py::test_go_cli_uses_the_checked_standard_sources_in_a_module",
+        "tests/go/test_go_cli_program.py::test_go_cli_uses_the_owned_standard_library_in_a_module",
         "tests/go/test_go_cli_program.py::test_go_source_selection_uses_the_target_and_checks_all_constraints",
-        "tests/go/test_go_cli_program.py::test_go_cli_checks_the_pinned_bytes_before_parsing",
+        "tests/go/test_go_cli_program.py::test_explicit_reference_loader_checks_the_pinned_bytes_before_parsing",
         "tests/go/test_go_cli_program.py::test_go_directory_compiles_a_target_selected_package",
         "tests/go/test_go_cli_program.py::test_go_required_local_replacements_use_the_main_manifest",
         "tests/go/test_go_cli_program.py::test_go_archives_are_selected_by_requirement_and_checked_before_parsing",
@@ -4026,15 +4107,15 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:07d664a69a1a694f32bde073557f19d30a056fb899991dd9a5975b17ac1d3340",
+        "source_revision": "sha256:8a6f7ecb40f44141f12011caa92553f3c2a44de876aeed341c3e7e323d42b2bb",
         "sources": [
           {
             "path": "pcc/driver/cli_go_program.py",
-            "sha256": "89d2081024d908e654519c6b181cb81b3b06414a3bae4373a9717944f2e89a78"
+            "sha256": "2500b253a1eb04b458b1310c05eaf1e8ad800d51d85eff44c8339ef21e44dc8a"
           },
           {
             "path": "pcc/driver/cli_language_entry.py",
-            "sha256": "6a6088246c6893543c44a86f63af3687b6c0b96aa22f67440e2d8fbad0eb577c"
+            "sha256": "90b7bace22fdea1f413d7825b84c3cc8a6a3cc47167c876e3c025ea16c3f9924"
           },
           {
             "path": "pcc/frontends/go/build_constraints.py",
@@ -4046,11 +4127,11 @@
           },
           {
             "path": "pcc/frontends/go/module_sources.py",
-            "sha256": "7ff0d0ee699203d1ee83f3b7302b072e09b3ccacce0d120b387b48e327dae5e4"
+            "sha256": "c5c568a69baf2bf3afcc0a2ca057180313e7d8fa384d28d04cb10a3bad298f73"
           },
           {
             "path": "pcc/frontends/go/packages.py",
-            "sha256": "c3d59c9ec89e3fbebd03dabaa07e75ed04708b38c13e8e34a2051b6de8ad9035"
+            "sha256": "cd96a993eda653c7e8d8adb806db68b10aee857d841b8493914a8e03d669d4b6"
           },
           {
             "path": "pcc/frontends/go/source_plan.py",

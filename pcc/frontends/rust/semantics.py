@@ -229,13 +229,13 @@ class Checker:
         self.functions = functions
         self.records: dict[str, Record] = {}
         for record in records:
-            if record.declaration_name in self.records or record.token.text in INTEGERS | {"bool"}:
+            if record.declaration_name in self.records or record.token.text in INTEGERS | {"bool", "f64"}:
                 raise record.token.error("duplicate or reserved struct type")
             self.records[record.declaration_name] = record
         self.enums: dict[str, Enumeration] = {}
         for enum in enums:
             name = enum.declaration_name
-            if name in self.records or name in self.enums or enum.token.text in INTEGERS | {"bool"}:
+            if name in self.records or name in self.enums or enum.token.text in INTEGERS | {"bool", "f64"}:
                 raise enum.token.error("duplicate or reserved enum type")
             self.enums[name] = enum
         self.names: dict[str, Function] = {}
@@ -744,7 +744,7 @@ class Checker:
         # only a validated `#[derive(Copy)]` makes one Copy.
         if ty in self.records or ty in self.enums:
             return "Copy" in self.declared_derives.get(ty, ())
-        return ty in INTEGERS | {"bool", "()", STATIC_STR, RUST_CHAR}
+        return ty in INTEGERS | {"bool", "()", "f64", STATIC_STR, RUST_CHAR}
 
     def valid_type(self, ty: object, token: Token, stack: tuple[str, ...] = (), *, allow_reference=True, require_sized=True, semantic_regions=False) -> None:
         # Resolved expression types can inherit a previously checked signature
@@ -824,7 +824,7 @@ class Checker:
             for item in ty.elements:
                 self.valid_type(item, token, stack, allow_reference=False)
             return
-        if ty in INTEGERS | {"bool", "()", STATIC_STR, RUST_CHAR}:
+        if ty in INTEGERS | {"bool", "()", "f64", STATIC_STR, RUST_CHAR}:
             return
         if ty in self.enums:
             if ty in stack:
@@ -1199,6 +1199,8 @@ class Checker:
         kind, children = expr.kind, expr.children
         if kind == "integer":
             expr.value, ty = integer_literal(expr)
+        elif kind == "float":
+            ty = "f64"
         elif kind == "group":
             ty = self.expression(children[0], allow_borrow=allow_borrow, place_context=place_context)
         elif kind == "borrow":
@@ -1535,6 +1537,11 @@ class Checker:
                     raise callee.token.error('associated items on generic parameters are not implemented')
                 if self.module_resolution is not None:
                     fn = self.module_resolution.associated_function(owner, associated_name, self.current_module, callee.token)
+                if fn is None and isinstance(owner, str) and owner not in self.type_scope:
+                    from .standard_library import primitive_method
+                    builtin = primitive_method(self, expr, callee, owner, children[1:], associated=True)
+                    if builtin is not None:
+                        return builtin
                 if fn is None:
                     selected = pinned_method or self.methods.lookup(owner, associated_name, callee.token)
                     if selected is not None:
@@ -1697,7 +1704,7 @@ class Checker:
                 ty = "bool"
                 from .call_inference import partial
                 operand = partial(common)
-                if expr.value in {"==", "!="} and not (operand in INTEGERS or operand in {"bool", RUST_CHAR}
+                if expr.value in {"==", "!="} and not (operand in INTEGERS or operand in {"bool", "f64", RUST_CHAR}
                                                     or isinstance(operand, (InferredInteger, InferredType))):
                     from .derives import equality_gap
                     gap = equality_gap(self, operand)
@@ -1880,8 +1887,12 @@ class Checker:
         return ty
 
     def builtin_method(self, expr, callee, receiver, receiver_type, arguments):
-        """core methods lowered in place: Option/Result as_ref and as_mut, and
-        the integers' saturating_add and saturating_sub."""
+        """Inherent core methods, after resolving the receiver exactly once."""
+        from .standard_library import primitive_method
+        if isinstance(receiver_type, str):
+            result = primitive_method(self, expr, callee, receiver_type, [receiver, *arguments])
+            if result is not None:
+                return result
         name = callee.value
         if name in {"saturating_add", "saturating_sub"} and (
                 receiver_type in INTEGERS or isinstance(receiver_type, InferredInteger)):
@@ -2159,6 +2170,8 @@ class Checker:
             return op
         if kind == "unary":
             operand_ty = expr.children[0].ty
+            if op == "-" and operand_ty == "f64":
+                return None
             if op == "-" and operand_ty not in {"i32", "i64", "isize", NEVER}:
                 raise expr.token.error("unary '-' requires a signed integer")
             if op == "!" and operand_ty not in INTEGERS | {"bool", NEVER}:
@@ -2171,6 +2184,8 @@ class Checker:
             if op == "!" and values[0] is not None:
                 return not values[0] if expr.ty == "bool" else cast_constant(~values[0], expr.ty, self.pointer_bits)
         if kind == "cast":
+            if expr.ty == "f64" and expr.children[0].ty in INTEGERS | {"f64"}:
+                return None
             if expr.ty == RUST_CHAR and expr.children[0].ty in {RUST_CHAR, RUST_U8}:
                 return values[0]
             if expr.ty not in INTEGERS or (expr.children[0].ty not in INTEGERS | {"bool", RUST_CHAR} and expr.children[0].ty not in self.enums):
@@ -2192,6 +2207,8 @@ class Checker:
             return None
         if kind == "binary":
             operand_ty = expr.children[0].ty
+            if operand_ty == "f64" and op in {"+", "-", "*", "/", "%", "==", "!=", "<", "<=", ">", ">="}:
+                return None
             allowed = INTEGERS | {"bool"} if op in {"&", "|", "^", "==", "!=", "<", "<=", ">", ">=", "&&", "||"} else INTEGERS
             if op in {"==", "!=", "<", "<=", ">", ">="}:
                 allowed = allowed | {RUST_CHAR}
@@ -2222,6 +2239,8 @@ class Checker:
         if kind == "assign" and op != "=":
             operand_ty = expr.children[0].ty
             # core implements BitAndAssign/BitOrAssign/BitXorAssign for bool too.
+            if operand_ty == "f64" and op in {"+=", "-=", "*=", "/=", "%="}:
+                return None
             if operand_ty not in INTEGERS and not (operand_ty == "bool" and op in {"&=", "|=", "^="}):
                 raise expr.token.error(f"operator {op!r} requires integer operands")
             if op in {"/=", "%="}:

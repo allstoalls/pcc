@@ -6,6 +6,7 @@ A result of kind `i` is a known integer; a condition is the integer 0 or 1.
 An operation trusts its operands. A language that checks types at run time
 tests them first, with `is_integer` and `has_tag`.
 """
+from pcc.ir import stdlib_bindings
 from pcc.ir.compat import ir
 from pcc.ir.managed import I1, I8, I32, I64, word
 from pcc.ir.objects import SLOTS
@@ -436,20 +437,18 @@ def _float_single(runtime, builder, value):
     return runtime.float_box(builder, builder.fpext(single, ir.DoubleType()))
 
 
-LIBRARY = {  # Functions of the platform's mathematical library, and how many numbers they take.
-    **dict.fromkeys(("exp", "log", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "asinh", "acosh",
-                     "atanh", "log1p", "expm1", "cbrt", "log2", "log10"), 1),
-    "pow": 2, "atan2": 2, "fmod": 2,
-}
+
+LIBRARY = {name: len(stdlib_bindings.provider(name).arguments) for name in (
+    "exp", "log", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "asinh", "acosh",
+    "atanh", "log1p", "expm1", "cbrt", "log2", "log10", "pow", "atan2", "fmod",
+)}
 
 
 def _float_library(name, count):
     @operation("float_" + name, "b" * count)
     def emit(runtime, builder, *values):
-        """A function of the platform's mathematical library. Only programs that use it need the library."""
-        double = ir.DoubleType()
-        function = runtime.output.external(name, double, [double] * count)
-        return runtime.float_box(builder, builder.call(function, [runtime.float_value(builder, item) for item in values]))
+        arguments = [runtime.float_value(builder, item) for item in values]
+        return runtime.float_box(builder, stdlib_bindings.call(runtime.module, builder, name, arguments))
 
 
 def _float_instruction(name, instruction, change=lambda builder, value: value):
@@ -459,7 +458,7 @@ def _float_instruction(name, instruction, change=lambda builder, value: value):
         double = ir.DoubleType()
 
         def body(function, b):
-            found = b.call(runtime.output.external(f"llvm.{instruction}.f64", double, [double]), [change(b, function.args[0])])
+            found = stdlib_bindings.unary_instruction(runtime.module, b, instruction, change(b, function.args[0]))
             b.ret(change(b, found))
         helper = runtime.helper("float_" + name, double, [double], body)
         return runtime.float_box(builder, builder.call(helper, [runtime.float_value(builder, value)]))

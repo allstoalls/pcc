@@ -299,11 +299,13 @@ def test_go_archives_are_selected_by_requirement_and_checked_before_parsing(tmp_
 
 
 @pytest.mark.pcc_gate(unavailable=UNAVAILABLE, platforms=("darwin", "linux"))
-def test_go_cli_uses_the_checked_standard_sources_in_a_module(tmp_path, monkeypatch):
-    """Go packages and imports, Go 1.27.3 math/bits. The sources implement every operation."""
-    from scripts.go_std_closure import FIXTURE
+def test_go_cli_uses_the_owned_standard_library_in_a_module(tmp_path, monkeypatch, pcc_runtime_archive):
+    """A broken reference manifest in GOROOT must not affect package resolution."""
+    from scripts.go_std_closure import LOCK
 
-    monkeypatch.setenv("GOROOT", str(FIXTURE))
+    monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(pcc_runtime_archive))
+    monkeypatch.setenv("GOROOT", str(tmp_path))
+    (tmp_path / LOCK).write_text("{}")
     monkeypatch.setenv("PATH", "")
     (tmp_path / "go.mod").write_text("module example.org/counter\n")
     lib = tmp_path / "bitset"
@@ -348,9 +350,9 @@ def test_go_source_selection_uses_the_target_and_checks_all_constraints(tmp_path
             load("example.org/app/p")
 
 
-def test_go_cli_checks_the_pinned_bytes_before_parsing(tmp_path, monkeypatch):
+def test_explicit_reference_loader_checks_the_pinned_bytes_before_parsing(tmp_path, monkeypatch):
     """The manifest is selected explicitly. Never import arbitrary sources from a host installation."""
-    from pcc.frontends.go.module_sources import module_loader
+    from pcc.frontends.go.source_plan import standard_source_loader
     from scripts.go_std_closure import FIXTURE, LOCK
 
     root = tmp_path / "release"
@@ -359,22 +361,20 @@ def test_go_cli_checks_the_pinned_bytes_before_parsing(tmp_path, monkeypatch):
     for name in ("bits.go", "bits_errors.go", "bits_tables.go"):
         shutil.copyfile(FIXTURE / "src/math/bits" / name, pkg / name)
     monkeypatch.setenv("GOROOT", str(root))
-    path = str(tmp_path / "main.go")
-    target = "arm64-apple-darwin"
-    load = module_loader(path, target)
+    load = standard_source_loader(str(root), "darwin", "arm64")
     assert load is None or load("math/bits") is None
     (root / LOCK).write_text("{}")
     if not hasattr(os, "O_DIRECTORY") or not hasattr(os, "O_NOFOLLOW"):
         with pytest.raises(ValueError, match="descriptor-relative"):
-            module_loader(path, target)
+            standard_source_loader(str(root), "darwin", "arm64")
         return
     with pytest.raises(ValueError, match="manifest"):
-        module_loader(path, target)("math/bits")
+        standard_source_loader(str(root), "darwin", "arm64")("math/bits")
     shutil.copyfile(FIXTURE / LOCK, root / LOCK)
     original = (pkg / "bits.go").read_bytes()
     (pkg / "bits.go").write_bytes(b"x" + original[1:])
     with pytest.raises(ValueError, match="bits.go"):
-        module_loader(path, target)("math/bits")
+        standard_source_loader(str(root), "darwin", "arm64")("math/bits")
 
 
 @pytest.mark.pcc_gate(unavailable=UNAVAILABLE)

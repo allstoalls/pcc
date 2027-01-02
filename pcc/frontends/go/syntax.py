@@ -401,6 +401,8 @@ class Function:
     variadic_alloc_sites: int = 0
     variadic_frame_bytes: int = 0
     declaration_only: bool = False
+    # Only the compiler's standard package declarations have this adapter.
+    library_binding: object = None
     # cmd/compile object symbol ("importpath.name") and its //go:linkname.
     object_name: str = ""
     link_directive: object = None

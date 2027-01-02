@@ -1,6 +1,7 @@
 """Calls, chains with `?.` and the standard library as terms of the functional layer."""
 from pcc.ir.functional import Call, Global, If, Int, Special, Switch
 from pcc.ir.functional.memory import c_function
+from pcc.ir.stdlib_bindings import PROVIDERS
 
 from ..source_tree import SourceError
 from . import builtins, tree
@@ -217,6 +218,11 @@ class CallLowering(ExpressionLowering):
         if any(system in self.program.target for system in ("windows", "wasm")):
             raise unsupported(node.position, "system", f"'{texts[0]}' of the C library on this system")
         kinds = tuple(texts[1].split(",")) if texts[1] else ()
+        spec = PROVIDERS.get(texts[0])
+        if spec is not None:
+            expected = tuple("bytes" if arg.endswith("_bytes") else arg for arg in spec.arguments)
+            if kinds != expected or texts[2] != ("" if spec.result == "void" else spec.result):
+                raise SourceError(node.position, f"incompatible standard library ABI for '{spec.symbol}'")
         for kind in (*kinds, *([texts[2]] if texts[2] else [])):
             if kind not in SYSTEM_KINDS and (kind not in ("bytes", "...") or kind == texts[2]):
                 raise SourceError(node.position, f"a function of C has no '{kind}'")

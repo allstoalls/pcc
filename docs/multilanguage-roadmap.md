@@ -28,6 +28,56 @@ Sharing an IR is necessary but insufficient. Agree and test these boundaries bef
 
 A frontend needing a missing shared capability must state the required contract and tests before creating an alternative allocator, scheduler, handle table or unwinder.
 
+## Shared standard library bindings
+
+[Issue #411](https://github.com/allstoalls/pcc/issues/411) tracks the first common
+providers. All twelve frontends can use the same PCC Python implementations.
+A language owns its source names and semantics. A provider owns a native
+operation. For example, Go `math.Sqrt`, Rust `f64::sqrt` and Python `math.sqrt`
+can call `sqrt` with the same binary64 signature. Python checks its domain
+and raises a Python exception. Go and Rust retain floating-point results.
+
+1. Resolve an import, type, overload or method in the source language. Diagnose
+   missing members there. A user function with the same name stays a user function.
+2. At the boundary, adapt checked values to the [provider signature](../pcc/ir/stdlib_bindings.py).
+   Share type widths, argument order, result, ownership, effects and target availability.
+   The first group takes scalars and buffers borrowed until return. A write needs
+   mutable storage. Neither kind of borrow may escape. New blocking calls and
+   managed results require explicit roots, lifetime and error handling first.
+3. Generate static declarations where the language needs them. Run
+   `uv run --python 3.15.3 python scripts/gen_stdlib_bindings.py --check`
+   to check Python, C and C++ against the catalog. Reuse the same declaration
+   in an IR module and reject ABI conflicts. Link the target runtime archive
+   when the program uses a runtime operation. Keep existing instruction
+   lowering where the target already implements the operation directly.
+4. Exercise each [source entry](../tests/multilanguage/test_stdlib_bindings.py)
+   separately. Compare [Go and Rust](../tests/multilanguage/test_go_rust_library.py)
+   with independent reference tools outside the offline build. Check host pcc0,
+   native pcc1 and installed wheels separately on each release target.
+
+| Source language | First shared surface | Next boundary |
+| --- | --- | --- |
+| Python | Literal extern declarations for binary64 math | Separate byte algorithms from Python object conversion |
+| C | Native math prototypes | Check additional C declarations against runtime exports |
+| C++ | Math overload families | Share byte operations while retaining templates and destruction |
+| Go | `math`, `math/bits`, `hash/crc32.ChecksumIEEE` alongside exclusive managed `[]uintptr` | Shared and escaping slices and strings, then interfaces and formatting |
+| Rust | Integer methods and binary64 math | Owned core types, allocation and Drop, then IO |
+| Java | Native methods in `java.lang.Math` | Text and BigInteger magnitudes |
+| Scala | Java math bindings through the object model | Keep overload resolution and trait dispatch in Scala |
+| TypeScript | Math operations and checked `pcc:system` calls | Shared text conversions with JS coercion and buffer lifetimes |
+| Scheme | Flonum functions | Exact integer magnitudes and numeric promotion |
+| OCaml | Floating-point externals | Bytes and file handles with OCaml exceptions |
+| Prolog | Arithmetic functions through functional IR | Preserve arithmetic errors and backtracking |
+| Haskell | Floating primitives through functional IR | Integer magnitudes with lazy evaluation and sharing |
+
+Go and Rust standard library **implementations belong in PCC Python**. Keep
+language declarations and compiler-only operations in the frontend. Do not
+embed source strings as a new library provider. The distribution includes
+neither upstream library sources nor objects precompiled from them. Missing
+support is a diagnostic. Test installation with no upstream toolchains,
+source overrides or network, and check both sdist and wheel for `.go` and
+`.rs` files. User-supplied application dependencies have a separate resolver.
+
 ## Language tracks and exit criteria
 
 ### C++17
@@ -44,11 +94,17 @@ Conformance: GCC g++ execution tests, LLVM C++ SingleSource, standard-library te
 
 ### Go
 
-Owned frontend and package graph; preserve Go constants, evaluation order, interfaces, maps, channel/select, defer/panic/recover and goroutine semantics. Use shared scheduling/GC mechanisms with Go-specific runtime contracts. Runtime-coupled packages require owned implementations; compile other standard packages from their original licensed Go sources.
+Owned frontend and package graph; preserve Go constants, evaluation order, interfaces, maps, channel/select, defer/panic/recover and goroutine semantics. Use shared scheduling/GC mechanisms with Go-specific runtime contracts. Resolve standard packages from typed declarations over PCC Python. Keep explicit original-source plans for compatibility tests.
 
 Accept against official go/test, standard-package tests and a pinned project ladder. An integer package-main program does not establish strings/fmt, a standard library or goroutines. Do not replace panic with abort to make an upstream test compile.
 
-`pcc/frontends/go/program/` does this for `arm64-apple-darwin`. It reads the standard library from the sources of `builds.LIBRARY_VERSION` and other modules from a module store, compiles what the program reaches, and links it with pcc's back end (`builds.build`). Scheduling, memory, stacks, signals, panics and the calls of `reflect` are pcc's own Go files in `library`; they replace the same functions of the original, and no assembly or cgo takes part. One thread at a time runs goroutines, and a system call that waits long gives way to another thread. The heap is pcc's shared one, see below; the scheduler is provisional. It is no part of the CLI: the frontend behind `pcc FILE.go` stays the typed subset. Open: shipping or pinning the library's sources, other targets, escape analysis and inlining, several threads, execution traces (`runtime/trace` answers with an error), the profile of leaked goroutines, the checks listed in `builds.UNCHECKED`. Ledger rows `go.program.*` name the tests.
+The public Go command resolves its supported standard packages without reading
+`GOROOT`. It still checks the main module's declared dependencies and their
+checksums. `pcc/frontends/go/program/` is a separate, source-checkout comparison
+on arm64 Darwin. It requires `builds.LIBRARY_VERSION` and its Go adapters under
+`program/library`. The adapters stay out of release archives. Preserve the
+original programs and package tests while migrating capabilities to the CLI.
+Do not infer that an installed compiler has the coverage of this comparison.
 
 Go has no collector of its own. Its objects live in pcc's shared slabs and its cycles go through the one cycle collector ([Deferred counts](design/deferred-counts.md)); `library/runtime/pcc_heap.go` is the adapter that makes descriptors from Go's types, names the stacks and runs finalizers, cleanups and weak pointers. The typed subset behind `pcc FILE.go` uses [Shared managed storage for Go and Java](design/go-shared-managed-storage.md). An earlier incremental backend of pcc had tricolor marking, write barriers and an allocation-debt pacer ([investigation](investigations/gc-backend1-incremental-tricolor-pacer.md)), and a survey maps Go's collector onto pcc's hooks ([survey](research/gc-survey/03-go-greentea.md)); commit `0dba50e0f9` removed that backend with the other alternatives, and the collector left counts references and collects cycles by generation.
 
@@ -56,11 +112,9 @@ Go has no collector of its own. Its objects live in pcc's shared slabs and its c
 - Open: several threads that run Go at once, for which counts would have to be atomic; cycles through an object with a weak pointer or a cleanup, which are kept; collection in bounded steps, since every settling stops the program.
 - Undecided: whether goroutines become virtual threads of the shared scheduler or keep a scheduler of Go's own files.
 
-Users get pcc without Go's or Rust's sources or toolchains and compile offline, as with the other languages. Both standard libraries are pcc's own, written in Go and in Rust over the shared runtime and delivered package by package, as `include/cpp` is for C++. There is no interim release format with objects compiled from the original sources: Go's object layout and collector interface still change, and Rust's generics are instantiated while the user's program is compiled. Parts of pcc's own packages that suit reuse can be compiled ahead once they are stable.
-
-The original sources serve compatibility tests and comparison of behavior only. What pcc compiles from them today stays as that comparison and keeps the compilers' abilities covered; it gets no new library features. A release does not read them and reports a package that pcc lacks as missing.
-
-Go's own packages use the shared collector from the first one on. Rust keeps ownership and Drop and allocates with pcc's allocator. The programs that are to run decide which package comes next; a package's dependencies give the order within that:
+Both libraries advance package by package, ordered by real callers and their
+dependencies. Keep Go on the shared heap, and Rust on the ordinary allocator
+with ownership and Drop. The next targets include the following groups.
 
 - Go: builtin, unsafe, runtime, internal/abi; math/bits, math, errors, unicode/utf8; strings, bytes, strconv, sort, slices; io, os, reflect, fmt; sync, sync/atomic, time, context; encoding/json, bufio, regexp, log; net, net/url, net/http; crypto, crypto/tls, crypto/x509.
 - Rust: lang items, intrinsics and prelude; `core` with Option, Result, the operator and ownership traits, then iterators, slices, str, mem, ptr, fmt; `alloc` with Box, Vec, String, Rc, Arc; collections; `std` with output, io, fs, path, env, then thread, sync, net, process, time; proc_macro and build scripts.
@@ -151,9 +205,13 @@ A later user of required tail calls is
 
 Preserve Rust lexical rules, scopes, typing, moves, references, traits, macro_rules, monomorphization and a suitable typed intermediate form. Without borrow checking, an experimental gate cannot claim to be a safe primary Rust compiler; require independently rustc-checked input and disclose missing proof.
 
-Compile original core/alloc and later std with owned intrinsics/lang items and platform operations. Add owned procedural-macro compilation/execution later. Do not label a no_std integer function as core/alloc support.
+Use PCC Python providers for core operations, allocation and system services.
+The Rust frontend retains trait resolution, generic instantiation, borrowing,
+moves and Drop. Replace the finite embedded core method bodies with typed
+declarations and checked lowering as their replacements pass. Qualify core,
+alloc, std, procedural macros and build scripts independently.
 
-`pcc/frontends/rust/program/` does this for `arm64-apple-darwin`. It reads core, alloc and std from the sources of `target.LIBRARY_VERSION`, compiles macro crates and build scripts for the host, and makes programs and extension modules of Python with pcc's back end and linker (`builds.Session`). It has no borrow checker, does not certify its input and is no part of the CLI; the frontend behind `pcc FILE.rs` keeps its admission rules. Open: shipping or pinning the library's sources, other targets, async functions, 128-bit atomics, the borrow checker. Ledger rows `rust.program.*` name the tests.
+The separate `pcc/frontends/rust/program/` original-source comparison targets `arm64-apple-darwin`. It reads core, alloc and std from the sources of `target.LIBRARY_VERSION`, compiles macro crates and build scripts for the host, and makes programs and extension modules of Python with pcc's back end and linker (`builds.Session`). It has no borrow checker, does not certify its input and is no part of the CLI; the frontend behind `pcc FILE.rs` keeps its admission rules. Open: other targets, async functions, 128-bit atomics, the borrow checker. Ledger rows `rust.program.*` name the tests.
 
 Rust-owned Box/Vec/Rc memory uses ordinary allocation and language Drop rules. GC interop needs rooted handles, scoped borrows, pinning for exposed raw pointers, write barriers, native/managed thread transitions and explicit finalizer/Drop behavior. Document cross-runtime cycles; test the collector and multithreading.
 

@@ -700,6 +700,43 @@
   ],
   "features": [
     {
+      "id": "python.stdlib.shared-numeric",
+      "title": "Shared PCC Python numeric bindings",
+      "chapter_ids": [
+        "library.math"
+      ],
+      "scope": "Python math externs use the shared binary64 declarations. Python retains argument and exception handling.",
+      "tests": [
+        "tests/multilanguage/test_stdlib_bindings.py::test_providers_have_real_pcc_python_exports",
+        "tests/multilanguage/test_stdlib_bindings.py::test_offline_program[python]"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:224e712a99a1ff12f94923879e145990e243cbfe66a41ba681d5ffed0f211ea5",
+        "sources": [
+          {
+            "path": "pcc/ir/stdlib_bindings.py",
+            "sha256": "64f3117f04c648d77c9a2510340082bbb774a05c42369336466befa1b7706ad3"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_libc_numeric.py",
+            "sha256": "c78bae0b19d58f0a5582290c737b3419a48bfc58da532782b338ebecb8be32b3"
+          },
+          {
+            "path": "pcc/stdlib/math.py",
+            "sha256": "be7ecf8bba52cb02dfad2ea83fdd6897cab44bf81f67c25eeee469d873ff163e"
+          },
+          {
+            "path": "scripts/gen_stdlib_bindings.py",
+            "sha256": "43d3497e79dbaa6b5c126246dbd9ca043cec35130d571988150a580b28962c18"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
       "id": "python.lexical.unicode-identifiers",
       "title": "Unicode identifier classification and NFKC normalization",
       "chapter_ids": [

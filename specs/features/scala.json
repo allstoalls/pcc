@@ -20,6 +20,55 @@
   ],
   "features": [
     {
+      "id": "scala.stdlib.shared-numeric",
+      "title": "Shared PCC Python numeric bindings",
+      "chapter_ids": [
+        "SLS-9"
+      ],
+      "scope": "Scala program calls to the supported math functions through the Java object domain.",
+      "tests": [
+        "tests/multilanguage/test_stdlib_bindings.py::test_providers_have_real_pcc_python_exports",
+        "tests/multilanguage/test_stdlib_bindings.py::test_offline_program[scala]"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:44c9225c1e866fc4cc08c797bfec60f3e5fdc8e84873e46bdbc492a78248cfa9",
+        "sources": [
+          {
+            "path": "pcc/frontends/java/object_library.py",
+            "sha256": "f85b836a190552eab101647ef4edfeb22278718445f9ea2f0db0d393ce7055f7"
+          },
+          {
+            "path": "pcc/frontends/java/object_library_lang.py",
+            "sha256": "7a1234b780af33939f6e9c092e3e8395b73d074a2f4d1663bfaa7b3312e0cb76"
+          },
+          {
+            "path": "pcc/frontends/java/source_object_runtime.py",
+            "sha256": "a84728a8a4da3dfc39324b2d761e79fd5ee1219805dadc3035a3dafd0f86c450"
+          },
+          {
+            "path": "pcc/frontends/java/source_project.py",
+            "sha256": "6786ec8d9c8e2ca5d81988d4307a9cdfb0ad749043220f0b687870444f55840c"
+          },
+          {
+            "path": "pcc/frontends/scala/model.py",
+            "sha256": "32207173a88b16e2c60f66d05ba6cda9292c13b982c130f6117914aca6f89af1"
+          },
+          {
+            "path": "pcc/ir/stdlib_bindings.py",
+            "sha256": "64f3117f04c648d77c9a2510340082bbb774a05c42369336466befa1b7706ad3"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_libc_numeric.py",
+            "sha256": "c78bae0b19d58f0a5582290c737b3419a48bfc58da532782b338ebecb8be32b3"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
       "id": "scala.cli.program-entry",
       "title": "Scala program entry through pcc, python -m pcc and pcc1",
       "chapter_ids": [

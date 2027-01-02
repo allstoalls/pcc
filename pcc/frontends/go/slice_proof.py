@@ -376,7 +376,7 @@ class ScalarSliceOwnerProof:
     forwarded_returns: tuple[str, ...]
 
 
-def scalar_slice_owner_group(program):
+def scalar_slice_owner_group(program, *, library_imports=()):
     """Classify exclusive []uintptr locals and direct return forwarding.
 
     Other scalar expressions are not accepted or typed here. A slice owner
@@ -386,10 +386,14 @@ def scalar_slice_owner_group(program):
     fail closed. The ordinary checker still owns scalar/control semantics.
     """
     builtins = {"append", "len", "nil", "uintptr"}
-    # The selected packages only need blank imports here. A named import
-    # must have its resolved package scope checked before proving builtins.
-    if _package_names(program) & builtins or any(i.alias != "_" for i in program.imports):
+    # In a managed main only a closed library with a known package name can
+    # introduce a qualifier. No import may supply or hide an owner operation.
+    if _package_names(program) & builtins:
         return None
+    for item in program.imports:
+        if item.alias != "_" and (item.path not in library_imports or item.alias == "."
+                                   or (item.alias or item.path.split("/")[-1]) in builtins):
+            return None
     selected = [fn for fn in program.functions if _slice_of(fn.result, "uintptr")]
     if not selected:
         return None

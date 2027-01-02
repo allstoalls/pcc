@@ -20,6 +20,47 @@
   ],
   "features": [
     {
+      "id": "ocaml.stdlib.shared-numeric",
+      "title": "Shared PCC Python numeric bindings",
+      "chapter_ids": [
+        "program"
+      ],
+      "scope": "Floating-point externals of the built-in standard library through the common numeric bindings.",
+      "tests": [
+        "tests/multilanguage/test_stdlib_bindings.py::test_providers_have_real_pcc_python_exports",
+        "tests/multilanguage/test_stdlib_bindings.py::test_offline_program[ocaml]"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:71f19bca98d98f3628b3457c76586f7583af12fdc151eb04f409915491843b99",
+        "sources": [
+          {
+            "path": "pcc/frontends/ocaml/externals.py",
+            "sha256": "a13cb36dd6826e291b0caa3b2c7e2cc7d93d37dd235e7ca74dd2b85c1f00eae1"
+          },
+          {
+            "path": "pcc/frontends/ocaml/library.py",
+            "sha256": "68ccb362379c6d8f015d40a5d18893d7b6fc0b82814dc477d5eb61124284750c"
+          },
+          {
+            "path": "pcc/ir/functional/primitives.py",
+            "sha256": "07739e8f936bbc084052bb95103cf00dd89345b26b329a321116ad86342f9f02"
+          },
+          {
+            "path": "pcc/ir/stdlib_bindings.py",
+            "sha256": "64f3117f04c648d77c9a2510340082bbb774a05c42369336466befa1b7706ad3"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_libc_numeric.py",
+            "sha256": "c78bae0b19d58f0a5582290c737b3419a48bfc58da532782b338ebecb8be32b3"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
       "id": "ocaml.cli.program-entry",
       "title": "OCaml program entry through the shared CLI",
       "chapter_ids": [

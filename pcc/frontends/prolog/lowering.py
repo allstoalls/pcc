@@ -8,7 +8,7 @@ from pcc.ir.functional import Global, Int, Program, Text, Var, compile_program
 from pcc.frontends.source_tree import Node, SourceError
 
 from . import parse_source
-from .arithmetic import add_arithmetic
+from .arithmetic import add_arithmetic, add_evaluation
 from .builtins import BUILTINS, add_builtins
 from .calls import add_calls
 from .clauses import COMPARISON_KEYS, ClauseCompiler, Environment
@@ -178,6 +178,7 @@ class ProgramCompiler:
             self.calls.add(1)
         if self.calls:
             add_calls(self)
+        add_evaluation(code)
         add_tables(code)
         code.define("declared", (), p("new_array", I(max(len(dynamic), 1)), I(0)))
         state = code.definitions.pop("state")

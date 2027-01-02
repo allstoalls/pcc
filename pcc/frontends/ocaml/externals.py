@@ -115,6 +115,11 @@ OPERATIONS = {
     "%addfloat": direct("float_add", 2), "%subfloat": direct("float_subtract", 2),
     "%mulfloat": direct("float_multiply", 2), "%divfloat": direct("float_divide", 2),
     "%floatofint": direct("float_of_integer", 1), "%intoffloat": direct("integer_of_float", 1),
+    **{"caml_" + name + "_float": direct("float_" + name, 1) for name in (
+        "sqrt", "exp", "log", "log10", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh",
+        "expm1", "log1p", "floor", "ceil")},
+    "caml_atan2_float": direct("float_atan2", 2),
+    "caml_power_float": direct("float_pow", 2),
     "%pcc_format": Operation(2, lambda build, arguments, types, node: Call(arguments[0], (arguments[1],))),
     "%pcc_float_equal": direct("float_equal", 2), "%pcc_float_less": direct("float_less", 2),
 }

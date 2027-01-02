@@ -13,7 +13,7 @@ host. cli_core imports this module on use; native pcc1 contains it.
 import os
 
 from pcc.driver.cli_program_link import (
-    is_program_target, link_started_program, link_with_runtime, main_object, managed_objects, program_target,
+    is_program_target, link_source_program, link_with_runtime, main_object, managed_objects, program_target,
     publish_program, runtime_archive,
 )
 
@@ -34,7 +34,7 @@ def link_go_program(module, target):
         raise ValueError("package main declares no func main")
     if any(name.startswith("pcc_rt_managed_") for name in module.globals):
         raise ValueError("managed Go program requires the owned runtime startup and companion")
-    return link_started_program(emit_owned_object(str(module), target), GO_MAIN_SYMBOL, target)
+    return link_source_program(module, emit_owned_object(str(module), target), GO_MAIN_SYMBOL, target)
 
 
 def link_managed_go_program(compilation, target, *, archive="", companion=""):

@@ -7,6 +7,8 @@ selecting it without an intrinsic is an explicit gap instead of silently
 choosing another overload. An undeclared name is a gap as well.
 """
 
+from pcc.ir.stdlib_bindings import provider
+
 SOURCES = {}
 
 SOURCES["java/lang/Object"] = """
@@ -799,6 +801,16 @@ for _name, _primitive, _bits, _whole in (("Float", "float", "floatToRawIntBits",
         "    public int compareTo(" + _name + " other) { return compare(value, other.value); }",
         "}"))
 
+MATH_METHODS = {}
+_math_declarations = []
+for _name in ("sqrt", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "log", "log10",
+              "exp", "expm1", "log1p", "cbrt", "sinh", "cosh", "tanh", "hypot", "ceil", "floor"):
+    _arity = len(provider(_name).arguments)
+    MATH_METHODS[_name] = "(" + "D" * _arity + ")D"
+    _args = ", ".join("double x" + str(i) for i in range(_arity))
+    _math_declarations.append("    public static native double " + _name + "(" + _args + ");")
+
+
 SOURCES["java/lang/Math"] = """
 package java.lang;
 public final class Math {
@@ -827,39 +839,7 @@ public final class Math {
     public static double min(double a, double b) {
         return a != a ? a : a == 0 && b == 0 && Double.doubleToRawLongBits(b) != 0 ? b : a <= b ? a : b;
     }
-    // One result bit per step over an integer significand, with one extra bit
-    // and a sticky remainder for the correctly rounded IEEE 754 result.
-    public static double sqrt(double item) {
-        if (item != item || item == 0 || item == Double.POSITIVE_INFINITY) { return item; }
-        if (item < 0) { return Double.NaN; }
-        long bits = Double.doubleToRawLongBits(item);
-        int exponent = (int) (bits >>> 52);
-        long rest = bits & 0xfffffffffffffL;
-        if (exponent == 0) {
-            int shift = Long.numberOfLeadingZeros(rest) - 11;
-            rest <<= shift;
-            exponent = 1 - shift;
-        } else {
-            rest |= 0x10000000000000L;
-        }
-        exponent -= 1023;
-        if ((exponent & 1) != 0) { rest <<= 1; }
-        exponent >>= 1;
-        rest <<= 1;
-        long root = 0;
-        long twice = 0;
-        for (long bit = 0x20000000000000L; bit != 0; bit >>= 1) {
-            long trial = twice + bit;
-            if (trial <= rest) {
-                twice = trial + bit;
-                rest -= trial;
-                root += bit;
-            }
-            rest <<= 1;
-        }
-        if (rest != 0) { root += root & 1; }
-        return Double.longBitsToDouble(((long) (exponent + 1022) << 52) + (root >> 1));
-    }
+""" + "\n".join(_math_declarations) + """
     public static int floorDiv(int a, int b) { int q = a / b; return (a ^ b) < 0 && q * b != a ? q - 1 : q; }
     public static long floorDiv(long a, int b) { return floorDiv(a, (long) b); }
     public static long floorDiv(long a, long b) { long q = a / b; return (a ^ b) < 0 && q * b != a ? q - 1 : q; }

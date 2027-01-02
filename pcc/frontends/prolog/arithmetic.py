@@ -15,13 +15,13 @@ V, I = Var, Int
 OVERFLOW = "pcc: an integer needs more than 63 bits\n"
 MAX_FLOAT = 1.7976931348623157e308
 
-BINARY = ("+", "-", "*", "/", "//", "rem", "mod", "div", "min", "max", ">>", "<<", "/\\", "\\/", "xor", "^", "gcd")
+FLOAT_UNARY = ("sqrt", "exp", "log", "sin", "cos", "tan", "asin", "acos", "atan")
+BINARY = ("+", "-", "*", "/", "//", "rem", "mod", "div", "min", "max", ">>", "<<", "/\\", "\\/", "xor", "^", "gcd", "atan2")
 UNARY = ("-", "+", "abs", "sign", "\\", "float", "truncate", "floor", "ceiling", "round", "float_integer_part",
-         "float_fractional_part")
+         "float_fractional_part", *FLOAT_UNARY)
 CONSTANTS = {"pi": 3.141592653589793, "e": 2.718281828459045, "epsilon": 2.220446049250313e-16}
 # Evaluable in Scryer, but not here.
-FLOAT_FUNCTIONS = (("sqrt", 1), ("exp", 1), ("log", 1), ("sin", 1), ("cos", 1), ("tan", 1), ("asin", 1), ("acos", 1),
-                   ("atan", 1), ("atan2", 2), ("**", 2), ("rdiv", 2))
+FLOAT_FUNCTIONS = (("**", 2), ("rdiv", 2))
 COMPARISONS = {"=:=": "equal", "=\\=": "not_equal", "<": "less", "=<": "less_equal", ">": "greater",
                ">=": "greater_equal"}
 
@@ -165,7 +165,10 @@ def add_arithmetic(code):
         "float_subtract", V("a"), call("whole_part", V("a")))))
     code.define("compare_numbers", ("a", "b"), If(integers("a", "b"), call("order", V("a"), V("b")), call(
         "order_floats", call("to_float", V("a")), call("to_float", V("b")))))
-    add_evaluation(code)
+    for name in FLOAT_UNARY:
+        define(name, ("a",), call("finite", p("float_" + name, call("to_float", V("a")))))
+    define("atan2", ("a", "b"), call("finite", p(
+        "float_atan2", call("to_float", V("a")), call("to_float", V("b")))))
 
 
 def zero_of(name):
@@ -177,10 +180,16 @@ def add_evaluation(code):
     call = code.call
     cases = [(("tag", VARIABLE), call("instantiation_error", code.atom("is"), I(2)))]
     cases += [(code.atom_key(name), Float(value)) for name, value in CONSTANTS.items()]
+    # Only a name present in the program can produce a dynamic functor.
+    # Keep programs with just integer arithmetic free of math imports.
     for name in UNARY:
+        if name in FLOAT_UNARY and name not in code.atoms:
+            continue
         cases.append((code.tag(name, 1), let("a", call("eval", Field(V("t"), 0)), If(
             is_signal(V("a")), V("a"), call(f"eval {name}/1", V("a"))))))
     for name in BINARY:
+        if name == "atan2" and name not in code.atoms:
+            continue
         cases.append((code.tag(name, 2), let("a", call("eval", Field(V("t"), 0)), If(is_signal(V("a")), V("a"), let(
             "b", call("eval", Field(V("t"), 1)), If(is_signal(V("b")), V("b"), call(
                 f"eval {name}/2", V("a"), V("b"))))))))

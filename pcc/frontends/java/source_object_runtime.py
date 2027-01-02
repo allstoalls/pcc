@@ -13,6 +13,7 @@ Allocation failure stays an explicit fatal boundary, as in the array lane.
 from dataclasses import dataclass
 
 from pcc.frontends.platform_output import PlatformOutput
+from pcc.ir import stdlib_bindings
 from pcc.ir.compat import ir
 from pcc.ir.managed import (
     DESCRIPTOR_VERSION, HEADER_BYTES, I1, I8, I16, I32, I64, NULL, POINTER, ManagedRuntime, word,
@@ -20,6 +21,7 @@ from pcc.ir.managed import (
 
 from .diagnostics import UnsupportedJava
 from .managed_objects import PRIMITIVE_SIZES
+from .object_library_lang import MATH_METHODS
 from .source_object_project import method_key
 from .source_object_types import OBJECT, STRING, erased, is_array, is_class
 from .source_types import ArrayType, ClassType, descriptor
@@ -256,7 +258,12 @@ class ObjectRuntime(ManagedRuntime):
     def intrinsic(self, method, function, b):
         """The body of one owned `native` method."""
         name, arguments = method.token.text, function.args
-        if name in ("hashCode", "identity"):
+        if method.owner == "java/lang/Math" and MATH_METHODS.get(name) == method.descriptor:
+            if name == "sqrt":
+                b.ret(stdlib_bindings.unary_instruction(self.module, b, name, arguments[0]))
+            else:
+                b.ret(stdlib_bindings.call(self.module, b, name, arguments))
+        elif name in ("hashCode", "identity"):
             # Objects do not move, so the payload address identifies one.
             address = b.lshr(b.ptrtoint(self.payload(b, arguments[0]), I64), word(4))
             b.ret(b.and_(b.trunc(b.mul(address, word(0x9E3779B1)), I32), ir.Constant(I32, 0x7FFFFFFF)))

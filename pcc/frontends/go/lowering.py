@@ -198,6 +198,10 @@ class Lowerer:
             if source.native_cmpstring_binding is not None:
                 self.emit_cmpstring_body(self.function)
                 continue
+            if source.library_binding is not None:
+                from .standard_library import emit_body
+                emit_body(self.function, source.library_binding)
+                continue
             entry = self.function.append_basic_block("entry")
             self.builder = ir.IRBuilder(entry)
             self.labels = {id(statement): self.function.append_basic_block("source_label")
@@ -755,6 +759,9 @@ class Lowerer:
             return self.builder.load(self.address(expr))
         if expr.kind == "slice_view":
             return lower_slice_view(self, expr, ir)
+        if expr.kind in ("library_string_bytes", "library_array_bytes"):
+            from .standard_library import byte_view
+            return byte_view(self, expr)
         if expr.kind.startswith("unsafe_") or expr.kind == "generic_layout":
             return lower_unsafe(self, expr, ir)
         if expr.kind == "builtin_io":

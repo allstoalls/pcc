@@ -13,6 +13,11 @@
   },
   "chapters": [
     {
+      "id": "c.math.functions",
+      "title": "C11 7.12 Mathematics",
+      "url": "https://port70.net/~nsz/c/c11/n1570.html#7.12"
+    },
+    {
       "id": "gnu.extended-asm",
       "title": "Extended Asm",
       "url": "https://gcc.gnu.org/onlinedocs/gcc/Extended-Asm.html"
@@ -139,6 +144,43 @@
     }
   ],
   "features": [
+    {
+      "id": "c.stdlib.shared-numeric",
+      "title": "Shared PCC Python numeric bindings",
+      "chapter_ids": [
+        "c.math.functions"
+      ],
+      "scope": "C double function prototypes generated from the common numeric providers.",
+      "tests": [
+        "tests/multilanguage/test_stdlib_bindings.py::test_providers_have_real_pcc_python_exports",
+        "tests/multilanguage/test_stdlib_bindings.py::test_offline_program[c]"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:24fa0f43f55eca06a853ea6adaa44cbc3bf3cee3943973d5b515d7bdb0905f4f",
+        "sources": [
+          {
+            "path": "pcc/include/c/math.h",
+            "sha256": "52510f36cdd15288ddda5840ab4b42ddcb9ff7702c1072e5a8ad83cc93461c10"
+          },
+          {
+            "path": "pcc/ir/stdlib_bindings.py",
+            "sha256": "64f3117f04c648d77c9a2510340082bbb774a05c42369336466befa1b7706ad3"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_libc_numeric.py",
+            "sha256": "c78bae0b19d58f0a5582290c737b3419a48bfc58da532782b338ebecb8be32b3"
+          },
+          {
+            "path": "scripts/gen_stdlib_bindings.py",
+            "sha256": "43d3497e79dbaa6b5c126246dbd9ca043cec35130d571988150a580b28962c18"
+          }
+        ]
+      },
+      "acceptance": []
+    },
     {
       "id": "c.gnu.asm.aarch64-scalar-minmax",
       "title": "AArch64 scalar FMIN and FMAX",

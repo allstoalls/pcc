@@ -1,10 +1,9 @@
-"""Select Go packages from a main module, declared dependencies and pinned standard sources."""
+"""Resolve the application and its declared dependencies. The compiler owns standard packages."""
 
 import os
 
 from .build_constraints import filename_matches, platform, source_matches
 from .module_files import cached_module, module_spec, read_module
-from .source_plan import standard_source_loader
 
 
 def _module(entry):
@@ -91,8 +90,7 @@ def module_loader(entry, target):
     """Use the main module's explicit pins. Never run go or download dependencies."""
     module = _module(entry)
     system, arch = platform(target)
-    standard = standard_source_loader(os.environ.get("GOROOT"), system, arch)
-    if module is None and standard is None:
+    if module is None:
         return None
     cache = os.environ.get("GOMODCACHE", "")
     archives, replacements = {}, {}
@@ -119,12 +117,6 @@ def module_loader(entry, target):
         return _archived_package(archives[name], parts, system, arch)
 
     def load(path):
-        if standard is not None:
-            supplied = standard(path)
-            if supplied is not None:
-                return supplied
-        if module is None:
-            return None
         root, main, dependencies = module
         parts = path.split("/")
         if any(p in ("", ".", "..", "vendor") or "\\" in p or ":" in p for p in parts):

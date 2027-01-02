@@ -8,6 +8,7 @@ distinct binary owners. Inheritance, inner classes and on-demand type imports
 remain explicit unsupported domains here; the object domain resolves the latter.
 """
 from .diagnostics import UnsupportedJava
+from .object_library import LIBRARY
 from .source_sema import SourceAnalyzer
 from .source_native_references import reference, resolve_named
 from .source_native_statics import analyze_static_blocks
@@ -282,6 +283,9 @@ class SourceProject(StaticMemberTypes):
                 target = member
                 self.require_class_access(caller, target, node.token)
         else:
+            if len(qualifier) == 1 and "java/lang/" + qualifier[0] in LIBRARY:
+                node.token.error("implicit java.lang class requires the object library",
+                                 code="java.unsupported.implicit-type-metadata")
             # The full bootstrap java.lang public-type directory is not yet
             # provided by the shared Java class metadata contract. A matching
             # supplied package path cannot prove that its first component is

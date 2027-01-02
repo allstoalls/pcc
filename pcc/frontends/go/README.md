@@ -21,20 +21,27 @@ Unlisted nested modules stay outside the package. Ambiguous providers fail.
 The loader does not run Go, fetch dependencies, solve new version constraints,
 read `go.work`, or rewrite module files.
 
-An absolute `GOROOT` can name the pinned source snapshot under
-`tests/go/upstream/go1.27.3`. The loader checks the manifest and original
-file bytes before parsing. It leaves `unsafe` and runtime packages with their
-compiler owners. Packages outside these inputs still need explicit sources
-through the package API. For example,
-`math/bits` runs from source. The `time` dependency graph reaches
-`internal/abi/abi.go:47:19`, where a method receiver requires pointer storage.
+The command resolves supported members of `math`, `math/bits` and `hash/crc32`
+from [typed declarations](standard_library.py) without reading `GOROOT`.
+Calls use the same [PCC Python providers](../../ir/stdlib_bindings.py) as
+other languages. Constants alone need no runtime. `ChecksumIEEE` borrows
+its input until return, including full byte array slices, byte literals
+and immediate string conversions. General escaping slices still require
+managed storage. A program with a proved, exclusive `[]uintptr` producer and
+consumer can use these imports alongside PCC's managed slice backing. The
+owner cannot escape to a library function. Missing members produce a diagnostic.
+
+Explicit reference loaders can read the pinned source snapshot under
+`tests/go/upstream/go1.27.3`. They verify the manifest and original bytes
+before parsing. A locked source plan retains its own package graph.
 
 ## Admitted language
 
 - Main packages and explicitly supplied source-package graphs, with separate
   source files, file-scoped named imports, aliases, exported members and import
   cycle checks. The caller supplies selected files; this API does not resolve
-  modules, download dependencies, or provide a substitute standard library.
+  modules or download dependencies. Explicit source packages take precedence
+  over the typed library declarations.
 - Signed and unsigned 8/16/32/64-bit integers; `int`, `uint` and `uintptr`
   are explicitly 64-bit on admitted x86_64/arm64 Linux and arm64 Darwin targets.
   x32/ILP32, unknown ABIs and malformed target triples fail before IR emission.

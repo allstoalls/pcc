@@ -97,7 +97,10 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    Primes and fallible-streaming-iterator remain smaller steps toward them. Fix the first blocker in the selected project and
    exercise the public CLI, including native pcc1. Coordinate shared Go/Java
    storage with item 2. See the [source targets](multilanguage-status.md)
-   and [acceptance roadmap](multilanguage-roadmap.md).
+   and [acceptance roadmap](multilanguage-roadmap.md). Across the twelve frontends,
+   [shared standard library bindings](multilanguage-roadmap.md#shared-standard-library-bindings)
+   use PCC Python providers. Qualify Go and Rust without upstream library sources
+   separately from the original-source comparison programs.
 5. **P0, NumPy and the value model.** Both pcc0 and pcc1 must independently build and link unmodified
    NumPy from source, [import it](https://github.com/allstoalls/pcc/issues/155) and pass its own tests.
    No Clang, prebuilt extensions or libpython. Only the pcc0 host and separate reference may use CPython.

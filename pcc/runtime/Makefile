@@ -116,6 +116,7 @@ FREESTANDING_PY_MODULES += freestanding_fault_report
 FREESTANDING_PY_MODULES += freestanding_memory_trace
 FREESTANDING_PY_MODULES += freestanding_library_call
 FREESTANDING_PY_MODULES += freestanding_inflate freestanding_deflate freestanding_crc32 freestanding_base64 freestanding_text_units
+FREESTANDING_PY_MODULES += freestanding_bits
 FREESTANDING_PY_MODULES += freestanding_time_calendar
 FREESTANDING_PY_MODULES += freestanding_runtime_traps
 FREESTANDING_OBJS_PY = $(patsubst %,$(OBJDIR_PY)/%.o,$(FREESTANDING_PY_MODULES))

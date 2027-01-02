@@ -32,7 +32,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.sdist]
-exclude = ["projects/", "c_tests/", "tests/", "/pcc/runtime/wheels"]
+exclude = ["projects/", "c_tests/", "tests/", "/pcc/runtime/wheels", "**/*.go", "**/*.rs"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["pcc", "utils"]
@@ -41,6 +41,10 @@ packages = ["pcc", "utils"]
 # Hatch does not replace an in-tree file merely because force_include maps a
 # different in-tree staging file to the same destination.
 exclude = [
+    # Upstream-comparison adapters are checkout-only. Installed Go packages
+    # are typed declarations over the PCC Python runtime.
+    "**/*.go",
+    "**/*.rs",
     "/pcc/runtime/libpy_runtime_pcc_py.a",
     "/pcc/runtime/libpy_runtime_pcc_py.a.provenance.json",
     "/pcc/runtime/libpy_runtime_pcc_py.a.capi_syms",

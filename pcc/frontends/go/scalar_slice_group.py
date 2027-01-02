@@ -77,6 +77,10 @@ class _ScalarGroupLowerer(Lowerer):
             if source is not self.entry and source.token.text not in self.native:
                 function.linkage = "internal"
         for source in self.program.functions:
+            if source.library_binding is not None:
+                from .standard_library import emit_body
+                emit_body(self.functions[source.abi_symbol], source.library_binding)
+                continue
             if source.declaration_only:
                 if source.token.text not in self.native:
                     _gap(source.token, "unproved scalar helper native declaration")
@@ -103,7 +107,7 @@ class _ScalarGroupLowerer(Lowerer):
         self.visits = [0, 0, 0, 0]
         self.forwarded = []
         for index, expr in enumerate(source.temporaries):
-            if isinstance(expr.type, SliceType):
+            if isinstance(expr.type, SliceType) and expr.kind not in ("library_array_bytes", "library_string_bytes"):
                 _gap(expr.token, "unproved scalar slice temporary")
             if id(expr) not in self.temps:
                 self.temps[id(expr)] = self.builder.alloca(ir_type(expr.type), name="array_temp_" + str(index))
@@ -322,7 +326,7 @@ class _ScalarGroupLowerer(Lowerer):
                 _gap(expr.token, "unproved scalar slice element read")
             address = self.checked_index_address(expr, self.expression(expr.args[1]))
             return self.builder.load(address)
-        if isinstance(expr.type, SliceType):
+        if isinstance(expr.type, SliceType) and expr.kind not in ("library_array_bytes", "library_string_bytes"):
             _gap(expr.token, "scalar slice value outside its proved owner operation")
         return super().expression(expr)
 
@@ -585,15 +589,17 @@ def compile_ordinary_managed_go_program(units, *, target_triple):
 
     One exclusive caller consumes a proved direct []uintptr producer in
     the same package. All other functions, including main, have the ordinary
-    scalar ABI and cannot access or escape the owner. No imports/globals/
-    native declarations are admitted by this unit.
+    scalar ABI and cannot access or escape the owner. Imports are confined
+    to the compiler's typed libraries, which have no initializers or globals.
     """
     from .lowering import GO_MAIN_SYMBOL
+    from .packages import _analyze_packages, linked_program
     from .slice_proof import scalar_slice_consumer
+    from .standard_library import PACKAGES
 
     program = parse_package(units, require_main=True)
-    proof = scalar_slice_owner_group(program)
-    if (not proof or program.imports or program.types or program.variables
+    proof = scalar_slice_owner_group(program, library_imports=PACKAGES)
+    if (not proof or any(item.path not in PACKAGES for item in program.imports) or program.types or program.variables
             or program.linknames or any(fn.receiver is not None or fn.type_parameters
                 or fn.variadic or fn.declaration_only for fn in program.functions)):
         _gap(program.token, "managed Go program requires a closed same-package producer and caller")
@@ -604,12 +610,11 @@ def compile_ordinary_managed_go_program(units, *, target_triple):
     observed_fn = observed[0]
     if observed_fn.body[0].exprs[0].qualifier is not None:
         _gap(observed_fn.token, "managed Go program requires a direct same-package acquisition")
-    checker = Analyzer(program, require_main=True, managed_scalar_execution=True)
-    checker.analyze()
-    _no_init(checker)
-    checker.generics.materialize()
-    validate_value_types(program, managed_scalar_execution=True)
-    checker.generics.validate_abstract([program])
+    _, analyzed, order, _ = _analyze_packages({"main": units}, main_package="main",
+                                             target_triple=target_triple, managed_main=program)
+    for dependency in analyzed.values():
+        _no_init(dependency)
+    checker = analyzed["main"]
     for fn in program.functions:
         if (fn.scalar_slice_owner_proof != proof.get(fn.token.text)
                 or any(not _scalar(dtype) or dtype == "void" for _, dtype in fn.params)
@@ -632,5 +637,5 @@ def compile_ordinary_managed_go_program(units, *, target_triple):
     main = checker.functions["main"]
     if main.abi_symbol != GO_MAIN_SYMBOL:
         _gap(main.token, "managed Go main identity differs")
-    lowerer = _ScalarGroupLowerer(program, target_triple, "main", main, proof, {})
+    lowerer = _ScalarGroupLowerer(linked_program(program, order), target_triple, "main", main, proof, {})
     return ManagedGoProgram(lowerer.lower(), target_triple)

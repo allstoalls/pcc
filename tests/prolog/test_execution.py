@@ -134,6 +134,8 @@ def test_terms_errors_and_arithmetic(tmp_path):
         ("X is 0.1 + 0.2, Y is 1.0e10 * 1.0e12, Z is 5.0e-324, W is -0.0", "X/Y/Z/W",
          "[0.30000000000000004/1.0e22/5.0e-324/0.0]"),
         ("E = 1 + 2, X is E * 3", "X", "[9]"),
+        ("E = sqrt(9), X is E + sqrt(4)", "X", "[5.0]"),
+        ("X is sqrt(-1)", "error(evaluation_error(undefined),(is)/2)"),
         ("X is foo + 1", "error(type_error(evaluable,foo/0),(is)/2)"),
         ("X is _ + 1", "error(instantiation_error,(is)/2)"),
         ("X is 1 // 0", "error(evaluation_error(zero_divisor),(//)/2)"),
@@ -440,7 +442,7 @@ def test_programs_that_stop(tmp_path, program, status, output, errors):
 @pytest.mark.parametrize("program, code, column", [
     ("p :- open(f, read, _).", "streams", 6),
     ("p :- q, ( read(X) -> r(X) ; true ).", "read-term", 11),
-    ("p(X) :- X is sqrt(2).", "float-functions", 14),
+    ("p(X) :- X is 2 ** 3.", "float-functions", 16),
     ("p(X) :- X is 1 rdiv 2.", "rationals", 16),
     ("p(X) :- X = 5000000000000000000000.", "big-integers", 13),
     (":- use_module(library(iso_ext)). p :- setup_call_cleanup(q, r, s).", "library-predicate", 39),

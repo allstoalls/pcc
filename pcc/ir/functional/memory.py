@@ -8,6 +8,7 @@ The names end in what a number is stored as: `u8` to `u64` have no sign, `i8`
 to `i32` have one, `f32` and `f64` are floating-point numbers. A number of 64
 bits is a wide integer. An offset counts bytes and need not be aligned.
 """
+from pcc.ir import stdlib_bindings
 from pcc.ir.compat import ir
 from pcc.ir.managed import I8, I64, POINTER, word
 from pcc.ir.objects import ELEMENTS
@@ -334,8 +335,14 @@ def c_function(symbol, parameters, result):
 
     @operation(name, "".join(item.operand for item in given), "i" if found is None else found.result)
     def emit(runtime, builder, *values):
-        function = runtime.external(symbol, ir.VoidType() if found is None else passed(found),
-                                    list(map(passed, given[:fixed])), var_arg=fixed is not None)
+        returns = ir.VoidType() if found is None else passed(found)
+        parameters = list(map(passed, given[:fixed]))
+        if symbol in stdlib_bindings.PROVIDERS:
+            function = stdlib_bindings.declare(runtime.module, symbol)
+            if fixed is not None or function.function_type != ir.FunctionType(returns, parameters):
+                raise ValueError("incompatible standard library ABI: " + symbol)
+        else:
+            function = runtime.external(symbol, returns, parameters, var_arg=fixed is not None)
         arguments = []
         for item, value in zip(given, values):
             number = item.machine(runtime, builder, value)

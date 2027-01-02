@@ -102,7 +102,7 @@ position. Nothing is skipped. The codes:
 | `unknown-imported-operators` | a clause that needs the operators of such a file |
 | `internal-predicate` | names with `$`, which are internal to a Prolog system |
 | `streams`, `read-term`, `write-term` | input, and output to a named stream |
-| `big-integers`, `rationals`, `float-functions` | integers above 63 bits, `rdiv`, and `sqrt` `exp` `log` `sin` `**` and the like |
+| `big-integers`, `rationals`, `float-functions` | integers above 63 bits, `rdiv`, and floating-point exponentiation (`**`) |
 | `attributed-variables`, `tabling`, `goal-expansion`, `cyclic-terms` | |
 | `prolog-flags`, `occurs-check-flag` | flags other than `double_quotes` |
 | `name-starts-with-mark` | a name that starts with a combining mark |

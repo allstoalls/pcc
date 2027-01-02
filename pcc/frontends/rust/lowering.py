@@ -20,6 +20,8 @@ def ir_type(ty: str, pointer_bits=None):
         return ir.IntType(32)
     if ty == "bool":
         return ir.IntType(1)
+    if ty == "f64":
+        return ir.DoubleType()
     return ir.IntType(integer_bits(ty, pointer_bits))
 
 
@@ -392,6 +394,17 @@ class Lowerer:
                     address = self.builder.gep(storage, [ir.Constant(ir.IntType(32), 0), ir.Constant(ir.IntType(self.target.pointer_bits), index)])
                     self.builder.store(value, address)
             return self.builder.load(storage)
+        if kind in ("word_method", "float_method"):
+            from pcc.ir.stdlib_bindings import call, word_call
+            values = []
+            for child in children:
+                values.append(self.expression(child))
+                if self.builder.block.is_terminated:
+                    return None
+            if kind == "float_method":
+                return call(self.module, self.builder, expr.value, values)
+            return word_call(self.module, self.builder, expr.value, values[0], self.type(expr.ty),
+                             values[1] if len(values) == 2 else None)
         if kind == "clone":
             # A derived or primitive Clone of heap-free data is the value itself.
             return self.expression(children[0])
@@ -438,7 +451,7 @@ class Lowerer:
             positions = expr.binding if kind == "enum_construct" and isinstance(expr.binding, tuple) else range(len(children))
             fields = ((i, value) for i, value, child in zip(positions, values, children) if child.ty != "()")
             return self.enum_value(expr.ty, variant, fields, self.temps[id(expr)])
-        if kind in {"integer", "variant"}:
+        if kind in {"integer", "variant", "float"}:
             return ir.Constant(self.type(expr.ty), expr.value)
         if kind == "std_output":
             return self.std_output(expr)
@@ -557,6 +570,8 @@ class Lowerer:
             value = self.expression(children[0])
             if self.builder.block.is_terminated:
                 return None
+            if expr.ty == "f64":
+                return self.builder.fneg(value)
             return self.builder.neg(value) if expr.value == "-" else self.builder.not_(value)
         if kind == "closure":
             from .closures import lower_closure
@@ -601,6 +616,11 @@ class Lowerer:
             return None
         if kind == "cast":
             value = self.expression(children[0])
+            if expr.ty == "f64":
+                if children[0].ty == "f64":
+                    return value
+                convert = self.builder.sitofp if children[0].ty.startswith("i") else self.builder.uitofp
+                return convert(value, ir.DoubleType())
             before, after = value.type.width, self.type(expr.ty).width
             if before == after:
                 return value
@@ -937,6 +957,16 @@ class Lowerer:
         return self.builder.icmp_unsigned("==", left, right)
 
     def binary(self, op: str, left, right, ty: str):
+        if ty == "f64":
+            from pcc.ir.stdlib_bindings import call
+            if op == "%":
+                return call(self.module, self.builder, "fmod", [left, right])
+            arithmetic = {"+": self.builder.fadd, "-": self.builder.fsub, "*": self.builder.fmul,
+                          "/": self.builder.fdiv}
+            if op in arithmetic:
+                return arithmetic[op](left, right)
+            compare = self.builder.fcmp_unordered if op == "!=" else self.builder.fcmp_ordered
+            return compare(op, left, right)
         operations = {"+": self.builder.add, "-": self.builder.sub, "*": self.builder.mul, "&": self.builder.and_, "|": self.builder.or_, "^": self.builder.xor}
         if op in operations:
             return operations[op](left, right)

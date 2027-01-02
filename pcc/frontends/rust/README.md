@@ -1,5 +1,15 @@
 # Experimental Rust frontend: owned scalar and aggregate slices
 
+### Primitive library calls
+
+The [inherent method table](standard_library.py) resolves integer bit counts,
+rotations, reversal and byte swapping for supported integer types. Counts return
+`u32`. Binary64 literals, arithmetic, comparisons and methods such as
+`x.sqrt()` and `f64::sin(x)` use typed operands. Calls reach the same
+[PCC Python providers](../../ir/stdlib_bindings.py) as the Go frontend
+without a Rust source tree or a prebuilt Rust library. Float patterns, `f32`
+and formatting a floating-point result are outside this subset.
+
 ### Shared UTF-8 string slices
 
 PCC passes an immutable primitive `&str` as a data pointer and a target-sized

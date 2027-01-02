@@ -13,7 +13,7 @@ from pcc.frontends.rust.syntax import Parser, lex
 from scripts.ci_source_frontier_support import diagnostic_status
 
 RANGE = "range expressions outside a for loop are not implemented"
-FLOAT = "floating-point literals are not implemented"
+FLOAT = "floating-point patterns are not implemented"
 LET = "struct, tuple struct and enum variant patterns in let statements are not implemented"
 FIELD_ATTRIBUTE = "attributes on fields and enum variants are not implemented"
 PATTERN = "range, named-field and rest patterns are not implemented"
@@ -62,8 +62,7 @@ def test_tilde_is_a_token_for_macros_only():
     ("trait A:~const B{}", "1:9", "lifetime, relaxed, higher-ranked and const supertraits are not implemented"),
     ("trait A:Add<Output=Self>{}", "1:19",
      "associated item constraints in this generic argument list are not implemented"),
-    ("fn f()->f64{0.5}", "1:13", FLOAT),
-    ("fn f()->f64{-1e-3}", "1:14", FLOAT),
+    ("fn f()->f32{0.5f32}", "1:13", "f32 literals are not implemented"),
     ("fn f(x:u8){match x{1.5=>{},_=>{}}}", "1:20", FLOAT),
     ("fn f(x:u8){match x{-1.5=>{},_=>{}}}", "1:21", FLOAT),
     ("fn f(){let r=0..3;}", "1:15", RANGE),

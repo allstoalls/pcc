@@ -1029,6 +1029,43 @@
   ],
   "features": [
     {
+      "id": "cpp.stdlib.shared-numeric",
+      "title": "Shared PCC Python numeric bindings",
+      "chapter_ids": [
+        "cmath.syn"
+      ],
+      "scope": "Generated unary and binary families in cmath retain overloads and select the common double ABI.",
+      "tests": [
+        "tests/multilanguage/test_stdlib_bindings.py::test_providers_have_real_pcc_python_exports",
+        "tests/multilanguage/test_stdlib_bindings.py::test_offline_program[cpp]"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:de7930d5a8cb4b23f1e44e1f033fe2d7121772309de88b3d208c59b6b3af7bbe",
+        "sources": [
+          {
+            "path": "pcc/include/cpp/cmath",
+            "sha256": "59233ccf7c46bc77d902ef161593a1d9a3bd52126b62dd38db62d2ec82f44a91"
+          },
+          {
+            "path": "pcc/ir/stdlib_bindings.py",
+            "sha256": "64f3117f04c648d77c9a2510340082bbb774a05c42369336466befa1b7706ad3"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_libc_numeric.py",
+            "sha256": "c78bae0b19d58f0a5582290c737b3419a48bfc58da532782b338ebecb8be32b3"
+          },
+          {
+            "path": "scripts/gen_stdlib_bindings.py",
+            "sha256": "43d3497e79dbaa6b5c126246dbd9ca043cec35130d571988150a580b28962c18"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
       "id": "cpp.filesystem.posix-paths",
       "title": "POSIX path values, file predicates, directory creation and rename",
       "chapter_ids": [

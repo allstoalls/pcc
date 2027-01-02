@@ -1,0 +1,156 @@
+"""Typed, language-independent entry points into the PCC Python runtime.
+
+Frontends resolve names and check source types first. Only the physical
+signature crosses this boundary. The current operations consume scalars or
+borrow a caller's buffers for one call. An operation that
+can retain a pointer, allocate a managed result or block needs its own
+ownership and safepoint protocol before it can be added here.
+"""
+from dataclasses import dataclass
+
+from pcc.ir.compat import ir
+
+
+@dataclass(frozen=True)
+class Provider:
+    module: str
+    symbol: str
+    arguments: tuple[str, ...]
+    result: str
+    errors: str
+    # The providers in this table are available in every program archive.
+    # A restricted provider must name its exact supported triples.
+    targets: tuple[str, ...] = ()
+    allocates: bool = False
+    blocks: bool = False
+
+
+def _providers():
+    table = {}
+
+    def add(module, symbol, arguments, result, errors="none"):
+        if symbol in table:
+            raise ValueError("duplicate standard library provider: " + symbol)
+        table[symbol] = Provider(module, symbol, arguments, result, errors)
+
+    for name in ("sqrt", "fabs", "trunc", "floor", "ceil", "exp", "exp2", "log", "log2", "log10",
+                 "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "asinh", "acosh",
+                 "atanh", "log1p", "expm1", "cbrt", "erf", "erfc"):
+        add("freestanding_libc_numeric", name, ("f64",), "f64", "floating-point")
+    for name in ("atan2", "copysign", "hypot", "fmod", "pow"):
+        add("freestanding_libc_numeric", name, ("f64", "f64"), "f64", "floating-point")
+    for name, arity in (("ones", 1), ("len", 1), ("trailing", 2), ("swap", 2), ("reverse", 2), ("rotate", 3)):
+        add("freestanding_bits", "pcc_bits_" + name, ("i64",) * arity, "i64")
+    add("freestanding_crc32", "pcc_zlib_crc32_update", ("i64", "borrowed_bytes", "i64"), "i64")
+    for name, args, result in (
+        ("pcc_units_unit", ("borrowed_bytes", "i64"), "i64"),
+        ("pcc_units_put", ("mutable_bytes", "i64", "i64"), "void"),
+        ("pcc_units_utf8_size", ("borrowed_bytes", "i64"), "i64"),
+        ("pcc_units_sequence", ("borrowed_bytes", "i64", "i64"), "i64"),
+        ("pcc_utf8_unfinished", ("borrowed_bytes", "i64"), "i64"),
+        ("pcc_units_digit", ("i64",), "i64"),
+    ):
+        add("freestanding_text_units", name, args, result)
+    for name in ("to_utf8", "of_utf8", "to_bytes", "of_bytes", "swap", "of_hex", "to_hex_bytes"):
+        count = 2 if name == "of_bytes" else 1
+        result = "i64" if name in ("to_utf8", "of_utf8", "to_hex_bytes") else "void"
+        add("freestanding_text_units", "pcc_units_" + name, ("mutable_bytes", "borrowed_bytes") + ("i64",) * count,
+            result)
+    return table
+
+
+PROVIDERS = _providers()
+
+
+def provider(symbol):
+    found = PROVIDERS.get(symbol)
+    if found is None:
+        raise ValueError("unknown standard library provider: " + symbol)
+    return found
+
+
+def _ir_type(kind):
+    if kind == "i64":
+        return ir.IntType(64)
+    if kind == "f64":
+        return ir.DoubleType()
+    if kind in ("borrowed_bytes", "mutable_bytes"):
+        return ir.IntType(8).as_pointer()
+    if kind == "void":
+        return ir.VoidType()
+    raise ValueError("unsupported standard library ABI type: " + kind)
+
+
+def signature(spec):
+    return ir.FunctionType(_ir_type(spec.result), [_ir_type(arg) for arg in spec.arguments])
+
+
+def declare(module, symbol):
+    """Create a checked external only when needed. Keep a link requirement
+    on the module, so a user's same-named function cannot opt into the runtime.
+    """
+    spec = provider(symbol)
+    if spec.targets and module.triple not in spec.targets:
+        raise ValueError("no " + symbol + " provider for " + module.triple)
+    if spec.blocks or spec.allocates:
+        raise ValueError("standard library call needs a safepoint contract: " + symbol)
+    expected = signature(spec)
+    fn = module.globals.get(symbol)
+    if fn is None:
+        fn = ir.Function(module, expected, symbol)
+    elif not isinstance(fn, ir.Function) or fn.function_type != expected or fn.blocks:
+        raise ValueError("incompatible standard library definition or ABI: " + symbol)
+    module.requires_stdlib_runtime = True
+    return fn
+
+
+def call(module, builder, symbol, arguments):
+    if tuple(value.type for value in arguments) != signature(provider(symbol)).args:
+        raise ValueError("wrong arguments for standard library provider: " + symbol)
+    return builder.call(declare(module, symbol), arguments)
+
+
+def unary_instruction(module, builder, symbol, value):
+    """Use the target's single instruction for binary64 square root or floor.
+
+    Some callers, including standalone object observers, have no C library.
+    Check the same operation signature there before lowering the instruction.
+    """
+    spec = provider(symbol)
+    if symbol not in ("sqrt", "floor") or (value.type,) != signature(spec).args:
+        raise ValueError("invalid binary64 instruction: " + symbol)
+    name = "llvm." + symbol + ".f64"
+    fn = module.globals.get(name)
+    if fn is None:
+        fn = ir.Function(module, signature(spec), name)
+    elif not isinstance(fn, ir.Function) or fn.function_type != signature(spec) or fn.blocks:
+        raise ValueError("incompatible intrinsic ABI: " + name)
+    return builder.call(fn, [value])
+
+
+def word_call(module, builder, operation, value, result_type, distance=None):
+    """Adapt a bit pattern, independent of signedness, to the shared word ABI."""
+    width = value.type.width
+    if width not in (8, 16, 32, 64):
+        raise ValueError("unsupported integer width for " + operation)
+    i64 = ir.IntType(64)
+    bits = ir.Constant(i64, width)
+    x = value if width == 64 else builder.zext(value, i64)
+    if operation in ("leading", "len"):
+        result = call(module, builder, "pcc_bits_len", [x])
+        if operation == "leading":
+            result = builder.sub(bits, result)
+    elif operation in ("ones", "zeros"):
+        result = call(module, builder, "pcc_bits_ones", [x])
+        if operation == "zeros":
+            result = builder.sub(bits, result)
+    elif operation in ("rotate_left", "rotate_right"):
+        shift = distance if distance.type == i64 else builder.zext(distance, i64)
+        if operation == "rotate_right":
+            shift = builder.neg(shift)
+        result = call(module, builder, "pcc_bits_rotate", [x, bits, shift])
+    elif operation in ("swap", "reverse", "trailing"):
+        result = call(module, builder, "pcc_bits_" + operation, [x, bits])
+    else:
+        raise ValueError("unknown word operation: " + operation)
+    return result if result_type == i64 else builder.trunc(result, result_type)

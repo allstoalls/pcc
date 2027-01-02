@@ -513,6 +513,8 @@ def validate_value_types(program, *, source_only=False, managed_scalar_execution
         count_fallback = function.managed_count_fallback
         byte_equal = function.managed_byte_equal
         for i, (_, dtype) in enumerate(function.params):
+            if function.library_binding is not None:
+                continue  # Exact signature checked against the compiler-owned declaration.
             if function.variadic and i == len(function.params)-1:
                 require_variadic_element(dtype, function.token)
             elif not ((count_fallback is not None and i == 0 or byte_equal is not None and i < 2)
@@ -689,7 +691,9 @@ class Analyzer:
                                                        for site in proof.writes})
         if (source_only and prove_scalar_slice_owners) or managed_scalar_execution:
             from pcc.frontends.go.slice_proof import scalar_slice_owner_group
-            self.scalar_slice_owners = scalar_slice_owner_group(program) or {}
+            from .standard_library import PACKAGES
+            self.scalar_slice_owners = scalar_slice_owner_group(
+                program, library_imports=PACKAGES if managed_scalar_execution and require_main else ()) or {}
         if managed_scalar_execution:
             from pcc.frontends.go.slice_proof import scalar_slice_consumer, scalar_byte_compare_consumer
             for function in program.functions:
@@ -817,7 +821,14 @@ class Analyzer:
                 raise UnsupportedGo(function.token, 'go.unsupported.generic-boundaries',
                                     'generic methods need receiver-aware instantiation')
             owner = None
-            if function.declaration_only:
+            if function.library_binding is not None:
+                from .standard_library import PACKAGES
+                binding = PACKAGES.get(self.package_path, {}).get(function.token.text)
+                if (binding is not function.library_binding or not function.declaration_only or function.receiver
+                        or function.variadic or function.type_parameters or function.link_directive
+                        or tuple(t for _, t in function.params) != binding.parameters or function.result != binding.result):
+                    raise GoDiagnostic(function.token, "invalid standard library declaration")
+            elif function.declaration_only:
                 owner = (self.native_functions.get(function.token.text)
                          if self.source_only or self.managed_scalar_execution or (
                              self.native_cmpstring_binding is not None
@@ -953,6 +964,8 @@ class Analyzer:
                 function.params.insert(0, (token, receiver_type))
                 function.abi_symbol = function_symbol(dtype.name + "." + name, self.package_path)
             for i, (_, dtype) in enumerate(function.params):
+                if function.library_binding is not None:
+                    continue
                 if function.variadic and i == len(function.params)-1:
                     require_variadic_element(dtype, function.token)
                 elif not ((function.managed_count_fallback is not None and i == 0
@@ -3134,6 +3147,13 @@ class Analyzer:
                                 "Count fallback has only its exact owned direct invocation")
         function.references.append(expr)
         self.require_copied_result_boundary(expr, function)
+        if function.library_binding is not None and function.library_binding.parameters == (SliceType("uint8"),):
+            from .standard_library import byte_argument
+            if len(expr.args) != 1 or self.function is None:
+                raise GoDiagnostic(expr.token, "expected one []byte argument in a function")
+            expr.args = [byte_argument(self, expr.args[0])]
+            expr.type, expr.symbol = function.result, function
+            return
         consumer = getattr(self.function, "scalar_slice_consumer_proof", None)
         producer_call = ((self.source_only or self.managed_scalar_execution)
                          and getattr(self.function, "scalar_slice_owner_proof", None) is not None
