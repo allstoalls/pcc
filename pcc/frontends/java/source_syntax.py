@@ -1400,7 +1400,7 @@ class SourceParser:
                 token.error("unsupported Java expression or statement", code="java.unsupported.declared-local-type")
             if token.text in {"class", "interface", "enum", "record"}:
                 token.error("unsupported Java expression or statement", code="java.unsupported.local-types")
-            token.error("unsupported Java expression or statement")
+            token.error(f"expected an expression or a statement, found {token.text!r}")
         while self.peek().text in {"[", "."}:
             postfix = self.take()
             if postfix.text == "[":

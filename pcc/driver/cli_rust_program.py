@@ -43,7 +43,11 @@ def compile_rust_program(path, output, write_error, target=""):
         target = program_target(target, host_rust_target())
         compilation = compile_rust(source, target_triple=target)
         publish_program(path, output, link_rust_program(compilation, target), target)
-    except (RustError, OSError, RuntimeError, ValueError) as error:
+    except RustError as error:
+        # The text of the one file has lines and columns, and no name.
+        write_error("Error: " + path + (":" if str(error)[:1].isdigit() else ": ") + str(error))
+        return 1
+    except (OSError, RuntimeError, ValueError) as error:
         write_error("Error: " + str(error))
         return 1
     return 0

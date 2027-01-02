@@ -20,7 +20,7 @@ def test_send_statement_preserves_channel_and_payload_expressions():
 
 @pytest.mark.parametrize("text,message", (
     ("x, y <- 1", "send requires one channel expression"),
-    ("x <-", "unsupported expression token"),
+    ("x <-", "expected an expression"),
     ("x <- 1, 2", "expected semicolon or newline"),
 ))
 def test_malformed_send_is_not_an_expression_statement(text, message):

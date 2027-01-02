@@ -1423,7 +1423,7 @@ class GoParser:
         elif self.accept("name"):
             left = Expr("name", token, token.text)
         else:
-            self.fail(token, f"unsupported expression token {token.text!r}")
+            self.fail(token, f"expected an expression, found {token.text!r}")
         while True:
             if self.accept("."):
                 if self.at("("):

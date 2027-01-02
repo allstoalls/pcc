@@ -34,7 +34,9 @@ LOCKS = {
     # parser routes. No new catch-owned slot or lowerer route is introduced.
     # Nor does the entry's `String[] args`, which is parsed and not modeled.
     'parser': '45c15cd4daefc55c2dc4f7126d5c33b4e87275993c1552a039fa2bb0633882ac',
-    'base_parser': 'c147519a870b18ecbc86bf6f93865b8163ae994cc9339d02a0ebbb59910806a4',
+    # The refusal of a token that starts no expression says what it found; what
+    # the parser accepts is the same.
+    'base_parser': '3630c1d21494aa1dedbf0726b69ac950d00d0b244e2609d479f17d9c5af53e22',
     'base_sema': '201e38663dfa4ef2d18e8b4f54ca73e6da3e00167308b5bb6932b8fd49f6d29c',
     'object_project': '6671798bacb01aec6f68e76ce6be3cb04945a2dd3bb499e8ff7ff996c971bd74',
     # c3354dd6 extends checked metadata to actual constructor targets.

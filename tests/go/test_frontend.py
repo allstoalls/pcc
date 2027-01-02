@@ -217,8 +217,8 @@ def test_if_empty_initializer_is_absent_not_an_expression(body):
 
 
 @pytest.mark.parametrize("body,helpers,message", [
-    ("if ; {}", "", "unsupported expression"),
-    ("if ;; true {}", "", "unsupported expression"),
+    ("if ; {}", "", "expected an expression"),
+    ("if ;; true {}", "", "expected an expression"),
     ("if ; true; {}", "", "expected"),
     ("if ; 1 {}", "", "condition must be bool"),
     ("if ; missing {}", "", "undefined name"),

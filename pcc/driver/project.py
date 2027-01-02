@@ -83,7 +83,7 @@ def collect_project(path, sources_from_make=None, cpp_args=None):
             path,
         )
 
-    raise FileNotFoundError(f"Not found: {path}")
+    raise FileNotFoundError(f"input file not found: {path}")
 
 
 def collect_translation_units(path, sources_from_make=None, dependencies=None, cpp_args=None,
@@ -184,7 +184,7 @@ def parse_make_goal_specs(specs, option_name="--ensure-make-goal"):
             raise ValueError(f"{option_name} entries must look like PATH=GOAL")
         abspath = os.path.abspath(path)
         if not os.path.isdir(abspath):
-            raise FileNotFoundError(f"Not found: {abspath}")
+            raise FileNotFoundError(f"input file not found: {abspath}")
         goals.append(MakeGoalSpec(path=abspath, goal=goal))
     return goals
 
@@ -370,7 +370,7 @@ def _collect_input_units(path, sources_from_make=None):
                 units.append(TranslationUnit(fname, fpath, f.read()))
         return units, path
 
-    raise FileNotFoundError(f"Not found: {path}")
+    raise FileNotFoundError(f"input file not found: {path}")
 
 
 def _collect_input_cpp_arg_groups(path, sources_from_make=None):
@@ -384,7 +384,7 @@ def _collect_input_cpp_arg_groups(path, sources_from_make=None):
             return []
         return _make_goal_cpp_arg_groups(path, sources_from_make)
 
-    raise FileNotFoundError(f"Not found: {path}")
+    raise FileNotFoundError(f"input file not found: {path}")
 
 
 def _split_main_units(units, cpp_args=None, target_triple=None):

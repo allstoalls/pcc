@@ -70,6 +70,8 @@ def compile_scala_program(path, output, write_error, *, emit_ir=False, target=""
             raise ValueError("output would overwrite the source file: " + destination)
         sources = {}
         for name in inputs:
+            if not os.path.isfile(name):
+                raise ValueError("input file not found: " + name)
             with open(name, encoding="utf-8") as stream:
                 sources[name] = stream.read()
         compilation = compile_program(sources, entry_file=path, target=target)

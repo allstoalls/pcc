@@ -94,7 +94,7 @@ INVALID = (
      ('2:27: invalid composite literal type int',
       '2:27: invalid composite literal element type int')),
     ('package main\nfunc main() { x := {1}; _ = x }\n',
-     "2:20: Go: unsupported expression token '{'", '2:20: syntax error: unexpected {'),
+     "2:20: Go: expected an expression, found '{'", '2:20: syntax error: unexpected {'),
 )
 
 

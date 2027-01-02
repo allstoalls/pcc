@@ -109,7 +109,7 @@ def test_outer_false_does_not_evaluate_descendant_or_later_cfg_and_never_expands
 
 
 @pytest.mark.parametrize('term,msg', [
-    (NO+' if true {let x=;}', 'unsupported expression'),
+    (NO+' if true {let x=;}', 'expected an expression'),
     (NO+' if true {bogus!([)];}', 'mismatched closing delimiter'),
     (NO+' if true {bogus!x;}', 'expected a delimited macro input'),
     (NO+' absent![]', "requires its own ';'"),

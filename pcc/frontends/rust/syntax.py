@@ -2679,6 +2679,8 @@ class Parser:
             else:
                 expr = Expr("name", token, owner)
         else:
+            if text in (";", ",", ")", "]", "}", "") or text in _OPERATORS:
+                raise token.error(f"expected an expression, found {text!r}")
             raise token.error(f"unsupported expression {text!r}; borrowing, heap, macros and panic are not implemented")
         while True:
             # Statement/arm grammar gives a complete ExpressionWithBlock

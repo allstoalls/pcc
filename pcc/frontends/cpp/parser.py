@@ -806,7 +806,8 @@ class CppParser:
 
     def _unsupported(self, token, detail=""):
         feature = _FEATURES.get(token.value, "syntax")
-        message = f"C++ feature not implemented at '{token.value}'"
+        # The parser reads a part of C++ and cannot tell which of the two it is.
+        message = f"unexpected '{token.value}': a syntax error, or C++ that pcc does not implement"
         if detail:
             message += f" ({detail})"
         raise CppDiagnostic(f"cpp.unsupported.{feature}", message, token.coord)
