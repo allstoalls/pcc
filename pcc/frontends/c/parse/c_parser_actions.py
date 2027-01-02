@@ -735,8 +735,7 @@ class CParserActions(PLYParser):
                                             | struct_or_union TYPEID
             """
         klass = self._select_struct_union_class(p[1])
-        # `#pragma pack` counts for a definition only.
-        attributes = tuple(item for item in getattr(p[1], 'attributes', ()) if item.name != PACK_ATTRIBUTE)
+        attributes = tuple((item for item in getattr(p[1], 'attributes', ()) if item.name != PACK_ATTRIBUTE))
         p[0] = klass(name=p[2], decls=None, coord=self._coord(p.lineno(2)), attributes=attributes)
 
     def p_struct_or_union_specifier_2(self, p):

@@ -1,12 +1,15 @@
 import sys
 from pathlib import Path
 
+import pytest
+
 from pcc.frontends.c.parse.c_parser import (
     CParser,
     _DEFAULT_PLY_LEXTAB,
     _DEFAULT_PLY_YACCTAB,
     _default_ply_cache_dir,
 )
+from scripts import extract_c_parser_actions
 
 
 def test_cparser_ignores_stale_yacctab_without_tabversion(tmp_path, monkeypatch):
@@ -56,3 +59,16 @@ def test_default_cached_lexer_recognizes_c_nonnewline_whitespace():
         ast = CParser().parse("int\fvalue;\n\vint next;")
         assert [decl.name for decl in ast.ext] == ["value", "next"]
         assert [decl.coord.line for decl in ast.ext] == [1, 2]
+
+
+def test_the_grammar_actions_are_what_the_extractor_writes():
+    # An edit of the generated file is lost at the next run of the script.
+    assert extract_c_parser_actions.main(["--check"]) == 0
+
+
+def test_the_extractor_names_an_import_that_its_header_lacks(tmp_path, monkeypatch):
+    source = tmp_path / "c_parser.py"
+    source.write_text("class CParser:\n    def p_one(self, p):\n        p[0] = elsewhere(c_ast.Break())\n")
+    monkeypatch.setattr(extract_c_parser_actions, "SRC", source)
+    with pytest.raises(SystemExit, match="does not import elsewhere$"):
+        extract_c_parser_actions.render()
