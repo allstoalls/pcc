@@ -29,7 +29,7 @@ def test_scala_uses_the_program_entry(name):
 
 
 @pytest.mark.parametrize("name,language", [
-    ("a.ts", "typescript"), ("a.tsx", "typescript"), ("a.ss", "scheme"),
+    ("a.ts", "typescript"), ("a.tsx", "typescript"), ("a.js", "typescript"), ("a.cjs", "typescript"), ("a.mts", "typescript"), ("a.ss", "scheme"),
     ("a.scm", "scheme"), ("a.ml", "ocaml"), ("a.pl", "prolog"), ("A.HS", "haskell"),
 ])
 def test_functional_inputs_select_only_the_named_frontend(name, language):

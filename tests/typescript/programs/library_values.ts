@@ -25,6 +25,8 @@ const old = new (Old as any)("bad")
 log(String(old), old instanceof Error, old instanceof (Old as any), old.message)
 const awaiter = (P2: any) => new (P2 || (P2 = Promise))((done: any) => done(5))
 awaiter(undefined).then((v: any) => log("got", v)); awaiter(P).then((v: any) => log("got too", v))
+// A name that only iterators have in the library, given by `defineProperty`.
+const given: any = Object.defineProperty({}, "drop", { value(count: number) { return "dropped " + count } }); log(given.drop(2))
 const map = new Map<any, number>(), keysOf: any[] = []
 for (let i = 0; i < 4; i++) { const o = { i }; keysOf.push(o); map.set(o, i) }
 for (const o of keysOf) log(Object.prototype.toString.call(o), o, map.get(o))

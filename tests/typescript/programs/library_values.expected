@@ -17,6 +17,7 @@ TypeError: Kind is not a constructor
 [ 'a', Symbol(Symbol.iterator) ] true 7 9 Base {} true
 plain true g
 Old: bad true true bad
+dropped 2
 [object Object] { i: 0 } 0
 [object Object] { i: 1 } 1
 [object Object] { i: 2 } 2

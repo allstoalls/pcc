@@ -12,6 +12,7 @@ _PENDING = (
 
 _FUNCTIONAL = {
     ".ts": "typescript", ".tsx": "typescript",
+    ".mts": "typescript", ".cts": "typescript", ".js": "typescript", ".mjs": "typescript", ".cjs": "typescript",
     ".ss": "scheme", ".scm": "scheme",
     ".ml": "ocaml", ".pl": "prolog", ".hs": "haskell",
 }

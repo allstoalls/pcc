@@ -211,6 +211,9 @@ def test_functions_of_c_take_numbers_and_bytes(tmp_path):
     void fill(unsigned char *bytes, int value) { *bytes = value; }
     unsigned char kept[3] = {7, 8, 9};
     unsigned char *place(void) { return kept; }
+    void turn(unsigned char *out, const unsigned char *units, long count) {
+        while (count-- > 0) { *out++ = units[count * 2]; *out++ = units[count * 2 + 1]; }
+    }
     double mixed(int count, ...) {
         va_list rest;
         double found = 0;
@@ -221,7 +224,7 @@ def test_functions_of_c_take_numbers_and_bytes(tmp_path):
     }
     """)
     module = compile_source("""
-import { atEnd, call, platform, runJobs } from "pcc:system"
+import { atEnd, call, platform, runJobs, textOf } from "pcc:system"
 const bytes = new Uint8Array([1, 2, 3, 4])
 console.log(call("narrow", "u8,i8,u16", "i8", 255, -1, 65535), call("wide", "i64,u32,i32", "i64", -(2 ** 50), 4294967295, -1),
   call("wide", "i64,u32,i32", "i64", 2 ** 53, 0, 0) === 2 ** 54, call("half", "f32,f64", "f64", 1.5, 2))
@@ -229,7 +232,10 @@ console.log(call("total", "bytes,i64", "i32", bytes, 4), call("total", "bytes,i6
   call("total", "bytes,i64", "i32", null, 4), call("total", "bytes,i64", "i32", new DataView(bytes.buffer, 3), 1))
 call("fill", "bytes,i32", "", bytes.subarray(2), 200); console.log(bytes, call("total", "address,i64", "i32", call("place", "", "address") + 1, 2))
 console.log(call("mixed", "i32,...,i32,f64,i32,f64", "f64", 2, 1, 0.5, 2, 0.25), ["darwin", "linux", "win32"].includes(platform))
-for (const wrong of [() => call("total", "bytes,i64", "i32", 5, 1), () => call("labs", "i64", "i64", 1e300), () => atEnd(1 as any)])
+const turned = new ArrayBuffer(8); call("turn", "bytes,bytes,i64", "", turned, "a\\u1234\\u{1f600}", 4)
+console.log(textOf(turned, 4) === "\\ude00\\ud83d\\u1234a", textOf(turned, 0) === "", textOf(turned, 3).length)
+for (const wrong of [() => call("total", "bytes,i64", "i32", 5, 1), () => call("labs", "i64", "i64", 1e300), () => atEnd(1 as any),
+  () => textOf(turned, 5), () => textOf(bytes as any, 1)])
   try { wrong() } catch (error) { console.log(String(error)) }
 atEnd(() => { Promise.resolve().then(() => console.log("inside")); runJobs(); console.log("last") })
 Promise.resolve().then(() => console.log("job"))
@@ -240,15 +246,30 @@ console.log("main")
 10 5 0 4
 Uint8Array(4) [ 1, 2, 200, 4 ] 17
 17.25 true
+true true 3
 TypeError: number 5 has no bytes for a function of C
 RangeError: not a whole number for a function of C: 1e+300
 TypeError: number 1 is not a function
+RangeError: textOf reads units of an ArrayBuffer
+RangeError: textOf reads units of an ArrayBuffer
 main
 job
 inside
 last
 """, "", 0)
     assert outcome.growth == (0, 0)
+
+
+@native
+@pytest.mark.parametrize("name, order", [("a.cjs", "end job"), ("a.ts", "job end")])
+def test_the_end_of_a_commonjs_program_comes_before_its_jobs(name, order, tmp_path):
+    (tmp_path / "b.ts").write_text(
+        'import { atEnd, runJobs } from "pcc:system"; const log: string[] = []; export { log, log as "module.exports" }\n'
+        'atEnd(() => { log.push("end"); runJobs(); console.log(log.join(" ")) })')
+    source = ('const log = require("./b.ts")' if name == "a.cjs" else 'import { log } from "./b.ts"')
+    module = compile_source(source + '; Promise.resolve().then(() => log.push("job"))', str(tmp_path / name), HOST, read_import)
+    outcome = execute(module, tmp_path)
+    assert (outcome.output, outcome.errors, outcome.status) == (order + "\n", "", 0)
 
 
 @pytest.mark.parametrize("source", [

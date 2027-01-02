@@ -16,6 +16,7 @@ from .blocks import (
     number_of, text_of,
 )
 from .class_lowering import ClassLowering
+from .module_paths import is_commonjs
 from .modules import load_files
 from .names import unsupported
 from .resolution_statements import resolve, resolve_files
@@ -377,9 +378,10 @@ def lower_source(text, filename, load=None, target=""):
         lowering.begin_module(module)
     for lowering, module in lowerings:
         lowering.run_module(module)
-    if traits.promises:
+    ends = program.known & {"system_at_end", "pcc:system.atEnd"}
+    if traits.promises and not (ends and is_commonjs(filename)):
         program.define(None, program.call("run_jobs"))
-    if program.known & {"system_at_end", "pcc:system.atEnd"}:
+    if ends:
         program.define(None, program.call("run_end"))
     return Program(tuple(program.finish()), failure_status=1, uncaught="uncaught" if traits.catches else None)
 

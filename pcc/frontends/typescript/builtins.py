@@ -79,6 +79,7 @@ FUNCTIONS = {
     "console.warn": ("console_error", PACKED, "undefined"),
 }
 
+FUNCTIONS["pcc:system.textOf"] = ("system_text", 2, "string")
 FUNCTIONS["pcc:system.runJobs"] = ("system_run_jobs", 0, None)
 FUNCTIONS["pcc:system.atEnd"] = ("system_at_end", 1, None)
 FUNCTIONS.update({

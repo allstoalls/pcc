@@ -251,6 +251,9 @@ class ExpressionResolver(NameResolver):
                 function = self.link(callee, links)
         else:
             function = self.expression(callee)
+        if callee.kind == "member" and callee.children[1].value == "defineProperty" and len(arguments) > 1:
+            if arguments[1].kind == "string":
+                self.note_defined(arguments[1].value)
         return tree.Call(node.position, function, self.items(arguments), optional)
 
     def require(self, node):

@@ -1,13 +1,16 @@
 """The module `pcc:system`, with which a library in TypeScript calls pcc's common runtime and other functions of C.
 
     call(name, parameters, result, ...values)   a function of C; the first three are texts in the source
+    textOf(units, count)                        the text of the first `count` units in an ArrayBuffer
     runJobs()                                   run what waits for promises that are settled
-    atEnd(f)                                    call `f` once the statements of the program and their jobs are done
+    atEnd(f)                                    call `f` once the statements of the program and their jobs are done,
+                                                or after the statements alone if its first file is CommonJS
     platform, arch                              the target, with the names that Node.js gives them
 
 The parameters are kinds with commas between them: `i8` to `i64` and `u8` to `u32` for whole numbers, `f32`, `f64`,
 `address` for a number that is an address, and `bytes` for the first byte of a typed array, an ArrayBuffer or a
-DataView, or null. What follows `...` is passed as C passes it to a function with a variable number of arguments.
+DataView, or null. Of a text `bytes` gives the units, each with its high byte first, and `textOf` reads that form; the
+functions `pcc_units_*` of the runtime turn it into others. What follows `...` is passed as C passes it to a function with a variable number of arguments.
 """
 
 SOURCE = r'''
@@ -44,6 +47,7 @@ function system_float(value) {
 function system_holder(value) {
   // The text with the bytes, or 0.
   if (is_nothing(value)) return 0
+  if ($is_text(value)) return value
   if (is_buffer(value)) return value[1][1]
   if ($is(value, OBJECT)) if (value[4] & 20480) return value[1][1][0]
   type_error(concat(brief(value), " has no bytes for a function of C"))
@@ -55,8 +59,18 @@ function system_keep(holder) {
   return undefined
 }
 
+function system_text(self, units, count) {
+  const size = system_whole(count) * 2
+  const from = system_holder(units)
+  if (!is_buffer(units) || size < 0 || size > from.length) range_error("textOf reads units of an ArrayBuffer")
+  const found = $new_text(size)
+  $copy_text(found, 0, from, 0, size)
+  return found
+}
+
 function system_address(value, holder) {
   if ($is_integer(holder)) return 0
+  if ($is_text(value)) return $text_address(value)
   return $text_address(holder) + (is_buffer(value) ? 0 : value[1][1][1])
 }
 '''
