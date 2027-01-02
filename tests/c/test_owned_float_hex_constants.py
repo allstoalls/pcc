@@ -254,18 +254,14 @@ def test_fp80_storage_without_target_context_is_rejected():
 
 
 @pytest.mark.parametrize(("body", "reason"), [
-    ("define void @probe(%Wide %value) {\nentry:\n  ret void\n}","x86_fp80 value/ABI lowering"),
-    ("define void @probe(ptr %ap) {\nentry:\n  %v = va_arg ptr %ap, %Pair\n  ret void\n}",
-     "x86_fp80 aggregate va_arg is not implemented"),
-    ("declare void @consume(i32, ...)\ndefine void @probe(%Pair %value) {\nentry:\n"
-     "  call void (i32, ...) @consume(i32 0, %Pair %value)\n  ret void\n}",
-     "non-scalar extended-float variadic call ABI"),
+    ("define void @probe([1 x x86_fp80] %value) {\nentry:\n  ret void\n}", "x86_fp80 value/ABI lowering"),
+    ("define [1 x x86_fp80] @probe() {\nentry:\n  ret [1 x x86_fp80] zeroinitializer\n}",
+     "x86_fp80 value/ABI lowering"),
 ])
 def test_fp80_rejects_unimplemented_abis_or_operations(body, reason):
     from pcc.backend import BackendUnavailable
 
-    text = ('target triple = "x86_64-unknown-linux-gnu"\n%Wide = type { x86_fp80 }\n'
-            '%Pair = type { x86_fp80, x86_fp80 }\n' + body)
+    text = 'target triple = "x86_64-unknown-linux-gnu"\n' + body
     with pytest.raises(BackendUnavailable, match=reason):
         emit_x86_64_linux_asm(text)
 

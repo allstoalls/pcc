@@ -586,7 +586,7 @@ def _aggregate_returned_indirect(ty: TypeDesc) -> bool:
     if _WINDOWS_ABI:
         from .self_backend_win64_abi import indirect
         return indirect(ty)
-    if ty.is_sysv_complex_x87:
+    if ty.sysv_x87_results:
         return False
     if ty.is_array or ty.is_struct:
         from .self_backend_sysv_aggregates import classes
@@ -1440,12 +1440,6 @@ def _materialize_vector_value_to_address(
     return lines
 
 
-def _unsupported_vararg_storage_float(ty: TypeDesc) -> bool:
-    # SysV sends scalar x87 through the aligned memory argument area, not
-    # the vector save area. Aggregate/other extended ABI is not enabled here.
-    return ty.contains_storage_only_float and (_WINDOWS_ABI or not _is_fp80(ty))
-
-
 def _emit_vararg_start(func: ParsedFunction, ap_ptr: str) -> list[str]:
     if not func.is_vararg:
         raise BackendUnavailable(f"x86_64 va_start in non-variadic function {func.name!r}")
@@ -2001,9 +1995,6 @@ def _emit_prologue(func: ParsedFunction, *, padding=()) -> list[str]:
         [arg.type for arg in func.args],
         gp_index=gp_start,
     )
-    if func.is_vararg and (_unsupported_vararg_storage_float(func.ret_type)
-                          or any(_unsupported_vararg_storage_float(a.type) for a in func.args)):
-        raise BackendUnavailable("non-scalar extended-float variadic function ABI is not implemented")
     for arg, (kind, payload) in zip(func.args, arg_locations, strict=False):
         if arg.name not in func.value_slots:
             continue
@@ -3099,8 +3090,6 @@ def _emit_compute_instruction(func: ParsedFunction, kind: str, data: tuple) -> l
 
     if kind == "va_arg":
         dest, ap_type, ap, value_type = data
-        if (value_type.is_array or value_type.is_struct) and value_type.contains_storage_only_float:
-            raise BackendUnavailable("x86_fp80 aggregate va_arg is not implemented")
         return _emit_va_arg(func, dest, ap_type, ap, value_type)
 
     if kind == "gep":
@@ -3122,9 +3111,6 @@ def _emit_compute_instruction(func: ParsedFunction, kind: str, data: tuple) -> l
             raise BackendUnavailable(
                 f"x86_64 self backend unresolved direct callee not translated yet in {func.name!r}"
             )
-        if _is_vararg_call and (_unsupported_vararg_storage_float(ret_type)
-                                or any(_unsupported_vararg_storage_float(ty) for ty, _ in args)):
-            raise BackendUnavailable("non-scalar extended-float variadic call ABI is not implemented")
         # Constant-size copies/fills unroll into wide moves; the shared
         # byte loop below is only the fallback for run-time sizes.
         if (
@@ -3389,7 +3375,7 @@ def _emit_compute_instruction(func: ParsedFunction, kind: str, data: tuple) -> l
                 if value in {"zeroinitializer", "undef", "poison"}:
                     lines.extend(_zero_address("r11", arg_type.slot_size))
                     continue
-                if arg_type.is_sysv_complex_x87 and is_aggregate_literal_value(value):
+                if arg_type.sysv_x87_results and is_aggregate_literal_value(value):
                     payload_bytes = aggregate_literal_to_bytes(arg_type, value, type_context=func.type_context)
                     lines.extend(_store_literal_bytes_to_address(payload_bytes, "r11"))
                     continue
@@ -3425,12 +3411,13 @@ def _emit_compute_instruction(func: ParsedFunction, kind: str, data: tuple) -> l
             lines.extend(unwind_mark_lines(func))
         if call_stack_size:
             lines.append(f"  add rsp, {call_stack_size}")
-        if ret_type.is_sysv_complex_x87:
+        x87_results = ret_type.sysv_x87_results
+        if x87_results:
             if dest is None or dest not in func.value_slots:
-                lines.extend(["  fstp st(0)", "  fstp st(0)"])
+                lines.extend(["  fstp st(0)"] * x87_results)
             else:
-                dst = _slot_addr(func.value_slots[dest].offset)
-                lines.extend([f"  lea r11, {dst}", "  fstp TBYTE PTR [r11]", "  fstp TBYTE PTR [r11 + 16]"])
+                lines.append(f"  lea r11, {_slot_addr(func.value_slots[dest].offset)}")
+                lines.extend([f"  fstp TBYTE PTR [r11 + {16 * index}]" for index in range(x87_results)])
             return lines
         if _is_fp80(ret_type):
             if dest is None or dest not in func.value_slots:
@@ -3460,17 +3447,18 @@ def _emit_compute_instruction(func: ParsedFunction, kind: str, data: tuple) -> l
 def _emit_return_terminator(func: ParsedFunction, ret_type: TypeDesc, value: str) -> list[str]:
     if ret_type.is_void:
         return _emit_epilogue(func)
-    if ret_type.is_sysv_complex_x87:
+    x87_results = ret_type.sysv_x87_results
+    if x87_results:
         if value in {"zeroinitializer", "poison", "undef"}:
-            return ["  fldz", "  fldz"] + _emit_epilogue(func)
+            return ["  fldz"] * x87_results + _emit_epilogue(func)
+        # The first member is st(0), so it is loaded last.
+        loads = [f"  fld TBYTE PTR [r11 + {16 * index}]" for index in reversed(range(x87_results))]
         if is_aggregate_literal_value(value):
-            lines = ["  sub rsp, 32", "  mov r11, rsp"]
+            lines = [f"  sub rsp, {16 * x87_results}", "  mov r11, rsp"]
             payload = aggregate_literal_to_bytes(ret_type, value, type_context=func.type_context)
             lines.extend(_store_literal_bytes_to_address(payload, "r11"))
-            lines.extend(["  fld TBYTE PTR [rsp + 16]", "  fld TBYTE PTR [rsp]", "  add rsp, 32"])
-            return lines + _emit_epilogue(func)
-        lines = _materialize_aggregate_value_address(func, value, ret_type, "r11")
-        return lines + ["  fld TBYTE PTR [r11 + 16]", "  fld TBYTE PTR [r11]"] + _emit_epilogue(func)
+            return lines + loads + [f"  add rsp, {16 * x87_results}"] + _emit_epilogue(func)
+        return _materialize_aggregate_value_address(func, value, ret_type, "r11") + loads + _emit_epilogue(func)
     if ret_type.is_array or ret_type.is_struct:
         if _aggregate_returned_indirect(ret_type):
             if func.hidden_sret_slot is None:

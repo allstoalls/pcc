@@ -66,14 +66,13 @@ def aggregate_argument(func, dest, ap, ty: TypeDesc):
     from .self_backend_x86_64_linux import (
         _materialize_pointer_storage_address, _slot_addr, _value_label, _copy_address_to_address,
     )
-    if dest not in func.value_slots:
-        return []
     layout = classes(ty)
     gp = sum(1 for kind in layout if kind == "integer")
     fp = len(layout) - gp
     func.platform_intrinsic_labels += 1
     label = _value_label(func.name, dest, "vaagg_" + str(func.platform_intrinsic_labels))
-    slot = func.value_slots[dest].offset
+    # The list moves on also when nothing reads the record.
+    slot = func.value_slots[dest].offset if dest in func.value_slots else None
     lines = _materialize_pointer_storage_address(func, ap, "r11")
     if layout:
         lines.extend(["  mov edx, DWORD PTR [r11]", "  mov ecx, DWORD PTR [r11 + 4]"])
@@ -84,14 +83,16 @@ def aggregate_argument(func, dest, ap, ty: TypeDesc):
         lines.append("  mov r8, QWORD PTR [r11 + 16]")
         for index, kind in enumerate(layout):
             lines.append("  lea r10, [r8 + rdx]" if kind == "integer" else "  lea r10, [r8 + rcx]")
-            lines.append(f"  lea r9, {_slot_addr(slot - index * 8)}")
-            lines.extend(_copy_address_to_address("r10", "r9", min(8, ty.slot_size - index * 8)))
+            if slot is not None:
+                lines.append(f"  lea r9, {_slot_addr(slot - index * 8)}")
+                lines.extend(_copy_address_to_address("r10", "r9", min(8, ty.slot_size - index * 8)))
             lines.append("  add edx, 8" if kind == "integer" else "  add ecx, 16")
         lines.extend(["  mov DWORD PTR [r11], edx", "  mov DWORD PTR [r11 + 4], ecx", f"  jmp {label}_end"])
     lines.extend([f"{label}_stack:", "  mov r10, QWORD PTR [r11 + 8]"])
     if ty.align > 8:
         lines.extend(["  add r10, 15", "  and r10, -16"])
-    lines.append(f"  lea r9, {_slot_addr(slot)}")
-    lines.extend(_copy_address_to_address("r10", "r9", ty.slot_size))
+    if slot is not None:
+        lines.append(f"  lea r9, {_slot_addr(slot)}")
+        lines.extend(_copy_address_to_address("r10", "r9", ty.slot_size))
     lines.extend([f"  add r10, {_align_to(ty.slot_size, 8)}", "  mov QWORD PTR [r11 + 8], r10", f"{label}_end:"])
     return lines

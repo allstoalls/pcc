@@ -459,6 +459,13 @@ class TypeDesc:
                 and self.fields[1].is_fp and self.fields[1].width == 80)
 
     @property
+    def sysv_x87_results(self) -> int:
+        """How many x87 registers return this record: one for a sole long double."""
+        if self.is_sysv_complex_x87:
+            return 2
+        return int(self.is_struct and self.contains_storage_only_float and self.slot_size == 16)
+
+    @property
     def is_aarch64_result_address(self) -> bool:
         """The address of a result in memory: x8, no argument register (AAPCS64 6.9)."""
         return (self.is_struct and self.name == "%pcc.c.aarch64.result_address"

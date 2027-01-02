@@ -2859,6 +2859,13 @@ class CCodeGenerator(
             return node.args.exprs
         return None
 
+    @staticmethod
+    def _is_va_arg(node):
+        """Whether this is `*(type *)__builtin_va_arg(list)`, as the headers write va_arg."""
+        return (isinstance(node, c_ast.UnaryOp) and node.op == "*" and isinstance(node.expr, c_ast.Cast)
+                and isinstance(node.expr.expr, c_ast.FuncCall) and isinstance(node.expr.expr.name, c_ast.ID)
+                and node.expr.expr.name.name == "__builtin_va_arg")
+
     def _is_stored_lvalue_shape(self, node):
         """Select the address path without evaluating or probing a value path.
 
@@ -2875,7 +2882,7 @@ class CCodeGenerator(
         if isinstance(node, c_ast.UnaryOp):
             if node.op in ("__real__", "__imag__"):
                 return self._is_stored_lvalue_shape(node.expr)
-            return node.op == '*'
+            return node.op == '*' and not self._is_va_arg(node)
         if isinstance(node, c_ast.StructRef):
             return node.type == '->' or (node.type == '.' and self._is_stored_lvalue_shape(node.name))
         if isinstance(node, c_ast.Cast):
@@ -3208,12 +3215,7 @@ class CCodeGenerator(
             return zero, None
 
         elif node.op == "*":
-            if (
-                isinstance(node.expr, c_ast.Cast)
-                and isinstance(node.expr.expr, c_ast.FuncCall)
-                and isinstance(node.expr.expr.name, c_ast.ID)
-                and node.expr.expr.name.name == "__builtin_va_arg"
-            ):
+            if self._is_va_arg(node):
                 target_ptr_type = self._resolve_ast_type(node.expr.to_type.type)
                 va_args = (
                     node.expr.expr.args.exprs if node.expr.expr.args is not None else []

@@ -14,9 +14,9 @@ from pcc.backend.self_backend_kernel import (
 from pcc.backend.self_backend_parse import parse_self_backend_module
 
 FP80 = TypeDesc("fp", width=80)
-# A 16-byte record around one fp80 needs register classes that are not
-# implemented. The scalar itself is an executable x86-64 Linux value.
-STORAGE_ONLY = TypeDesc("struct", fields=(FP80,))
+# No frontend passes a bare array of one fp80, and the backend has no ABI for
+# it. The scalar and a record around it are executable x86-64 Linux values.
+STORAGE_ONLY = TypeDesc("array", count=1, elem=FP80)
 
 
 def _function(body=None):
