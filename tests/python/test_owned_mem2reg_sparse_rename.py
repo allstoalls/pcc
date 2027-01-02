@@ -150,7 +150,7 @@ def test_phi_name_probe_count_is_linear_with_existing_suffixes():
             parent = join
         plan = owned.plan_slot_values(
             {"v": {"stores": stores, "loads": loads}}, successors, predecessors,
-            frontiers, children, "entry", set(predecessors) | {"entry"}, None, taken, size + 4,
+            frontiers, children, "entry", set(predecessors) | {"entry"}, None, taken, size + 4, set(),
         )
         names = [item[2] for item in plan["phi_sequence"]]
         assert names == ["v.phi"] + [

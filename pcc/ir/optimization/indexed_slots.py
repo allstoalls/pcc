@@ -252,6 +252,17 @@ def _resolve_ids(mapping):
     return result
 
 
+def _ids_resolved(replacements: dict, final: dict) -> bool:
+    """The check of mem2reg._names_resolved for operand IDs."""
+    for name in replacements:
+        value = replacements[name]
+        if value in final:
+            value = final[value]
+        if final[name] != value:
+            return False
+    return True
+
+
 def _commit(function, builder: DirectIndexedFunctionBuilder, name_to_old, ends, plan, replacements, predecessors,
             uses, aliases, owners, definitions):
     from pcc.ir.ir import InstructionRecord
@@ -395,7 +406,7 @@ def promote_indexed_slots(function, builder: DirectIndexedFunctionBuilder, live,
     children = _dominator_children(order, idom, entry)
     costs = {} if decisions is not None else None
     plan = plan_slot_values(eligible, successors, predecessors, frontiers, children,
-                            entry, reachable, costs, taken, len(seed.value_names))
+                            entry, reachable, costs, taken, len(seed.value_names), unsafe)
     if plan is not None:
         mapping = _resolve_ids(plan["replacements"])
         selected = set(plan["allocas"])
@@ -403,7 +414,7 @@ def promote_indexed_slots(function, builder: DirectIndexedFunctionBuilder, live,
         for slot in eligible:
             if owners[slot] in roots and slot not in selected:
                 return None
-        if mapping is None:
+        if mapping is None or not _ids_resolved(plan["replacements"], mapping):
             return None
         for block, slot, name in plan["phi_sequence"]:
             incoming = dict(plan["incoming"][name])

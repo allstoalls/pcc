@@ -864,19 +864,106 @@ def _rename(
     """
     plan = plan_slot_values(
         uses, successors, predecessors, frontiers, children, entry, reachable,
-        costs, function.defined_names(), -1,
+        costs, function.defined_names(), -1, set(),
     )
     if plan is None:
         return None
     return _text_plan(plan, uses, predecessors)
 
 
+# The check of the plan. pcc/proof/slot_plan.py proves that a promotion which
+# passes it reads the same values on every way through the function.
+
+
+def _closed(blocks: set, predecessors: dict) -> bool:
+    """Whether no block of these leads to another one."""
+    for block, befores in predecessors.items():
+        if block not in blocks:
+            for before in befores:
+                if before in blocks:
+                    return False
+    return True
+
+
+def _slot_accesses(names: list, events: dict, replacements: dict):
+    """What each block leaves in a slot, and what its loads expect on entry.
+
+    None if a load does not get what the last access before it left.
+    """
+    ends: dict[str, dict] = {}
+    starts: dict[str, list] = {}
+    for name in names:
+        ends[name] = {}
+        starts[name] = []
+    for block, accesses in events.items():
+        for index in sorted(accesses):
+            kind, name, value = accesses[index]
+            end = ends[name]
+            if kind == "load":
+                value = replacements[value]
+                if block in end:
+                    if end[block] != value:
+                        return None
+                    continue
+                starts[name].append((block, value))
+            end[block] = value
+    return ends, starts
+
+
+def _slot_holds(ends: dict, starts: list, joins: list, predecessors: dict, reachable: set, apart: set, entry, unwritten) -> bool:
+    """Whether a slot has on entry to a block what a load or a new PHI there expects.
+
+    It asks backwards: a block without an access has to get the same value
+    from every block before it.
+    """
+    entering: dict = {}
+    for block, value, arriving in joins:
+        if block == entry or block in apart or block in entering:
+            return False
+        entering[block] = value
+        for before in predecessors[block]:
+            if before in ends:
+                if ends[before] != arriving[before]:
+                    return False
+            elif before in reachable:
+                starts.append((before, arriving[before]))
+    while starts:
+        block, value = starts.pop()
+        if block in entering:
+            if entering[block] != value:
+                return False
+            continue
+        if block in apart or block == entry and value != unwritten:
+            return False
+        entering[block] = value
+        for before in predecessors[block]:
+            if before in ends:
+                if ends[before] != value:
+                    return False
+            elif before in reachable:
+                starts.append((before, value))
+    return True
+
+
+def _names_resolved(replacements: dict, final: dict) -> bool:
+    """Whether each removed load becomes what the value that it read becomes."""
+    for name in replacements:
+        value = replacements[name]
+        if value.startswith("%") and value[1:] in final:
+            value = final[value[1:]]
+        if final[name] != value:
+            return False
+    return True
+
+
 def plan_slot_values(uses, successors, predecessors, frontiers, children,
-                     entry, reachable, costs, taken, first_phi_id):
+                     entry, reachable, costs, taken, first_phi_id, apart):
     """Share pruned placement, budget and renaming across the two IRs.
 
     Indexed clients pass numeric operands and reserve contiguous IDs for
     new PHIs. They can inspect the plan before publishing any mutations.
+    ``apart`` has the blocks that an exceptional exit in the middle of a block
+    can lead to. They are not to ask for a slot.
     """
     indexed = first_phi_id >= 0
 
@@ -991,6 +1078,21 @@ def plan_slot_values(uses, successors, predecessors, frontiers, children,
             current[name] = restore[name]
         stack.pop()
 
+    accesses = _slot_accesses(names, events, replacements)
+    if accesses is None or not _closed(reachable, predecessors) or not _closed(apart, predecessors):
+        return None
+    ends, starts = accesses
+    joins: dict[str, list] = {}
+    for name in names:
+        joins[name] = []
+    for block_name, name, phi_name in phi_sequence:
+        value = phi_for[block_name][name] if indexed else "%" + phi_name
+        joins[name].append((block_name, value, dict(incoming[phi_name])))
+    for name in names:
+        if not _slot_holds(ends[name], starts[name], joins[name], predecessors, reachable, apart, entry,
+                           None if indexed else "undef"):
+            return None
+
     return {
         "removals": removals,
         "allocas": names,
@@ -1031,10 +1133,13 @@ def _text_plan(plan, uses, predecessors):
             phi_lines[block_name] = lines
         lines.append(line)
 
+    replacements = _resolve(plan["replacements"])
+    if not _names_resolved(plan["replacements"], replacements):
+        return None
     return {
         "removals": plan["removals"],
         "phi_lines": phi_lines,
-        "replacements": _resolve(plan["replacements"]),
+        "replacements": replacements,
         "allocas": plan["allocas"],
     }
 
