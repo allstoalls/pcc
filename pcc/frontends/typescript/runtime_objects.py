@@ -164,6 +164,7 @@ function get(value, key) {
   if (value === undefined || value === null)
     type_error(join4("Cannot read properties of ", to_text(value), " (reading '", concat(key_name(key), "')")))
   if (is_symbol(value)) return key === $key("description") ? symbol_description(value) : symbol_member(key)
+  if ($bigints()) if ($is(value, BIGINT)) return bigint_member(key)
   return value === true || value === false ? boolean_member(key) : number_member(key)
 }
 

@@ -39,6 +39,8 @@ FUNCTIONS = {
     "Reflect.preventExtensions": ("reflect_prevent", 1, "boolean"),
     "Reflect.deleteProperty": ("reflect_delete", 2, "boolean"),
     "String": ("global_string", PACKED, "string"), "Number": ("global_number", PACKED, "number"),
+    "BigInt": ("bigint_called", 1, None), "BigInt.asIntN": ("bigint_as_int", 2, None),
+    "BigInt.asUintN": ("bigint_as_uint", 2, None),
     "Boolean": ("global_boolean", 1, "boolean"), "parseInt": ("global_parse_int", 2, "number"),
     "parseFloat": ("global_parse_float", 1, "number"), "isNaN": ("global_is_nan", 1, "boolean"),
     "isFinite": ("global_is_finite", 1, "boolean"),
@@ -148,7 +150,7 @@ SET_METHODS["add"] = ("set_add", 1, 1)
 
 PROTOTYPES = {"array": "Array", "text": "String", "number": "Number", "boolean": "Boolean", "object": "Object",
               "function": "Function", "map": "Map", "set": "Set", "iterator": "Iterator",
-              "generator": "Generator", "promise": "Promise", "symbol": "Symbol"}
+              "generator": "Generator", "promise": "Promise", "symbol": "Symbol", "bigint": "BigInt"}
 MEMBERS = {
     "array": {**OBJECT_METHODS, **ARRAY_METHODS}, "text": {**OBJECT_METHODS, **TEXT_METHODS},
     "number": {**OBJECT_METHODS, "toString": ("number_to_text", 1, 1), "valueOf": ("number_value_of", 0, 0),
@@ -164,6 +166,7 @@ MEMBERS = {
     "promise": {**OBJECT_METHODS, "then": ("promise_then", 2, 2), "catch": ("promise_catch", 1, 1),
                 "finally": ("promise_finally", 1, 1)},
     "symbol": {**OBJECT_METHODS, "toString": ("symbol_to_text", 0, 0), "valueOf": ("symbol_value_of", 0, 0)},
+    "bigint": {**OBJECT_METHODS, "toString": ("bigint_to_string", 1, 0), "valueOf": ("bigint_value_of", 0, 0)},
 }
 
 # The names that JavaScript defines on each prototype, with those that only V8 or old programs use.
@@ -188,6 +191,7 @@ symmetricDifference isSubsetOf isSupersetOf isDisjointFrom""".split(),
 find""".split(),
 }
 STANDARD_MEMBERS["promise"] = OBJECT_NAMES + ["then", "catch", "finally"]
+STANDARD_MEMBERS["bigint"] = OBJECT_NAMES
 STANDARD_MEMBERS["symbol"] = OBJECT_NAMES + ["description"]
 STANDARD_MEMBERS["generator"] = STANDARD_MEMBERS["iterator"] + ["return", "throw"]
 
@@ -199,13 +203,14 @@ MISSING_MEMBERS = frozenset(name for kind, names in STANDARD_MEMBERS.items() for
 
 CLASSES = ("Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "EvalError", "URIError", "AggregateError",
            "RegExp", "Date", "ArrayBuffer", "DataView", "Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array",
-           "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array", "WeakMap", "WeakSet", "Proxy")
+           "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array",
+           "WeakMap", "WeakSet", "Proxy")
 # How a class of the library differs: 1 for Error, 2 for Date, 4 if it needs `new`. Typed arrays are 3.
 CLASS_KINDS = {"Error": 1, "Date": 2, "ArrayBuffer": 4, "DataView": 4, "WeakMap": 4, "WeakSet": 4,
                "Proxy": 4}
 CONSTRUCTORS = {"Array": "new_array_object", "Map": "new_map", "Set": "new_set", "Promise": "new_promise_object",
-                "Function": "new_function"}
-WRAPPERS = ("String", "Number", "Boolean", "Symbol")  # No program can make an object of these.
+                "Function": "new_function", "BigInt": "new_bigint"}
+WRAPPERS = ("String", "Number", "Boolean", "Symbol", "BigInt")  # No program can make an object of these.
 INSTANCES = {"Array": "is_array_object", "Map": "is_map", "Set": "is_set", "Object": "has_object_prototype",
              "Function": "is_function_object", "Promise": "is_promise"}
 # What the names of the standard library have in Node.js 22, apart from `name`, `length` and `prototype`.
@@ -230,6 +235,7 @@ species split toPrimitive toStringTag unscopables dispose asyncDispose""".split(
     "Math": """abs acos acosh asin asinh atan atanh atan2 ceil cbrt expm1 clz32 cos cosh exp floor fround hypot
 imul log log1p log2 log10 max min pow random round sign sin sinh sqrt tan tanh trunc E LN10 LN2 LOG10E LOG2E PI
 SQRT1_2 SQRT2""".split(),
+    "BigInt": """asUintN asIntN""".split(),
     "JSON": """parse stringify rawJSON isRawJSON""".split(),
     "Reflect": """defineProperty deleteProperty apply construct get getOwnPropertyDescriptor getPrototypeOf has
 isExtensible ownKeys preventExtensions set setPrototypeOf""".split(),
@@ -241,14 +247,16 @@ STANDARD_NAMES = frozenset(name for table in (STANDARD_MEMBERS, STATIC_MEMBERS) 
                            for name in names)
 # The value of `Symbol.toStringTag` in objects of the standard library.
 TAGS = {"Math": "Math", "JSON": "JSON", "Reflect": "Reflect", "console": "console", "Promise.prototype": "Promise",
-        "Map.prototype": "Map", "Set.prototype": "Set", "Symbol.prototype": "Symbol"}
+        "Map.prototype": "Map", "Set.prototype": "Set", "Symbol.prototype": "Symbol",
+        "BigInt.prototype": "BigInt"}
 # The members of classes that are written in TypeScript.
 CLASS_MEMBERS = {"Error": ("captureStackTrace", "stackTraceLimit", "prepareStackTrace"), "Date": ("now", "parse", "UTC")}
 # Objects that are no functions, and functions. A program can use them as values.
 OBJECTS = ("Math", "JSON", "console", "Reflect")
-VALUE_FUNCTIONS = ("Object", "Array", "String", "Number", "Boolean", "Function", "Symbol", "Promise", "Map", "Set")
+VALUE_FUNCTIONS = ("Object", "Array", "String", "Number", "Boolean", "Function", "Symbol", "Promise", "Map", "Set",
+                   "BigInt")
 NAMESPACES = ("Math", "Object", "Number", "String", "Array", "console", "JSON", "Reflect", "Symbol", "Promise",
-              "Map", "Set", "Date", "Boolean", "Function", "globalThis", "process")
+              "Map", "Set", "Date", "Boolean", "Function", "BigInt", "globalThis", "process")
 # Names that Node.js 22 gives every program and that this library does not have. Sources of a project can, see
 # `modules.global_names`.
 HOST = frozenset("""AbortController AbortSignal ArrayBuffer Atomics BigInt BigInt64Array BigUint64Array Blob

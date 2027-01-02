@@ -62,6 +62,7 @@ function is_format(unit) {
 function formatted(unit, value) {
   if (unit === 99) return ""
   if (unit === 79 || unit === 111 && !is_object(value)) return inspect(value, 2)
+  if ($bigints()) if (unit === 100 || unit === 105) if ($is(value, BIGINT)) return number_shown(value)
   if (unit === 100) return number_shown(is_symbol(value) ? NAN : to_number(value))
   if (unit === 105) return number_shown(is_symbol(value) ? NAN : global_parse_int(undefined, value, undefined))
   if (unit === 102) return number_shown(is_symbol(value) ? NAN : global_parse_float(undefined, value))
@@ -83,6 +84,7 @@ function own_text(value) {
 }
 
 function number_shown(value) {
+  if ($bigints()) if ($is(value, BIGINT)) return concat(bigint_text(value, 10), "n")
   return zero(value) && $is_float(value) ? "-0" : to_text(value)
 }
 

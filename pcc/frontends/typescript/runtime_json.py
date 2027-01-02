@@ -44,7 +44,7 @@ function json_write(state, holder, value, key, indentation) {
   const around = state[1]
   const gap = state[2]
   let item = value
-  if (is_object(value)) {
+  if (is_object(value) || $bigints() && $is(value, BIGINT)) {
     const convert = get(value, $key("toJSON"))
     if (is_function_object(convert)) item = call1(convert, value, $is_text(key) ? key : key_name(key))
   }
@@ -53,6 +53,7 @@ function json_write(state, holder, value, key, indentation) {
   if (item === null || item === true || item === false) return json_put(parts, to_text(item))
   if ($is_integer(item)) return json_put(parts, integer_text(item))
   if ($is_float(item)) return json_put(parts, is_finite_number(item) ? to_text(item) : "null")
+  if ($bigints()) if ($is(item, BIGINT)) type_error("Do not know how to serialize a BigInt")
   if (!is_object(item) || is_function_object(item)) return 0
   const place = place_in(around, item)
   if (place >= 0) json_cycle(around, place, key)

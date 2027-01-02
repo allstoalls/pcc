@@ -55,6 +55,8 @@ class ExpressionLowering(VariableLowering):
             if not self.library and len(value) < 40:
                 self.program.texts.add(value)
             return Value(text_of(value), "string")
+        if isinstance(value, int):
+            return Value(Global(self.program.bigint(value)))
         return number_of(value)
 
     def lower_name(self, node):
@@ -165,7 +167,7 @@ class ExpressionLowering(VariableLowering):
             return value if value.kind in ("integer", "number") else self.let(
                 self.runtime("to_number", self.plain(value).term), "number")
         name, kind = ("negate", "number") if operator == "-" else ("bit_not", "integer")
-        return self.let(self.runtime(name, self.plain(value).term), kind)
+        return self.let(self.runtime(name, self.plain(value).term), None if self.may_be_bigint(value) else kind)
 
     def delete(self, node):
         target = node.operand
@@ -217,9 +219,14 @@ class ExpressionLowering(VariableLowering):
         name, kind = OPERATORS[operator]
         if operator == "+" and "string" in (left.kind, right.kind):
             kind = "string"
+        if self.may_be_bigint(left) and self.may_be_bigint(right) and kind in ("number", "integer") and operator != ">>>":
+            kind = None
         if left.kind == right.kind == "integer" and operator in ("<", "<=", ">", ">="):
             return Value(primitive(name, left.term, right.term), "condition")
         return self.let(self.runtime(name, left.term, right.term), kind)
+
+    def may_be_bigint(self, value):
+        return self.program.bigints and value.kind is None and not isinstance(value.term, (Int, Float, Special))
 
     # Assignments.
 
@@ -298,9 +305,10 @@ class ExpressionLowering(VariableLowering):
         place = self.place(node.target)
         old = self.read_place(node.target, place)
         name = "increment" if node.operator == "++" else "decrement"
+        bigint = self.may_be_bigint(old)
         if used and not node.prefix:
-            old = self.let(self.runtime("to_number", old.term), "number")
-        value = self.let(self.runtime(name, old.term), "number")
+            old = self.let(self.runtime("to_numeric" if bigint else "to_number", old.term), None if bigint else "number")
+        value = self.let(self.runtime(name, old.term), None if bigint else "number")
         self.write_place(node.target, place, value)
         return value if node.prefix else old
 

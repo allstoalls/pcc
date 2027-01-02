@@ -11,7 +11,12 @@ function global_string(self, values) {
 }
 
 function global_number(self, values) {
-  return values.length === 0 ? 0 : to_number(values[0])
+  if (values.length === 0) return 0
+  if ($bigints()) {
+    const found = to_numeric(values[0])
+    return $is(found, BIGINT) ? bigint_to_number(found) : found
+  }
+  return to_number(values[0])
 }
 
 function global_boolean(self, value) {
@@ -389,6 +394,7 @@ function object_get_prototype_of(self, value) {
   if ($is_text(value)) return $prototype("String")
   if (value === true || value === false) return $prototype("Boolean")
   if (is_symbol(value)) return $prototype("Symbol")
+  if ($bigints()) if ($is(value, BIGINT)) return $prototype("BigInt")
   if (!is_object(value)) return $prototype("Number")
   unsupported("builtin: this prototype object of the standard library")
 }
@@ -816,6 +822,7 @@ function object_to_text(self) {
   if (tag === CLASS) return "[object Function]"
   if (tag === FUNCTION) return join4("[object ", $is_integer(self[2]) ? function_kind(name_index(self[2])) : "Function", "]", "")
   if (is_symbol(self)) return "[object Symbol]"
+  if ($bigints()) if ($is(self, BIGINT)) return "[object BigInt]"
   if (tag === TEXT) return "[object String]"
   if (self === true || self === false) return "[object Boolean]"
   if (tag === 0 || tag === FLOAT) return "[object Number]"

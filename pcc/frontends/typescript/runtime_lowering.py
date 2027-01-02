@@ -27,7 +27,7 @@ OPERATORS = {
 LAYOUT = {name: Int(getattr(blocks, name)) for name in (
     "CELL", "OBJECT", "ARRAY", "FUNCTION", "CLASS", "PROPERTY", "MAP", "ITERATOR", "PACKED", "KEY", "SYMBOL",
     "PRIVATE", "SAFE", "SUSPENDED", "FINISHED", "THROWN", "RETURNED", "TUPLE", "PROMISE",
-    "NAMED", "PROXY")}
+    "NAMED", "PROXY", "BIGINT")}
 LAYOUT.update({name: getattr(blocks, name) for name in ("UNREADY", "OBJECT_PROTOTYPE", "MISSING", "HOLE", "NAME", "OTHERS",
                                                          "BUILD", "TEST", "DATA")})
 LAYOUT.update(UNLIMITED=Int(1 << 40), TEXT=Int(-2), FLOAT=Int(-3), NAN=Float(float("nan")), INFINITY=Float(float("inf")),
@@ -217,6 +217,10 @@ class RuntimeLowering(FrameLowering):
     def special_proxies(self, arguments):
         """Whether the program can make a Proxy."""
         return Value(Int(1 if self.program.proxies() else 0))
+
+    def special_bigints(self, arguments):
+        """Whether the program can have a bigint."""
+        return Value(Int(1 if self.program.bigints else 0))
 
     def special_mentions(self, arguments):
         """Whether the program has this symbol of the language, so that its objects can have such a property."""

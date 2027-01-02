@@ -22,5 +22,6 @@ dropped 2
 [object Object] { i: 1 } 1
 [object Object] { i: 2 } 2
 [object Object] { i: 3 } 3
+true true [ 3n, 4n ]
 got 5
 got too 5

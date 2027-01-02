@@ -33,6 +33,10 @@ class ExpressionResolver(NameResolver):
     def on_identifier(self, node):
         return self.reference(node)
 
+    def on_bigint(self, node):
+        self.bigints = True
+        return Constant(node.position, node.value)
+
     def on_number(self, node):
         return Constant(node.position, node.value)
 
@@ -119,6 +123,8 @@ class ExpressionResolver(NameResolver):
             raise SourceError(node.position, f"the private name '{node.value}' is not declared")
         if node.kind == "bigint":
             return str(node.value)
+        if node.kind == "name" and node.value.startswith(("getBig", "setBig")):
+            self.bigints = True  # Of a DataView.
         return number_text(node.value) if node.kind == "number" else node.value
 
     def note_defined(self, key):

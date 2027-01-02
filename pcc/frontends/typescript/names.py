@@ -18,7 +18,6 @@ ERASED = ("as", "satisfies", "non_null", "instantiation", "parenthesized")
 LEXICAL = ("let", "const", "class", "parameter", "enum")
 CONSTANTS = {"null": None, "true": True, "false": False}
 UNSUPPORTED = {
-    "bigint": ("bigint", "bigint values"),
     "tagged_template": ("tagged-template", "tagged templates"),
     "meta_property": ("meta-property", "'new.target' and 'import.meta'"),
 }

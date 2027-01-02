@@ -399,3 +399,4 @@ class Traits:
     closes: bool  # A loop that ends early can have to close its source.
     promises: bool  # Jobs can wait when the last statement has run.
     globals: frozenset = frozenset()  # Names that the program gives the global object.
+    bigints: bool = False  # Values can be of the type bigint.

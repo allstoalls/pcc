@@ -137,9 +137,11 @@ A program does what the same text does as a module in Node.js 22, and `console.l
   called and constructed, and `constructor`, `prototype` and `Object.getPrototypeOf` lead to them. `Error` and `RegExp`
   work without `new`, also with `call`. A member that Node has and pcc lacks is refused when the program uses it, and
   so are a change of a member, a new member of a prototype, and a list of their names.
-- **Typed arrays**: `ArrayBuffer`, `DataView` and the arrays of 8, 16 and 32-bit integers and of both kinds of
-  floating-point numbers, with their methods. Classes can extend them. The arrays of 64-bit integers, which hold
-  `bigint` values, and buffers that change their size are refused.
+- **Typed arrays**: `ArrayBuffer`, `DataView` and the arrays of 8, 16, 32 and 64-bit integers and of both kinds of
+  floating-point numbers, with their methods. Classes can extend them. Buffers that change their size are refused.
+- **bigint**: integers of any size with their operators, comparisons, conversions and errors. Values of up to 62 bits
+  are one word. The arithmetic of larger ones is in pcc's common runtime, `freestanding_integers.py`, which every
+  language can use. A program that names no bigint carries none of it.
 - **Async iteration**: async generators with their queue of requests, and `for await` over async and ordinary
   iterables.
 - **Functions of C**: the module `pcc:system`, for libraries whose lower half is in pcc's common runtime. `call`
@@ -183,7 +185,7 @@ the last reference goes. Objects that refer to each other in a cycle are left to
 | --- | --- |
 | `async` | `await` and `for await` outside a function |
 | `regular-expression` | The flag `v`. When the program runs, also `\p{...}` |
-| `bigint`, `tagged-template` | The literals |
+| `tagged-template` | The literal |
 | `decorator`, `accessor`, `using`, `namespace` | Decorators, `accessor` fields, `using`, namespaces with values |
 | `arguments`, `meta-property` | `arguments` without an enclosing binding, `new.target`, `import.meta` |
 | `import` | An import of a value that `load` does not find, `import()` of a module of the project that no import names, `export =` |

@@ -38,6 +38,7 @@ class Resolver(FunctionResolver):
         super().__init__(file)
         self.mentioned = {}  # id of a syntax node -> the identifiers in it
         self.catches = False  # The program has a `try`.
+        self.bigints = False  # It can have values of the type bigint.
         self.suspends = False  # It has a generator.
         self.promises = False  # It uses promises.
 
@@ -440,6 +441,7 @@ class Resolver(FunctionResolver):
     def on_identifier(self, node):
         found = super().on_identifier(node)
         self.promises = self.promises or isinstance(found, tree.GlobalName) and found.name == "Promise"
+        self.bigints = self.bigints or isinstance(found, tree.GlobalName) and found.name.startswith("Big")
         return found
 
     def do_return(self, node):
@@ -653,4 +655,5 @@ def resolve_files(order):
     promises = any(resolver.promises for resolver in resolvers)
     catches = closes or promises or any(resolver.catches for resolver in resolvers)
     names = frozenset().union(*(file.globals for file in order if not isinstance(file, Start)))
-    return modules, tree.Traits(defined, catches, closes, promises, names)
+    bigints = any(resolver.bigints for resolver in resolvers)
+    return modules, tree.Traits(defined, catches, closes, promises, names, bigints)

@@ -6,8 +6,8 @@ kind of the elements, and the ArrayBuffer once the program asks for it.
 """
 
 KINDS = ("Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array", "Uint32Array",
-         "Float32Array", "Float64Array")
-SIZES = (1, 1, 1, 2, 2, 4, 4, 4, 8)
+         "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array")
+SIZES = (1, 1, 1, 2, 2, 4, 4, 4, 8, 8, 8)
 
 SOURCE = r'''
 function view_size(kind) {
@@ -16,7 +16,7 @@ function view_size(kind) {
 
 function view_name(kind) {
   const names = ["Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array", "Uint16Array", "Int32Array",
-    "Uint32Array", "Float32Array", "Float64Array"]
+    "Uint32Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array"]
   return names[kind]
 }
 
@@ -26,6 +26,10 @@ function view_get(view, index) {
 }
 
 function read_number(bytes, kind, at) {
+  if (kind > 8) {
+    if ($bigints()) return read_bigint(bytes, kind, at)
+    unsupported("bigint: 64-bit integers in a program without bigint values")
+  }
   if (kind === 1 || kind === 2) return $text_get_u8(bytes, at)
   if (kind === 0) return $text_get_i8(bytes, at)
   if (kind === 3) return $text_get_i16(bytes, at)
@@ -35,10 +39,18 @@ function read_number(bytes, kind, at) {
   return number(kind === 7 ? $text_get_f32(bytes, at) : $text_get_f64(bytes, at))
 }
 
+function element_value(kind, value) {
+  // What an element of this kind holds for a value.
+  if (kind < 7) return kind === 2 ? clamped(value) : to_int32(value)
+  if (kind < 9) return as_float(to_number(value))
+  if ($bigints()) return to_bigint(value)
+  unsupported("bigint: 64-bit integers in a program without bigint values")
+}
+
 function view_set(view, index, value) {
   // The number is converted first, and a place outside of the array is ignored.
   const kind = view[3]
-  const found = kind === 2 ? clamped(value) : kind > 6 ? as_float(to_number(value)) : to_int32(value)
+  const found = element_value(kind, value)
   if ($below(index, view[2])) write_number(view[0], kind, view[1] + index * view_size(kind), found)
   return undefined
 }
@@ -48,6 +60,7 @@ function write_number(bytes, kind, at, value) {
   else if (kind < 5) $text_set_u16(bytes, at, value)
   else if (kind < 7) $text_set_u32(bytes, at, value)
   else if (kind === 7) $text_set_f32(bytes, at, value)
+  else if ($bigints() && kind > 8) write_bigint(bytes, at, value)
   else $text_set_f64(bytes, at, value)
   return undefined
 }
@@ -237,7 +250,7 @@ function fill_view(object, value, start, end) {
   const view = view_of(object)
   const kind = view[3]
   const size = view_size(kind)
-  const found = kind === 2 ? clamped(value) : kind > 6 ? as_float(to_number(value)) : to_int32(value)
+  const found = element_value(kind, value)
   if (size === 1) {
     if (end > start) $fill_text(view[0], view[1] + start, end - start, found & 255)
     return object
@@ -335,7 +348,7 @@ function data_get(object, kind, offset, little) {
 
 function data_set(object, kind, offset, value, little) {
   const size = view_size(kind)
-  const found = kind > 6 ? as_float(to_number(value)) : to_int32(value)
+  const found = element_value(kind, value)
   const at = data_place(object, offset, size)
   const bytes = data_view(object)[0]
   write_number(bytes, kind, at, found)
@@ -404,7 +417,7 @@ class TypedArray {
     return $move_in_view(this, to, from, Math.min(place(end, count, count) - from, count - to))
   }
   indexOf(value, start) {
-    if (typeof value !== "number") return -1
+    if (typeof value !== "number" && typeof value !== "bigint") return -1
     const count = this.length
     for (let i = place(start, count, 0); i < count; i++) if (this[i] === value) return i
     return -1
@@ -569,9 +582,7 @@ DATA_VIEW = "class DataView {" + r'''
   }}
   set{name[:-5]}(offset, value{", little" if size > 1 else ""}) {{
     $data_set(this, {kind}, offset, value, {"little" if size > 1 else "true"})
-  }}""" for kind, (name, size) in enumerate(zip(KINDS, SIZES)) if kind != 2) + "".join(f"""
-  {verb}Big{sign}64() {{ $unsupported("bigint: 64-bit integers in a DataView") }}""" for verb in ("get", "set")
-    for sign in ("Int", "Uint")) + "\n}\n"
+  }}""" for kind, (name, size) in enumerate(zip(KINDS, SIZES)) if kind != 2) + "\n}\n"
 
 
 def class_source(name):

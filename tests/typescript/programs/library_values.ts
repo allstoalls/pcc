@@ -30,4 +30,5 @@ const given: any = Object.defineProperty({}, "drop", { value(count: number) { re
 const map = new Map<any, number>(), keysOf: any[] = []
 for (let i = 0; i < 4; i++) { const o = { i }; keysOf.push(o); map.set(o, i) }
 for (const o of keysOf) log(Object.prototype.toString.call(o), o, map.get(o))
+console.log((1n).constructor === BigInt, Object.getPrototypeOf(1n) === BigInt.prototype, [3, 4].map(BigInt as any))
 export {}

@@ -9,6 +9,7 @@ function truthy(value) {
   if ($is_integer(value)) return value !== 0
   if ($is_text(value)) return value.length !== 0
   if ($is_float(value)) return $float_equal(value, $float(0)) ? 0 : $float_equal(value, value)
+  if ($bigints()) if ($is(value, BIGINT)) return value[0] !== 0
   return value !== undefined && value !== null && value !== false
 }
 
@@ -18,6 +19,7 @@ function type_name(value) {
   if (value === undefined) return "undefined"
   if (value === true || value === false) return "boolean"
   if (is_symbol(value)) return "symbol"
+  if ($bigints()) if ($is(value, BIGINT)) return "bigint"
   const tag = $tag_of(value)
   return tag === FUNCTION || tag === CLASS ? "function" : "object"
 }
@@ -52,6 +54,7 @@ function to_number(value) {
   if (value === null || value === false) return 0
   if (value === true) return 1
   if (is_symbol(value)) type_error("Cannot convert a Symbol value to a number")
+  if ($bigints()) if ($is(value, BIGINT)) type_error("Cannot convert a BigInt value to a number")
   return to_number(to_primitive(value, 0))
 }
 
@@ -64,7 +67,26 @@ function to_text(value) {
   if (value === true) return "true"
   if (value === false) return "false"
   if (is_symbol(value)) type_error("Cannot convert a Symbol value to a string")
+  if ($bigints()) if ($is(value, BIGINT)) return bigint_text(value, 10)
   return to_text(to_primitive(value, 1))
+}
+
+function numeric_operation(a, b, kind) {
+  // An operator whose operands are no two numbers.
+  const left = to_numeric(a)
+  const right = to_numeric(b)
+  if ($is(left, BIGINT) || $is(right, BIGINT)) return bigint_operation(left, right, kind)
+  if (kind === 0) return add_numbers(left, right)
+  if (kind === 1) return subtract(left, right)
+  if (kind === 2) return multiply(left, right)
+  if (kind === 3) return divide(left, right)
+  if (kind === 4) return remainder(left, right)
+  if (kind === 5) return power(left, right)
+  if (kind === 6) return bit_and(left, right)
+  if (kind === 7) return bit_or(left, right)
+  if (kind === 8) return bit_xor(left, right)
+  if (kind === 9) return shift_left(left, right)
+  return kind === 10 ? shift_right(left, right) : shift_right_logical(left, right)
 }
 
 function to_primitive(value, text_first) {
@@ -99,6 +121,7 @@ function add(a, b) {
   const left = to_primitive(a, 2)
   const right = to_primitive(b, 2)
   if ($is_text(left) || $is_text(right)) return concat(to_text(left), to_text(right))
+  if ($bigints()) if (needs_numeric(left, right)) return numeric_operation(left, right, 0)
   return add_numbers(to_number(left), to_number(right))
 }
 
@@ -109,22 +132,37 @@ function add_numbers(a, b) {
 
 function increment(value) {
   if ($is_integer(value)) return from_integer(value + 1)
+  if ($bigints()) {
+    const old = to_numeric(value)
+    if ($is(old, BIGINT)) return bigint_operation(old, $make(BIGINT, 1), 0)
+    return add_numbers(old, 1)
+  }
   return add_numbers(to_number(value), 1)
 }
 
 function decrement(value) {
   if ($is_integer(value)) return from_integer(value - 1)
+  if ($bigints()) {
+    const old = to_numeric(value)
+    if ($is(old, BIGINT)) return bigint_operation(old, $make(BIGINT, 1), 1)
+    return add_numbers(old, -1)
+  }
   return add_numbers(to_number(value), -1)
 }
 
 function subtract(a, b) {
   if ($is_integer(a) && $is_integer(b)) return from_integer(a - b)
+  if ($bigints()) if (needs_numeric(a, b)) return numeric_operation(a, b, 1)
   const left = to_number(a)
   return number($float_subtract(as_float(left), as_float(to_number(b))))
 }
 
 function negate(value) {
   if ($is_integer(value)) return value === 0 ? MINUS_ZERO : -value
+  if ($bigints()) if (needs_numeric(value, 0)) {
+    const old = to_numeric(value)
+    return $is(old, BIGINT) ? bigint_operation($make(BIGINT, 0), old, 1) : negate(old)
+  }
   const found = to_number(value)
   if ($is_integer(found)) return negate(found)
   return number($float_subtract(MINUS_ZERO, found))
@@ -138,6 +176,7 @@ function multiply(a, b) {
       return from_integer(found)
     }
   }
+  if ($bigints()) if (needs_numeric(a, b)) return numeric_operation(a, b, 2)
   const left = to_number(a)
   return number($float_multiply(as_float(left), as_float(to_number(b))))
 }
@@ -149,6 +188,7 @@ function divide(a, b) {
       if (found * b === a) return found
     }
   }
+  if ($bigints()) if (needs_numeric(a, b)) return numeric_operation(a, b, 3)
   const left = to_number(a)
   return number($float_divide(as_float(left), as_float(to_number(b))))
 }
@@ -159,6 +199,7 @@ function remainder(a, b) {
     const found = a % b
     return found === 0 && a < 0 ? MINUS_ZERO : found
   }
+  if ($bigints()) if (needs_numeric(a, b)) return numeric_operation(a, b, 4)
   const left = to_number(a)
   return float_remainder(as_float(left), as_float(to_number(b)))
 }
@@ -190,6 +231,7 @@ function float_size(value) {
 }
 
 function power(a, b) {
+  if ($bigints()) if (needs_numeric(a, b)) return numeric_operation(a, b, 5)
   const base = to_number(a)
   const exponent = to_number(b)
   if (zero(exponent)) return 1
@@ -251,35 +293,45 @@ function signed32(value) {
 }
 
 function bit_and(a, b) {
+  if ($bigints()) if (needs_numeric(a, b)) return numeric_operation(a, b, 6)
   const left = to_int32(a)
   return left & to_int32(b)
 }
 
 function bit_or(a, b) {
+  if ($bigints()) if (needs_numeric(a, b)) return numeric_operation(a, b, 7)
   const left = to_int32(a)
   return left | to_int32(b)
 }
 
 function bit_xor(a, b) {
+  if ($bigints()) if (needs_numeric(a, b)) return numeric_operation(a, b, 8)
   const left = to_int32(a)
   return left ^ to_int32(b)
 }
 
 function bit_not(value) {
+  if ($bigints()) if (needs_numeric(value, 0)) {
+    const old = to_numeric(value)
+    return $is(old, BIGINT) ? bigint_operation($make(BIGINT, -1), old, 1) : ~to_int32(old)
+  }
   return ~to_int32(value)
 }
 
 function shift_left(a, b) {
+  if ($bigints()) if (needs_numeric(a, b)) return numeric_operation(a, b, 9)
   const left = to_int32(a)
   return signed32(left << (to_int32(b) & 31))
 }
 
 function shift_right(a, b) {
+  if ($bigints()) if (needs_numeric(a, b)) return numeric_operation(a, b, 10)
   const left = to_int32(a)
   return left >> (to_int32(b) & 31)
 }
 
 function shift_right_logical(a, b) {
+  if ($bigints()) if (needs_numeric(a, b)) return numeric_operation(a, b, 11)
   const left = to_int32(a) & 4294967295
   return left >> (to_int32(b) & 31)
 }
@@ -289,6 +341,13 @@ function compare(a, b) {
   const left = to_primitive(a, 0)
   const right = to_primitive(b, 0)
   if ($is_text(left) && $is_text(right)) return text_compare(left, right)
+  if ($bigints()) {
+    if ($is(left, BIGINT)) return bigint_order(left, right)
+    if ($is(right, BIGINT)) {
+      const order = bigint_order(right, left)
+      return order === 2 ? 2 : -order
+    }
+  }
   const x = to_number(left)
   const y = to_number(right)
   if ($is_integer(x) && $is_integer(y)) return x < y ? -1 : x > y
@@ -324,6 +383,7 @@ function strictly_equal(a, b) {
   if ($is_integer(a)) return a === b
   if ($is_text(a)) return $is_text(b) && text_equal(a, b)
   if ($is_float(a)) return $is_float(b) && $float_equal(a, b)
+  if ($bigints()) if ($is(a, BIGINT)) return $is(b, BIGINT) && bigint_equal(a, b)
   return $identical(a, b)
 }
 
@@ -337,6 +397,10 @@ function loosely_equal(a, b) {
   if (right) return loosely_equal(a, to_primitive(b, 2))
   if ($is_text(a) && $is_text(b)) return text_equal(a, b)
   if (is_symbol(a) || is_symbol(b)) return $identical(a, b)
+  if ($bigints()) {
+    if ($is(a, BIGINT)) return bigint_order(a, b) === 0
+    if ($is(b, BIGINT)) return bigint_order(b, a) === 0
+  }
   return strictly_equal(to_number(a), to_number(b))
 }
 

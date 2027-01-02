@@ -25,6 +25,7 @@ OTHERS, BUILD, TEST = (Special(PRIVATE, (1 << 40) + index) for index in range(3)
 CELL, OBJECT, ARRAY, FUNCTION, CLASS, PROPERTY, MAP, ITERATOR = range(1, 9)
 SUSPENDED, FINISHED, PROMISE = 10, 11, 12  # The first two are one step of a generator or an async function.
 PROXY = 14  # See `runtime_proxies.py`.
+BIGINT = 15  # See `runtime_bigints.py`.
 NAMED = 13  # A symbol that the program makes: its description. Those of the language are constants.
 TUPLE, RETURNED, THROWN, LEFT = 20, 21, 22, 23  # What a loop or `try` gives back; LEFT and up name jumps out of it.
 

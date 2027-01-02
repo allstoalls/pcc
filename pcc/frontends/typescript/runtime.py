@@ -1,6 +1,6 @@
 """Finds the source of a routine or class of the runtime by its name, and parses it when a program needs it."""
 from . import (
-    runtime_arrays, runtime_async, runtime_calls, runtime_inspect, runtime_iteration, runtime_json, runtime_library, runtime_maps,
+    runtime_arrays, runtime_async, runtime_bigints, runtime_calls, runtime_inspect, runtime_iteration, runtime_json, runtime_library, runtime_maps,
     runtime_dates, runtime_numbers, runtime_objects, runtime_promises, runtime_regexp_match, runtime_strings,
     runtime_system, runtime_values,
     runtime_proxies, runtime_views, runtime_weak,
@@ -13,12 +13,12 @@ MODULES = {
     "calls": runtime_calls, "iteration": runtime_iteration, "arrays": runtime_arrays, "maps": runtime_maps,
     "library": runtime_library, "inspect": runtime_inspect, "json": runtime_json,
     "promises": runtime_promises, "matching": runtime_regexp_match, "dates": runtime_dates, "views": runtime_views,
-    "weak": runtime_weak, "proxies": runtime_proxies, "async": runtime_async, "system": runtime_system,
+    "weak": runtime_weak, "proxies": runtime_proxies, "bigints": runtime_bigints, "async": runtime_async, "system": runtime_system,
 }
 # Routines that `lowering` makes from the names in the program, and its global variables.
 GENERATED = ("key_text", "known_key", "function_places", "source_text", "function_name", "function_kind", "function_constructs", "private_name", "constructor_key", "array_member", "text_member",
              "number_member", "boolean_member", "object_member", "function_member", "map_member", "set_member",
-             "iterator_member", "generator_member", "promise_member", "symbol_member", "identity_counter",
+             "iterator_member", "generator_member", "promise_member", "symbol_member", "bigint_member", "identity_counter",
              "job_queue", "global_object", "symbol_registry", "random_state", "end_calls")
 
 ERROR = '''

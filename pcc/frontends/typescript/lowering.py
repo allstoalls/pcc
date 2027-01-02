@@ -14,7 +14,7 @@ from pcc.ir.functional import Call, Global, If, Int, Lambda, Make, Program, Spec
 from ..source_tree import Position
 from . import builtins, runtime, tree
 from .blocks import (
-    BUILD, CELL, FUNCTION, KEY, MISSING, NOTHING, OBJECT_PROTOTYPE, SYMBOL, TEST, TUPLE, UNDEFINED, UNREADY, Block,
+    BIGINT, BUILD, CELL, FUNCTION, KEY, MISSING, NOTHING, OBJECT_PROTOTYPE, SYMBOL, TEST, TUPLE, UNDEFINED, UNREADY, Block,
     number_of, text_of,
 )
 from .class_lowering import ClassLowering
@@ -41,7 +41,7 @@ class ProgramTerms:
     def __init__(self, traits, target):
         self.target = target
         self.defined, self.catches, self.closes = traits.defined, traits.catches, traits.closes
-        self.globals = traits.globals
+        self.globals, self.bigints = traits.globals, traits.bigints
         self.codes = {}        # Binding of a known function inside of another -> the term that names its code
         self.names = {}        # Binding at the top of the module -> the name of its global
         self.keys = {}         # name of a property -> its number
@@ -110,6 +110,16 @@ class ProgramTerms:
     def proxies(self):
         """Whether the program can make a Proxy. Nothing asks before all of its files are lowered."""
         return "Proxy" in self.classes or "Proxy" in self.keys
+
+    def bigint(self, value):
+        """The object of a bigint literal, which is made once."""
+        name = f"bigint {value}"
+        if name not in self.known:
+            self.known.add(name)
+            held = Int(value) if abs(value) < 1 << 61 else Text(
+                value.to_bytes(value.bit_length() // 8 + 1, "little", signed=True))
+            self.library.append((name, Make(BIGINT, (held,))))
+        return name
 
     def library_function(self, path):
         """The function object of a function or method of the standard library."""
