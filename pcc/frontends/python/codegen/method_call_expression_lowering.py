@@ -2803,7 +2803,7 @@ class MethodCallExpressionLoweringMixin:
         if _method_is_name(attr.obj) and self._names_class(obj_ident):
             class_info = self.class_lowering.classes[obj_ident]
             info = self._resolve_method_mro(obj_ident, attr.name)
-            if (info is not None and self.class_lowering.method_name_assigned_in_module(attr.name)
+            if (info is not None and self.class_lowering.method_is_assigned(info, attr.name)
                     and not self._method_keeps_low_level_abi(info, attr.name)):
                 # ``C.made = other`` or ``setattr(C, "made", other)`` can have
                 # replaced the method: call what the class holds now.

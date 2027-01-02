@@ -56,6 +56,7 @@ from pcc.frontends.python.pipeline_exports import (
     joins_classes_at_run_time,
     scope_binding_counts,
 )
+from pcc.frontends.python.named_attribute_writes import publish_live_globals
 from pcc.frontends.python.pipeline_dependency_closure import _native_stdlib_root_for_path
 from pcc.frontends.python.pipeline_exports import export_default_cell, _export_func_has_python_int_signature, _export_void_managed_parameter_abi
 from pcc.frontends.python.pipeline_import_policy import dataclasses_field_binding_names
@@ -1394,6 +1395,8 @@ def build_closed_world_context(
     _closed_world_publish_assigned_globals(
         native_exports, module_attribute_writes, assignable_globals,
     )
+    publish_live_globals(native_exports, module_attribute_writes, {
+        name for src, name in zip(src_paths, module_names) if _native_stdlib_root_for_path(src) is not None})
     _closed_world_publish_assigned_methods(native_exports, module_attribute_writes)
     publish_inner_subclasses(native_exports, subclasses)
 

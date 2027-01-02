@@ -145,6 +145,8 @@ REASSIGNED_METHODS = "reassigned_methods"
 CLASS_ATTRIBUTE_NAMES = "attribute_names"
 # The text of the class and of its bases alone says how it makes an instance.
 PLAIN_CONSTRUCTOR = "plain_constructor"
+# The program stores another constructor on the class after its statement.
+ASSIGNED_CONSTRUCTOR = "assigned_constructor"
 CONSTRUCTOR_NAMES = ("__new__", "__init__")
 BASE_MODULES = "base_modules"
 # What the subclasses that no module exports bind and move (inner_subclasses).
@@ -296,8 +298,9 @@ def annotate_descendant_class_facts(native_exports):
             # A write may first be seen in this shard or only after the
             # merge. Publish it after the descendant facts in either case,
             # keeping the indexed bytes independent of worker grouping.
-            if ASSIGNED_METHODS in info:
-                info[ASSIGNED_METHODS] = info.pop(ASSIGNED_METHODS)
+            for fact in (ASSIGNED_CONSTRUCTOR, ASSIGNED_METHODS):
+                if fact in info:
+                    info[fact] = info.pop(fact)
 
 
 # The class is of pcc's library, whose modules are compiled for any program.
@@ -367,6 +370,7 @@ def open_library_classes(native_exports, library_modules):
             moved.update(info.get(DESCENDANT_MOVED_FIELDS, ()))
             info[DESCENDANT_MOVED_FIELDS] = tuple(sorted(moved))
             info.pop(INNER_MOVED_FIELDS, None)
+            info.pop(ASSIGNED_CONSTRUCTOR, None)
             info.pop(ASSIGNED_METHODS, None)
             info.pop(REASSIGNED_METHODS, None)
             info.pop(LIBRARY_CLASS, None)

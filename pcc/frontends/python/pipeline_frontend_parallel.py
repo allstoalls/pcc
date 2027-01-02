@@ -16,6 +16,7 @@ from pcc.frontends.python.pipeline_closed_world import _read_global_writes_wire
 from pcc.frontends.python.codegen.library_files import library_source
 from pcc.frontends.python.inner_subclasses import publish_inner_subclasses
 from pcc.frontends.python.library_facts import library_attribute_writes
+from pcc.frontends.python.named_attribute_writes import publish_live_globals
 from pcc.frontends.python.pipeline_frontend_metadata_worker import write_replaced_definitions
 from pcc.frontends.python.pipeline_memory import coordinator_memory_phase
 from pcc.frontends.python.pipeline_profile import profile_begin as _phase_begin, profile_end as _phase_end
@@ -997,6 +998,7 @@ def build_shared_exports(
     _publish_assigned_globals(
         native_exports, global_writes, assignable_globals,
     )
+    publish_live_globals(native_exports, global_writes, library_modules)
     _publish_assigned_methods(native_exports, global_writes)
     publish_inner_subclasses(native_exports, subclasses)
     merge_reexport_edges(module_names, native_exports, reexport_edges)

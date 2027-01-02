@@ -10,10 +10,13 @@ import json
 from pcc.frontends.python import pipeline_ast_wire as _pipeline_ast_wire
 from pcc.frontends.python import pipeline_exports as _pipeline_exports
 from pcc.driver import paths as _pipeline_paths
-from pcc.frontends.python.codegen.class_override_index import ASSIGNED_METHODS, CONSTRUCTOR_NAMES, PLAIN_CONSTRUCTOR
+from pcc.frontends.python.codegen.class_override_index import (
+    ASSIGNED_CONSTRUCTOR, ASSIGNED_METHODS, CONSTRUCTOR_NAMES, PLAIN_CONSTRUCTOR,
+)
 from pcc.frontends.python.assigned_bases import BASES
 from pcc.frontends.python.inner_subclasses import ANY, subclass_rows
 from pcc.frontends.python.library_imports import is_settled, library_imports
+from pcc.frontends.python.named_attribute_writes import BY_NAME, LIVE_GLOBAL, named_attribute_writes
 from pcc.frontends.python.export_meta import encode_type
 from pcc.frontends.python.pipeline_modes import PyPipelineError
 
@@ -1097,7 +1100,8 @@ def _closed_world_boxed_int_functions(native_exports, module_name: str):
 
 
 def _closed_world_object_globals(native_exports, module_name: str):
-    """The globals of a module that its importers read as objects.
+    """The globals of a module that its importers read as objects, each with
+    whether only the module's namespace has its value (LIVE_GLOBAL).
 
     The export table is made before type inference and can miss a scalar that
     inference finds (``N = 1 if posix else 2``). The defining module has to
@@ -1105,11 +1109,13 @@ def _closed_world_object_globals(native_exports, module_name: str):
     """
     out = {}
     for export_name, info in native_exports.get(module_name, {}).items():
+        if isinstance(info, dict) and info.get("kind") == LIVE_GLOBAL:
+            out[export_name] = True
         if not isinstance(info, dict) or info.get("kind") != "module_global":
             continue
         value_ty = info.get("value_ty")
         if info.get("owning_module", module_name) == module_name and value_ty and value_ty[0] == "dyn":
-            out[export_name] = True
+            out[export_name] = False
     return out
 
 
@@ -1325,6 +1331,8 @@ def _closed_world_raw_module_attribute_writes(raw_mod, module_name: str, is_pack
             object_writes[name] = True
     for name in object_writes:
         writes.append(("", name))
+    if not library:
+        writes.extend(named_attribute_writes(source, module_name, classes))
     rows = subclass_rows(raw_mod, module_name, aliases, library, source)
     if any(name == BASES for _path, name in writes):
         # The new bases may be any classes.
@@ -1335,8 +1343,11 @@ def _closed_world_raw_module_attribute_writes(raw_mod, module_name: str, is_pack
 def _closed_world_publish_assigned_methods(native_exports, attribute_writes) -> None:
     """Record on each class export its methods that an assignment anywhere in
     the program may replace on the class or hide on an instance:
-    ``parser.optionxform = str``. The receiver's class is not known here."""
-    names = {name for path, name in attribute_writes if path not in native_exports}
+    ``parser.optionxform = str``. The receiver's class is not known here. A
+    class that gets another ``__init__`` or ``__new__`` by its own name has
+    ASSIGNED_CONSTRUCTOR."""
+    names = {name for path, name in attribute_writes
+             if path not in native_exports and not path.startswith(BY_NAME)}
     if not names:
         return
     for path, name in attribute_writes:
@@ -1344,6 +1355,8 @@ def _closed_world_publish_assigned_methods(native_exports, attribute_writes) -> 
         written = native_exports.get(module, {}).get(class_name) if name in CONSTRUCTOR_NAMES else None
         if isinstance(written, dict):
             written.pop(PLAIN_CONSTRUCTOR, None)
+            if written.get("kind") == "class":
+                written[ASSIGNED_CONSTRUCTOR] = True
     for exports in native_exports.values():
         for info in exports.values():
             if isinstance(info, dict) and info.get("kind") == "class":

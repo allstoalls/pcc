@@ -108,17 +108,18 @@ def test_class_export_bytes_do_not_depend_on_the_assignment_shard(tmp_path):
 
     def emit(name, same_worker):
         entry = {"kind": "class", "class_name": "Reader", "owning_module": "library",
-                 "methods": ({"name": "read", "kind": "instance"},)}
+                 "methods": ({"name": "read", "kind": "instance"}, {"name": "__init__", "kind": "instance"})}
         exports = {"library": {"Reader": entry}}
-        writes = [("reader", "read")]
+        writes = [("reader", "read"), ("library.Reader", "__init__")]
         if same_worker:
             pipeline_closed_world._closed_world_publish_assigned_methods(exports, writes)
         annotate_descendant_class_facts(exports)
         pipeline_closed_world._closed_world_publish_assigned_methods(exports, writes)
         target = tmp_path / name
         pipeline._write_native_exports_wire(str(target), exports, {}, module_dependencies={"library": ()})
-        assert entry["assigned_methods"] == ("read",)
-        assert entry["reassigned_methods"] == ("read",)
+        assert entry["assigned_methods"] == ("read", "__init__")
+        assert entry["reassigned_methods"] == ("__init__", "read")
+        assert entry["assigned_constructor"]
         return target.read_bytes()
 
     assert emit("together", True) == emit("separate", False)

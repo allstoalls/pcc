@@ -1200,6 +1200,9 @@ class GenerationLoweringMixin:
                         and not definition.name.startswith("__nested_")):
                     slot = self._native_extension_module_global(definition.name)
                     self._native_extension_modules()[definition.name] = slot
+            for name, live in self._own_object_globals.items():
+                if live:
+                    self._native_extension_modules()[name] = self._native_extension_module_global(name)
         self._predeclare_native_builtin_module_attr_stores(tuple(self.ast_module.body))
         _frontend_phase_timing(self, phase_timing, "prepare", phase_started)
         if detail:

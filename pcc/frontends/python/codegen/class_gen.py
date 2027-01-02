@@ -91,6 +91,8 @@ from pcc.ir.ir import (
 
 from pcc.frontends.python.export_meta import decode_type
 from pcc.frontends.python.codegen.class_override_index import (
+    ASSIGNED_CONSTRUCTOR,
+    ASSIGNED_METHODS,
     CLASS_ATTRIBUTE_NAMES,
     DESCENDANT_METHODS,
     DESCENDANT_MOVED_FIELDS,
@@ -8320,9 +8322,9 @@ class ClassLowering:
 
     def constructor_may_be_replaced(self, info) -> bool:
         """Whether this module assigns an ``__init__`` or ``__new__``
-        (``C.__init__ = f``), or a decorator of the class or an
-        ``__init_subclass__`` hook above it was given the class and can have
-        stored one."""
+        (``C.__init__ = f``), another does so to the class or a base of it, or
+        a decorator of the class or an ``__init_subclass__`` hook above it was
+        given the class and can have stored one."""
         if self.method_name_assigned_in_module("__init__") or self.method_name_assigned_in_module("__new__"):
             return True
         pending = [info]
@@ -8332,6 +8334,8 @@ class ClassLowering:
             if id(current) in seen:
                 continue
             seen.add(id(current))
+            if self._program_class_record(current).get(ASSIGNED_CONSTRUCTOR, False):
+                return True
             for decorator in current.runtime_decorators:
                 if not self._decorator_keeps_constructor(decorator):
                     return True
@@ -8664,6 +8668,15 @@ class ClassLowering:
             info.export_class_name or info.name
         )
 
+    def _program_class_record(self, info: ClassInfo) -> dict:
+        """What the whole program tells of a class: the record of its export,
+        or nothing for a class that none has."""
+        record = self.own_class_facts(info)
+        if record is None:
+            exports = (self.parent._native_module_exports or {}).get(info.owning_module)
+            record = exports.get(info.export_class_name or info.name) if isinstance(exports, dict) else None
+        return record if isinstance(record, dict) else {}
+
     def declared_field_index(self, info: ClassInfo, name: str) -> Optional[int]:
         """The slot of ``name`` in the class's own layout, or None."""
         if _is_exception_state_member(self, info, name):
@@ -8895,6 +8908,13 @@ class ClassLowering:
                 self.parent.ast_module
             )
         return method_name in self._assigned_attribute_names
+
+    def method_is_assigned(self, info: ClassInfo, method_name: str) -> bool:
+        """Whether ``info.method_name`` may be another function than the one
+        of the class statement: method_name_assigned_in_module, or an
+        assignment in another module."""
+        return (self.method_name_assigned_in_module(method_name)
+                or method_name in self._program_class_record(info).get(ASSIGNED_METHODS, ()))
 
     # Dict-inherited methods the runtime serves for classes that subclass the
     # builtin ``dict`` (PY_CLASS_FLAG_DICT_SUBCLASS): py_dict_subclass_getattr
