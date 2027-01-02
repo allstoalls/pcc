@@ -1795,6 +1795,9 @@ class ExactIntLoweringMixin:
         if native_os_environ_item is not None:
             return native_os_environ_item
         obj_ty = expr.obj.ty
+        if not isinstance(obj_ty, (DynType, ListType, TupleType, DictType)):
+            # Another lowering evaluates the receiver, so this may not.
+            return None
         obj = self._emit_expr(expr.obj)
         if obj in self._cpy_values:
             return None
@@ -1812,4 +1815,4 @@ class ExactIntLoweringMixin:
             )
             self._gc_release_if_owned(obj, expr.obj)
             return got
-        return None
+        return self._emit_object_subscript(expr, obj)

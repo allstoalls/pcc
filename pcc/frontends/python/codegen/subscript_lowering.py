@@ -8,7 +8,7 @@ from typing import Optional
 
 from pcc.ir.compat import ir
 
-from pcc.frontends.python.py_ast import BinOp, BoolType, ByteArrayType, BytesType, Call, DictType, DynType, Expr, FloatType, IntType, ListExpr, ListType, Name, Slice, StrType, Subscript, TupleExpr, UnaryOp, TupleType, Type, ValueArrayType
+from pcc.frontends.python.py_ast import BinOp, BoolType, ByteArrayType, BytesType, Call, DictType, DynType, Expr, FloatType, IntLit, IntType, ListExpr, ListType, Name, Slice, StrType, Subscript, TupleExpr, UnaryOp, TupleType, Type, ValueArrayType
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.cpy_import_state import live_import_expr_binding
 from pcc.frontends.python.codegen.operand_owner import PLAIN_OPERANDS, own_operand
@@ -925,6 +925,10 @@ class SubscriptLoweringMixin:
             )
             self._gc_release_if_owned(obj, expr.obj)
             return result
+        return self._emit_object_subscript(expr, obj)
+
+    def _emit_object_subscript(self, expr: Subscript, obj: ir.Value) -> ir.Value:
+        """``obj[expr.idx]`` for any receiver and any key, a NEW reference."""
         # Dynamic operand: the raising subscript entry points convert the
         # getitem primitives' silent NULL (missing key, out-of-range index,
         # non-subscriptable object) into KeyError/IndexError/TypeError, and the
@@ -960,7 +964,10 @@ class SubscriptLoweringMixin:
 
     def _emit_index_beside_receiver(self, expr: Subscript, obj: ir.Value, as_i64: bool = False) -> ir.Value:
         """The index of ``expr``, releasing an owned receiver if it raises."""
-        if isinstance(expr.idx, PLAIN_OPERANDS) or not self._owned_release_needed(obj, expr.obj):
+        plain = isinstance(expr.idx, PLAIN_OPERANDS)
+        if as_i64 and not isinstance(expr.idx, IntLit):
+            plain = False  # What a name holds need not be an index.
+        if plain or not self._owned_release_needed(obj, expr.obj):
             if as_i64:
                 return self._emit_index_expr_as_i64(expr.idx)
             return self._emit_subscript_key_object(expr.idx)
