@@ -65,6 +65,9 @@ def emit_static_aggregate_descriptor(host, words, label, once=False):
 # What ``*value`` in a display does with the value: a value that has no
 # iterator gets the message of the star, not that of iter().
 _STAR_ITEM_CALLS = ("py_call_require_star_iterable", "py_list_extend")
+# The most items of a tuple or list display that are all there before the
+# object is made.
+_SHORT_DISPLAY = 16
 
 
 class LiteralLoweringMixin:
@@ -782,7 +785,8 @@ class LiteralLoweringMixin:
             and index + 1 < len(expr.elems)
             for index, el in enumerate(expr.elems)
         )
-        if has_nonterminal_splat and not any(
+        at_once = self._stores_display_items_at_once(expr.elems)
+        if (has_nonterminal_splat or has_splat and at_once) and not any(
             self._expr_looks_cpython(
                 el.args[0]
                 if (
@@ -807,12 +811,13 @@ class LiteralLoweringMixin:
                        and self._makes_display_in_one_call(expr.elems))
         if not has_splat and not in_one_call and not any(
             self._expr_looks_cpython(el)
-            or isinstance(el.ty, DynType)
+            or isinstance(el.ty, DynType) and not at_once
             or self._is_valueclass_payload_type(el.ty)
             for el in expr.elems
         ):
             if (expr.elems and not getattr(self, "_generator_ctx_stack", ())
-                    and not self._runtime_port_module):
+                    and not self._runtime_port_module
+                    and not any(isinstance(el.ty, DynType) for el in expr.elems)):
                 return self._emit_owned_root_list_literal(expr, prefer_native_callables)
             n_val = ir.Constant(_I64, len(expr.elems))
             lst = self.builder.call(
@@ -2287,7 +2292,20 @@ class LiteralLoweringMixin:
         """Whether one call makes a tuple or list of ``elems`` when their
         values are there. A long one gets them one by one, so few of them
         live at once."""
-        return self.builder._direct_indexed_no_text and 1 <= len(elems) <= 16
+        return self.builder._direct_indexed_no_text and 1 <= len(elems) <= _SHORT_DISPLAY
+
+    def _stores_display_items_at_once(self, elems) -> bool:
+        """Whether each item goes into the tuple or list before the next one is
+        evaluated, whatever its type.
+
+        Items that wait for the last one are all released on the error edge of
+        every later item: the code of a display then grows with the square of
+        its length. A short one may hold them. An item may be an object of
+        CPython only where the module has such a name.
+        """
+        return len(elems) > _SHORT_DISPLAY and not (
+            any(self._cpy_module_flags.values()) or any(self._cpy_env_flags.values())
+        )
 
     def _emit_display_of_values(self, maker: str, items, pins, span) -> ir.Value:
         """The tuple or list of a display by one call of ``maker``. ``items``
@@ -2371,7 +2389,8 @@ class LiteralLoweringMixin:
             and index + 1 < len(expr.elems)
             for index, el in enumerate(expr.elems)
         )
-        if has_nonterminal_splat and not any(
+        at_once = self._stores_display_items_at_once(expr.elems)
+        if (has_nonterminal_splat or has_splat and at_once) and not any(
             self._expr_looks_cpython(
                 el.args[0]
                 if (
@@ -2392,7 +2411,7 @@ class LiteralLoweringMixin:
             in_one_call = self._makes_display_in_one_call(expr.elems)
             if not in_one_call and not any(
                 self._expr_looks_cpython(el)
-                or isinstance(el.ty, DynType)
+                or isinstance(el.ty, DynType) and not at_once
                 or self._is_valueclass_payload_type(el.ty)
                 for el in expr.elems
             ):

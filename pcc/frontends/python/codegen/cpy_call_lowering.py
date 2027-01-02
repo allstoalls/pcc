@@ -372,18 +372,21 @@ class CpyCallLoweringMixin:
         pinned_pcc: tuple[tuple[ir.Value, bool], ...] = (),
         rooted_pcc_lifetimes: tuple[tuple[ir.Value, bool], ...] = (),
     ) -> ir.Block:
-        """Build one operand-evaluation unwind edge without moving the caller."""
+        """Build one operand-evaluation unwind edge without moving the caller.
+
+        The operands leave as from CPython's stack: the last one first.
+        """
         cleanup = self.current_function.append_basic_block(
             name=self._fresh(name),
         )
         save_block = self.builder._block
         self.builder.position_at_end(cleanup)
-        for owned in live_owned:
+        for owned in reversed(live_owned):
             self.builder.call(self.runtime["py_cpy_decref"], [owned])
         for pcc_value, root_slot in rooted_pcc:
             self._leave_container_temp_root(root_slot)
             self._gc_release(pcc_value)
-        for pcc_value, release_owned in pinned_pcc:
+        for pcc_value, release_owned in reversed(pinned_pcc):
             if release_owned:
                 self._gc_release(pcc_value)
         self._release_rooted_pcc_lifetimes(rooted_pcc_lifetimes)
