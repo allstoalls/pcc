@@ -9,6 +9,7 @@ SOURCE=r'''
 extern int64_t pcc_thread_start(void **,void *(*)(void *),void *);
 extern int64_t pcc_thread_join(void *,void **);
 extern void pcc_thread_safepoint(void);
+extern void pcc_thread_safepoint_turn(void);
 extern PyObject *pcc_capi_interpreter_dict;
 #define N 8
 static int ready,go;
@@ -17,7 +18,7 @@ static void *states[N];
 static void *worker(void *arg) {
     int i=(int)(intptr_t)arg;
     __atomic_add_fetch(&ready,1,__ATOMIC_RELEASE);
-    while(!__atomic_load_n(&go,__ATOMIC_ACQUIRE))pcc_thread_safepoint();
+    while(!__atomic_load_n(&go,__ATOMIC_ACQUIRE))pcc_thread_safepoint_turn();
     states[i]=PyThreadState_GetUnchecked();
     dicts[i]=PyInterpreterState_GetDict(PyInterpreterState_Main());
     return (!states[i]||!dicts[i])?(void*)1:NULL;
@@ -29,7 +30,7 @@ int main(void) {
     void *main_state=PyThreadState_GetUnchecked();
     if(!main_state)return 11;
     for(int i=0;i<N;i++)if(pcc_thread_start(&threads[i],worker,(void*)(intptr_t)i))return 12;
-    while(__atomic_load_n(&ready,__ATOMIC_ACQUIRE)!=N)pcc_thread_safepoint();
+    while(__atomic_load_n(&ready,__ATOMIC_ACQUIRE)!=N)pcc_thread_safepoint_turn();
     __atomic_store_n(&go,1,__ATOMIC_RELEASE);
     for(int i=0;i<N;i++){
         void *result=NULL;

@@ -21,13 +21,13 @@ PINS={'py_obj.py': {'_fields_lock_themselves': '94ebe0060e0fcf3b3fad1938ea3420b1
  'freestanding_gc_cycle_incremental.py': {'_scan': 'f38e0d9422473dab7977aadec49e255e2a1537d730cb70501d1e26386b9393a4',
                                           '_worker_start': '4471ecac0196676b235f295b76ce1546685a3ad97b0d1454b17909673c1ff6f0',
                                           '_concurrent_batch': 'b36a7193dcc00302fd72851956bc310fe27e586a5c3ab25dbebdc29b522795d2'},
- 'freestanding_runtime_debug.py': {'publish_counts_alone': '463be07675577deb1a7074bfe1c5361c91cdf2301c61a140505f07b5f6a3c82b'},
- 'freestanding_process_threads.py': {'pcc_process_foreign': 'f9cdc420210ef005ab3f492d2e0850ab7591e728ee3ca2359873b6e577510284'},
- 'freestanding_linux_threads.py': {'pthread_create': '287d43aea95cf093c19d9f57714738fecf412eb1c559c6e5b0fd94d5b7c4e5b8',
+ 'freestanding_runtime_debug.py': {'publish_counts_alone': 'f274a91152ef1af38bb560ec4ecf2c92d09da9e39bca25a36cc8affb86bc1225'},
+ 'freestanding_process_threads.py': {'pcc_process_foreign': '1b44b06f7e836ddc87e3f3f7687eac9414403c878f8e8c379b9a3a6dc157eabb'},
+ 'freestanding_linux_threads.py': {'pthread_create': '80e44cf31c3f6cba28b8775e80c07279d09649031f30e686f0adbba77fbfd065',
                                    'pcc_os_thread_create': '5d79e3c772e03c699941b344ec52aa06a9c5b860c02440ee8fd903c22a762c4e'},
  'freestanding_thread_kernel_pthread.py': {'pcc_thread_start': '2e0d8a3bd2c53e8c25eeb4eee3ca0b0ad0016dc436448ac9325e334d034def80',
-                                           'pcc_container_lock': '6678866b7d0f7752235b7dd5cbb4c2f60eadae0326a1ee6b124ba8cc37eb68ba',
-                                           'pcc_container_unlock': '585bcdfce1890acdf5462154a01ad9bf001ace30b5e6f38716d12d7258279293'}}
+                                           'pcc_container_lock': 'fe1228c968f9aafb734b925dae150af92561be81b263f97e71b7037f2e7d80f3',
+                                           'pcc_container_unlock': 'f8409ebb2cd0445c3da1689544d9716a4b7681e780a6afcfc09aeeabb3e92c86'}}
 
 def translate(root=ROOT):
     root=Path(root)

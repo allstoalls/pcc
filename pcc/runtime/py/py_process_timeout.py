@@ -52,11 +52,11 @@ platform_spawnp = extern(
     "pcc_platform_spawnp", (c_ptr, c_ptr, c_int64), c_int64
 )
 platform_waitpid = extern(
-    "pcc_platform_waitpid", (c_int64, c_ptr, c_int64), c_int64
+    "pcc_waiting_waitpid", (c_int64, c_ptr, c_int64), c_int64
 )
 platform_kill = extern("pcc_platform_kill", (c_int64, c_int64), c_int64)
 platform_monotonic_us = extern("pcc_platform_monotonic_us", (), c_int64)
-platform_sleep_ns = extern("pcc_platform_sleep_ns", (c_int64,), c_int64)
+platform_sleep_ns = extern("pcc_waiting_sleep_ns", (c_int64,), c_int64)
 normalize_wait_status = extern(
     "py_process_normalize_wait_status", (c_int64,), c_int64
 )

@@ -21,7 +21,7 @@ static int ready,go,entered,done;
 static int64_t route;
 static void *scan(void *context) {
     __atomic_store_n(&ready,1,__ATOMIC_RELEASE);
-    while(!__atomic_load_n(&go,__ATOMIC_ACQUIRE))pcc_thread_safepoint();
+    while(!__atomic_load_n(&go,__ATOMIC_ACQUIRE))pcc_thread_safepoint_turn();
     pcc_py_gc_minor_graph_lock();
     void *node=pcc_gc_cycle_full_find(context,1);
     __atomic_store_n(&entered,1,__ATOMIC_RELEASE);
@@ -33,7 +33,7 @@ static void *scan(void *context) {
 static int wait_for(int *word,int64_t timeout) {
     int64_t end=pcc_runtime_monotonic_us()+timeout;
     while(!__atomic_load_n(word,__ATOMIC_ACQUIRE)&&pcc_runtime_monotonic_us()<end)
-        pcc_thread_safepoint();
+        pcc_thread_safepoint_turn();
     return __atomic_load_n(word,__ATOMIC_ACQUIRE);
 }
 static PyObject *dummy(PyObject *captures,PyObject *args) {(void)captures;(void)args;return py_None;}

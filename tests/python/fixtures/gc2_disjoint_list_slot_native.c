@@ -46,7 +46,7 @@ static void *scan(void *arg) {
     if (pcc_current_thread_id() <= 0) return (void *)1;
     __atomic_add_fetch(&task->shared->ready, 1, __ATOMIC_RELEASE);
     while (!__atomic_load_n(&task->shared->go, __ATOMIC_ACQUIRE))
-        pcc_thread_safepoint();
+        pcc_thread_safepoint_turn();
     int64_t state[2];
     pcc_list_lock(task->list);
     int64_t handled =

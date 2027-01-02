@@ -41,9 +41,19 @@ from pcc.unsafe import define_global_i32, global_addr, store_i32
 __pcc_freestanding__ = True
 
 define_global_i32("pcc_sole_thread", 0)
+# 1 while no other thread can touch an object: the process has one thread, or
+# all others wait in blocking regions (the thread kernel's ``_one_runs_begin``).
+# The thread that runs then leaves out container locks and counts without
+# atomic steps. ``pcc_sole_thread`` stays what it says: code of a thread that
+# waits, or that the runtime never saw, still allocates and has its own
+# thread-local variables.
+define_global_i32("pcc_one_runs", 0)
+# How many containers the thread that runs alone would hold the locks of. It
+# lets no other thread run before it is 0.
+define_global_i32("pcc_one_runs_holds", 0)
 # 1 when a count needs no lock, no probe, no log and no check: what every short
 # way of one thread asks first (pcc_gc_counts_alone), in one word. It is 0 before
-# pcc_sole_thread leaves 1 (freestanding_runtime_debug.publish_counts_alone).
+# pcc_one_runs leaves 1 (freestanding_runtime_debug.publish_counts_alone).
 define_global_i32("pcc_counts_alone", 0)
 
 
@@ -52,4 +62,5 @@ def pcc_process_foreign() -> None:
     """Code that starts threads by itself may run from now on. The caller is
     inside no container lock and no operation that relies on the word."""
     store_i32(global_addr("pcc_counts_alone"), 0, 0)
+    store_i32(global_addr("pcc_one_runs"), 0, 0)
     store_i32(global_addr("pcc_sole_thread"), 0, -1)

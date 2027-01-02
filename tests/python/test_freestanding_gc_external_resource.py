@@ -125,6 +125,7 @@ static int64_t threaded_releases = 0;
 #ifndef PCC_HARNESS_NO_STDIO /* The runtime archive has its own. */
 int32_t pcc_sole_thread = 1;
 int32_t pcc_counts_alone = 1;
+int32_t pcc_one_runs = 1;
 #endif
 
 int64_t pcc_gc_backend(void) { return selected_backend; }
@@ -333,7 +334,7 @@ int main(int argc, char **argv) {
         ) return 95;
 #ifndef PCC_HARNESS_NO_STDIO
         /* The driver may have started threads. */
-        if (pcc_sole_thread != -1 || pcc_counts_alone != 0) return 98;
+        if (pcc_sole_thread != -1 || pcc_counts_alone != 0 || pcc_one_runs != 0) return 98;
         puts("metal-adapter:1");
 #endif
     }
@@ -491,6 +492,7 @@ def test_linux_external_resource_object_has_no_dynamic_loader_undefined(
         "memcpy",
         "pcc_counts_alone",
         "pcc_gc_backend",
+        "pcc_one_runs",
         "pcc_sole_thread",
         "pcc_thread_safepoint",
         "strlen",
@@ -527,6 +529,7 @@ def test_freestanding_external_resource_object_has_only_explicit_boundaries(
         "memcpy",
         "pcc_counts_alone",
         "pcc_gc_backend",
+        "pcc_one_runs",
         "pcc_sole_thread",
         "pcc_thread_safepoint",
         "strlen",

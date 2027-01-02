@@ -177,7 +177,7 @@ def test_thread_no_park_source_order_and_newcomer_lock_contracts():
         '@c_abi_export("pcc_mutex_unlock")', 1
     )[0]
     assert py_mutex_lock.index("pthread_mutex_trylock") < py_mutex_lock.index(
-        "pcc_thread_safepoint()"
+        "pcc_thread_wait_poll()"
     )
 
     log_src = RUNTIME_LOG_PORT.read_text(encoding="utf-8")

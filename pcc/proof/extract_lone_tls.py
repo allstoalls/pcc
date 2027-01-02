@@ -1,7 +1,7 @@
 """Project how the runtime finds a thread-local variable on macOS.
 
 ``pcc/ir/optimization/lone_tls_address.py`` replaces each lookup with a few
-blocks: they read ``pcc_counts_alone``, and may take the address from an
+blocks: they read ``pcc_sole_thread``, and may take the address from an
 ordinary word or write it there. This translator follows every way through
 these blocks and prints ``pcc/proof/lone_tls_source.py``: the address that a
 lookup gives, whether it writes the word, and what it writes.
@@ -22,7 +22,7 @@ from pcc.proof.extract_keyword_words import digest, require
 SOURCE = Path(lone_tls_address.__file__)
 LOCKED = ('_keep_in_function', 'lone_tls_address_text')
 LOAD = re.compile(r'  %(\S+) = load (i32|ptr), ptr @(\S+), align \d')
-TEST = re.compile(r'  %(\S+) = icmp ne (?:i32|ptr) %(\S+), (?:0|null)')
+TEST = re.compile(r'  %(\S+) = icmp (?:eq i32 %(\S+), 1|ne ptr %(\S+), null)')
 FIND = re.compile(r'  %(\S+) = call ptr \(ptr\) @(\S+)\(ptr @(\S+)\)')
 KEEP = re.compile(r'  store ptr %(\S+), ptr @(\S+), align \d')
 FORK = re.compile(r'  br i1 %(\S+), label %(\S+), label %(\S+)')
@@ -56,7 +56,7 @@ def follow(blocks, name, before, values, wrote, steps=0):
                 require(cell == lone_tls_address.KNOWN + 'v', 'word of another variable')
                 values[result] = 'known'
         elif match := TEST.fullmatch(line):
-            values[match.group(1)] = values[match.group(2)]
+            values[match.group(1)] = values[match.group(2) or match.group(3)]
         elif match := FIND.fullmatch(line):
             require(match.groups()[1:] == (lone_tls_address.LOOKUP, 'v'), 'resolver')
             values[match.group(1)] = 'own'
@@ -110,7 +110,7 @@ from pcc.proof.runtime import Bool, Nat
 
 def answer(word: Bool, again: Bool, known: Nat, own: Nat) -> Nat:
     """The address that a lookup gives. ``word`` and ``again``: whether
-    pcc_counts_alone was 1 at its first and at its second read; ``known``: the
+    pcc_sole_thread was 1 at its first and at its second read; ``known``: the
     kept address or 0; ``own``: what the resolver gives to this thread."""
     return {answer}
 

@@ -195,6 +195,7 @@ def pcc_c_linux_start(initial_stack: c_ptr) -> None:
     # The kernel starts a program with one thread, and none of its code has
     # run yet (freestanding_process_threads.py).
     store_i32(global_addr("pcc_sole_thread"), 0, 1)
+    store_i32(global_addr("pcc_one_runs"), 0, 1)
     argc: i64 = load_i64(initial_stack, 0)
     status: i64 = 64
     if argc >= 0:

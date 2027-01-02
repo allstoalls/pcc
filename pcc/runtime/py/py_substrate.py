@@ -94,7 +94,7 @@ access = extern("pcc_platform_access", (c_ptr, c_int64), c_int64)
 getenv = extern("pcc_platform_getenv", (c_ptr,), c_ptr)
 setenv = extern("pcc_platform_setenv", (c_ptr, c_ptr, c_int64), c_int64)
 unsetenv = extern("pcc_platform_unsetenv", (c_ptr,), c_int64)
-write = extern("pcc_platform_write", (c_int64, c_ptr, c_int64), c_int64)
+write = extern("pcc_waiting_write", (c_int64, c_ptr, c_int64), c_int64)
 pcc_gc_scheduler_root_register_handle = extern(
     "pcc_gc_scheduler_root_register_handle", (c_ptr,), c_ptr
 )

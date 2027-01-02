@@ -79,7 +79,7 @@ def test_a_wrong_way_has_no_proof(old, new):
 
 
 @pytest.mark.parametrize('old,new', [
-    ('  %p.word = load i32, ptr @pcc_counts_alone, align 4\n', '  %p.word = load i32, ptr @pcc_sole_thread, align 4\n'),
+    ('  %p.word = load i32, ptr @pcc_sole_thread, align 4\n', '  %p.word = load i32, ptr @pcc_counts_alone, align 4\n'),
     ('  %p.known = load ptr, ptr @pcc.tls.known.v, align 8\n', '  %p.known = load ptr, ptr @pcc.tls.known.w, align 8\n'),
     ('  store ptr %p.found, ptr @pcc.tls.known.v, align 8\n', '  store atomic ptr %p.found, ptr @pcc.tls.known.v release, align 8\n'),
     (WAYS, WAYS.replace('phi ptr', 'select ptr')),

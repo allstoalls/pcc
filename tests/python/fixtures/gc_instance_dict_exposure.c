@@ -26,7 +26,7 @@ static int ready,go,entered,done;
 static PyObject **slot;
 static void *expose(void *context) {
     __atomic_store_n(&ready,1,__ATOMIC_RELEASE);
-    while(!__atomic_load_n(&go,__ATOMIC_ACQUIRE))pcc_thread_safepoint();
+    while(!__atomic_load_n(&go,__ATOMIC_ACQUIRE))pcc_thread_safepoint_turn();
     __atomic_store_n(&entered,1,__ATOMIC_RELEASE);
     slot=_PyObject_GetDictPtr(context);
     __atomic_store_n(&done,1,__ATOMIC_RELEASE);
@@ -34,7 +34,7 @@ static void *expose(void *context) {
 }
 static int wait_word(int *p,int64_t timeout) {
     int64_t end=pcc_runtime_monotonic_us()+timeout;
-    while(!__atomic_load_n(p,__ATOMIC_ACQUIRE)&&pcc_runtime_monotonic_us()<end)pcc_thread_safepoint();
+    while(!__atomic_load_n(p,__ATOMIC_ACQUIRE)&&pcc_runtime_monotonic_us()<end)pcc_thread_safepoint_turn();
     return __atomic_load_n(p,__ATOMIC_ACQUIRE);
 }
 static int64_t probe(PyObject *obj) {

@@ -12,12 +12,13 @@ extern PyObject *py_instance_new(PyClassObject *);
 extern int64_t pcc_thread_start(void **,void *(*)(void *),void *);
 extern int64_t pcc_thread_join(void *,void **);
 extern void pcc_thread_safepoint(void);
+extern void pcc_thread_safepoint_turn(void);
 extern int32_t pcc_gc_counts_alone(void);
 static int ready,finish;
 static void *peer(void *unused) {
     (void)unused;
     __atomic_store_n(&ready,1,__ATOMIC_RELEASE);
-    while(!__atomic_load_n(&finish,__ATOMIC_ACQUIRE))pcc_thread_safepoint();
+    while(!__atomic_load_n(&finish,__ATOMIC_ACQUIRE))pcc_thread_safepoint_turn();
     return NULL;
 }
 static int64_t refs(PyObject *o) {
@@ -45,7 +46,7 @@ int main(void) {
     if(check(owner,slot,a,b,0))return 11;
     void *thread=NULL;
     if(pcc_thread_start(&thread,peer,NULL))return 12;
-    while(!__atomic_load_n(&ready,__ATOMIC_ACQUIRE))pcc_thread_safepoint();
+    while(!__atomic_load_n(&ready,__ATOMIC_ACQUIRE))pcc_thread_safepoint_turn();
     if(pcc_gc_counts_alone()!=0||check(owner,slot,a,b,1))return 13;
     py_decref(a);py_decref(b);
     if(py_gc_collect()!=2||py_gc_collect()!=0)return 14;

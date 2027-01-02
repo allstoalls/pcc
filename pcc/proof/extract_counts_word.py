@@ -18,13 +18,14 @@ import ast
 import os
 import sys
 
-from pcc.proof.extract_sole_thread import RUNTIME, WORD as THREADS, says, without_text
+from pcc.proof.extract_one_runs import ONE, WORD as THREADS, ZERO
+from pcc.proof.extract_sole_thread import RUNTIME, WORD as FIRST, says, without_text
 
 WORD = "pcc_counts_alone"
 READ = f"load_i32(global_addr('{WORD}'), 0)"
 #: Each question of the word, in this order, and its name in the model.
 PARTS = {
-    "load_i32(global_addr('pcc_sole_thread'), 0) == 1": "one",
+    "load_i32(global_addr('pcc_one_runs'), 0) != 0": "one",
     "load_i32(global_addr('pcc_gc_refcount_atomic'), 0) != 0": "counted",
     "load_i32(global_addr('pcc_diagnostics_runtime_log_fast_state'), 0) == 0": "quiet",
     "load_i32(global_addr('pcc_debug_runtime_enabled_cache'), 0) == 0": "unchecked",
@@ -69,7 +70,7 @@ def trees_of(root):
         if name.endswith(".py"):
             with open(os.path.join(root, name), encoding="utf-8") as handle:
                 text = handle.read()
-            if any(word in text for word in (WORD, THREADS, *SETTINGS)):
+            if any(word in text for word in (WORD, THREADS, FIRST, *SETTINGS)):
                 trees[name] = ast.parse(text, name)
     return trees
 
@@ -148,7 +149,7 @@ def off_before_a_thread(trees):
     places = [(block, index) for tree in trees.values() for block in blocks(tree) for index, line in enumerate(block) if line == says(-1)]
     stores = sum(ast.unparse(node) == says(-1) for tree in trees.values() for node in ast.walk(tree) if isinstance(node, ast.Call))
     return (
-        len(places) == stores and all(index > 0 and block[index - 1] == OFF for block, index in places)
+        len(places) == stores and all(index > 1 and block[index - 2:index] == [OFF, ZERO] for block, index in places)
         and all(says(-1) in body_of(trees, start) for start in STARTS)
     )
 
@@ -157,7 +158,7 @@ def one_is_said(trees):
     """Whether 1 is written where nothing has run, or the word is published at once."""
     places = [(name, block[index + 1:]) for name, tree in trees.items() for block in blocks(tree) for index, line in enumerate(block) if line == says(1)]
     return sorted(name for name, _ in places) == sorted((ENTRY, ENGINE, ALONE[0])) and all(
-        name in (ENTRY, ENGINE) or then == ["publish_counts_alone()"] for name, then in places)
+        then[:1] == [ONE] and (name in (ENTRY, ENGINE) or then[1:] == ["publish_counts_alone()"]) for name, then in places)
 
 
 def nobody_else(trees):

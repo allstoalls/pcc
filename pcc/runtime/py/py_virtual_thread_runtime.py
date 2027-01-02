@@ -204,6 +204,7 @@ pcc_threads_enabled = extern("pcc_threads_enabled", (), c_int64)
 pcc_thread_start = extern("pcc_thread_start", (c_ptr, c_ptr, c_ptr), c_int64)
 pcc_thread_join = extern("pcc_thread_join", (c_ptr, c_ptr), c_int64)
 pcc_thread_safepoint = extern("pcc_thread_safepoint", (), c_void)
+pcc_thread_wait_poll = extern("pcc_thread_wait_poll", (), c_void)
 pcc_platform_getenv = extern("pcc_platform_getenv", (c_ptr,), c_ptr)
 pcc_mutex_new = extern("pcc_mutex_new", (), c_ptr)
 pcc_mutex_free = extern("pcc_mutex_free", (c_ptr,), c_void)
@@ -3827,7 +3828,7 @@ def _carrier_pool_worker(worker):
     _counter_add(global_addr("pcc_vthread_carrier_count_py"), 1)
     _counter_add(ptr_add(run, 40), 1)
     while atomic_load_i64(run, 48, "acquire") == 0:
-        pcc_thread_safepoint()
+        pcc_thread_wait_poll()
     while _carrier_pool_claim(run) != 0:
         step = py_virtual_thread_run_once()
         if step < 0:
@@ -3913,7 +3914,7 @@ def py_virtual_thread_run_carrier_pool(carrier_count: int, max_steps: int) -> in
     # created, so one early carrier cannot drain the bounded run by itself.
     atomic_store_i64(run, 32, started, "release")
     while atomic_load_i64(run, 40, "acquire") < started:
-        pcc_thread_safepoint()
+        pcc_thread_wait_poll()
     atomic_store_i64(run, 48, 1, "release")
     index = 0
     while index < started:
@@ -4014,10 +4015,13 @@ def _persistent_carrier_worker(arg):
             break
         if step == 0:
             ready_steps_remaining = 0
-        if step == 0 and _scheduler_lock() == 0:
-            _carrier_wait_locked()
-            _scheduler_unlock()
-            pcc_thread_safepoint()
+        if step == 0:
+            # What it waits for can come from a thread that waits for its turn.
+            pcc_thread_wait_poll()
+            if _scheduler_lock() == 0:
+                _carrier_wait_locked()
+                _scheduler_unlock()
+                pcc_thread_safepoint()
     _counter_add(global_addr("pcc_vthread_carrier_count_py"), -1)
     store_i32(
         global_addr("pcc_current_virtual_thread_carrier_py"),

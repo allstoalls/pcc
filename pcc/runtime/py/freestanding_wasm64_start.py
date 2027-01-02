@@ -52,6 +52,7 @@ def pcc_linux_dispatch_main(argc: i64, argv: c_ptr, envp: c_ptr, apple: c_ptr) -
 @c_abi_export("_start")
 def pcc_wasm64_start(initial_block: c_ptr) -> None:
     store_i32(global_addr("pcc_sole_thread"), 0, 1)
+    store_i32(global_addr("pcc_one_runs"), 0, 1)
     argc: i64 = load_i64(initial_block, 0)
     argv = ptr_add(initial_block, 8)
     envp = ptr_add(argv, (argc + 1) * 8)

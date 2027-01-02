@@ -52,8 +52,8 @@ PINS = {'py_memoryview_runtime.py': {'_export_storage': '7940d62289a45152b03dff9
  'freestanding_gc_sweep_slots.py': {'pcc_gc_cycle_clear_slot': '236d6d7346065a18417de128a3b6c9ec7cfaafb8f83d5fd745d642c2369c8f81',
                                     'pcc_gc_cycle_clear_referents': 'cc6a9859e67b681b2e48769ea56736f0896439a96435943304e7c373808c386e'},
  'freestanding_thread_kernel_pthread.py': {'pcc_thread_world_stop_epoch_held': '7be25b6d79285f382894a71a49df5a6789351dde016265ef63fa4e6d653505f0',
-                                           'pcc_container_lock': '6678866b7d0f7752235b7dd5cbb4c2f60eadae0326a1ee6b124ba8cc37eb68ba',
-                                           'pcc_container_unlock': '585bcdfce1890acdf5462154a01ad9bf001ace30b5e6f38716d12d7258279293'},
+                                           'pcc_container_lock': 'fe1228c968f9aafb734b925dae150af92561be81b263f97e71b7037f2e7d80f3',
+                                           'pcc_container_unlock': 'f8409ebb2cd0445c3da1689544d9716a4b7681e780a6afcfc09aeeabb3e92c86'},
  'freestanding_gc_tracking.py': {'py_gc_track': 'b1910cf03239fef210f28dafa25e00e7f394cb6e7a748d41aabdc596253ad159'},
  'freestanding_gc_cycle_slots.py': {'pcc_gc_cycle_mark_reachable': '7cbd12df386ed8a00b42d18b63aa68eba9c6c5b5817c8520a43d0d7e96e587af'}}
 for file, pins in {'py_memoryview_runtime.py': {'_start': '7755c26b72e926f169ef03927db5d91d176bf29dfe1cae0f85e6637ed418984c'},

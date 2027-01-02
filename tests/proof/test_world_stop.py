@@ -121,14 +121,12 @@ WORLD_MUTANTS = {
     ),
     "a detached thread arrives too": (KERNEL, " or _in_blocking_region() != 0:", ":", 1),
     "a thread comes back into a stopped world": (
-        KERNEL, """    ) != self_id:
-        pthread_cond_wait(cond, lock)
-    _thread_record_mark(0, null())""", """    ) == self_id:
-        pthread_cond_wait(cond, lock)
-    _thread_record_mark(0, null())""", 1,
+        KERNEL, """ != self_id
+    ) or _one_runs_other() != 0:""", """ == self_id
+    ) or _one_runs_other() != 0:""", 1,
     ),
     "a nested call is counted again": (KERNEL, "    if load_i64(record, 16) == 2:\n        pthread", "    if load_i64(record, 16) == 1:\n        pthread", 1),
-    "a newcomer starts in a stopped world": (KERNEL, "    while thread_id == 0 and load_i32(", "    while thread_id != 0 and load_i32(", 1),
+    "a newcomer starts in a stopped world": (KERNEL, "    while thread_id == 0 and (", "    while thread_id != 0 and (", 1),
     "a newcomer is not counted": (
         KERNEL, """            _world_i64(global_addr("pcc_live_thread_count_py")) + 1,""", """            _world_i64(global_addr("pcc_live_thread_count_py")) + 0,""", 1,
     ),

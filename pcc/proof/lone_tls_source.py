@@ -10,7 +10,7 @@ from pcc.proof.runtime import Bool, Nat
 
 def answer(word: Bool, again: Bool, known: Nat, own: Nat) -> Nat:
     """The address that a lookup gives. ``word`` and ``again``: whether
-    pcc_counts_alone was 1 at its first and at its second read; ``known``: the
+    pcc_sole_thread was 1 at its first and at its second read; ``known``: the
     kept address or 0; ``own``: what the resolver gives to this thread."""
     return (own if known == 0 else known) if word else own
 

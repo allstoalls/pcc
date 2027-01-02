@@ -5,6 +5,7 @@
 extern int64_t pcc_current_thread_id(void);
 extern int64_t pcc_thread_registered(void);
 extern void pcc_thread_safepoint(void);
+extern void pcc_thread_safepoint_turn(void);
 extern int64_t pcc_thread_start(void **,void *(*)(void *),void *);
 extern int64_t pcc_thread_join(void *,void **);
 extern int64_t pcc_gc_scheduler_root_count(void);
@@ -23,7 +24,7 @@ static void *active(void *arg){
     if(pcc_current_thread_id()<=0 || !pcc_thread_registered())return (void*)1;
     if(pcc_rt_java_class_publish(&owner_guard,1)!=-1)return (void*)2;
     __atomic_fetch_add(&ready,1,__ATOMIC_RELEASE);
-    while(!__atomic_load_n(&start,__ATOMIC_ACQUIRE))pcc_thread_safepoint();
+    while(!__atomic_load_n(&start,__ATOMIC_ACQUIRE))pcc_thread_safepoint_turn();
     if(STATIC_USE()!=42 || STATIC_LAST()!=5)return (void*)3;
     return 0;
 }
@@ -38,7 +39,7 @@ int observe_static_arrays(int64_t roots){
     /* A JLS constant variable is not an active use of Table. */
     if(STATIC_COLD()!=42 || pcc_gc_scheduler_root_count()!=roots)return 92;
     if(pcc_thread_start(&threads[0],active,0)!=0 || pcc_thread_start(&threads[1],active,0)!=0)return 93;
-    while(__atomic_load_n(&ready,__ATOMIC_ACQUIRE)!=2)pcc_thread_safepoint();
+    while(__atomic_load_n(&ready,__ATOMIC_ACQUIRE)!=2)pcc_thread_safepoint_turn();
     __atomic_store_n(&start,1,__ATOMIC_RELEASE);
     if(pcc_thread_join(threads[0],&status)!=0 || status)return 94;
     if(pcc_thread_join(threads[1],&status)!=0 || status)return 95;

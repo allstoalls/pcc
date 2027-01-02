@@ -21,7 +21,7 @@ py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_bytes_len = extern("py_bytes_len", (c_ptr,), c_int64)
 py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
 py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
-pcc_platform_read = extern("pcc_platform_read", (c_int64, c_ptr, c_int64), c_int64)
+pcc_platform_read = extern("pcc_waiting_read", (c_int64, c_ptr, c_int64), c_int64)
 pcc_platform_close = extern("pcc_platform_close", (c_int64,), c_int64)
 
 

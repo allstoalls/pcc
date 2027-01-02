@@ -8,12 +8,12 @@ from pcc.proof.extract_root_transfer import normalized,validate_bindings
 
 SOURCE=Path(extract.RUNTIME)/"freestanding_thread_kernel_pthread.py"
 PINS={
-    'pcc_current_thread_id':"2136dd63f2d27dbc19594ccc4c93c0b9fb5c9707c54ff6f82f5879fca0c39078",
-    'pcc_thread_unregister_current':"d41854097e1f9ba1d19ca0bc40d1115f74b20d3715583125f89838230f52bcd3",
+    'pcc_current_thread_id':"07b377318d93585a112fd32e5710cea322c9554ec70c1d93ac910590f5593a2c",
+    'pcc_thread_unregister_current':"2301cf41c79646b44927c9057827069f855780cabf5be759db941c3416008600",
     '_thread_record_link':"b9f1be2a0999bc6a41fc603f4b50c38bf9cefa3523aac24b61e7fa058efb8a05",
     '_thread_record_unlink':"4eff280a9d6eec9e5d247036b98b80b44432cb5c558a9a43e9f237d17f99a159",
     '_thread_records_keep_own':"ee5019fae5d351b79bc5553f0ccb6805f6cfb417e963480e6716e0b8562ef4b5",
-    '_world_become_sole':"91c6c33d5c42f9e866c83c97bb62527ef29376ea6326a6ebc4062a3f268570a0",
+    '_world_become_sole':"2eb95aef1479f415e88735571a0b6172f72ea67492c729ead5a32a44b8d77b52",
     'pcc_thread_visit_native_root_frames':"bfe67c5ae0f1f93f5f7c4605d088e9e311e395c5e52912d02f6e3086b8205dde",
 }
 

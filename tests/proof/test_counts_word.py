@@ -74,8 +74,8 @@ def test_the_theorem_says_that_all_four_hold():
     ("freestanding_darwin_posix.py", '    store_i32(global_addr("pcc_counts_alone"), 0, 0)\n', ""),
     # Foreign code gets in while the word is 1, or for a moment after the other word has changed.
     ("py_extension_loader_runtime.py", '        store_i32(global_addr("pcc_counts_alone"), 0, 0)\n', ""),
-    ("freestanding_process_threads.py", '    store_i32(global_addr("pcc_counts_alone"), 0, 0)\n    store_i32(global_addr("pcc_sole_thread"), 0, -1)\n',
-     '    store_i32(global_addr("pcc_sole_thread"), 0, -1)\n    store_i32(global_addr("pcc_counts_alone"), 0, 0)\n'),
+    ("freestanding_process_threads.py", '    store_i32(global_addr("pcc_counts_alone"), 0, 0)\n    store_i32(global_addr("pcc_one_runs"), 0, 0)\n    store_i32(global_addr("pcc_sole_thread"), 0, -1)\n',
+     '    store_i32(global_addr("pcc_one_runs"), 0, 0)\n    store_i32(global_addr("pcc_sole_thread"), 0, -1)\n    store_i32(global_addr("pcc_counts_alone"), 0, 0)\n'),
     # Main says that there is one thread, and the word is not published.
     ("freestanding_runtime_debug.py", "        publish_counts_alone()\n", ""),
     # A log that is on makes no difference to the word.

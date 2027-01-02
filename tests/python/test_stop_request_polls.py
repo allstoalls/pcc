@@ -25,6 +25,7 @@ STOP = "pcc_thread_stop_requested"
 PLAIN = "pcc_thread_safepoint"
 ORDER = " " + SAFEPOINT_POLL_LOAD_ORDERING
 GATE = "pcc_thread_safepoint_gate"
+TURN = "pcc_thread_safepoint_turn"
 
 
 class _PollHost(CoreHelperMixin):
@@ -37,7 +38,7 @@ class _PollHost(CoreHelperMixin):
         self.builder = ir.IRBuilder(self.current_function.append_basic_block("entry"))
         self.runtime = {
             name: ir.Function(self.module, ir.FunctionType(ir.VoidType(), []), name)
-            for name in (PLAIN, GATE)
+            for name in (PLAIN, GATE, TURN)
         }
         self._python_library = library
         self._runtime_port_module = runtime_port
@@ -74,13 +75,13 @@ def test_core_poll_reads_only_the_stop_request_without_changing_gate_owner(
     _assert_stop_poll(str(host.module), callee)
 
 
-def test_low_ir_poll_reads_only_the_stop_request_through_plain_safepoint():
+def test_low_ir_poll_reads_only_the_stop_request():
     host = _PollHost()
     _emit_thread_safepoint_poll_llvm(
-        host.builder, host.module, host.current_function, host.runtime,
+        host.builder, host.module, host.current_function, host.runtime, TURN,
     )
     host.builder.ret_void()
-    _assert_stop_poll(str(host.module), PLAIN)
+    _assert_stop_poll(str(host.module), TURN)
 
 
 @pytest.mark.parametrize("condition", ["disabled", "leaf", "terminated"])
@@ -101,7 +102,7 @@ def test_low_ir_poll_does_not_emit_after_terminator():
     host = _PollHost()
     host.builder.ret_void()
     _emit_thread_safepoint_poll_llvm(
-        host.builder, host.module, host.current_function, host.runtime,
+        host.builder, host.module, host.current_function, host.runtime, TURN,
     )
     assert "@" + STOP not in str(host.module)
     assert "call " not in str(host.module)
@@ -118,14 +119,14 @@ def test_low_ir_poll_does_not_append_branch_after_terminated_slow_path(monkeypat
 
     monkeypatch.setattr(host.builder, "call", terminating_call)
     _emit_thread_safepoint_poll_llvm(
-        host.builder, host.module, host.current_function, host.runtime,
+        host.builder, host.module, host.current_function, host.runtime, TURN,
     )
     host.builder.ret_void()
     slow = next(block for block in host.current_function.blocks
                 if block.name == "low.safepoint.slow")
     instructions = [str(instruction).strip() for instruction in slow.instructions]
     assert len(instructions) == 2
-    assert "@pcc_thread_safepoint()" in instructions[0]
+    assert "@pcc_thread_safepoint_turn()" in instructions[0]
     assert instructions[1] == "unreachable"
 
 

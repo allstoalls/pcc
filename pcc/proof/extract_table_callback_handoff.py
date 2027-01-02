@@ -23,7 +23,7 @@ WORLD = {
     "_stop_until_held": "0d444a4170854499574577b3ffdea79c868537177e6483f8411cd431f92f1fff",
     "pcc_thread_world_stop_epoch_held": "7be25b6d79285f382894a71a49df5a6789351dde016265ef63fa4e6d653505f0",
     "pcc_stop_the_world": "0b4559899a06dcb42c7083f94d55a7a6b73fb9dce6c24eff46a227fd3248fb8a",
-    "pcc_resume_world": "c1a58014b559ea86dade7adc9aa2fe7fc0cc5966490a46e6dfb7b1a18e4a3983",
+    "pcc_resume_world": "143cdbd177041be2f355ef08b388c8f63628481ca7b5922596d13e40220fbaff",
 }
 
 

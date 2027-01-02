@@ -21,7 +21,7 @@ extern int32_t pcc_counted_objects_ready;
 static int go, peer_ready;
 static void *prepare_peer(void *ignored) {
     __atomic_store_n(&peer_ready, 1, __ATOMIC_RELEASE);
-    while (!__atomic_load_n(&go, __ATOMIC_ACQUIRE)) pcc_thread_safepoint();
+    while (!__atomic_load_n(&go, __ATOMIC_ACQUIRE)) pcc_thread_safepoint_turn();
     pcc_counted_objects_prepare();
     return NULL;
 }
@@ -40,12 +40,12 @@ int main(int argc, char **argv) {
     pcc_gc_cycle_full_set_slice_us(0);
     py_gc_enable();
     if (!pcc_gc_cycle_full_begin()) return 4;
-    while (!pcc_gc_cycle_full_counter(4)) pcc_thread_safepoint();
+    while (!pcc_gc_cycle_full_counter(4)) pcc_thread_safepoint_turn();
     if (!pcc_gc_full_worker_handle) return 5;
     void *peer = NULL;
     if (simultaneous) {
         if (pcc_thread_start(&peer, prepare_peer, NULL)) return 6;
-        while (!__atomic_load_n(&peer_ready, __ATOMIC_ACQUIRE)) pcc_thread_safepoint();
+        while (!__atomic_load_n(&peer_ready, __ATOMIC_ACQUIRE)) pcc_thread_safepoint_turn();
         __atomic_store_n(&go, 1, __ATOMIC_RELEASE);
     }
     pcc_counted_objects_prepare();

@@ -11,7 +11,7 @@ from pcc.extern import (
 )
 from pcc.unsafe import (
     define_global_i32, define_global_ptr_null, global_addr, memset, target_sys_platform, close,
-    read, spawn_process_pipe, spawn_process_redirect, atomic_rmw_i64, define_global_i64,
+    frame_address, read, spawn_process_pipe, spawn_process_redirect, atomic_rmw_i64, define_global_i64,
     open_file, open_file_flags, seek_file, unsigned_div_i64, directory_open, directory_next,
     directory_error, directory_close, cstr, free, global_load_ptr, global_store_ptr, load_i8,
     load_i32, load_i64, load_ptr, malloc, memcpy, null, ptr_add, ptr_eq, ptr_is_null, realloc,
@@ -24,6 +24,9 @@ access = extern("pcc_platform_access", (c_ptr, c_int64), c_int64)
 pclose = extern("pclose", (c_ptr,), c_int32)
 popen = extern("popen", (c_ptr, c_ptr), c_ptr)
 getpid = extern("pcc_platform_getpid", (), c_int64)
+pcc_waiting_read = extern("pcc_waiting_read", (c_int64, c_ptr, c_int64), c_int64)
+pcc_thread_blocking_enter = extern("pcc_thread_blocking_enter", (c_ptr,), c_int64)
+pcc_thread_blocking_leave = extern("pcc_thread_blocking_leave", (c_int64,), c_void)
 platform_getcwd = extern("pcc_platform_getcwd", (c_ptr, c_int64), c_ptr)
 getenv = extern("pcc_platform_getenv", (c_ptr,), c_ptr)
 platform_env_snapshot = extern("pcc_platform_env_snapshot", (), c_ptr)
@@ -35,12 +38,12 @@ platform_spawnp = extern(
 )
 py_signal_poll = extern("py_signal_poll", (), c_int64)
 platform_waitpid = extern(
-    "pcc_platform_waitpid", (c_int64, c_ptr, c_int64), c_int64
+    "pcc_waiting_waitpid", (c_int64, c_ptr, c_int64), c_int64
 )
 platform_process_resolve = extern("pcc_platform_process_resolve", (c_ptr, c_ptr), c_ptr)
 platform_kill = extern("pcc_platform_kill", (c_int64, c_int64), c_int64)
 platform_monotonic_us = extern("pcc_platform_monotonic_us", (), c_int64)
-platform_sleep_ns = extern("pcc_platform_sleep_ns", (c_int64,), c_int64)
+platform_sleep_ns = extern("pcc_waiting_sleep_ns", (c_int64,), c_int64)
 build_exec_argv = extern("pcc_process_build_exec_argv", (c_ptr,), c_ptr)
 free_exec_argv = extern("pcc_process_free_exec_argv", (c_ptr, c_int64), c_void)
 
@@ -328,7 +331,7 @@ def _check_output_exec_argv(argv):
     descriptor: int = load_i32(slot, 0)
     failed: int = 0
     while True:
-        amount: int = read(descriptor, tmp, 4096)
+        amount: int = pcc_waiting_read(descriptor, tmp, 4096)
         if amount == -4:
             continue
         if amount < 0:
@@ -380,7 +383,9 @@ def py_subprocess_check_output(argv):
         pclose(fp)
         return _empty_bytes()
     while True:
+        entered: int = pcc_thread_blocking_enter(frame_address())
         n: int = fread(tmp, 1, 4096, fp)
+        pcc_thread_blocking_leave(entered)
         if n > 0:
             if _buf_append(st, tmp, n) != 0:
                 free(tmp)
@@ -389,7 +394,9 @@ def py_subprocess_check_output(argv):
                 return _empty_bytes()
         if n < 4096:
             break
+    closing: int = pcc_thread_blocking_enter(frame_address())
     status: int = pclose(fp)
+    pcc_thread_blocking_leave(closing)
     if status != 0:
         py_raise_owned(py_exc_new(14, cstr("subprocess failed")))  # PY_EXC_OSERROR = 14
         free(tmp)

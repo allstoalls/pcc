@@ -26,7 +26,7 @@ static void *mailbox[THREADS][SLOTS];
 static int64_t ready, finished, go, leave;
 
 static void wait_for(int64_t *flag, int64_t value) {
-    while (__atomic_load_n(flag, __ATOMIC_ACQUIRE) < value) pcc_thread_safepoint();
+    while (__atomic_load_n(flag, __ATOMIC_ACQUIRE) < value) pcc_thread_safepoint_turn();
 }
 
 static void *worker(void *arg) {

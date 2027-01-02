@@ -9,6 +9,7 @@ SOURCE=r'''
 extern int64_t pcc_thread_start(void **,void *(*)(void *),void *);
 extern int64_t pcc_thread_join(void *,void **);
 extern void pcc_thread_safepoint(void);
+extern void pcc_thread_safepoint_turn(void);
 extern int32_t pcc_gc_counts_alone(void);
 extern int32_t pcc_gc_refcount_atomic;
 extern int32_t pcc_diagnostics_runtime_log_fast_state;
@@ -17,7 +18,7 @@ static int ready,done;
 static void *peer(void *unused) {
     (void)unused;
     __atomic_store_n(&ready,1,__ATOMIC_RELEASE);
-    while(!__atomic_load_n(&done,__ATOMIC_ACQUIRE))pcc_thread_safepoint();
+    while(!__atomic_load_n(&done,__ATOMIC_ACQUIRE))pcc_thread_safepoint_turn();
     return NULL;
 }
 static int64_t rc(PyObject *obj) {
@@ -29,7 +30,7 @@ int main(void) {
     if(!a||!b)return 13;
     void *thread=NULL;
     if(pcc_thread_start(&thread,peer,NULL))return 10;
-    while(!__atomic_load_n(&ready,__ATOMIC_ACQUIRE))pcc_thread_safepoint();
+    while(!__atomic_load_n(&ready,__ATOMIC_ACQUIRE))pcc_thread_safepoint_turn();
     if(pcc_gc_counts_alone()!=0||!pcc_gc_refcount_atomic||pcc_diagnostics_runtime_log_fast_state!=0)return 11;
     int64_t base=pcc_gc_scheduler_root_count();
     void *f=pcc_gc_scheduler_root_register_handle(&first);

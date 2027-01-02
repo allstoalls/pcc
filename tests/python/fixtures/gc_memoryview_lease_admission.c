@@ -17,7 +17,7 @@ static int flag(int *word) { return __atomic_load_n(word,__ATOMIC_ACQUIRE); }
 static void set(int *word) { __atomic_store_n(word,1,__ATOMIC_RELEASE); }
 static int wait(int *word,int64_t timeout) {
     int64_t end=pcc_runtime_monotonic_us()+timeout;
-    while(!flag(word)&&pcc_runtime_monotonic_us()<end)pcc_thread_safepoint();
+    while(!flag(word)&&pcc_runtime_monotonic_us()<end)pcc_thread_safepoint_turn();
     return flag(word);
 }
 static void *lease_get_worker(void *arg) {

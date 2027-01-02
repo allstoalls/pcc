@@ -9,6 +9,7 @@ extern int64_t pcc_current_thread_id(void);
 extern int64_t pcc_stop_the_world(void);
 extern int64_t pcc_resume_world(void);
 extern void pcc_thread_safepoint(void);
+extern void pcc_thread_safepoint_turn(void);
 extern int64_t pcc_thread_start(void **,void *(*)(void *),void *);
 extern int64_t pcc_thread_join(void *,void **);
 extern void *pcc_thread_records_head_py;
@@ -21,7 +22,7 @@ static void *worker(void *arg) {
     int i=(int)(uintptr_t)arg;
     ids[i]=pcc_current_thread_id();
     __atomic_add_fetch(&ready,1,__ATOMIC_RELEASE);
-    while(!__atomic_load_n(&release,__ATOMIC_ACQUIRE)) pcc_thread_safepoint();
+    while(!__atomic_load_n(&release,__ATOMIC_ACQUIRE)) pcc_thread_safepoint_turn();
     return NULL;
 }
 static int inspect(int64_t self,int workers) {
@@ -48,7 +49,7 @@ int main(void) {
         ready=0;release=0;
         void *threads[WORKERS];
         for(int i=0;i<WORKERS;i++) if(pcc_thread_start(&threads[i],worker,(void*)(uintptr_t)i)) return 11;
-        while(__atomic_load_n(&ready,__ATOMIC_ACQUIRE)!=WORKERS) pcc_thread_safepoint();
+        while(__atomic_load_n(&ready,__ATOMIC_ACQUIRE)!=WORKERS) pcc_thread_safepoint_turn();
         if(pcc_stop_the_world()!=0) return 12;
         if(inspect(self,WORKERS)) return 13;
         if(pcc_stop_the_world()!=0 || inspect(self,WORKERS)) return 14;

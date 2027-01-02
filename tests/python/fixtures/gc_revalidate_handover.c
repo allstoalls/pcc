@@ -49,7 +49,7 @@ int main(int argc, char **argv) {
     if (!pcc_gc_cycle_full_begin()) return 6;
     if (background) {
         /* Acquire the worker's release before reading its non-atomic results. */
-        while (pcc_gc_cycle_full_counter(WORKER)) pcc_thread_safepoint();
+        while (pcc_gc_cycle_full_counter(WORKER)) pcc_thread_safepoint_turn();
     } else {
         while (pcc_gc_cycle_full_counter(PHASE)) pcc_gc_cycle_full_step();
     }

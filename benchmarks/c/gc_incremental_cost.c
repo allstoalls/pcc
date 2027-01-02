@@ -74,7 +74,7 @@ int main(int argc,char **argv) {
     if(monitor) {
         budget_cut=slice;
         if(pcc_thread_start(&handle,observer,0)!=0) return 6;
-        while(!__atomic_load_n(&ready,__ATOMIC_ACQUIRE))pcc_thread_safepoint();
+        while(!__atomic_load_n(&ready,__ATOMIC_ACQUIRE))pcc_thread_safepoint_turn();
     }
     pcc_gc_metric_collection_stw_max_us=0;
     int64_t c0=pcc_gc_telemetry(119),sum0=pcc_gc_telemetry(120);

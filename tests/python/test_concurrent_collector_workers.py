@@ -44,7 +44,7 @@ int main(int argc, char **argv) {
         pcc_thread_safepoint();
     }
     if (disable) py_gc_disable();
-    while (pcc_gc_cycle_full_counter(3)) pcc_thread_safepoint();
+    while (pcc_gc_cycle_full_counter(3)) pcc_thread_safepoint_turn();
     if (!pcc_gc_cycle_full_counter(4) || py_list_len(old) != 16000 + writes) return 5;
     if (disable) {
         if (pcc_gc_cycle_full_counter(0) || pcc_gc_cycle_full_counter(2)) return 6;

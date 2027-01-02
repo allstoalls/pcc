@@ -644,6 +644,8 @@ class WorldTraceModel:
                           # A stop counts exited threads (blocked in kernel
                           # waits) as stopped, with the parked ones.
                           pcc_exited_thread_count_py=0,
+                          # No thread runs alone, and none waits to run.
+                          pcc_one_runs=0, pcc_one_runs_thread_py=0, pcc_one_runs_waiters_py=0,
                           pcc_tls_thread_record_py="thread-record")
         self.memory = {}
         # The record says that the thread runs; 2 is a blocking region.

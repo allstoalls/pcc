@@ -27,7 +27,7 @@ static void fail_value(int64_t value) {
         __atomic_store_n(&first_bad, value, __ATOMIC_RELAXED);
 }
 static void wait_for(int64_t *word, int64_t desired) {
-    while (__atomic_load_n(word, __ATOMIC_ACQUIRE) < desired) pcc_thread_safepoint();
+    while (__atomic_load_n(word, __ATOMIC_ACQUIRE) < desired) pcc_thread_safepoint_turn();
 }
 static int64_t active(void) {
     /* Called before worker start or after joins: all lease changes quiesced. */

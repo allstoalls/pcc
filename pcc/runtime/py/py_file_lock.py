@@ -19,7 +19,7 @@ pcc_gc_scheduler_root_register_handle = extern("pcc_gc_scheduler_root_register_h
 pcc_gc_scheduler_root_unregister_handle = extern("pcc_gc_scheduler_root_unregister_handle", (c_ptr,), c_void)
 pcc_thread_safepoint = extern("pcc_thread_safepoint", (), c_void)
 py_signal_poll = extern("py_signal_poll", (), c_int64)
-pcc_platform_sleep_ns = extern("pcc_platform_sleep_ns", (c_int64,), c_int64)
+pcc_platform_sleep_ns = extern("pcc_waiting_sleep_ns", (c_int64,), c_int64)
 
 
 def _error_value():

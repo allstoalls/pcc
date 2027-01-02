@@ -11,6 +11,7 @@ extern int64_t pcc_current_thread_id(void);
 extern int64_t pcc_stop_the_world(void);
 extern int64_t pcc_resume_world(void);
 extern void pcc_thread_safepoint(void);
+extern void pcc_thread_safepoint_turn(void);
 extern int64_t pcc_thread_start(void **, void *(*)(void *), void *);
 extern int64_t pcc_thread_join(void *, void **);
 extern int64_t pcc_thread_world_stop_epoch_held(void);
@@ -48,7 +49,7 @@ static void *peer(void *arg) {
         pcc_thread_blocking_leave(entered);
         __atomic_store_n(&left_wait, 1, __ATOMIC_RELEASE);
     } else {
-        while (!__atomic_load_n(&leave_wait, __ATOMIC_ACQUIRE)) pcc_thread_safepoint();
+        while (!__atomic_load_n(&leave_wait, __ATOMIC_ACQUIRE)) pcc_thread_safepoint_turn();
     }
     return NULL;
 }
@@ -64,7 +65,7 @@ int main(void) {
         }
         while (__atomic_load_n(&started, __ATOMIC_ACQUIRE) != PEERS) {
             if (__atomic_load_n(&bad, __ATOMIC_ACQUIRE)) return 3;
-            pcc_thread_safepoint();
+            pcc_thread_safepoint_turn();
         }
         if (pcc_stop_the_world() != 0) return 4;
         int64_t epoch = pcc_thread_world_stop_epoch_held();

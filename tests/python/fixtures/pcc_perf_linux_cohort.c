@@ -22,11 +22,11 @@ static void *work(void *arg) {
     if (pcc_current_thread_id() <= 0) return (void *)1;
     __atomic_add_fetch(&started, 1, __ATOMIC_RELEASE);
     while (!__atomic_load_n(&go, __ATOMIC_ACQUIRE))
-        pcc_thread_safepoint();
+        pcc_thread_safepoint_turn();
     burn(index);
     __atomic_add_fetch(&done, 1, __ATOMIC_RELEASE);
     while (!__atomic_load_n(&release_workers, __ATOMIC_ACQUIRE))
-        pcc_thread_safepoint();
+        pcc_thread_safepoint_turn();
     return NULL;
 }
 
@@ -39,14 +39,14 @@ int main(void) {
             return 1;
     }
     while (__atomic_load_n(&started, __ATOMIC_ACQUIRE) != WORKERS)
-        pcc_thread_safepoint();
+        pcc_thread_safepoint_turn();
     char marker = 0;
     if (write(1, "READY\n", 6) != 6 || read(0, &marker, 1) != 1 || marker != 'G')
         return 2;
     __atomic_store_n(&go, 1, __ATOMIC_RELEASE);
     burn(WORKERS);
     while (__atomic_load_n(&done, __ATOMIC_ACQUIRE) != WORKERS)
-        pcc_thread_safepoint();
+        pcc_thread_safepoint_turn();
     if (write(1, "DONE\n", 5) != 5 || read(0, &marker, 1) != 1 || marker != 'R')
         return 3;
     __atomic_store_n(&release_workers, 1, __ATOMIC_RELEASE);

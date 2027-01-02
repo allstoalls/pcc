@@ -9,6 +9,7 @@ SOURCE=r'''
 extern int64_t pcc_thread_start(void **,void *(*)(void *),void *);
 extern int64_t pcc_thread_join(void *,void **);
 extern void pcc_thread_safepoint(void);
+extern void pcc_thread_safepoint_turn(void);
 extern int32_t pcc_gc_counts_alone(void);
 typedef struct { PyObject_HEAD } Probe;
 static PyObject *saved;
@@ -16,7 +17,7 @@ static int called,bad,ready,done;
 static void *peer(void *unused) {
     (void)unused;
     __atomic_store_n(&ready,1,__ATOMIC_RELEASE);
-    while(!__atomic_load_n(&done,__ATOMIC_ACQUIRE))pcc_thread_safepoint();
+    while(!__atomic_load_n(&done,__ATOMIC_ACQUIRE))pcc_thread_safepoint_turn();
     return NULL;
 }
 static int traverse(PyObject *self,visitproc visit,void *arg) {
@@ -49,7 +50,7 @@ int main(void) {
     if(!obj||Py_REFCNT(obj)!=1)return 11;
     void *thread=NULL;
     if(pcc_thread_start(&thread,peer,NULL))return 12;
-    while(!__atomic_load_n(&ready,__ATOMIC_ACQUIRE))pcc_thread_safepoint();
+    while(!__atomic_load_n(&ready,__ATOMIC_ACQUIRE))pcc_thread_safepoint_turn();
     if(pcc_gc_counts_alone()!=0)return 13;
     py_incref(obj);
     if(Py_REFCNT(obj)!=2)return 14;

@@ -804,6 +804,7 @@ def pcc_os_thread_create(output: c_ptr, function: c_ptr, argument: c_ptr) -> i64
     """Start a thread with a stack of 16 MB, like CPython on this system. The
     system's 512 KB do not hold the 1000 calls that a program may nest."""
     store_i32(global_addr("pcc_counts_alone"), 0, 0)
+    store_i32(global_addr("pcc_one_runs"), 0, 0)
     store_i32(global_addr("pcc_sole_thread"), 0, -1)
     attributes = stack_alloc(64)
     result: i64 = pthread_attr_init_c(attributes)

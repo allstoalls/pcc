@@ -93,6 +93,7 @@ pcc_stop_the_world = extern("pcc_stop_the_world", (), c_int64)
 pcc_resume_world = extern("pcc_resume_world", (), c_int64)
 pcc_gc_middle_drop = extern("pcc_gc_middle_drop", (), c_void)
 pcc_thread_safepoint = extern("pcc_thread_safepoint", (), c_void)
+pcc_thread_wait_poll = extern("pcc_thread_wait_poll", (), c_void)
 pcc_platform_monotonic_us = extern("pcc_platform_monotonic_us", (), c_int64)
 pcc_gc_note_generation = extern(
     "pcc_gc_note_generation", (c_int64, c_int64, c_int64, c_int64, c_int64), c_void
@@ -1416,7 +1417,7 @@ def pcc_gc_cycle_worker_shutdown() -> None:
     atomic_store_i32(global_addr("pcc_gc_full_worker_shutdown"), 0, 1, "release")
     gate = global_addr("pcc_gc_full_worker_lifecycle")
     while atomic_cas_i32(gate, 0, 0, 1, "acq_rel", "acquire") != 0:
-        pcc_thread_safepoint()
+        pcc_thread_wait_poll()
     _join_previous_worker()
     atomic_store_i32(gate, 0, 0, "release")
     pcc_gc_cycle_full_drain_releases()
@@ -1502,7 +1503,7 @@ def _join_barred_worker() -> None:
     # publishing its handle. Join only after that lease has ended.
     gate = global_addr("pcc_gc_full_worker_lifecycle")
     while atomic_cas_i32(gate, 0, 0, 1, "acq_rel", "acquire") != 0:
-        pcc_thread_safepoint()
+        pcc_thread_wait_poll()
     _join_previous_worker()
     atomic_store_i32(gate, 0, 0, "release")
 
@@ -1513,7 +1514,7 @@ def pcc_gc_cycle_full_end_concurrent() -> None:
     pcc_gc_cycle_full_set_concurrent(-1)
     _join_barred_worker()
     while atomic_load_i32(global_addr("pcc_gc_full_worker"), 0, "acquire") != 0:
-        pcc_thread_safepoint()
+        pcc_thread_wait_poll()
 
 
 @c_abi_export("pcc_gc_cycle_full_counter")

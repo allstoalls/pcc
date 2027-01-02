@@ -31,7 +31,7 @@ static int64_t refs(PyObject *p) {
 }
 static void fail(void) { __atomic_fetch_add(&failures, 1, __ATOMIC_RELAXED); }
 static void wait_for(int64_t *p, int64_t value) {
-    while (__atomic_load_n(p, __ATOMIC_ACQUIRE) < value) pcc_thread_safepoint();
+    while (__atomic_load_n(p, __ATOMIC_ACQUIRE) < value) pcc_thread_safepoint_turn();
 }
 struct HeapSource { PyObject *container; };
 static void *replace_heap_source(void *argument) {

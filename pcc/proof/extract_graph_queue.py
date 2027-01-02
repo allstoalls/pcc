@@ -10,7 +10,7 @@ from pcc.proof.extract_primary_side_index import function
 from pcc.proof.extract_root_transfer import normalized, validate_bindings
 
 ROOT = Path(extract.RUNTIME)
-EXIT = "d41854097e1f9ba1d19ca0bc40d1115f74b20d3715583125f89838230f52bcd3"
+EXIT = "2301cf41c79646b44927c9057827069f855780cabf5be759db941c3416008600"
 ABI_GLOBALS = {
     "pcc_graph_wait_context_head_py": {
         ("freestanding_thread_kernel_pthread.py", "_graph_wait_context"),

@@ -21,7 +21,7 @@ static struct Worker contexts[4];
 
 static void wait_for(int64_t *word, int64_t value) {
     while (__atomic_load_n(word, __ATOMIC_ACQUIRE) < value)
-        pcc_thread_safepoint();
+        pcc_thread_safepoint_turn();
 }
 static void *work(void *opaque) {
     struct Worker *context = (struct Worker *)opaque;

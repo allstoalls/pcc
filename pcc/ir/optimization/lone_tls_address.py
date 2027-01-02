@@ -6,16 +6,16 @@ object asks it about ten times. With one thread each variable has one
 address. So the first lookup writes the address to an ordinary word, and the
 next ones read it there:
 
-    word = pcc_counts_alone
-    if word != 0: address = known; if address != 0: go on
+    word = pcc_sole_thread
+    if word == 1: address = known; if address != 0: go on
     address = resolver(variable)
-    if word != 0: known = address
+    if word == 1: known = address
 
-``pcc_counts_alone`` is 1 only while the process has one thread, it is 0
-before another one starts, and then it stays 0 (freestanding_process_threads.py,
-pcc/proof/counts_word.py). So the thread that finds an address in the word
+``pcc_sole_thread`` is 1 only while the process has one thread, it is -1
+before another one starts, and then it stays -1 (freestanding_process_threads.py,
+pcc/proof/sole_thread.py). So the thread that finds an address in the word
 wrote it there itself. pcc/proof/lone_tls.py proves this for the blocks that
-this module makes. A later thread sees 0 and asks the resolver as before.
+this module makes. A later thread sees -1 and asks the resolver as before.
 
 This is the last step of a runtime object, after lookups are shared and slow
 paths outlined (runtime_object_step.link_time_ir). An instruction that names a variable as an operand is a lookup too; a phi's
@@ -36,7 +36,7 @@ from .share_tls_address import (
 )
 from .text_tokens import replace_local_names
 
-WORD = "pcc_counts_alone"
+WORD = "pcc_sole_thread"
 KNOWN = "pcc.tls.known."
 # A lookup grows by about 100 bytes. These variables belong to the ways of
 # several threads, to the log and to a fatal report, and the inliner has put
@@ -57,7 +57,7 @@ def lookup_blocks(p: str, variable: str, result: str) -> list[tuple[str, list[st
     return [
         ("", [
             f"  %{p}word = load i32, ptr @{WORD}, align 4\n",
-            f"  %{p}alone = icmp ne i32 %{p}word, 0\n",
+            f"  %{p}alone = icmp eq i32 %{p}word, 1\n",
             f"  br i1 %{p}alone, label %{p}read, label %{p}find\n",
         ]),
         (p + "read", [
@@ -68,7 +68,7 @@ def lookup_blocks(p: str, variable: str, result: str) -> list[tuple[str, list[st
         (p + "find", [
             f"  %{p}found = call ptr (ptr) @{LOOKUP}(ptr @{variable})\n",
             f"  %{p}again = load i32, ptr @{WORD}, align 4\n",
-            f"  %{p}still = icmp ne i32 %{p}again, 0\n",
+            f"  %{p}still = icmp eq i32 %{p}again, 1\n",
             f"  br i1 %{p}still, label %{p}keep, label %{p}done\n",
         ]),
         (p + "keep", [

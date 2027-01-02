@@ -43,11 +43,11 @@ PINS = {
 },
 'freestanding_thread_kernel_pthread.py': {
     'pcc_thread_blocking_enter': '15a109882e6038175c695ecde6300313d0c203cb03b6a6bdde50876ba5723720',
-    '_enter_exited': '475b050a3aa9c482c355c297654d1ba5263b21b895d9ec49c8b68ea04a4b6f8d',
+    '_enter_exited': '90b8830e011996471a07a62f66b021811daf1760f546267d3770038bd4b1eae2',
     '_thread_record_mark': 'f34b8a2071e0149ce76672e8664a14d22128e82587bdac401204a74c7541700c',
     '_thread_snapshot_roots': 'e1d756502d13c823e42ec045fed8f697e77ccd95152fcdc5d78ed183f446698a',
     'pcc_thread_blocking_leave': '491239b4cf4bf704779227f889d83a3084609b138221838fffb06756e6651eb1',
-    '_leave_exited': 'c5fbd930b9080fa1ede7e99c3e8969d1713bccd802bf0150546455f66686ec47',
+    '_leave_exited': '84abc24cdbff8314e2142470f62463e34217d0c93bf6a4e578411b3310500fe9',
 },
 'freestanding_gc_frame_registry.py': {
     'pcc_gc_note_frame_enter': 'aa2e338d21e82e76bdb2af540b23a4699842a2cbb0efe6bb00d05ca44c400007',

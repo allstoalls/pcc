@@ -25,7 +25,7 @@ static void *worker(void *arg) {
     __atomic_fetch_add(&arrived,1,__ATOMIC_ACQ_REL);
     int64_t end=pcc_runtime_monotonic_us()+5000000;
     while(__atomic_load_n(&arrived,__ATOMIC_ACQUIRE)<WORKERS &&
-            pcc_runtime_monotonic_us()<end)pcc_thread_safepoint();
+            pcc_runtime_monotonic_us()<end)pcc_thread_safepoint_turn();
     if(__atomic_load_n(&arrived,__ATOMIC_ACQUIRE)<WORKERS){j->failed=1;return NULL;}
     PyClassObject *cls=pcc_runtime_module_class();
     got[j->id]=(uintptr_t)cls;

@@ -47,20 +47,20 @@ def _blocks(text):
 def test_a_lookup_asks_the_word_then_the_kept_address_then_the_resolver():
     text = _run(_find("a") + "  %x = load i64, ptr %a\n  ret i64 %x\n")
     blocks = _blocks(text)
-    assert blocks["entry"][0] == "%tls.1.word = load i32, ptr @pcc_counts_alone, align 4"
+    assert blocks["entry"][0] == "%tls.1.word = load i32, ptr @pcc_sole_thread, align 4"
     assert blocks["entry"][-1] == "br i1 %tls.1.alone, label %tls.1.read, label %tls.1.find"
     assert blocks["tls.1.read"][0] == "%tls.1.known = load ptr, ptr @pcc.tls.known.state, align 8"
     assert blocks["tls.1.done"][0].startswith("%a = phi ptr ") and blocks["tls.1.done"][1:] == ["%x = load i64, ptr %a", "ret i64 %x"]
     # The resolver's blocks come after the function's own.
     assert list(blocks) == ["entry", "tls.1.read", "tls.1.done", "tls.1.find", "tls.1.keep"]
-    assert text.count("@pcc_counts_alone = external global i32\n") == 1
+    assert text.count("@pcc_sole_thread = external global i32\n") == 1
     assert text.count("@pcc.tls.known.state = internal global ptr null, align 8\n") == 1
 
 
 def test_a_module_that_has_the_word_keeps_its_line():
-    text = DARWIN + "@pcc_counts_alone = global i32 0\n" + GLOBALS + "define ptr @f() {\nentry:\n" + _find("a") + "  ret ptr %a\n}\n"
+    text = DARWIN + "@pcc_sole_thread = global i32 0\n" + GLOBALS + "define ptr @f() {\nentry:\n" + _find("a") + "  ret ptr %a\n}\n"
     result, _changed = lone_tls_address_text(text)
-    assert re.findall(r"^@pcc_counts_alone = .*$", result, re.M) == ["@pcc_counts_alone = global i32 0"]
+    assert re.findall(r"^@pcc_sole_thread = .*$", result, re.M) == ["@pcc_sole_thread = global i32 0"]
 
 
 def test_other_images_and_seldom_variables_are_left_alone():
@@ -105,7 +105,7 @@ def test_each_thread_reaches_its_own_variable(tmp_path):
     """The first thread keeps its address, says that it is no longer alone and
     starts another, which finds a variable of its own."""
     text = DARWIN + '''@state = thread_local global i64 5
-@pcc_counts_alone = global i32 0
+@pcc_sole_thread = global i32 0
 @seen = global i64 0
 declare i32 @pthread_create(ptr, ptr, ptr, ptr)
 declare i32 @pthread_join(ptr, ptr)
@@ -129,10 +129,10 @@ entry:
 define i32 @main() {
 entry:
   %a = call i64 (i64) @add(i64 1)
-  store i32 1, ptr @pcc_counts_alone
+  store i32 1, ptr @pcc_sole_thread
   %b = call i64 (i64) @add(i64 1)
   %c = call i64 (i64) @add(i64 1)
-  store i32 0, ptr @pcc_counts_alone
+  store i32 -1, ptr @pcc_sole_thread
   %thread = alloca ptr
   %made = call i32 @pthread_create(ptr %thread, ptr null, ptr @other, ptr null)
   %id = load ptr, ptr %thread

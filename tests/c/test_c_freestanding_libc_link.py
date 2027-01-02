@@ -332,7 +332,7 @@ def test_linux_freestanding_c_archive_closes_explicit_symbol_dependencies():
     }
     assert globals_["pcc_errno_storage"] == "freestanding_errno"
     assert globals_["pcc_process_main_anchor"] == "freestanding_process_main"
-    assert globals_["pcc_sole_thread"] == "freestanding_process_threads"
+    assert globals_["pcc_sole_thread"] == globals_["pcc_one_runs"] == "freestanding_process_threads"
     assert globals_["pcc_gc_refcount_provenance_probe"] == "freestanding_gc_state"
 
 

@@ -91,6 +91,7 @@ def run_worker(steps, ready_count, io_waits=0, io_ready=0,
         "_scheduler_cond": lambda: 1, "_scheduler_mutex": lambda: 2,
         "pcc_cond_timedwait_ms": lambda *args: events.append(("wait", state["steps"])),
         "pcc_thread_safepoint": lambda: events.append(("safepoint", state["steps"])),
+        "pcc_thread_wait_poll": lambda: events.append(("turn", state["steps"])),
         "null": lambda: 0,
     }
     path = ROOT / "pcc/runtime/py/py_virtual_thread_runtime.py"
@@ -157,7 +158,7 @@ def test_already_readied_io_keeps_batching_when_no_fd_waits_remain():
 
 def test_stolen_ready_batch_repolls_after_idle_wakeup():
     events, state = run_worker([0, 1], 1000)
-    assert events == [("timers", 0), ("io", 0), ("wait", 1),
+    assert events == [("timers", 0), ("io", 0), ("turn", 1), ("wait", 1),
                       ("safepoint", 1), ("timers", 1), ("io", 1)]
     assert state["steps"] == 2
 

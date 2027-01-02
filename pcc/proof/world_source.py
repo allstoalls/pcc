@@ -123,6 +123,20 @@ The sections are translated without these statements:
     _thread_records_keep_own()
 
     _world_store_i64(global_addr('pcc_registration_waiter_count_py'), 0)
+
+    _world_store_i64(global_addr('pcc_one_runs_waiters_py'), 0)
+
+    _one_runs_waiter(1)
+
+    _one_runs_waiter(-1)
+
+    _one_runs_begin()
+
+    _one_runs_end()
+
+    _one_runs_ask()
+
+    while ... or _one_runs_other() != 0: a thread waits also while another one runs alone
 """
 from __future__ import annotations
 

@@ -38,7 +38,7 @@ struct Race {
 static void *reserve_worker(void *arg) {
     struct Race *r=arg;
     __atomic_store_n(&r->ready,1,__ATOMIC_RELEASE);
-    while(!__atomic_load_n(&r->go,__ATOMIC_ACQUIRE))pcc_thread_safepoint();
+    while(!__atomic_load_n(&r->go,__ATOMIC_ACQUIRE))pcc_thread_safepoint_turn();
     r->reserved=pcc_class_reserve_payload(r->cls);
     return NULL;
 }
@@ -77,7 +77,7 @@ int main(void) {
         if(!r.cls)return 8;
         void *thread=NULL;
         if(pcc_thread_start(&thread,reserve_worker,&r))return 9;
-        while(!__atomic_load_n(&r.ready,__ATOMIC_ACQUIRE))pcc_thread_safepoint();
+        while(!__atomic_load_n(&r.ready,__ATOMIC_ACQUIRE))pcc_thread_safepoint_turn();
         __atomic_store_n(&r.go,1,__ATOMIC_RELEASE);
         r.inst=py_instance_new(r.cls);
         if(pcc_thread_join(thread,NULL)||!r.inst)return 10;

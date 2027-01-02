@@ -513,7 +513,7 @@ def pcc_mutex_lock(mutex) -> int:
             return 0
         if result != 16:
             return -1
-        pcc_thread_safepoint()
+        pcc_thread_wait_poll()
         if spins < 1024:
             spins = spins + 1
         else:
@@ -649,6 +649,131 @@ pcc_allocator_thread_cache_enter = extern(
 )
 
 
+pcc_publish_counts_alone = extern("pcc_publish_counts_alone", (), c_void)
+# The thread that runs alone among several, or 0, and how many threads wait for
+# it to let them run. Both change under the world lock.
+define_global_i64("pcc_one_runs_thread_py", 0)
+define_global_i64("pcc_one_runs_waiters_py", 0)
+
+
+def _one_runs_holding() -> int:
+    """Whether the thread that runs alone is inside a container lock that it
+    left out."""
+    if load_i32(global_addr("pcc_one_runs"), 0) == 0:
+        return 0
+    return load_i32(global_addr("pcc_one_runs_holds"), 0)
+
+
+def _one_runs_begin() -> None:
+    """Let this thread run alone when every other one is in a blocking region.
+
+    A program with several threads has them wait most of the time. The caller
+    runs, holds the world lock and no container lock. It found the ways of
+    several threads before; from here on it takes those of one, until it ends
+    that itself (``_one_runs_end``): nothing changes the words while it is
+    between a look at them and what follows from it. Another thread that wants
+    to run waits for that, as a thread waits for the lock of CPython's
+    interpreter. pcc/proof/one_runs.py.
+    """
+    if (
+        load_i32(global_addr("pcc_one_runs"), 0) != 0
+        or load_i32(global_addr("pcc_thread_world_stop_py"), 0) != 0
+        or _world_i64(global_addr("pcc_one_runs_waiters_py")) != 0
+        or _world_i64(global_addr("pcc_exited_thread_count_py"))
+        != _world_i64(global_addr("pcc_live_thread_count_py")) - 1
+    ):
+        return
+    _world_store_i64(global_addr("pcc_one_runs_thread_py"), _tls_i64(global_addr("pcc_tls_thread_id_py")))
+    # What another thread found for itself when it ran alone.
+    store_ptr(global_addr("pcc_allocator_alone_magazine"), 0, null())
+    store_ptr(global_addr("pcc_alone_young_log"), 0, null())
+    store_i32(global_addr("pcc_one_runs_holds"), 0, 0)
+    store_i32(global_addr("pcc_one_runs"), 0, 1)
+    pcc_publish_counts_alone()
+    atomic_store_i32(global_addr("pcc_thread_stop_requested"), 0, 0, "release")
+
+
+def _one_runs_end() -> None:
+    """Let other threads run again, if this one runs alone among several. The
+    caller holds the world lock and no container lock."""
+    if _world_i64(global_addr("pcc_one_runs_thread_py")) != _tls_i64(global_addr("pcc_tls_thread_id_py")):
+        return
+    store_i32(global_addr("pcc_counts_alone"), 0, 0)
+    store_i32(global_addr("pcc_one_runs"), 0, 0)
+    _world_store_i64(global_addr("pcc_one_runs_thread_py"), 0)
+    if _world_i64(global_addr("pcc_one_runs_waiters_py")) != 0:
+        pcc_cond_broadcast(global_load_ptr("pcc_world_cond_py"))
+
+
+def _one_runs_ask() -> None:
+    """Have the last thread that runs look at its next poll whether it is
+    alone. The caller holds the world lock."""
+    if (
+        load_i32(global_addr("pcc_one_runs"), 0) == 0
+        and load_i32(global_addr("pcc_thread_world_stop_py"), 0) == 0
+        and _world_i64(global_addr("pcc_exited_thread_count_py"))
+        == _world_i64(global_addr("pcc_live_thread_count_py")) - 1
+    ):
+        atomic_store_i32(global_addr("pcc_thread_stop_requested"), 0, 1, "release")
+
+
+def _one_runs_waiter(change: int) -> None:
+    """Count a thread that may have to wait until it runs, and then no more.
+    The caller holds the world lock."""
+    waiters = global_addr("pcc_one_runs_waiters_py")
+    _world_store_i64(waiters, _world_i64(waiters) + change)
+
+
+def _one_runs_other() -> int:
+    """Whether another thread runs alone, and have it look at its next poll
+    who waits. The caller holds the world lock and does not run."""
+    if (
+        load_i32(global_addr("pcc_thread_world_stop_py"), 0) != 0
+        or _world_i64(global_addr("pcc_one_runs_thread_py")) == 0
+    ):
+        return 0
+    atomic_store_i32(global_addr("pcc_thread_stop_requested"), 0, 1, "release")
+    return 1
+
+
+@c_abi_export("pcc_thread_wait_poll")
+def pcc_thread_wait_poll() -> None:
+    """One poll of a loop that waits for what another thread does, such as
+    the release of a lock: a thread that runs alone would wait forever."""
+    pcc_thread_safepoint()
+    # The word alone does not say it: the start of a thread writes a 0 there,
+    # and the new one still waits for this one.
+    if (
+        _one_runs_holding() != 0
+        or _world_i64(global_addr("pcc_one_runs_thread_py"))
+        != _tls_i64(global_addr("pcc_tls_thread_id_py"))
+    ):
+        return
+    lock = global_load_ptr("pcc_world_lock_py")
+    pthread_mutex_lock(lock)
+    _one_runs_end()
+    pthread_mutex_unlock(lock)
+
+
+def _one_runs_turn() -> None:
+    """At a poll of program code that was asked for: end or begin to run alone."""
+    if (
+        (load_i64(global_addr("pcc_tls_thread_state_py"), 0) & 281474993487871) != 0
+        or _tls_i64(global_addr("pcc_tls_thread_id_py")) == 0
+        or _one_runs_holding() != 0
+    ):
+        return
+    lock = global_load_ptr("pcc_world_lock_py")
+    pthread_mutex_lock(lock)
+    if load_i32(global_addr("pcc_thread_world_stop_py"), 0) == 0:
+        atomic_store_i32(global_addr("pcc_thread_stop_requested"), 0, 0, "release")
+        if _world_i64(global_addr("pcc_one_runs_waiters_py")) != 0:
+            _one_runs_end()
+        else:
+            _one_runs_begin()
+    pthread_mutex_unlock(lock)
+
+
 @c_abi_export("pcc_current_thread_id")
 def pcc_current_thread_id() -> int:
     thread_id = _tls_i64(global_addr("pcc_tls_thread_id_py"))
@@ -665,11 +790,13 @@ def pcc_current_thread_id() -> int:
     pthread_mutex_lock(lock)
     thread_id = _tls_i64(global_addr("pcc_tls_thread_id_py"))
     # A first-time raw/extension pthread is outside the stopped epoch's live
-    # count.  It must not return into user code until the owner resumes.
+    # count.  It must not return into user code until the owner resumes, and
+    # not while another thread runs alone.
+    _one_runs_waiter(1)
     waiting_for_admission = 0
-    while thread_id == 0 and load_i32(
-        global_addr("pcc_thread_world_stop_py"), 0
-    ) != 0:
+    while thread_id == 0 and (
+        load_i32(global_addr("pcc_thread_world_stop_py"), 0) != 0 or _one_runs_other() != 0
+    ):
         if waiting_for_admission == 0:
             _world_store_i64(
                 global_addr("pcc_registration_waiter_count_py"),
@@ -683,6 +810,7 @@ def pcc_current_thread_id() -> int:
             global_addr("pcc_registration_waiter_count_py"),
             _world_i64(global_addr("pcc_registration_waiter_count_py")) - 1,
         )
+    _one_runs_waiter(-1)
     if thread_id == 0:
         thread_id = _world_i64(global_addr("pcc_next_thread_id_py"))
         _world_store_i64(global_addr("pcc_next_thread_id_py"), thread_id + 1)
@@ -942,6 +1070,19 @@ def pcc_thread_safepoint_gate() -> None:
     store_i64(record, 40, 1)
     pcc_thread_safepoint()
     store_i64(record, 40, 0)
+    if atomic_load_i32(global_addr("pcc_thread_stop_requested"), 0, "acquire") != 0:
+        _one_runs_turn()
+
+
+@c_abi_export("pcc_thread_safepoint_turn")
+def pcc_thread_safepoint_turn() -> None:
+    """The poll of a program where it can hold references that no root has,
+    so that nothing may be relocated: a loop on machine integers, or C code
+    that waits for another thread. Unlike the polls inside the runtime it
+    lets a waiting thread run."""
+    pcc_thread_safepoint()
+    if atomic_load_i32(global_addr("pcc_thread_stop_requested"), 0, "acquire") != 0:
+        _one_runs_turn()
 
 
 @c_abi_export("pcc_thread_current_record")
@@ -1045,7 +1186,7 @@ def _enter_exited(frame) -> int:
     record = global_load_ptr("pcc_tls_thread_record_py")
     if ptr_is_null(record) or (
         load_i64(global_addr("pcc_tls_thread_state_py"), 0) & 16777215
-    ) != 0:
+    ) != 0 or _one_runs_holding() != 0:
         return 0
     if _world_init() != 0:
         return 0
@@ -1056,11 +1197,13 @@ def _enter_exited(frame) -> int:
     if load_i64(record, 16) == 2:
         pthread_mutex_unlock(lock)
         return 0
+    _one_runs_end()
     _thread_record_mark(2, frame)
     _world_store_i64(
         global_addr("pcc_exited_thread_count_py"),
         _world_i64(global_addr("pcc_exited_thread_count_py")) + 1,
     )
+    _one_runs_ask()
     _notify_stop_owner_ready()
     pthread_mutex_unlock(lock)
     return 1
@@ -1068,23 +1211,27 @@ def _enter_exited(frame) -> int:
 
 def _leave_exited(entered: int) -> None:
     # A thread returning from a blocking wait must not touch managed state
-    # while another thread owns a stopped world: it stays exited until the
-    # world resumes, then runs again.
+    # while another thread owns a stopped world or runs alone: it stays exited
+    # until then, and runs again.
     if entered == 0:
         return
     self_id: int = _tls_i64(global_addr("pcc_tls_thread_id_py"))
     lock = global_load_ptr("pcc_world_lock_py")
     cond = global_load_ptr("pcc_world_cond_py")
     pthread_mutex_lock(lock)
-    while load_i32(global_addr("pcc_thread_world_stop_py"), 0) != 0 and _world_i64(
-        global_addr("pcc_stop_owner_thread_id_py")
-    ) != self_id:
+    _one_runs_waiter(1)
+    while (
+        load_i32(global_addr("pcc_thread_world_stop_py"), 0) != 0
+        and _world_i64(global_addr("pcc_stop_owner_thread_id_py")) != self_id
+    ) or _one_runs_other() != 0:
         pthread_cond_wait(cond, lock)
+    _one_runs_waiter(-1)
     _thread_record_mark(0, null())
     _world_store_i64(
         global_addr("pcc_exited_thread_count_py"),
         _world_i64(global_addr("pcc_exited_thread_count_py")) - 1,
     )
+    _one_runs_begin()
     pthread_mutex_unlock(lock)
 
 
@@ -1556,12 +1703,14 @@ def pcc_container_lock(obj) -> None:
     no calls on the uncontended path (_container_enter, _container_stripe
     and _container_acquire written out).
 
-    While the process has one thread there is no one to exclude, and the
-    holder starts none: nothing is locked, and the unlock finds the same
-    answer (pcc/proof/lone_transaction.py). No stop is requested then either,
-    so the holder's polls return at once as they do in a no-park section.
+    While one thread runs there is no one to exclude: nothing is locked. The
+    holder lets no other thread run before the unlock (``_one_runs_turn``,
+    ``_enter_exited``), and so the unlock finds the same answer
+    (pcc/proof/lone_transaction.py).
     """
-    if load_i32(global_addr("pcc_sole_thread"), 0) == 1:
+    if load_i32(global_addr("pcc_one_runs"), 0) != 0:
+        holds: int = load_i32(global_addr("pcc_one_runs_holds"), 0) + 1
+        store_i32(global_addr("pcc_one_runs_holds"), 0, holds)
         return
     state_slot = global_addr("pcc_tls_thread_state_py")
     state: int = load_i64(state_slot, 0)
@@ -1593,7 +1742,9 @@ def pcc_container_lock(obj) -> None:
 @c_abi_export("pcc_container_unlock")
 def pcc_container_unlock(obj) -> None:
     """Release pcc_container_lock (_container_exit written out)."""
-    if load_i32(global_addr("pcc_sole_thread"), 0) == 1:
+    if load_i32(global_addr("pcc_one_runs"), 0) != 0:
+        holds: int = load_i32(global_addr("pcc_one_runs_holds"), 0) - 1
+        store_i32(global_addr("pcc_one_runs_holds"), 0, holds)
         return
     address: int = ptr_to_int(obj)
     atomic_store_i32(
@@ -1630,7 +1781,7 @@ def pcc_container_lock_drain() -> None:
     retirement. One stripe is held at a time, so no wait closes a cycle. The
     caller holds no container lock.
     """
-    if load_i32(global_addr("pcc_sole_thread"), 0) == 1:
+    if load_i32(global_addr("pcc_one_runs"), 0) != 0:
         return
     _container_enter()
     index: int = 0
@@ -1650,7 +1801,9 @@ def pcc_container_lock_pair(first, second) -> None:
     then holds only stripes below the one it waits for, so no wait closes a
     cycle. The holder rules are pcc_container_lock's.
     """
-    if load_i32(global_addr("pcc_sole_thread"), 0) == 1:
+    if load_i32(global_addr("pcc_one_runs"), 0) != 0:
+        holds: int = load_i32(global_addr("pcc_one_runs_holds"), 0) + 1
+        store_i32(global_addr("pcc_one_runs_holds"), 0, holds)
         return
     low: int = _container_stripe_index(first)
     high: int = _container_stripe_index(second)
@@ -1667,7 +1820,9 @@ def pcc_container_lock_pair(first, second) -> None:
 
 @c_abi_export("pcc_container_unlock_pair")
 def pcc_container_unlock_pair(first, second) -> None:
-    if load_i32(global_addr("pcc_sole_thread"), 0) == 1:
+    if load_i32(global_addr("pcc_one_runs"), 0) != 0:
+        holds: int = load_i32(global_addr("pcc_one_runs_holds"), 0) - 1
+        store_i32(global_addr("pcc_one_runs_holds"), 0, holds)
         return
     low: int = _container_stripe_index(first)
     high: int = _container_stripe_index(second)
@@ -1989,6 +2144,7 @@ def pcc_resume_world() -> int:
     _world_store_i64(global_addr("pcc_stop_depth_py"), 0)
     _world_store_i64(global_addr("pcc_parked_thread_count_py"), 0)
     global_store_ptr("pcc_world_active_ready_cond_py", null())
+    _one_runs_ask()
     pcc_cond_broadcast(cond)
     pthread_mutex_unlock(lock)
     _thread_trace(20, epoch, 0, null())
@@ -2131,6 +2287,8 @@ def _world_become_sole() -> None:
     _world_store_i64(global_addr("pcc_parked_thread_count_py"), 0)
     _world_store_i64(global_addr("pcc_stop_owner_thread_id_py"), 0)
     _world_store_i64(global_addr("pcc_stop_depth_py"), 0)
+    # The thread that held the world is the one that ran alone, if one did.
+    _world_store_i64(global_addr("pcc_one_runs_waiters_py"), 0)
     atomic_store_i32(global_addr("pcc_thread_stop_requested"), 0, 0, "release")
     atomic_store_i32(global_addr("pcc_thread_world_stop_py"), 0, 0, "release")
     pthread_mutex_unlock(lock)
@@ -2163,7 +2321,7 @@ def pcc_thread_unregister_current() -> None:
     if (load_i64(global_addr("pcc_tls_thread_state_py"), 0) & 281474976710656) != 0:
         pcc_platform_abort()
         return
-    if pcc_thread_no_park_depth() != 0:
+    if pcc_thread_no_park_depth() != 0 or _one_runs_holding() != 0:
         pcc_platform_abort()
         return
     if load_i32(global_addr("pcc_tls_unregister_in_progress_py"), 0) != 0:
@@ -2228,6 +2386,8 @@ def pcc_thread_unregister_current() -> None:
                     global_addr("pcc_parked_thread_count_py"), parked - 1
                 )
             _tls_store_i64(global_addr("pcc_tls_parked_epoch_py"), 0)
+        # This asks for the thread's number.
+        _one_runs_end()
         _tls_store_i64(global_addr("pcc_tls_thread_id_py"), 0)
         state_slot = global_addr("pcc_tls_thread_state_py")
         unregistered: int = load_i64(state_slot, 0)
@@ -2237,6 +2397,7 @@ def pcc_thread_unregister_current() -> None:
         live = _world_i64(global_addr("pcc_live_thread_count_py"))
         if live > 0:
             _world_store_i64(global_addr("pcc_live_thread_count_py"), live - 1)
+        _one_runs_ask()
         # The normal wakeup may also serve a registration/resume waiter.
         # A changed live count must reach a private stop-owner wait as well.
         ready = global_load_ptr("pcc_world_active_ready_cond_py")

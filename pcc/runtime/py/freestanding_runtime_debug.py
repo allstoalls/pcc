@@ -100,10 +100,11 @@ def publish_counts_alone() -> None:
 
     The collector, the log and the debug check read their settings once, each
     at its first use, and call this then; until all three have, the word is 0.
-    A thread is started after the word went back to 0, and then it stays 0. So
-    1 is written while nothing else can run. pcc/proof/counts_word.py."""
+    Another thread starts or goes on after the word went back to 0
+    (``pcc_one_runs``). So 1 is written while nothing else can run.
+    pcc/proof/counts_word.py."""
     alone = 0
-    if (load_i32(global_addr("pcc_sole_thread"), 0) == 1
+    if (load_i32(global_addr("pcc_one_runs"), 0) != 0
             and load_i32(global_addr("pcc_gc_refcount_atomic"), 0) != 0
             and load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) == 0
             and load_i32(global_addr("pcc_debug_runtime_enabled_cache"), 0) == 0):
@@ -117,6 +118,7 @@ def pcc_process_alone() -> None:
     pcc_counts_alone stands for may have its other values already."""
     if load_i32(global_addr("pcc_sole_thread"), 0) == 0:
         store_i32(global_addr("pcc_sole_thread"), 0, 1)
+        store_i32(global_addr("pcc_one_runs"), 0, 1)
         publish_counts_alone()
 
 

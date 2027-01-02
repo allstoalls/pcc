@@ -19,7 +19,7 @@ PINS={
                         '_number_constructor':'1efa3685425c42677f307bb24e4331f603d133f600a0119790cc16cf9a3be1cd'},
  'py_obj.py':{'pcc_gc_counts_alone':'687c1a2456ebe8dbd93ab4f07a46b6d9cb975cd432d846a22db4d7d34f5b85f2',
               'pcc_gc_store_root':'ce5d1fca4d51121bc65c304d8c96f1a16b2d8d8739c4ae449dc26c13cbc876df'},
- 'freestanding_runtime_debug.py':{'publish_counts_alone':'463be07675577deb1a7074bfe1c5361c91cdf2301c61a140505f07b5f6a3c82b'},
+ 'freestanding_runtime_debug.py':{'publish_counts_alone':'f274a91152ef1af38bb560ec4ecf2c92d09da9e39bca25a36cc8affb86bc1225'},
  'py_class.py':{'py_class_lookup':'58ac3ed72f41005e0c4349bb82b2fc4bfcab082807c010358cdedbea8f9df6f7',
                 '_class_lookup_in_mro':'6d02ddc24750aec30c4068435284e348fbce2c9aac44e4c4c588ba7f748ae615',
                 '_class_attr_exchange':'05cf6eb832671159103af7ecc2a1f3383114772c2ec95357ca144b6e364ac1d2',

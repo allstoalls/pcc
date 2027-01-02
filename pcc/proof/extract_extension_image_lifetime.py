@@ -14,7 +14,7 @@ PINS={
     ('py_extension_loader_runtime.py','_open_retained_extension_image'):"81ebdcb4826a4995fd6b118d972027a111d5c767133089870aaa4f2873d348ab",
     ('py_extension_loader_runtime.py','_find_code_owner'):"0cea1347215ebfc0a6ded19e85fb9a8ca5cdf1a1af48ccb85e834ae1784209fa",
     ('py_extension_loader_runtime.py','_retain_extension_code'):"a72bd043e0e104eb893a430fce340f875fc498de94466ed18859461388484661",
-    ('py_extension_loader_runtime.py','_native_extension_import_into'):"a6f3cf07c799c9980eaf1af976ec26c04a4ee0c35209c9f7c1dfd2d115b80e14",
+    ('py_extension_loader_runtime.py','_native_extension_import_into'):"f673eeb5bcee8a6c6d68e43fb667469a875f9008d449342302f77662d5621d6c",
     ('py_extension_loader_runtime.py','_path_beside_extensions'):"a4905f9259228f6580b481bac006315dd01d28f701e8aaa3ee6f8caa6ad94072",
     ('freestanding_linux_static_loader.py','_open_file'):"2d32c565aa56b4a2fc1702914d87a1140e69d2c28cb592630bdc5f11e8b32fa7",
     ('freestanding_linux_static_loader.py','dlclose'):"1eb5333a51b8acdd33df16c989a9f809c25d415c86c51b91545dac60e66316ad",

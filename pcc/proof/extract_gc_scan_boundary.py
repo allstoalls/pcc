@@ -26,8 +26,8 @@ PINS = {
         "_worker_start": "4471ecac0196676b235f295b76ce1546685a3ad97b0d1454b17909673c1ff6f0",
     },
     "freestanding_thread_kernel_pthread.py": {
-        "pcc_container_lock": "6678866b7d0f7752235b7dd5cbb4c2f60eadae0326a1ee6b124ba8cc37eb68ba",
-        "pcc_container_unlock": "585bcdfce1890acdf5462154a01ad9bf001ace30b5e6f38716d12d7258279293",
+        "pcc_container_lock": "fe1228c968f9aafb734b925dae150af92561be81b263f97e71b7037f2e7d80f3",
+        "pcc_container_unlock": "f8409ebb2cd0445c3da1689544d9716a4b7681e780a6afcfc09aeeabb3e92c86",
     },
     "freestanding_runtime_high_substrate.py": {
         "pcc_py_gc_minor_graph_lock": "e9ad513627885e7b5f052cf08e4fb24c3c264d3b5281f4d7ae196175dec00fc8",

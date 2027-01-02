@@ -364,7 +364,8 @@ class ExtensionMemory(CacheMemory):
 
     def open_library(self, path):
         # The extension's code can start threads that the runtime never sees.
-        assert self.globals.get("pcc_sole_thread") == -1 and self.globals.get("pcc_counts_alone") == 0
+        assert self.globals.get("pcc_sole_thread") == -1
+        assert self.globals.get("pcc_counts_alone") == self.globals.get("pcc_one_runs") == 0
         self.loads += 1
         return self.malloc(8)
 

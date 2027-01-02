@@ -488,7 +488,7 @@ def _low_builder_thread_safepoint(builder: pcc_low_ir.LowBuilder) -> None:
     )
 
 
-def _emit_thread_safepoint_poll_llvm(builder, llvm_module, fn, runtime) -> None:
+def _emit_thread_safepoint_poll_llvm(builder, llvm_module, fn, runtime, poll) -> None:
     block = getattr(builder, "_block", None)
     if block is not None and getattr(block, "is_terminated", False):
         return
@@ -511,7 +511,7 @@ def _emit_thread_safepoint_poll_llvm(builder, llvm_module, fn, runtime) -> None:
     cont_block = fn.append_basic_block(name="low.safepoint.cont")
     builder.cbranch(need_slow, slow_block, cont_block)
     builder.position_at_end(slow_block)
-    builder.call(runtime["pcc_thread_safepoint"], [])
+    builder.call(runtime[poll], [])
     block = getattr(builder, "_block", None)
     if block is None or not getattr(block, "is_terminated", False):
         builder.branch(cont_block)
@@ -896,9 +896,6 @@ def _low_ir_emit_value(
             post_call_error_check(value.span)
         return call
     if isinstance(value, pcc_low_ir.LowCallRuntime):
-        if value.name == "pcc_thread_safepoint" and len(value.args) == 0:
-            builder.call(runtime["pcc_thread_safepoint"], [])
-            return ir.Constant(_I64, 0)
         args = []
         for arg in value.args:
             args.append(
@@ -927,6 +924,7 @@ def _low_ir_emit_function_to_llvm(
     functions,
     post_call_error_check,
     emit_thread_safepoints=True,
+    poll="pcc_thread_safepoint_turn",
 ) -> None:
     llvm_blocks = {}
     for low_block in low_fn.blocks:
@@ -967,8 +965,13 @@ def _low_ir_emit_function_to_llvm(
         block = llvm_blocks[low_block.name]
         builder.position_at_end(block)
         if emit_thread_safepoints and low_block is low_fn.blocks[0]:
-            _emit_thread_safepoint_poll_llvm(builder, llvm_module, fn, runtime)
+            _emit_thread_safepoint_poll_llvm(builder, llvm_module, fn, runtime, poll)
         for instr in low_block.instrs:
+            if (isinstance(instr, pcc_low_ir.LowEval) and isinstance(instr.value, pcc_low_ir.LowCallRuntime)
+                    and instr.value.name == "pcc_thread_safepoint"):
+                if emit_thread_safepoints:
+                    _emit_thread_safepoint_poll_llvm(builder, llvm_module, fn, runtime, poll)
+                continue
             if isinstance(instr, pcc_low_ir.LowStoreLocal):
                 value = _low_ir_emit_value(
                     builder,
@@ -1110,6 +1113,8 @@ class UserFunctionLoweringMixin:
                     "_thread_safepoints_enabled",
                     False,
                 ) and fn.name not in NO_SAFEPOINT_RUNTIME_FUNCTIONS,
+                poll=("pcc_thread_safepoint" if self._runtime_port_module or self._python_library
+                      else "pcc_thread_safepoint_turn"),
             )
         finally:
             self.builder = old_builder

@@ -17,7 +17,7 @@ struct Job {PyObject *iterator,*result; int kind,ready,go,entered,done;};
 static void *step(void *arg) {
     struct Job *job=arg;
     __atomic_store_n(&job->ready,1,__ATOMIC_RELEASE);
-    while(!__atomic_load_n(&job->go,__ATOMIC_ACQUIRE))pcc_thread_safepoint();
+    while(!__atomic_load_n(&job->go,__ATOMIC_ACQUIRE))pcc_thread_safepoint_turn();
     __atomic_store_n(&job->entered,1,__ATOMIC_RELEASE);
     job->result=job->kind?py_obj_iter_next(job->iterator):py_range_iter_next(job->iterator);
     __atomic_store_n(&job->done,1,__ATOMIC_RELEASE);
@@ -26,7 +26,7 @@ static void *step(void *arg) {
 static int wait_word(int *word,int64_t window) {
     int64_t end=pcc_runtime_monotonic_us()+window;
     while(!__atomic_load_n(word,__ATOMIC_ACQUIRE)&&pcc_runtime_monotonic_us()<end)
-        pcc_thread_safepoint();
+        pcc_thread_safepoint_turn();
     return __atomic_load_n(word,__ATOMIC_ACQUIRE);
 }
 static PyObject *controlled_step(PyObject *iterator,int kind,int *premature) {

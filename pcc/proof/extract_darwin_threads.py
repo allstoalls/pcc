@@ -25,6 +25,7 @@ import os
 import sys
 
 from pcc.proof.extract_counts_word import OFF
+from pcc.proof.extract_one_runs import ONE, ZERO
 from pcc.proof.extract_sole_thread import ALONE, OWNER, PACKAGE, RUNTIME, WORD, plain, says, without_text
 
 LIFECYCLE = os.path.join("frontends", "python", "codegen", "module_lifecycle_lowering.py")
@@ -136,7 +137,7 @@ def start_says_it(trees):
     if function is None or len(names) != 1 or names[0][0] != START[0]:
         return False
     uses = sum(isinstance(node, ast.Name) and node.id == names[0][1] and isinstance(node.ctx, ast.Load) for node in ast.walk(tree))
-    return body_text(function)[:2] == [OFF, says(-1)] and uses == 1 and len(called(function, names[0][1])) == 1
+    return body_text(function)[:3] == [OFF, ZERO, says(-1)] and uses == 1 and len(called(function, names[0][1])) == 1
 
 
 def literals(node):
@@ -154,7 +155,7 @@ def runtime_announces(trees):
     """Whether each library that the runtime opens on macOS is quiet, or opened after the word was taken back."""
     extension = functions(trees[EXTENSION[0]]).get(EXTENSION[1])
     # macOS and iOS, "darwin" and "ios".
-    gate = f"if load_i8(target_sys_platform(), 0) == 100 or load_i8(target_sys_platform(), 0) == 105:\n    {OFF}\n    {says(-1)}"
+    gate = f"if load_i8(target_sys_platform(), 0) == 100 or load_i8(target_sys_platform(), 0) == 105:\n    {OFF}\n    {ZERO}\n    {says(-1)}"
     text = body_text(extension)
     if gate not in text or "init = linked_init" not in text or text.index(gate) > text.index("init = linked_init"):
         return False
@@ -271,8 +272,8 @@ def owner_says_no_more(trees):
         isinstance(node, ast.Call) and plain(node) == says(1) for name, tree in trees.items() for node in ast.walk(tree)
     )
     return (
-        body_text(functions(trees[alone]).get(name_of_it)) == [f"if load_i32(global_addr('{WORD}'), 0) == 0:\n    {says(1)}\n    publish_counts_alone()"]
-        and body_text(entries.get("pcc_process_foreign")) == [OFF, says(-1)] and ones == 1
+        body_text(functions(trees[alone]).get(name_of_it)) == [f"if load_i32(global_addr('{WORD}'), 0) == 0:\n    {says(1)}\n    {ONE}\n    publish_counts_alone()"]
+        and body_text(entries.get("pcc_process_foreign")) == [OFF, ZERO, says(-1)] and ones == 1
         and not any(isinstance(node, ast.Constant) and node.value == name_of_it and name != alone
                     for name, tree in trees.items() for node in ast.walk(tree))
     )

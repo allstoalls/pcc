@@ -144,11 +144,11 @@ def test_legacy_and_indexed_site_storage(tmp_path, pcc_runtime_archive):
     source = tmp_path / "site.c"
     source.write_text(r'''
 #include "py_runtime.h"
-extern int32_t pcc_sole_thread;
+extern int32_t pcc_sole_thread, pcc_one_runs;
 
 int main(void) {
     /* This control uses a fresh process and creates no threads. */
-    pcc_sole_thread = 1;
+    pcc_sole_thread = pcc_one_runs = 1;
     int64_t old[3] = {0, 0, 123456};
     PccModuleAttrSite indexed = {0, 0, 0};
     if (sizeof(indexed) != 3 * sizeof(int64_t)) return 1;

@@ -148,9 +148,9 @@ DESCRIPTOR_PINS = {'py_class.py': {'py_classmethod_new': '749e89c949dfb40de36fec
  'py_obj.py': {'_fields_lock_themselves': '94ebe0060e0fcf3b3fad1938ea3420b165fc1d7ddaefb15de57935bb010da020',
                'pcc_gc_counts_alone': '687c1a2456ebe8dbd93ab4f07a46b6d9cb975cd432d846a22db4d7d34f5b85f2',
                'pcc_gc_store_alone': 'b08baad3450215b0e6b995cc94368b7687e0996cf7b2b3a7e57749165203e985'},
- 'freestanding_runtime_debug.py': {'publish_counts_alone': '463be07675577deb1a7074bfe1c5361c91cdf2301c61a140505f07b5f6a3c82b'},
- 'freestanding_thread_kernel_pthread.py': {'pcc_container_lock': '6678866b7d0f7752235b7dd5cbb4c2f60eadae0326a1ee6b124ba8cc37eb68ba',
-                                           'pcc_container_unlock': '585bcdfce1890acdf5462154a01ad9bf001ace30b5e6f38716d12d7258279293'},
+ 'freestanding_runtime_debug.py': {'publish_counts_alone': 'f274a91152ef1af38bb560ec4ecf2c92d09da9e39bca25a36cc8affb86bc1225'},
+ 'freestanding_thread_kernel_pthread.py': {'pcc_container_lock': 'fe1228c968f9aafb734b925dae150af92561be81b263f97e71b7037f2e7d80f3',
+                                           'pcc_container_unlock': 'f8409ebb2cd0445c3da1689544d9716a4b7681e780a6afcfc09aeeabb3e92c86'},
  'freestanding_gc_cycle_incremental.py': {'_worker_start': '4471ecac0196676b235f295b76ce1546685a3ad97b0d1454b17909673c1ff6f0'}}
 for file, pins in DESCRIPTOR_PINS.items():
     PINS.setdefault(file,{}).update(pins)

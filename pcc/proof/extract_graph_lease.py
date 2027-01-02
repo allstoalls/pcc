@@ -20,7 +20,7 @@ KERNEL = {
     "_graph_wait_release": "820742df868d88edba78f9d3d0d80fce13851c981c35c7af1bd897c4b7e0da67",
     "_suspend_permitted": "3daf67dffc513af1a5728552e8ff51f63512309500968e2342ab461cd75ed43d",
     "pcc_thread_safepoint": "e61cf07bfc899ece9ccfb69790cf79bfff1c3dfcceae0134e33945931f8bcff2",
-    "pcc_thread_safepoint_gate": "5ea8201e6095e8ea67ff439e1d46c3c5e55fd8ece38aab877a229c839d9ee3f8",
+    "pcc_thread_safepoint_gate": "cdf39a3ec194bc765ec97c411a64d95a852e78f60a241f024806e81de02dd8f3",
 }
 SUBSTRATE = {
     "pcc_py_gc_minor_graph_lock": "e9ad513627885e7b5f052cf08e4fb24c3c264d3b5281f4d7ae196175dec00fc8",

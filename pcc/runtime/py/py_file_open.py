@@ -37,7 +37,7 @@ py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_index_i64_checked_slots = extern("py_index_i64_checked_slots", (c_ptr,), c_int64)
 pcc_platform_pwrite = extern(
-    "pcc_platform_pwrite", (c_int64, c_ptr, c_int64, c_int64), c_int64
+    "pcc_waiting_pwrite", (c_int64, c_ptr, c_int64, c_int64), c_int64
 )
 pcc_platform_ftruncate = extern(
     "pcc_platform_ftruncate", (c_int64, c_int64), c_int64

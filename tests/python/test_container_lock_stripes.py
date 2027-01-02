@@ -37,9 +37,10 @@ class Abort(Exception):
 
 
 class Kernel:
-    def __init__(self, state=REGISTERED, stop=0, sole_thread=-1):
+    def __init__(self, state=REGISTERED, stop=0, one_runs=0):
         self.memory = {
-            ("pcc_tls_thread_state_py", 0): state, ("pcc_thread_stop_requested", 0): stop, ("pcc_sole_thread", 0): sole_thread,
+            ("pcc_tls_thread_state_py", 0): state, ("pcc_thread_stop_requested", 0): stop, ("pcc_one_runs", 0): one_runs,
+            ("pcc_one_runs_holds", 0): 0,
         }
         self.events = []
         self.graph_wait_clock_reads = []
@@ -62,6 +63,7 @@ class Kernel:
             "load_i64": lambda slot, offset: self.memory[(slot[0], slot[1] + offset)],
             "load_i32": lambda slot, offset: self.memory[(slot[0], slot[1] + offset)],
             "store_i64": self.store,
+            "store_i32": self.store,
             "atomic_load_i32": self.atomic_load,
             "atomic_cas_i32": self.cas,
             "atomic_store_i32": self.atomic_store,
@@ -130,10 +132,11 @@ class Kernel:
         self.ns["pcc_container_unlock"](address)
 
 
-def test_the_only_thread_locks_nothing():
-    kernel = Kernel(state=0, sole_thread=1)
+def test_a_thread_that_runs_alone_only_counts():
+    kernel = Kernel(state=0, one_runs=1)
     before = dict(kernel.memory)
     kernel.lock(0x10000)
+    assert kernel.memory == {**before, ("pcc_one_runs_holds", 0): 1}
     kernel.unlock(0x10000)
     kernel.ns["pcc_container_lock_pair"](0x10000, 0x20000)
     kernel.ns["pcc_container_unlock_pair"](0x10000, 0x20000)
@@ -141,8 +144,8 @@ def test_the_only_thread_locks_nothing():
     assert kernel.memory == before and kernel.events == []
 
 
-def test_a_process_that_did_not_say_locks():
-    kernel = Kernel(sole_thread=0)
+def test_a_thread_among_others_locks():
+    kernel = Kernel(one_runs=0)
     kernel.lock(0x10000)
     assert kernel.memory[kernel.stripe(0x10000)] == 1
 

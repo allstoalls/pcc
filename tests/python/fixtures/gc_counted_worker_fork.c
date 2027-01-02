@@ -17,7 +17,7 @@ int main(void) {
   if(py_gc_collect())return 1;
   pcc_gc_cycle_full_set_concurrent(1);pcc_gc_cycle_full_set_slice_us(0);py_gc_enable();
   if(!pcc_gc_cycle_full_begin())return 2;
-  while(!pcc_gc_cycle_full_counter(4))pcc_thread_safepoint();
+  while(!pcc_gc_cycle_full_counter(4))pcc_thread_safepoint_turn();
   if(!pcc_gc_full_worker_handle)return 3;
   int64_t child=pcc_posix_fork();
   if(child<0){printf("fork=%lld\n",(long long)child);return 4;}

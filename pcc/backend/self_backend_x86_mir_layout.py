@@ -31,7 +31,7 @@ from .self_backend_value_arena import CompilerInt4
 # What runs only when something failed, when a thread has to stop, or for an
 # argument that is not plainly of its parameter's type.
 _COLD_CALLS = (
-    "pcc_gc_safepoint", "pcc_thread_safepoint", "pcc_thread_safepoint_gate", "pcc_platform_abort", "py_current_exception",
+    "pcc_gc_safepoint", "pcc_thread_safepoint", "pcc_thread_safepoint_gate", "pcc_thread_safepoint_turn", "pcc_platform_abort", "py_current_exception",
     "py_param_annotation_check", "pcc_gc_clear_owned_root",
 )
 _COLD_CALL_PREFIXES = ("py_raise", "py_exc_append_", "py_exc_new", "py_cleanup_")

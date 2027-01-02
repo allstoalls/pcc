@@ -142,7 +142,7 @@ int main(void) {
         if (pcc_thread_start(&threads[i],worker,(void *)(uintptr_t)i)!=0) return 10;
     while (__atomic_load_n(&ready,__ATOMIC_ACQUIRE)<4
             || __atomic_load_n(&iterations,__ATOMIC_ACQUIRE)<16)
-        pcc_thread_safepoint();
+        pcc_thread_safepoint_turn();
     for (int i=0;i<20;i++) {
         if (pcc_gc_live_managed_size_snapshot((int64_t)(uintptr_t)after,WORDS*8)!=0
                 || !consistent(after)) return 11;

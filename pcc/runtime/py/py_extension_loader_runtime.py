@@ -484,6 +484,7 @@ def _native_extension_import_into(module_name, path, linked_init, slots) -> None
         # On Darwin a C extension starts threads without this runtime's word
         # (freestanding_process_threads.py), linked or loaded.
         store_i32(global_addr("pcc_counts_alone"), 0, 0)
+        store_i32(global_addr("pcc_one_runs"), 0, 0)
         store_i32(global_addr("pcc_sole_thread"), 0, -1)
     handle = null()
     export = null()

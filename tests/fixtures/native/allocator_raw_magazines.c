@@ -31,7 +31,7 @@ static void *live_cache_owner(void *unused) {
         free(p);
     }
     __atomic_store_n(&cache_ready, 1, __ATOMIC_RELEASE);
-    while (!__atomic_load_n(&trim_finished, __ATOMIC_ACQUIRE)) pcc_thread_safepoint();
+    while (!__atomic_load_n(&trim_finished, __ATOMIC_ACQUIRE)) pcc_thread_safepoint_turn();
     /* A different thread's trim must leave these cached cells available. */
     pcc_allocator_lock_acquire();
     for (int64_t size = 16; size <= 2048; size *= 2) {
@@ -63,7 +63,7 @@ static void *producer(void *unused) {
 
 static void *consumer(void *unused) {
     if (pcc_current_thread_id() <= 0) return (void *)3;
-    while (!__atomic_load_n(&ready, __ATOMIC_ACQUIRE)) pcc_thread_safepoint();
+    while (!__atomic_load_n(&ready, __ATOMIC_ACQUIRE)) pcc_thread_safepoint_turn();
     int64_t size = 16;
     for (int k = 0; k < 8; ++k, size *= 2) {
         for (int i = 0; i < 64; ++i) {
@@ -141,7 +141,7 @@ int main(void) {
 
     void *cache_worker, *cache_status = 0;
     if (pcc_thread_start(&cache_worker, live_cache_owner, 0)) return 38;
-    while (!__atomic_load_n(&cache_ready, __ATOMIC_ACQUIRE)) pcc_thread_safepoint();
+    while (!__atomic_load_n(&cache_ready, __ATOMIC_ACQUIRE)) pcc_thread_safepoint_turn();
     pcc_allocator_trim();
     __atomic_store_n(&trim_finished, 1, __ATOMIC_RELEASE);
     if (pcc_thread_join(cache_worker, &cache_status) || cache_status) return 39;

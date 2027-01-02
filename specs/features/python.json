@@ -691,6 +691,11 @@
       "id": "library.functools",
       "title": "functools: Higher-order functions and operations on callable objects",
       "url": "https://docs.python.org/3.15/library/functools.html"
+    },
+    {
+      "id": "library.threading",
+      "title": "threading",
+      "url": "https://docs.python.org/3.15/library/threading.html"
     }
   ],
   "features": [
@@ -7002,6 +7007,52 @@
           {
             "path": "pcc/runtime/py/py_obj_ops_dispatch.py",
             "sha256": "81c89c75241dce2098550dd04c5a5b075cb266b87391230061b7147e8fffd992"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.threads.one-runs",
+      "title": "A thread that runs while the others wait",
+      "chapter_ids": [
+        "library.threading"
+      ],
+      "scope": "While every other thread of a program sleeps, waits for a lock, a file, a child process or a signal, the one that runs takes the ways of a process with one thread: no atomic counts and no container locks. A thread that wants to run again waits until the running one reaches a poll of program code, a wait or its end, as it waits for the interpreter's lock in CPython; then both run at once. Loops on machine integers poll too. Evidence: a model of the hand-over checked against the thread kernel's source, a C program that reads the kernel's words, and two native programs compared with CPython on host pcc0. Not run: pcc1, execution on Linux and x86-64.",
+      "tests": [
+        "tests/python/test_one_thread_runs.py",
+        "tests/python/test_stop_request_polls.py",
+        "tests/proof/test_one_runs.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:b765ffc4fbd71c9441d40b44ff947b914a38fa2c4f68ab5bf95390f6b191f2de",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/unsafe_lowering.py",
+            "sha256": "233a771b1c045c4497473fec43a3445db52e139ec1dfe8c06394e6c86c82e479"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/user_function_lowering.py",
+            "sha256": "2df130c5a6a9c16d1ffcea8446126698ea93854da2e760eaec2167368123a7bf"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_process_threads.py",
+            "sha256": "91dd49f1b01cf93a83e59246abf7fc9924df4a9ca323cb0557731fcc97f5fb06"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_thread_kernel_pthread.py",
+            "sha256": "86560938a23d284ade2c6de0733f531c9ac472dfd46ab3a04677340327cef5c3"
+          },
+          {
+            "path": "pcc/runtime/py/py_virtual_thread_runtime.py",
+            "sha256": "854a9c299e4880b0d7eeb81ff2870a7c951849ede97fd2c118a8520cd8f7eb1b"
+          },
+          {
+            "path": "pcc/runtime/py/py_waiting_calls.py",
+            "sha256": "ca0be62132eb9b6fc4ae07587835965e44344b1d9256eab1e104a0463e56ff27"
           }
         ]
       },

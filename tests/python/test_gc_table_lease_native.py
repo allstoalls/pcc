@@ -21,7 +21,7 @@ static int locked(int i) {
 static void fail(int64_t n) { __atomic_store_n(&bad,n,__ATOMIC_RELEASE); }
 static void *table(void *ignored) {
     (void)ignored;
-    while(!__atomic_load_n(&go,__ATOMIC_ACQUIRE)) pcc_thread_safepoint();
+    while(!__atomic_load_n(&go,__ATOMIC_ACQUIRE)) pcc_thread_safepoint_turn();
     int64_t base=pcc_thread_no_park_depth();
     pcc_thread_no_park_enter();
     __atomic_store_n(&attempting,1,__ATOMIC_RELEASE);

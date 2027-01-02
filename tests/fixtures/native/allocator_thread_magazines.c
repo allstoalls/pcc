@@ -40,7 +40,7 @@ static void *producer(void *unused) {
 
 static void *consumer(void *unused) {
     if (pcc_current_thread_id() <= 0) return (void *)4;
-    while (!__atomic_load_n(&published, __ATOMIC_ACQUIRE)) pcc_thread_safepoint();
+    while (!__atomic_load_n(&published, __ATOMIC_ACQUIRE)) pcc_thread_safepoint_turn();
     for (int k = 0; k < 13; k++) {
         for (int i = 0; i < 32; i++) free(cells[k][i]);
     }

@@ -24,7 +24,7 @@ struct Job { PyObject *module; int ready,go,entered,done; int64_t status; };
 static void *worker(void *arg) {
     struct Job *job=arg;
     __atomic_store_n(&job->ready,1,__ATOMIC_RELEASE);
-    while(!__atomic_load_n(&job->go,__ATOMIC_ACQUIRE))pcc_thread_safepoint();
+    while(!__atomic_load_n(&job->go,__ATOMIC_ACQUIRE))pcc_thread_safepoint_turn();
     __atomic_store_n(&job->entered,1,__ATOMIC_RELEASE);
     job->status=py_linked_module_exec(name,job->module,0);
     __atomic_store_n(&job->done,1,__ATOMIC_RELEASE);
@@ -33,7 +33,7 @@ static void *worker(void *arg) {
 static int wait_word(int *word,int64_t window) {
     int64_t end=pcc_runtime_monotonic_us()+window;
     while(!__atomic_load_n(word,__ATOMIC_ACQUIRE)&&pcc_runtime_monotonic_us()<end)
-        pcc_thread_safepoint();
+        pcc_thread_safepoint_turn();
     return __atomic_load_n(word,__ATOMIC_ACQUIRE);
 }
 static int matches(PyObject *module,const char *field,int64_t expected) {

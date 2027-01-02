@@ -36,7 +36,7 @@ int main(void) {
     for(int id=0;id<2;id++)
         if(pcc_thread_start(&workers[id],setter,(void *)(uintptr_t)id)!=0)return 2;
     while(!__atomic_load_n(&ready[0],__ATOMIC_ACQUIRE)||!__atomic_load_n(&ready[1],__ATOMIC_ACQUIRE))
-        pcc_thread_safepoint();
+        pcc_thread_safepoint_turn();
     for(int e=1;e<=200;e++) {
         pcc_gc_cycle_full_set_slice_us(7);
         __atomic_store_n(&epoch,e,__ATOMIC_RELEASE);

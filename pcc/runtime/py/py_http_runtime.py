@@ -44,7 +44,7 @@ pcc_platform_read = extern(
     "pcc_platform_read", (c_int64, c_ptr, c_int64), c_int64
 )
 pcc_platform_write = extern(
-    "pcc_platform_write", (c_int64, c_ptr, c_int64), c_int64
+    "pcc_waiting_write", (c_int64, c_ptr, c_int64), c_int64
 )
 pcc_platform_close = extern("pcc_platform_close", (c_int64,), c_int64)
 pcc_platform_tcp_connect_start = extern(
@@ -60,7 +60,7 @@ pcc_platform_socket_recv = extern(
     "pcc_platform_socket_recv", (c_int64, c_ptr, c_int64, c_int64), c_int64
 )
 pcc_platform_poll_fd = extern(
-    "pcc_platform_poll_fd", (c_int64, c_int64, c_int64), c_int64
+    "pcc_waiting_poll_fd", (c_int64, c_int64, c_int64), c_int64
 )
 
 

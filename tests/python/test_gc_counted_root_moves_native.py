@@ -12,12 +12,13 @@ SOURCE=r'''
 extern int64_t pcc_thread_start(void **,void *(*)(void *),void *);
 extern int64_t pcc_thread_join(void *,void **);
 extern void pcc_thread_safepoint(void);
+extern void pcc_thread_safepoint_turn(void);
 extern int32_t pcc_gc_counts_alone(void);
 static int ready,finish;
 static void *peer(void *unused) {
     (void)unused;
     __atomic_store_n(&ready,1,__ATOMIC_RELEASE);
-    while(!__atomic_load_n(&finish,__ATOMIC_ACQUIRE))pcc_thread_safepoint();
+    while(!__atomic_load_n(&finish,__ATOMIC_ACQUIRE))pcc_thread_safepoint_turn();
     return NULL;
 }
 static int64_t count(PyObject *p) { return __atomic_load_n(&((PyObjectHeader *)p)->refcount,__ATOMIC_RELAXED); }
@@ -45,7 +46,7 @@ int main(void) {
     if(check()) return 10;
     void *thread=NULL;
     if(pcc_thread_start(&thread,peer,NULL)) return 11;
-    while(!__atomic_load_n(&ready,__ATOMIC_ACQUIRE))pcc_thread_safepoint();
+    while(!__atomic_load_n(&ready,__ATOMIC_ACQUIRE))pcc_thread_safepoint_turn();
     if(pcc_gc_counts_alone()!=0 || check()) return 12;
     __atomic_store_n(&finish,1,__ATOMIC_RELEASE);
     if(pcc_thread_join(thread,NULL))return 13;

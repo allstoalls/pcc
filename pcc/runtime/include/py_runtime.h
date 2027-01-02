@@ -628,6 +628,10 @@ int64_t pcc_current_thread_id(void);
 void   *pcc_current_native_thread_token(void);
 int64_t pcc_refcount_strategy(void);
 void    pcc_thread_safepoint(void);
+/* The poll of C code outside the runtime, also while it waits for another
+ * thread: it lets one run that waits for its turn, which a thread that runs
+ * alone must do (pcc/proof/one_runs.py). pcc_thread_safepoint does not. */
+void    pcc_thread_safepoint_turn(void);
 /* Acquire-only observation of the thread-kernel stop publication.  This
  * diagnostic performs no registration, lock, or safepoint and is not the
  * generated-code poll contract.  Threaded stop/resume publish with release;

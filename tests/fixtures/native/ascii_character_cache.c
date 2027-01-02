@@ -22,7 +22,7 @@ static void *worker(void *arg) {
     intptr_t lane = (intptr_t)arg;
     if (pcc_current_thread_id() <= 0) return (void *)1;
     __atomic_fetch_add(&ready, 1, __ATOMIC_RELEASE);
-    while (!__atomic_load_n(&go, __ATOMIC_ACQUIRE)) pcc_thread_safepoint();
+    while (!__atomic_load_n(&go, __ATOMIC_ACQUIRE)) pcc_thread_safepoint_turn();
     for (int repeat = 0; repeat < 20; repeat++) {
         for (int c = 0; c < ASCII_COUNT; c++) {
             PyObject *p = pcc_str_ascii_char(c);
@@ -48,7 +48,7 @@ int main(int argc, char **argv) {
     for (int i = 0; i < CARRIERS; i++) {
         if (pcc_thread_start(&threads[i], worker, (void *)(intptr_t)i) != 0) return 11;
     }
-    while (__atomic_load_n(&ready, __ATOMIC_ACQUIRE) != CARRIERS) pcc_thread_safepoint();
+    while (__atomic_load_n(&ready, __ATOMIC_ACQUIRE) != CARRIERS) pcc_thread_safepoint_turn();
     __atomic_store_n(&go, 1, __ATOMIC_RELEASE);
     for (int i = 0; i < CARRIERS; i++) {
         void *status = 0;

@@ -31,7 +31,7 @@ struct Reader {
 static void *read_worker(void *arg) {
     struct Reader *job=arg;
     __atomic_store_n(&job->ready,1,__ATOMIC_RELEASE);
-    while(!__atomic_load_n(&job->go,__ATOMIC_ACQUIRE))pcc_thread_safepoint();
+    while(!__atomic_load_n(&job->go,__ATOMIC_ACQUIRE))pcc_thread_safepoint_turn();
     __atomic_store_n(&job->entered,1,__ATOMIC_RELEASE);
 #ifdef PCC_GC_DESCRIPTOR_BASELINE
     /* The old contract returns a borrow. No replacement or release is
@@ -49,7 +49,7 @@ static void *read_worker(void *arg) {
 static int wait_word(int *word,int64_t window) {
     int64_t end=pcc_runtime_monotonic_us()+window;
     while(!__atomic_load_n(word,__ATOMIC_ACQUIRE)&&pcc_runtime_monotonic_us()<end)
-        pcc_thread_safepoint();
+        pcc_thread_safepoint_turn();
     return __atomic_load_n(word,__ATOMIC_ACQUIRE);
 }
 

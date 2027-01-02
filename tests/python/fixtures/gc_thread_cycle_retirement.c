@@ -17,7 +17,7 @@ static int gate,entered,returned;
 static PyObject *worker(PyObject *captures,PyObject *args) {
     (void)captures;(void)args;
     __atomic_store_n(&entered,1,__ATOMIC_RELEASE);
-    while(!__atomic_load_n(&gate,__ATOMIC_ACQUIRE))pcc_thread_safepoint();
+    while(!__atomic_load_n(&gate,__ATOMIC_ACQUIRE))pcc_thread_safepoint_turn();
     __atomic_store_n(&returned,1,__ATOMIC_RELEASE);
     return py_None;
 }

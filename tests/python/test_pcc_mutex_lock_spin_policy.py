@@ -47,7 +47,7 @@ def _run(results):
         # A mutex of the process that this one was forked from starts afresh.
         "_primitive_current": lambda mutex, is_cond: events.append(("current", is_cond)),
         "pthread_mutex_trylock": trylock,
-        "pcc_thread_safepoint": lambda: events.append("poll"),
+        "pcc_thread_wait_poll": lambda: events.append("poll"),
         "sched_yield": lambda: events.append("yield"),
     })
     status = lock(object())

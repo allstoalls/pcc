@@ -206,6 +206,7 @@ PLATFORM_MACHINE_ABIS = {
     "pcc_posix_call": ("(c_int64,c_int64,c_int64,c_int64,c_int64,c_int64,c_int64)", "c_int64"),
     "pcc_thread_blocking_enter": ("(c_ptr,)", "c_int64"),
     "pcc_thread_blocking_leave": ("(c_int64,)", "c_void"),
+    "pcc_thread_wait_poll": ("()", "c_void"),
     "pcc_thread_blocking_interrupt": ("()", "c_ptr"),
     # The two ends of a fork that goes on as the program.
     "pcc_thread_fork_prepare": ("()", "c_void"),

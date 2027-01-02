@@ -1,10 +1,10 @@
 """The word that every short way of one thread asks first says all that it stands for.
 
-A count needs no lock when the process has one thread, and no other work when no
+A count needs no lock when one thread runs, and no other work when no
 count is probed, the log is off and the debug checks are off. ``pcc_counts_alone``
 says the four in one word. ``word_means``: after any moves of the runtime, if the
-word is 1, all four hold. The process has one thread then, so nothing happens
-between the word and the steps of a short way: ``sole_thread.py``.
+word is 1, all four hold. Only the asking thread runs then (``one_runs.py``), so
+nothing happens between the word and the steps of a short way: ``sole_thread.py``.
 
 The settings get their values one after another, each at its first use, and the
 log is quiet while it reads its own. ``counts_word_source.py`` has the word's
@@ -45,7 +45,8 @@ class Entry(Move):
 @dataclass(frozen=True)
 class Alone(Move):
     """On macOS the system has entered the process, and what a setting needs may
-    have run. Then main says that there is one thread, and publishes the word."""
+    have run. Then main says that there is one thread, and publishes the word. A
+    thread that begins to run alone among others does the same."""
 
 
 @dataclass(frozen=True)

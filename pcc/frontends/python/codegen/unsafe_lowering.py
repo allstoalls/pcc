@@ -7770,8 +7770,10 @@ class UnsafeIntrinsicMixin:
             )
         if intrinsic == "thread_safepoint":
             self._unsafe_expect_arity(intrinsic, expr, 0)
+            inside = (getattr(self, "_freestanding_module", False) or getattr(self, "_runtime_port_module", False)
+                      or getattr(self, "_python_library", False))
             safepoint_fn = self._declare_external_function(
-                "pcc_thread_safepoint", _VOID, []
+                "pcc_thread_safepoint" if inside else "pcc_thread_safepoint_turn", _VOID, []
             )
             self.builder.call(safepoint_fn, [])
             return self._unsafe_void_result()

@@ -97,6 +97,10 @@ pcc_platform_socket_peername = extern(
 pcc_platform_poll_fd = extern(
     "pcc_platform_poll_fd", (c_int64, c_int64, c_int64), c_int64
 )
+pcc_waiting_poll_fd = extern("pcc_waiting_poll_fd", (c_int64, c_int64, c_int64), c_int64)
+pcc_waiting_poll_readable_pair = extern(
+    "pcc_waiting_poll_readable_pair", (c_int64, c_int64, c_int64), c_int64
+)
 pcc_platform_poll_readable_pair = extern(
     "pcc_platform_poll_readable_pair", (c_int64, c_int64, c_int64), c_int64
 )
@@ -310,7 +314,7 @@ def _send_all_raw(fd: int, data, length: int) -> int:
             if count == -4:
                 continue
             if count == -11 or count == -35:
-                if pcc_platform_poll_fd(fd, 4, -1) < 0:
+                if pcc_waiting_poll_fd(fd, 4, -1) < 0:
                     return -1
                 continue
             return -1
@@ -969,7 +973,7 @@ def py_asyncio_fd_relay(fd1_in_object, fd1_out_object, fd2_in_object, fd2_out_ob
             poll1 = -1
         if active2 == 0:
             poll2 = -1
-        ready: int = pcc_platform_poll_readable_pair(poll1, poll2, -1)
+        ready: int = pcc_waiting_poll_readable_pair(poll1, poll2, -1)
         if ready < 0:
             if ready == -4:
                 continue

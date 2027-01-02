@@ -95,7 +95,7 @@ py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
 py_bytes_len = extern("py_bytes_len", (c_ptr,), c_int64)
 py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
 arc4random_buf = extern("arc4random_buf", (c_ptr, c_size_t), c_void)
-write_sys = extern("pcc_platform_write", (c_int64, c_ptr, c_int64), c_int64)
+write_sys = extern("pcc_waiting_write", (c_int64, c_ptr, c_int64), c_int64)
 pcc_platform_access = extern(
     "pcc_platform_access", (c_ptr, c_int64), c_int64
 )

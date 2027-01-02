@@ -1,12 +1,12 @@
 """The address that the runtime kept for a thread-local variable is the asking thread's own.
 
 On macOS the resolver of a thread-local variable costs a call. A lookup keeps
-its answer in an ordinary word while ``pcc_counts_alone`` is 1, and the next
+its answer in an ordinary word while ``pcc_sole_thread`` is 1, and the next
 one takes the address from there. The word is shared, and each thread has a
 variable of its own, so an address of another thread there would be wrong.
 
 It cannot be. The word says 1 only while nobody has said that another thread
-may come (``counts_word.py``), a thread says so before it starts another, and
+may come (``darwin_threads.py``), a thread says so before it starts another, and
 it is then not inside a lookup. ``finds_its_own``: in every run, the answer of
 a lookup is the address of the thread that asks, whether it is kept or not.
 ``writes_after_seeing``: a lookup keeps an address only when its last read of
@@ -21,8 +21,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from pcc.proof.collector_refinement import look
-from pcc.proof.counts_word_source import nobody_else_writes, off_before_a_thread, published
-from pcc.proof.darwin_threads_source import main_says_one_before_all, runtime_start_says_more_first
+from pcc.proof.darwin_threads_source import (
+    main_says_one_before_all, nobody_else_says_one, runtime_announces_foreign_code, runtime_start_says_more_first,
+)
 from pcc.proof.lone_tls_source import answer, writes, written
 from pcc.proof.orders import at_nat, not_both, off_nat
 from pcc.proof.prelude import And, Both, Eq, Inl, Inr, Refl, sym, trans
@@ -41,7 +42,7 @@ class State(Process):
     one: Bool
     """Nobody has said that another thread may come."""
     word: Bool
-    """``pcc_counts_alone`` is 1."""
+    """``pcc_sole_thread`` is 1."""
     saw: Fn[Nat, Bool]
     """The thread is inside a lookup, and its last read of the word was 1."""
     known: Nat
@@ -76,11 +77,8 @@ class Done(Move):
 
 
 @dataclass(frozen=True)
-class Publish(Move):
-    """A setting has its value, and the word follows."""
-    counted: Bool
-    quiet: Bool
-    unchecked: Bool
+class Say(Move):
+    """Main says that the process has one thread, if nobody has said otherwise."""
 
 
 @dataclass(frozen=True)
@@ -102,7 +100,7 @@ def Allowed(s: Process, m: Move) -> Type:
             return Eq[s.saw(t), True]
         case Done(_):
             return Eq[True, True]
-        case Publish(_, _, _):
+        case Say():
             return Eq[True, True]
         case Leave(t):
             return And[Eq[t < s.threads, True], Eq[s.saw(t), False]]
@@ -118,8 +116,8 @@ def after(s: Process, m: Move) -> Process:
             return State(s.threads, s.one, s.word, s.saw, written(own(t)))
         case Done(t):
             return State(s.threads, s.one, s.word, setting(s.saw, t, False), s.known)
-        case Publish(counted, quiet, unchecked):
-            return State(s.threads, s.one, published(s.one, counted, quiet, unchecked), s.saw, s.known)
+        case Say():
+            return State(s.threads, s.one, s.one, s.saw, s.known)
         case Leave(_):
             return State(s.threads, False, False, s.saw, s.known)
         case Start():
@@ -189,18 +187,10 @@ def after_done(s: Process, t: Nat, good: Good[s]) -> Good[after(s, Done(t))]:
             return Kept(single, means, lambda u: lambda saw: here(u)(still_saw(s, t, u, saw)), first)
 
 
-def published_means(one: Bool, counted: Bool, quiet: Bool, unchecked: Bool, yes: Eq[published(one, counted, quiet, unchecked), True]) -> Eq[one, True]:
-    match one:
-        case True:
-            return Refl()
-        case False:
-            return not_both(False, yes, Refl())
-
-
-def after_publish(s: Process, counted: Bool, quiet: Bool, unchecked: Bool, good: Good[s]) -> Good[after(s, Publish(counted, quiet, unchecked))]:
+def after_say(s: Process, good: Good[s]) -> Good[after(s, Say())]:
     match good:
         case Kept(single, _, here, first):
-            return Kept(single, lambda yes: published_means(s.one, counted, quiet, unchecked, yes), here, first)
+            return Kept(single, lambda yes: yes, here, first)
 
 
 def nobody_saw[A: Type](s: Process, t: Nat, u: Nat, inside: Eq[t < s.threads, True], out: Eq[s.saw(t), False], good: Good[s], saw: Eq[
@@ -246,8 +236,8 @@ def step(s: Process, m: Move, allowed: Allowed(s, m), good: Good[s]) -> Good[aft
             return after_keep(s, t, saw, good)
         case (Done(t), _):
             return after_done(s, t, good)
-        case (Publish(counted, quiet, unchecked), _):
-            return after_publish(s, counted, quiet, unchecked, good)
+        case (Say(), _):
+            return after_say(s, good)
         case (Leave(t), Both(inside, out)):
             return after_leave(s, t, inside, out, good)
         case (Start(), more):
@@ -333,7 +323,7 @@ def writes_after_seeing(word: Bool, again: Bool, known: Nat, does: Eq[writes(wor
 
 
 def as_modelled() -> And[
-    And[Eq[off_before_a_thread(), True], Eq[nobody_else_writes(), True]],
+    And[Eq[runtime_announces_foreign_code(), True], Eq[nobody_else_says_one(), True]],
     And[Eq[main_says_one_before_all(), True], Eq[runtime_start_says_more_first(), True]],
 ]:
     """The words are written where the moves say."""

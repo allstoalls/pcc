@@ -616,7 +616,7 @@ def pcc_gc_release_nonterminal_tail(slots, count: i64) -> i64:
         return count
     if load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) != 0:
         return count
-    if load_i32(global_addr("pcc_sole_thread"), 0) == 1:
+    if load_i32(global_addr("pcc_one_runs"), 0) != 0:
         return _release_nonterminal_alone(slots, count)
     # A mode-lease reservation only fences a collector switch. Once an
     # object exists the collector is fixed (pcc_gc_set_backend refuses every

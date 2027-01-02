@@ -143,6 +143,7 @@ def pthread_create(output: c_ptr, attrs: c_ptr, function: c_ptr, argument: c_ptr
         store_ptr(global_addr("pcc_linux_first_thread"), 0, pthread_self())
     # Before a second thread can exist (freestanding_process_threads.py).
     store_i32(global_addr("pcc_counts_alone"), 0, 0)
+    store_i32(global_addr("pcc_one_runs"), 0, 0)
     store_i32(global_addr("pcc_sole_thread"), 0, -1)
     tid: i64 = clone_start(ptr_add(stack, stack_size), tls,
                            function_addr("pcc_linux_thread_entry"), record, record)

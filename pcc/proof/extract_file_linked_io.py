@@ -36,7 +36,7 @@ PINS={'runtime/py/py_file.py': {'_file_io_owner': '1f03d2b18a1344fb1b1c950db6b3e
  'runtime/py/freestanding_runtime_high_substrate.py': {'pcc_py_gc_minor_graph_lock': 'e9ad513627885e7b5f052cf08e4fb24c3c264d3b5281f4d7ae196175dec00fc8',
                                                        'pcc_py_gc_minor_graph_unlock': '7982b49cd6b55ca67fe077ab5613f84103673fc73dc798a7f68ae028c5035f16'},
  'runtime/py/py_virtual_thread_runtime.py': {'py_virtual_thread_current_identity': 'e3fcbbce056f9fadf7ce56252afae48099ad49d6b21c64765a740f32d2b5860b'},
- 'runtime/py/freestanding_thread_kernel_pthread.py': {'pcc_current_thread_id': '2136dd63f2d27dbc19594ccc4c93c0b9fb5c9707c54ff6f82f5879fca0c39078'},
+ 'runtime/py/freestanding_thread_kernel_pthread.py': {'pcc_current_thread_id': '07b377318d93585a112fd32e5710cea322c9554ec70c1d93ac910590f5593a2c'},
  'stdlib/_io.py': {'_recode_text': '4ed2a384d026e08eff09d2a3dc7b4276adc75898eaac2b45c4b01b7872a2d9ae',
                    '_open_text': '8327814b01162ea6e7f440782875f3a60231bc96a1d2863dc69afdb139361c8a',
                    'TextIOWrapper.__init__': '6f517e5434f0557cf8c4f9586e720e212923900a879ce1a14322246c7a71f1fe',

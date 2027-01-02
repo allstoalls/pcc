@@ -697,7 +697,7 @@ _POLL_NEED_RE = re.compile(r"^\s*%(?P<need>[\w.$-]+) = icmp ne i32 %(?P<flag>[\w
 _POLL_BRANCH_RE = re.compile(
     r"^\s*br i1 %(?P<need>[\w.$-]+), label %(?P<slow>[\w.$-]+), label %(?P<cont>[\w.$-]+)\s*$"
 )
-_POLL_CALL_RE = re.compile(r"^\s*call void \(\) @pcc_thread_safepoint(?:_gate)?\(\)\s*$")
+_POLL_CALL_RE = re.compile(r"^\s*call void \(\) @pcc_thread_safepoint(?:_gate|_turn)?\(\)\s*$")
 _LABEL_REF_RE = re.compile(r"\blabel %([\w.$-]+)")
 _PHI_PRED_RE = re.compile(r",\s*%([\w.$-]+)\s*\]")
 

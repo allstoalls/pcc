@@ -16,7 +16,7 @@ static int64_t ready, leave;
 struct Worker { PyObject **source; int64_t token; };
 
 static void wait_for(int64_t *word, int64_t desired) {
-    while (__atomic_load_n(word, __ATOMIC_ACQUIRE) < desired) pcc_thread_safepoint();
+    while (__atomic_load_n(word, __ATOMIC_ACQUIRE) < desired) pcc_thread_safepoint_turn();
 }
 static void *acquire_then_exit(void *argument) {
     struct Worker *worker = (struct Worker *)argument;

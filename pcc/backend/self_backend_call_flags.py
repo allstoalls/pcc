@@ -134,6 +134,7 @@ def classify_call_flags(
     if (
         callee == "pcc_thread_safepoint"
         or callee == "pcc_thread_safepoint_gate"
+        or callee == "pcc_thread_safepoint_turn"
         or callee == "pcc_gc_safepoint"
     ):
         return flags | CALL_FLAG_LOOP_SAFEPOINT

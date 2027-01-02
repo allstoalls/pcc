@@ -106,7 +106,7 @@ int main(void) {
     Shared shared = {0};
     void *thread = 0;
     if (pcc_thread_start(&thread, (void *)worker, &shared) != 0) return 3;
-    while (!__atomic_load_n(&shared.ready, __ATOMIC_ACQUIRE)) pcc_thread_safepoint();
+    while (!__atomic_load_n(&shared.ready, __ATOMIC_ACQUIRE)) pcc_thread_safepoint_turn();
     if (shared.owner_thread == pcc_current_thread_id()) return 4;
     if (pcc_stop_the_world() != 0) return 5;
     Visit first = {&shared, 0, 0, 0, 0};

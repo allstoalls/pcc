@@ -37,7 +37,7 @@ static int writes(void) {
 static void *peer(void *unused) {
     (void)unused;
     __atomic_store_n(&ready,1,__ATOMIC_RELEASE);
-    while(!__atomic_load_n(&go,__ATOMIC_ACQUIRE))pcc_thread_safepoint();
+    while(!__atomic_load_n(&go,__ATOMIC_ACQUIRE))pcc_thread_safepoint_turn();
     return (void*)(intptr_t)writes();
 }
 int main(void) {
@@ -46,7 +46,7 @@ int main(void) {
     if(!obj||count(obj)!=1)return 10;
     void *thread=0,*result=0;
     if(pcc_thread_start(&thread,peer,0)||!thread)return 11;
-    while(!__atomic_load_n(&ready,__ATOMIC_ACQUIRE))pcc_thread_safepoint();
+    while(!__atomic_load_n(&ready,__ATOMIC_ACQUIRE))pcc_thread_safepoint_turn();
     __atomic_store_n(&go,1,__ATOMIC_RELEASE);
     int err=writes();
     if(pcc_thread_join(thread,&result)||result||err)return 12+err+(intptr_t)result;

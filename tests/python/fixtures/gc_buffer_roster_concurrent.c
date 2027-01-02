@@ -24,7 +24,7 @@ static void set(int *p){__atomic_store_n(p,1,__ATOMIC_RELEASE);}
 static int64_t count(PyObject *view){return __atomic_load_n((int64_t*)((char*)view+72),__ATOMIC_ACQUIRE);}
 static int wait(int *p){
     int64_t deadline=pcc_runtime_monotonic_us()+3000000;
-    while(!flag(p)&&pcc_runtime_monotonic_us()<deadline)pcc_thread_safepoint();
+    while(!flag(p)&&pcc_runtime_monotonic_us()<deadline)pcc_thread_safepoint_turn();
     return flag(p);
 }
 static void *worker(void *arg){
@@ -36,7 +36,7 @@ static void *worker(void *arg){
         }
         ++w->acquisitions;
         set(&w->ready);
-        while(!flag(&w->go)&&!flag(&w->stop))pcc_thread_safepoint();
+        while(!flag(&w->go)&&!flag(&w->stop))pcc_thread_safepoint_turn();
         pcc_thread_safepoint();
         PyBuffer_Release(&b);
         if(b.obj||b.internal){set(&w->failed);return NULL;}

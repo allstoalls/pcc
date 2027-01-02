@@ -99,7 +99,7 @@ RAW_GLOBAL_IMPORTS = {
     "pcc_gc_pins_inert",
     "pcc_gc_refcount_atomic",
     "pcc_gc_refcount_provenance_probe",
-    "pcc_sole_thread",
+    "pcc_one_runs",
     # The immortal empty tuple, like the singletons below, is never traced.
     "pcc_empty_tuple_storage",
     "py_ellipsis_storage",
@@ -174,7 +174,7 @@ def test_root_operations_object_has_exact_raw_closure(tmp_path: Path, emitter: s
     # still rejects every unlisted dependency.
     control_globals = {
         "pcc_diagnostics_runtime_log_fast_state",
-        "pcc_sole_thread",
+        "pcc_one_runs",
     }
     assert RAW_GLOBAL_IMPORTS - control_globals <= FREESTANDING_GC_RUNTIME_GLOBALS
     undefined_result = subprocess.run(

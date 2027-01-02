@@ -49,6 +49,15 @@ HELPERS = (
     "_suspend_permitted", "_in_blocking_region", "_state_parked", "_state_set_parked", "_thread_record_mark", "pcc_thread_is_running",
     "_tls_i64", "_tls_store_i64", "_world_i64", "_world_store_i64",
 )
+#: A thread that runs alone among several (pcc/proof/one_runs.py) is asked with
+#: the request word to let others run. No theorem here says anything about a
+#: request while the world runs, and these functions leave it alone otherwise.
+ALONE = ("_one_runs_begin", "_one_runs_ask", "_one_runs_other", "_one_runs_turn")
+RUNS = "load_i32(global_addr('pcc_thread_world_stop_py'), 0)"
+#: The reason to wait of a thread that finds another one alone, beside those below.
+OTHER = "_one_runs_other() != 0"
+ALSO = f"while ... or {OTHER}: a thread waits also while another one runs alone"
+
 LOADS = ("load_i32", "_world_i64", "_tls_i64", "atomic_load_i32")
 STORES = {"_world_store_i64": 1, "_tls_store_i64": 1, "atomic_store_i32": 2}
 
@@ -94,6 +103,13 @@ LEFT_OUT = (
     _signal_stop_owner_when_ready(ready)""",
     "_thread_records_keep_own()",
     "_world_store_i64(global_addr('pcc_registration_waiter_count_py'), 0)",
+    "_world_store_i64(global_addr('pcc_one_runs_waiters_py'), 0)",
+    "_one_runs_waiter(1)",
+    "_one_runs_waiter(-1)",
+    "_one_runs_begin()",
+    "_one_runs_end()",
+    "_one_runs_ask()",
+    ALSO,
 )
 
 
@@ -130,6 +146,7 @@ class Section:
     def __init__(self, seen, last=None):
         self.seen = seen  # the statements left out so far
         self.last = last  # what follows the last statement, for a part of a section
+        self.waits = False  # whether the test read now is that of a loop that waits
 
     def store(self, record, field, value, rest):
         fields = ", ".join(value if name == field else f"{record}.{name}" for name in FIELDS[record])
@@ -159,7 +176,10 @@ class Section:
             if len(waits) != 1 or first.orelse:
                 raise Unsupported(first, "a loop that does not wait once")
             body = Section(self.seen, "Waits(w, o)").block(first.body[:waits[0]], names)
-            return self.guarded(first.test, names, lambda c: f"({body} if {c} else {self.block(rest, names)})")
+            self.waits = True
+            text, below = self.test(first.test, names)
+            self.waits = False
+            return self.reached(text, below, lambda c: f"({body} if {c} else {self.block(rest, names)})")
         if isinstance(first, ast.Expr) and isinstance(first.value, ast.Call):
             call = first.value
             if called(call, *STORES):
@@ -244,11 +264,18 @@ class Section:
 
     def guarded(self, node, names, then):
         """A statement that begins with a test, whose subtractions must not go below zero."""
-        text, below = self.test(node, names)
+        return self.reached(*self.test(node, names), then)
+
+    def reached(self, text, below, then):
         return f"(Below() if {below} else {then(text)})" if below else then(text)
 
     def test(self, node, names):
         """The test, and when a subtraction in it is reached that goes below zero."""
+        if isinstance(node, ast.BoolOp) and ast.unparse(node.values[-1]) == OTHER:
+            if not isinstance(node.op, ast.Or) or len(node.values) != 2 or not self.waits:
+                raise Unsupported(node, "this use of _one_runs_other")
+            self.seen.add(ALSO)
+            return self.test(node.values[0], names)
         if isinstance(node, ast.BoolOp):
             word = "and" if isinstance(node.op, ast.And) else "or"
             parts, belows = zip(*(self.test(value, names) for value in node.values))
@@ -319,6 +346,28 @@ def adds_nothing(node):
     return called(node, "atomic_rmw_i64") and ast.unparse(node.args[0]) == "'add'" and ast.unparse(node.args[3]) == "0"
 
 
+def leaves_a_stop_alone(function):
+    """Whether the function changes no word but the request, and a request only where it found that the world runs."""
+    writes = [node for node in ast.walk(function) if isinstance(node, ast.Call) and "store" in ast.unparse(node.func)
+              and node.args and symbol(node.args[0]) in {**WORDS, **OWN}]
+    if len(writes) != 1 or symbol(writes[0].args[0]) != "pcc_thread_stop_requested":
+        return False
+    for block in (getattr(node, "body", None) for node in ast.walk(function)):
+        for index, line in enumerate(block if isinstance(block, list) else ()):
+            if isinstance(line, ast.Expr) and line.value is writes[0]:
+                # The test around the store, or one before it that returns.
+                asked = [node.test for node in ast.walk(function) if isinstance(node, ast.If) and node.body is block]
+                if asked:
+                    return f"{RUNS} == 0" in parts(asked[0], ast.And)
+                return any(isinstance(item, ast.If) and isinstance(item.body[-1], ast.Return) and f"{RUNS} != 0" in parts(item.test, ast.Or)
+                           for item in block[:index])
+    return False
+
+
+def parts(test, kind):
+    return [ast.unparse(part) for part in (test.values if isinstance(test, ast.BoolOp) and isinstance(test.op, kind) else [test])]
+
+
 def writers(root):
     """The functions of the runtime that change a word of the protocol."""
     found = set()
@@ -368,7 +417,10 @@ from pcc.proof.world_words import Below, Fails, Leaves, Own, Private, Refused, S
 def translate(root=RUNTIME):
     with open(os.path.join(root, SOURCE), encoding="utf-8") as handle:
         functions = {item.name: item for item in ast.parse(handle.read(), SOURCE).body if isinstance(item, ast.FunctionDef)}
-    listed = {name for name, _ in SECTIONS}
+    listed = {name for name, _ in SECTIONS} | set(ALONE)
+    for name in ALONE:
+        if not leaves_a_stop_alone(functions[name]):
+            raise Unsupported(functions[name], f"{name} changes a request of a stopped world")
     if writers(root) != listed:
         raise Unsupported(None, f"these functions change the protocol's words: {sorted(writers(root) ^ listed)}")
     seen, lines = set(), []

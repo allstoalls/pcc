@@ -98,7 +98,7 @@ int main(void) {
         if (pcc_thread_start(&threads[i], worker, NULL) != 0) return 11;
     while (__atomic_load_n(&ready, __ATOMIC_ACQUIRE) < 4
             || __atomic_load_n(&iterations, __ATOMIC_ACQUIRE) < 16)
-        pcc_thread_safepoint();
+        pcc_thread_safepoint_turn();
     for (int i = 0; i < 20; i++)
         if (!snapshot(after) || !consistent(after)) return 12;
     __atomic_store_n(&done, 1, __ATOMIC_RELEASE);

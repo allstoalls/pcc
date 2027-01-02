@@ -18,7 +18,7 @@ static void *helper_handle;
 static void *mutator(void *unused) {
     __atomic_store_n(&helper_ready, 1, __ATOMIC_RELEASE);
     while (!__atomic_load_n(&helper_done, __ATOMIC_ACQUIRE))
-        pcc_thread_safepoint();
+        pcc_thread_safepoint_turn();
     return NULL;
 }
 
@@ -66,7 +66,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (pcc_thread_start(&helper_handle, mutator, NULL) != 0) return 2;
-    while (!__atomic_load_n(&helper_ready, __ATOMIC_ACQUIRE)) pcc_thread_safepoint();
+    while (!__atomic_load_n(&helper_ready, __ATOMIC_ACQUIRE)) pcc_thread_safepoint_turn();
     if (disabled) {
         if (pcc_gc_cycle_full_set_concurrent(0) != 1) return 3;
     } else if (atexit(after_shutdown) != 0) return 4;
@@ -78,7 +78,7 @@ int main(int argc, char **argv) {
         end_mutator();
         puts("explicitly disabled");
     } else {
-        while (!pcc_gc_cycle_full_counter(4)) pcc_thread_safepoint();
+        while (!pcc_gc_cycle_full_counter(4)) pcc_thread_safepoint_turn();
         if (atexit(before_shutdown) != 0) return 7;
         if (argc == 2 && strcmp(argv[1], "exit") == 0) exit(19);
     }

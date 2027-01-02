@@ -23,11 +23,11 @@ static int stage,answer;
 static PyObject *target;
 static void *mutator(void *unused) {
     (void)unused;
-    while(__atomic_load_n(&stage,__ATOMIC_ACQUIRE)<1)pcc_thread_safepoint();
+    while(__atomic_load_n(&stage,__ATOMIC_ACQUIRE)<1)pcc_thread_safepoint_turn();
     py_gc_untrack(target);
     if(py_gc_is_tracked(target))answer=1;
     __atomic_store_n(&stage,2,__ATOMIC_RELEASE);
-    while(__atomic_load_n(&stage,__ATOMIC_ACQUIRE)<3)pcc_thread_safepoint();
+    while(__atomic_load_n(&stage,__ATOMIC_ACQUIRE)<3)pcc_thread_safepoint_turn();
     py_gc_track(target);
     if(!py_gc_is_tracked(target))answer=2;
     __atomic_store_n(&stage,4,__ATOMIC_RELEASE);

@@ -292,16 +292,15 @@ extern void pcc_list_lock(PyObject *list);
 extern void pcc_list_unlock(PyObject *list);
 extern int64_t pcc_thread_no_park_depth(void);
 extern int64_t pcc_thread_graph_lock_depth(void);
-extern int32_t pcc_sole_thread;
+extern int32_t pcc_one_runs;
 
 int main(int argc, char **argv) {
     if (argc != 2) return 1;
     /* Check the real entry separately. Each control starts a fresh process
        and sets the word before creating the list or starting any thread. */
-    int32_t initial = pcc_sole_thread;
-    if (argv[1][0] == 'm') pcc_sole_thread = -1;
-    else if (argv[1][0] == 'a') pcc_sole_thread = 1;
-    else if (argv[1][0] == 'u') pcc_sole_thread = 0;
+    int32_t initial = pcc_one_runs;
+    if (argv[1][0] == 'm') pcc_one_runs = 0;
+    else if (argv[1][0] == 'a') pcc_one_runs = 1;
     else if (argv[1][0] != 's') return 2;
     PyObject *list = py_list_new(0);
     if (!list) return 3;
@@ -311,7 +310,7 @@ int main(int argc, char **argv) {
     pcc_list_unlock(list);
     if (pcc_thread_no_park_depth() != 0 || pcc_thread_graph_lock_depth() != 0) return 4;
     py_decref(list);
-    printf("%d %d %lld %lld\n", (int)initial, (int)pcc_sole_thread, (long long)held, (long long)depth);
+    printf("%d %d %lld %lld\n", (int)initial, (int)pcc_one_runs, (long long)held, (long long)depth);
     return 0;
 }
 """
@@ -324,9 +323,9 @@ def test_list_lock_is_the_container_lock_without_the_probe(tmp_path, pcc_runtime
     binary = tmp_path / "list_lock_mode"
     compile_owned_c_with_runtime(source, binary, runtime_archive=Path(pcc_runtime_archive))
     # Only the owned Linux entry certifies that a second thread has never
-    # existed. Unknown (0) must retain the lock, just like multiple (-1).
+    # existed. Unknown must retain the lock, just like several that run.
     initial = 1 if sys.platform.startswith("linux") else 0
-    for state, word in (("startup", initial), ("unknown", 0), ("alone", 1), ("more", -1)):
+    for state, word in (("startup", initial), ("alone", 1), ("more", 0)):
         for probe in ("0", "1"):
             # The provenance probe takes the graph lock even with one thread.
             held = 0 if word == 1 and probe == "0" else 1

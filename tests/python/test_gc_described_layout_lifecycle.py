@@ -138,7 +138,7 @@ static void *mutate(void *arg) {
     Shared *s=(Shared *)arg;
     if(pcc_current_thread_id()<=0)return (void*)1;
     __atomic_store_n(&ready,1,__ATOMIC_RELEASE);
-    while(!__atomic_load_n(&go,__ATOMIC_ACQUIRE))pcc_thread_safepoint();
+    while(!__atomic_load_n(&go,__ATOMIC_ACQUIRE))pcc_thread_safepoint_turn();
     for(int i=0;i<500;i++){
         pcc_gc_store_field_ptr(s->owner,slot(s->owner,40),s->child);
         pcc_gc_store_field_ptr(s->owner,slot(s->owner,40),0);
@@ -213,7 +213,7 @@ int main(void) {
     a=roots[0];b=roots[1];Shared shared;shared.owner=a;shared.child=b;
     void *thread=0,*status=0;
     if(pcc_thread_start(&thread,mutate,&shared)!=0)return 24;
-    while(!__atomic_load_n(&ready,__ATOMIC_ACQUIRE))pcc_thread_safepoint();
+    while(!__atomic_load_n(&ready,__ATOMIC_ACQUIRE))pcc_thread_safepoint_turn();
     __atomic_store_n(&go,1,__ATOMIC_RELEASE);
     for(int i=0;i<500;i++){
         pcc_gc_store_field_ptr(a,slot(a,40),b);
@@ -345,7 +345,7 @@ static void *worker(void *arg){
     if(pcc_current_thread_id()<=0)return (void*)1;
     void *h=pcc_gc_scheduler_root_register_handle(&owner);if(!h)return (void*)2;
     __atomic_store_n(&ready,1,__ATOMIC_RELEASE);
-    while(!__atomic_load_n(&go,__ATOMIC_ACQUIRE))pcc_thread_safepoint();
+    while(!__atomic_load_n(&go,__ATOMIC_ACQUIRE))pcc_thread_safepoint_turn();
     for(int i=0;i<100;i++){
         if(!pcc_gc_described_alloc_into_root(&owner,mixed,sizeof(mixed),1000))return (void*)3;
         if(!live_raw(owner)||count(owner)!=1||!py_gc_is_tracked(owner)||*slot(owner,24040))return (void*)4;
@@ -407,7 +407,7 @@ int main(void){
     if(!pcc_gc_described_alloc_into_root(roots,scalar,sizeof(scalar),8))return 27;
     small=roots[0];void *thread=0,*status=0;
     if(pcc_thread_start(&thread,worker,small)!=0)return 28;
-    while(!__atomic_load_n(&ready,__ATOMIC_ACQUIRE))pcc_thread_safepoint();
+    while(!__atomic_load_n(&ready,__ATOMIC_ACQUIRE))pcc_thread_safepoint_turn();
     __atomic_store_n(&go,1,__ATOMIC_RELEASE);
     for(int i=0;i<100&&!__atomic_load_n(&finished,__ATOMIC_ACQUIRE);i++){py_gc_collect();pcc_thread_safepoint();}
     if(pcc_thread_join(thread,&status)!=0||status||count(small)!=1||pcc_py_gc_managed_pointer_count!=keys)return 29;

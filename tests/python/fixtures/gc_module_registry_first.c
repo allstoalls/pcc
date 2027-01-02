@@ -20,7 +20,7 @@ static void *worker(void *arg) {
         __atomic_fetch_add(&arrived[n],1,__ATOMIC_ACQ_REL);
         int64_t end=pcc_runtime_monotonic_us()+5000000;
         while(__atomic_load_n(&arrived[n],__ATOMIC_ACQUIRE)<WORKERS &&
-                pcc_runtime_monotonic_us()<end)pcc_thread_safepoint();
+                pcc_runtime_monotonic_us()<end)pcc_thread_safepoint_turn();
         if(__atomic_load_n(&arrived[n],__ATOMIC_ACQUIRE)<WORKERS){j->failed=1;return NULL;}
         PyObject *ns=py_module_attrs_dict(names[n],1);
         got[j->id][n]=(uintptr_t)ns;

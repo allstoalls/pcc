@@ -124,4 +124,6 @@ def test_capi_unicode_bytes_raw_accessors_pin_without_polluting_internal_utf8():
     strict_unicode = (
         RUNTIME_DIR / "py" / "py_capi_unicode_runtime.py"
     ).read_text(encoding="utf-8")
-    assert strict_unicode.count("return pcc_capi_str_utf8_pinned(obj)") == 2
+    # Both accessors take the bytes from the one helper that pins them.
+    assert strict_unicode.count("pcc_capi_str_utf8_pinned(text)") == 1
+    assert strict_unicode.count(" _utf8(obj)\n") == 2

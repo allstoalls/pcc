@@ -103,6 +103,11 @@ def published_names(path):
     return names
 
 
+def runs_alone(value):
+    """The store that says whether only one thread runs (extract_one_runs.py)."""
+    return f"store_i32(global_addr('pcc_one_runs'), 0, {value})"
+
+
 def translate(root=RUNTIME, published=PUBLISHED):
     trees = {}
     for name in sorted(os.listdir(root)):
@@ -132,7 +137,7 @@ def translate(root=RUNTIME, published=PUBLISHED):
     # word to 1 after a thread has started. A program on macOS says it in
     # another way (extract_darwin_threads.py): its entry writes 1 over 0
     # alone, and here the word is never 0.
-    entered = f"if load_i32(global_addr('{WORD}'), 0) == 0:\n    {says(1)}\n    publish_counts_alone()"
+    entered = f"if load_i32(global_addr('{WORD}'), 0) == 0:\n    {says(1)}\n    {runs_alone(1)}\n    publish_counts_alone()"
     owner = [plain(item) for item in without_text(trees[OWNER].body)] if OWNER in trees else []
     # A wasm64 program has one thread by design, and its start says so before
     # anything else runs.
@@ -141,7 +146,7 @@ def translate(root=RUNTIME, published=PUBLISHED):
         ENTRY[0]: [says(1)],
         START[0]: [says(-1)],
         OWNER: [f"define_global_i32('{WORD}', 0)", says(-1)],
-        ALONE[0]: [READS, READS, says(1)],
+        ALONE[0]: [READS, says(1)],
         ENGINE[0]: [says(1)],
     }
     others = (

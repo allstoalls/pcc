@@ -11,6 +11,7 @@ extern PyObject *py_instance_new(PyClassObject *);
 extern int64_t pcc_thread_start(void **,void *(*)(void *),void *);
 extern int64_t pcc_thread_join(void *,void **);
 extern void pcc_thread_safepoint(void);
+extern void pcc_thread_safepoint_turn(void);
 extern int32_t pcc_gc_counts_alone(void);
 extern int32_t pcc_gc_list_container_mode;
 extern int32_t pcc_gc_refcount_atomic;
@@ -32,7 +33,7 @@ static int writes(int offset) {
 static void *peer(void *unused) {
     (void)unused;
     __atomic_store_n(&ready,1,__ATOMIC_RELEASE);
-    while(!__atomic_load_n(&go,__ATOMIC_ACQUIRE))pcc_thread_safepoint();
+    while(!__atomic_load_n(&go,__ATOMIC_ACQUIRE))pcc_thread_safepoint_turn();
     return (void*)(intptr_t)writes(1);
 }
 int main(void) {
@@ -49,7 +50,7 @@ int main(void) {
     if(refs(a)!=4||refs(b)!=2)return 12;
     void *thread=NULL,*result=NULL;
     if(pcc_thread_start(&thread,peer,NULL))return 13;
-    while(!__atomic_load_n(&ready,__ATOMIC_ACQUIRE))pcc_thread_safepoint();
+    while(!__atomic_load_n(&ready,__ATOMIC_ACQUIRE))pcc_thread_safepoint_turn();
     __atomic_store_n(&go,1,__ATOMIC_RELEASE);
     int err=writes(0);
     if(pcc_thread_join(thread,&result)||err||result)return 14;

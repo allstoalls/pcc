@@ -12,7 +12,14 @@ from pcc.proof.session import CheckError, Session
 RUNTIME = Path(extract_lone_transaction.RUNTIME)
 PROOF = Path(lone_transaction_source.__file__).parent
 SOURCE = extract_lone_transaction.SOURCE
-GATE = '    if load_i32(global_addr("pcc_sole_thread"), 0) == 1:\n        return\n'
+
+
+def gate(sign):
+    return (
+        '    if load_i32(global_addr("pcc_one_runs"), 0) != 0:\n'
+        f'        holds: int = load_i32(global_addr("pcc_one_runs_holds"), 0) {sign} 1\n'
+        '        store_i32(global_addr("pcc_one_runs_holds"), 0, holds)\n        return\n'
+    )
 
 
 def runtime_with(folder, function, old, new):
@@ -83,13 +90,20 @@ def test_the_proof_checks_with_the_translation():
 
 @pytest.mark.parametrize("function", ["pcc_container_lock", "pcc_container_unlock", "pcc_container_lock_pair", "pcc_container_unlock_pair"])
 def test_a_lock_that_asks_otherwise_than_its_unlock_does_not_check(tmp_path, function):
-    source = extract_lone_transaction.translate(runtime_with(tmp_path, function, GATE, ""))
+    source = extract_lone_transaction.translate(runtime_with(tmp_path, function, gate("-" if "unlock" in function else "+"), ""))
     with pytest.raises(CheckError):
         checked_with(source)
 
 
+@pytest.mark.parametrize("function", ["pcc_container_lock", "pcc_container_unlock", "pcc_container_lock_pair", "pcc_container_unlock_pair"])
+def test_a_lock_that_is_not_counted_is_refused(tmp_path, function):
+    sign = "-" if "unlock" in function else "+"
+    with pytest.raises(extract_lone_transaction.Unsupported):
+        extract_lone_transaction.translate(runtime_with(tmp_path, function, f' {sign} 1\n        store_i32(', '\n        store_i32('))
+
+
 def test_a_lock_word_in_another_function_is_refused(tmp_path):
-    folder = runtime_with(tmp_path, "pcc_thread_no_park_exit", GATE.replace(GATE, "    state = state - 1\n"),
+    folder = runtime_with(tmp_path, "pcc_thread_no_park_exit", "    state = state - 1\n",
                           "    state = state - 1\n    store_i32(_container_stripe_word(0), 0, 0)\n")
     with pytest.raises(extract_lone_transaction.Unsupported):
         extract_lone_transaction.translate(folder)

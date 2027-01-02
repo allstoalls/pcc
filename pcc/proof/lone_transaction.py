@@ -1,9 +1,11 @@
-"""With one thread a transaction on a container needs no lock.
+"""While one thread runs a transaction on a container needs no lock.
 
 ``pcc_container_lock`` keeps the other threads out of a list, a dict, a set or
 the fields of an object while one of them reads or changes it. While
-``pcc_sole_thread`` says that the process has one thread it leaves the lock
-alone, and ``pcc_container_unlock`` asks the word again.
+``pcc_one_runs`` says that one thread runs it leaves the lock alone, and
+``pcc_container_unlock`` asks the word again. ``one_runs.py`` says that the word
+is then the one of a process that has one thread, and that it changes back only
+outside of a transaction; each time that it is 1 is a run of the model here.
 
 The transaction is the plain operation of ``sole_thread.py``: a thread asks the
 word, loads, and stores last. It starts no thread and runs no foreign code

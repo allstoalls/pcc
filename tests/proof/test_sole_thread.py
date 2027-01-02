@@ -54,8 +54,8 @@ def test_the_theorems_say_that_no_update_is_lost():
 
 
 @pytest.mark.parametrize("name, old, new, fact", [
-    ("freestanding_c_linux_start.py", 'store_i32(global_addr("pcc_sole_thread"), 0, 1)\n    argc: i64 = load_i64(initial_stack, 0)\n',
-     'argc: i64 = load_i64(initial_stack, 0)\n    store_i32(global_addr("pcc_sole_thread"), 0, 1)\n', "entry_says_one_before_all"),
+    ("freestanding_c_linux_start.py", 'store_i32(global_addr("pcc_sole_thread"), 0, 1)\n    store_i32(global_addr("pcc_one_runs"), 0, 1)\n    argc: i64 = load_i64(initial_stack, 0)\n',
+     'argc: i64 = load_i64(initial_stack, 0)\n    store_i32(global_addr("pcc_sole_thread"), 0, 1)\n    store_i32(global_addr("pcc_one_runs"), 0, 1)\n', "entry_says_one_before_all"),
     ("freestanding_linux_threads.py", '    store_i32(global_addr("pcc_sole_thread"), 0, -1)\n', "", "start_says_more_first"),
     ("freestanding_linux_static_loader.py", '_same(name, cstr("libpthread.so.0"))', '_same(name, cstr("libpthread.so.0")) or _same(name, cstr("libgo.so"))',
      "foreign_code_starts_them_there"),
