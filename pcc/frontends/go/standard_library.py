@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pcc.ir import stdlib_bindings
 from pcc.ir.compat import ir
 
-from .diagnostics import GoDiagnostic
+from .diagnostics import GoDiagnostic, UnsupportedGo
 from .records import underlying
 from .syntax import ArraySyntax, Expr, Function, Program, SliceSyntax, Stmt, Token
 from .types import Results, SliceType, is_string
@@ -22,6 +22,12 @@ class Binding:
     result: object
     operation: str
     word: bool = False
+    borrows_first: bool = False
+    owned_text: bool = False
+
+    @property
+    def borrows_bytes(self):
+        return self.borrows_first and self.parameters[0] == BYTES
 
 
 def _math():
@@ -68,11 +74,21 @@ def _search(dtype):
     if dtype == BYTES:
         functions["Equal"] = Binding((dtype, dtype), "bool", "pcc_byte_compare")
     else:
-        for side in ("Prefix", "Suffix"):
-            symbol = "pcc_byte_" + side.lower()
-            functions["Trim" + side] = Binding((dtype, dtype), dtype, symbol)
-            functions["Cut" + side] = Binding((dtype, dtype), Results((dtype, "bool")), symbol)
-        functions["Cut"] = Binding((dtype, dtype), Results((dtype, dtype, "bool")), "pcc_byte_find")
+        for name, parameters, operation in (
+            ("Join", (SliceType("string"), "string"), "pcc_buffer_join"),
+            ("Repeat", ("string", "int"), "pcc_buffer_repeat"),
+            ("Clone", ("string",), "pcc_buffer_repeat"),
+            ("Replace", ("string", "string", "string", "int"), "pcc_utf8_replace"),
+            ("ReplaceAll", ("string", "string", "string"), "pcc_utf8_replace"),
+        ):
+            functions[name] = Binding(parameters, "string", operation, owned_text=True)
+    for side in ("Prefix", "Suffix"):
+        symbol = "pcc_byte_" + side.lower()
+        functions["Trim" + side] = Binding((dtype, dtype), dtype, symbol, borrows_first=True)
+        functions["Cut" + side] = Binding((dtype, dtype), Results((dtype, "bool")), symbol,
+                                          borrows_first=True)
+    functions["Cut"] = Binding((dtype, dtype), Results((dtype, dtype, "bool")), "pcc_byte_find",
+                               borrows_first=True)
     return functions
 
 
@@ -210,6 +226,12 @@ def check_byte_call(checker, expr, function):
             checker.expression(arg)
             coerce(arg, dtype)
     expr.type, expr.symbol = function.result, function
+    if function.library_binding.borrows_bytes:
+        source = expr.args[0]
+        if source.kind == "library_string_bytes":
+            raise UnsupportedGo(source.token, "go.unsupported.slice-storage",
+                                "writable cut results require independently backed bytes")
+        expr.borrowed_slice = function.result == BYTES
 
 
 def byte_view(lower, expr):
@@ -231,11 +253,12 @@ def byte_view(lower, expr):
 
 
 def _cut(builder, function, binding, args, match):
-    """Return string descriptors over the original bytes, never a new allocation."""
+    """Return views of the original input. A missed bytes.Cut has a nil tail."""
     data, size, _, width = args
     i32, i64 = ir.IntType(32), ir.IntType(64)
     zero = ir.Constant(i64, 0)
     slot = builder.alloca(function.function_type.return_type)
+    capacity = builder.extract_value(function.args[0], 2) if binding.borrows_bytes else None
 
     def store(value, *indices):
         builder.store(value, builder.gep(slot, [ir.Constant(i32, i) for i in (0, *indices)]))
@@ -245,7 +268,12 @@ def _cut(builder, function, binding, args, match):
         after = builder.select(found, builder.add(match, width), size)
         store(data, 0, 0)
         store(builder.select(found, match, size), 0, 1)
-        store(builder.gep(data, [after]), 1, 0)
+        tail = builder.gep(data, [after])
+        if capacity is not None:
+            store(capacity, 0, 2)
+            tail = builder.select(found, tail, ir.Constant(data.type, None))
+            store(builder.select(found, builder.sub(capacity, after), zero), 1, 2)
+        store(tail, 1, 0)
         store(builder.sub(size, after), 1, 1)
         store(found, 2)
     else:
@@ -253,9 +281,13 @@ def _cut(builder, function, binding, args, match):
         removed = builder.select(found, width, zero)
         if binding.operation == "pcc_byte_prefix":
             data = builder.gep(data, [removed])
-        path = () if binding.result == "string" else (0,)
+            if capacity is not None:
+                capacity = builder.sub(capacity, removed)
+        path = (0,) if isinstance(binding.result, Results) else ()
         store(data, *path, 0)
         store(builder.sub(size, removed), *path, 1)
+        if capacity is not None:
+            store(capacity, *path, 2)
         if path:
             store(found, 1)
     return builder.load(slot)
@@ -284,7 +316,7 @@ def _text_body(builder, function, binding):
         builder.ret(builder.add(count, ir.Constant(i64, 1)))
         builder.position_at_end(search)
     value = stdlib_bindings.call(module, builder, op, args)
-    if binding.result == "string" or isinstance(binding.result, Results):
+    if binding.result in ("string", BYTES) or isinstance(binding.result, Results):
         return _cut(builder, function, binding, args, value)
     if binding.result != "bool":
         return value

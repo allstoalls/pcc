@@ -103,20 +103,45 @@ three contracts separate when adding an operation.
   Use the allocation observer to test identity and release, then repeat the
   source program through the CLI with the target archive.
 
+### Growth, concatenation, splitting and replacement
+
+[Issue #414](https://github.com/allstoalls/pcc/issues/414) connects
+[twelve more programs](../tests/multilanguage/test_buffer_growth.py) to the
+shared operations. Use the following boundaries when extending a binding.
+
+* Check the required length against the caller's limit before doubling.
+  Each frontend still chooses the unit, initial capacity and failure mode.
+  Copy only initialized elements. A counted array must release displaced
+  references, including on the shorter side of a sparse splice.
+* Measure replacement and join results before allocating. Write into a fresh
+  destination and publish only a complete result. Match bytes in Python
+  binary data, pairs of bytes in UTF-16 and rune boundaries for an empty
+  pattern in UTF-8. [Text storage](../pcc/runtime/py/py_text_buffer.py)
+  separates borrowed calls from operations that can allocate or free.
+* A Python view and its descendants share one export. Keep the stream alive,
+  release the resize guard before the last stream reference and allow a
+  saved exporter to request a fresh view after a resize.
+* Go byte cuts preserve the receiver's capacity and backing storage.
+  Local string results use PCC managed handles, one per single-evaluation
+  site until return. Join accepts a borrowed list from a slice literal.
+  Rust split pairs borrow the receiver. Inferred local String values move
+  between bindings and release storage on site reuse or function exit.
+  Extend these lifetime proofs before allowing arbitrary escapes.
+
 | Source language | Shared surface | Next boundary |
 | --- | --- | --- |
-| Python | Math, Unicode and byte search, strided views, array slices, reverse and byteswap, BytesIO exports | Qualify across the buffer protocol and native C API |
-| C | Math, `memmove`, `memccpy`, `memset`, `strstr` | Check additional C declarations against runtime exports |
-| C++ | Math, `std::strstr`, character moves and fills | Preserve constant evaluation and custom traits in string view search |
-| Go | Math, bits, CRC32, text search and cuts, UTF-8, borrowed byte copy and clear | Escaping slices and strings, then interfaces and formatting |
-| Rust | Integer methods, math, borrowed string search, checked range and prefix or suffix views | Other patterns and owned strings with Drop |
-| Java | Math, bit operations, UTF-16 search, `getChars`, builder reversal and primitive arraycopy | BigInteger magnitudes |
-| Scala | Java math, string search and substrings through the object model | Keep overload resolution and trait dispatch in Scala |
-| TypeScript | Math, UTF-16 search, typed array reversal, sparse array copies and fills | Shared conversions with JS coercion and buffer lifetimes |
-| Scheme | Flonum functions, string order, string and vector copy and fill | Exact integer magnitudes and numeric promotion |
-| OCaml | Floating-point externals, string comparison, Bytes and Array blits and fills | File handles with OCaml exceptions |
-| Prolog | Arithmetic, atom order and interning, UTF-8 atom length and subranges | Preserve errors and backtracking across library calls |
-| Haskell | Floating primitives, bit counts, byte windows and boxed array copies | Integer magnitudes with lazy evaluation and sharing |
+| Python | Math, Unicode and byte search, strided views, array slices, reverse and byteswap, BytesIO lifetimes, binary growth and replacement | Qualify across the buffer protocol and native C API |
+| C | Math, `memmove`, `memccpy`, `memset`, `strstr`, `strncat` | Check additional C declarations against runtime exports |
+| C++ | Math, `std::strstr`, character moves and fills, basic_string growth | Preserve constant evaluation and custom traits in string view search |
+| Go | Math, bits, CRC32, text and byte cuts, UTF-8, byte copy and clear, local join, repeat, clone and replacement | Repeated allocation sites and escaping results, then interfaces and formatting |
+| Rust | Integer methods, math, borrowed str search, checked slices and split pairs, local String growth, repeat and replacement | Owning returns, captures and borrowing from String |
+| Java | Math, bit operations, UTF-16 search and replacement, `getChars`, builder growth, edits and reversal, primitive arraycopy | BigInteger magnitudes |
+| Scala | Java math, search, substrings, concatenation and replacement through the object model | Keep overload resolution and trait dispatch in Scala |
+| TypeScript | Math, UTF-16 search, split, join, repeat and replacement, typed array reversal, sparse copies, shifts, fills and splice | Shared conversions with JS coercion and buffer lifetimes |
+| Scheme | Flonum functions, string order and append, string and vector copy and fill | Exact integer magnitudes and numeric promotion |
+| OCaml | Floating-point externals, string comparison, Bytes and Array blits and fills, Buffer growth, character splitting | File handles with OCaml exceptions |
+| Prolog | Arithmetic, atom order and interning, UTF-8 atom length, subranges and concatenation | Preserve errors and backtracking across library calls |
+| Haskell | Floating primitives, bit counts, byte windows, ByteArray concatenation and boxed array copies | Integer magnitudes with lazy evaluation and sharing |
 
 Go and Rust standard library **implementations belong in PCC Python**. Keep
 language declarations and compiler-only operations in the frontend. Do not

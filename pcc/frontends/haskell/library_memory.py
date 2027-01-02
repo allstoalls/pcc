@@ -627,8 +627,9 @@ instance IsList ByteArray where
 made# :: Int -> (forall s. MutableByteArray# s -> State# s -> State# s) -> ByteArray
 made# n f = runST (ST (\s -> case newByteArray# n s of
   (# s1, m #) -> case f m s1 of s2 -> case unsafeFreezeByteArray# m s2 of (# s3, a #) -> (# s3, ByteArray a #)))
+foreign import prim "concat_text" appendBytes# :: ByteArray# -> ByteArray# -> ByteArray#
 instance Semigroup ByteArray where
-  x <> y = sconcat# [x, y]
+  ByteArray x <> ByteArray y = ByteArray (appendBytes# x y)
   stimes n x = if n < 0 then errorWithoutStackTrace "stimes: negative multiplier" else sconcat# (replicate (fromIntegral n) x)
 instance Monoid ByteArray where
   mempty = sconcat# []

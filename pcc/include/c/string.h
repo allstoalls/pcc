@@ -16,6 +16,7 @@ void *memset(void *s, int c, size_t n);
 void *memcpy(void *dest, const void *src, size_t n);
 void *memmove(void *dest, const void *src, size_t n);
 void *memccpy(void *restrict dest, const void *restrict src, int c, size_t n);
+char *strncat(char *restrict dst, const char *restrict src, size_t n);
 int strcmp(const char *s1, const char *s2);
 /* Secret-clearing / sensitive-data scrub APIs (CWE-14): the compiler lowers
  * these to volatile llvm.memset operations so dead-store elimination cannot

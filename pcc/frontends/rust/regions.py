@@ -32,6 +32,14 @@ def data_lifetime(ty, checker):
     return declaration is not None and bool(declaration.lifetime_parameters)
 
 
+def shared_str_pair(ty):
+    """Both sides of a string split carry the receiver's single region."""
+    from .types import TupleType, is_borrowed_str
+    return (isinstance(ty, TupleType) and len(ty.elements) == 2
+            and all(is_borrowed_str(t) for t in ty.elements)
+            and ty.elements[0].lifetime == ty.elements[1].lifetime)
+
+
 def owned_sum_slots(ty, checker):
     """None = unsupported; 0/1 for canonical finite success-only sum slots.
 
@@ -51,6 +59,8 @@ def owned_sum_slots(ty, checker):
         return None
     if not has_regions(success, checker):
         return 0
+    if shared_str_pair(success):
+        return 1
     if isinstance(success, SharedReference):
         return 1 if not success.mutable and slot_count(success.referent, checker) == 0 else None
     if isinstance(success, TypeApplication) and success.name in STANDARD_ENUM_IDS:
@@ -91,6 +101,10 @@ def slot_names(normalized, written_ty, owner, fresh, checker):
         # The single slot belongs to the source-written success argument,
         # not to a fresh enum lifetime or to the inactive error variant.
         argument = written_ty.arguments[0] if isinstance(written_ty, TypeApplication) else None
+        if shared_str_pair(normalized.arguments[0]):
+            from .types import TupleType
+            first = argument.elements[0] if isinstance(argument, TupleType) else None
+            return slot_names(normalized.arguments[0].elements[0], first, owner, fresh, checker)
         return slot_names(normalized.arguments[0], argument, owner, fresh, checker)
     if isinstance(normalized, SharedReference):
         lifetime = written(written_ty.lifetime) if isinstance(written_ty, SharedReference) else None

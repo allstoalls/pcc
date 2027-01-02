@@ -27,7 +27,9 @@ the end of the slice. `get` accepts byte ranges with optional bounds and an
 inclusive or exclusive end. It returns `None` for invalid bounds, overflow
 or an index inside a UTF-8 sequence. `strip_prefix` and `strip_suffix`
 accept borrowed string patterns. All three return `Option<&str>` tied to
-the receiver. Character predicates and other pattern types remain
+the receiver. `split_once`, `rsplit_once` and `split_at_checked` return
+`Option<(&str, &str)>` with the same receiver lifetime for both slices.
+Character predicates and other pattern types remain
 outside this subset. User types and type
 parameters called `str` keep their lexical identity. Mutable string views,
 unsized by-value access, the general equality operators, bracket indexing and slicing, String/Deref
@@ -37,6 +39,16 @@ the UTF-8 bytes of a static or shared string slice. It tests length before any
 buffer read and never treats NUL as a terminator. A bounded list of literal
 arms always needs a default covering the remaining values; a guarded default
 can fall through. This is not general dereference matching or the std I/O ABI.
+
+### Local UTF-8 strings
+
+The [local String implementation](owned_strings.py) infers an owner from
+`to_owned`, `to_string`, `repeat`, `replace` and `replacen` on string slices.
+It supports moves to another local, display, `len`, `is_empty`, `capacity`,
+`reserve`, `clear` and `push_str`. A construction site holds one allocation
+until the next iteration or return, including early returns. The frontend
+rejects captures, aggregate storage and references into this allocation.
+General String annotations, owning returns and lexical Drop remain open.
 
 
 `compile_rust(source, experimental_rustc_checked=True, overflow_checks=False)`

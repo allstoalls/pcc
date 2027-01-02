@@ -13,6 +13,11 @@
   },
   "chapters": [
     {
+      "id": "ocaml.buffer",
+      "title": "Extensible buffers",
+      "url": "https://ocaml.org/manual/5.3/api/Buffer.html"
+    },
+    {
       "id": "ocaml.bytes",
       "title": "Mutable sequences of bytes",
       "url": "https://ocaml.org/manual/5.3/api/Bytes.html"
@@ -24,6 +29,53 @@
     }
   ],
   "features": [
+    {
+      "id": "ocaml.stdlib.buffer-growth",
+      "title": "Growth, concatenation and text edits",
+      "chapter_ids": [
+        "ocaml.bytes",
+        "ocaml.buffer"
+      ],
+      "scope": "Buffer growth and self-append, subranges, truncate and reset. Concatenate strings and bytes and split on a character with empty fields.",
+      "tests": [
+        "tests/multilanguage/test_buffer_growth.py::test_growth_program[ocaml]",
+        "tests/multilanguage/test_buffer_growth.py::test_growth_reference[ocaml]",
+        "tests/python/test_freestanding_mem_str.py::test_growth_and_replacement_check_capacity_and_units"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:b4c7b3fd82eb85abfb013fa3748b5d0e74b597eee679e21e58cc04a67808851a",
+        "sources": [
+          {
+            "path": "pcc/frontends/ocaml/externals.py",
+            "sha256": "e4698d22677ba798aa8727d8be43c09a1901a3778cb77f93788b113e758c4f0b"
+          },
+          {
+            "path": "pcc/frontends/ocaml/library.py",
+            "sha256": "b148c94d52c317828a7f9701a36b1b0c51c922ac9ebf84e7deb3865d68aa9f90"
+          },
+          {
+            "path": "pcc/ir/functional/memory.py",
+            "sha256": "5aaba750f590b69e92028538d685f65c26245148cf1054f782264a7cb9f7f535"
+          },
+          {
+            "path": "pcc/ir/managed.py",
+            "sha256": "dd907cf5ca0968378e00b0f87a771ef5318205c9ca3b7e5184d66c53fab16a06"
+          },
+          {
+            "path": "pcc/ir/stdlib_bindings.py",
+            "sha256": "c981686c87cce6b67193e91f54b388ab9b8b06b795da654f90afe2fa227ab110"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_mem_str.py",
+            "sha256": "0df07cbed0b3a88d826559c8c527c4723607a685290a54a3483172fac731627a"
+          }
+        ]
+      },
+      "acceptance": []
+    },
     {
       "id": "ocaml.stdlib.shared-buffers",
       "title": "Shared buffers, slices and containers",

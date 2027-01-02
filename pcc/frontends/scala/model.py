@@ -72,6 +72,7 @@ def needs_managed_model(template):
             if (_array_type(node.value) or _math_qualifier(node)
                     or node.kind == "invoke" and node.value in ("indexOf", "lastIndexOf", "contains",
                                                                "substring", "subSequence", "getChars", "toCharArray",
+                                                               "replace", "concat", "repeat",
                                                                "startsWith", "endsWith", "compareTo")):
                 return True
             pending.extend(node.children)

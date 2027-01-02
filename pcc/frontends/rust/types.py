@@ -53,6 +53,7 @@ SLICE_GAP = "slice types and array-to-slice unsizing are not implemented"
 # it needs no lifetime analysis. A nonstatic shared string reference still
 # carries a real region; equal target representation does not equate lifetimes.
 STATIC_STR = "&'static str"
+OWNED_STRING = "<alloc::string::String>"
 # Unsized primitive identity, not a source spelling that could alias a user's
 # record, type parameter or imported type called str. There is no value layout.
 STR_POINTEE = "<unsized primitive str>"

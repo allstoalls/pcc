@@ -571,7 +571,9 @@ function set_length(array, length) {
 function grow(array, length) {
   const old = array[0]
   const count = array[1]
-  const elements = $new_array(length, HOLE)
+  const capacity = $buffer_capacity(old.length, length < 4 ? 4 : length)
+  if (capacity < 0) range_error("Invalid array length")
+  const elements = $new_array(capacity, HOLE)
   $copy_fields(elements, 0, old, 0, count)
   array[0] = elements
   return undefined
@@ -579,7 +581,7 @@ function grow(array, length) {
 
 function append(array, value) {
   const count = array[1]
-  if (count === array[0].length) grow(array, count < 4 ? 4 : count * 2)
+  if (count === array[0].length) grow(array, count + 1)
   const elements = array[0]
   elements[count] = value
   array[1] = count + 1

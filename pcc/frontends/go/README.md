@@ -46,6 +46,18 @@ and string sources, handles overlap and returns the shorter length. `clear`
 zeros the selected bytes. Dynamic byte array indices use the checked slice
 access path, including the delayed bounds check of an assignment target.
 
+The same five cut and trim operations in `bytes` preserve the input backing
+array and each result's capacity. A missed `bytes.Cut` has a nil second
+result. A conversion from string to writable bytes needs independent storage,
+so the read-only conversion adapter cannot supply that first operand.
+
+[`strings.Join`, `Clone`, `Repeat`, `Replace` and `ReplaceAll`](owned_text.py)
+use PCC managed byte storage. Join accepts a `[]string` literal, including
+keyed elements. String descriptors and cuts can share the result until
+the current function returns. Each construction site can run once per call.
+The frontend rejects repeatable sites, global stores and escaping results
+until ownership can transfer with the descriptor.
+
 Explicit reference loaders can read the pinned source snapshot under
 `tests/go/upstream/go1.27.3`. They verify the manifest and original bytes
 before parsing. A locked source plan retains its own package graph.

@@ -32,6 +32,10 @@ def link_go_program(module, target):
     from pcc.frontends.go import GO_MAIN_SYMBOL
     if module.globals.get(GO_MAIN_SYMBOL) is None:
         raise ValueError("package main declares no func main")
+    if getattr(module, "requires_go_text_owners", False):
+        archive = runtime_archive(target)
+        return link_with_runtime([emit_owned_object(str(module), target), main_object(GO_MAIN_SYMBOL, target),
+                                  *managed_objects(archive, target)], archive, target)
     if any(name.startswith("pcc_rt_managed_") for name in module.globals):
         raise ValueError("managed Go program requires the owned runtime startup and companion")
     return link_source_program(module, emit_owned_object(str(module), target), GO_MAIN_SYMBOL, target)

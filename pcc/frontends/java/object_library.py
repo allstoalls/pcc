@@ -11,6 +11,10 @@ LIBRARY = {**LANG, **UTIL, **MATH}
 INTRINSICS = frozenset((
     *WORD_INTRINSICS,
     ("java/lang/String", "findUnits", "([C[CI)I"),
+    ("java/lang/String", "concatUnits", "([C[C[C)V"),
+    ("java/lang/String", "replacementLength", "([C[C[C)I"),
+    ("java/lang/String", "replaceUnits", "([C[C[C[C)V"),
+    ("java/lang/StringBuilder", "grownCapacity", "(II)I"),
     ("java/lang/StringBuilder", "reverseUnits", "([CI)V"),
     ("java/lang/String", "lastUnits", "([C[CI)I"),
     *(("java/lang/Math", name, desc) for name, desc in MATH_METHODS.items()),

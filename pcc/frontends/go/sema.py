@@ -171,6 +171,12 @@ def is_boolean(dtype):
     return underlying(dtype) in ("bool", "untyped bool")
 
 
+def check_array_count(token, count):
+    if count > 4096:
+        raise UnsupportedGo(token, 'go.unsupported.limit-array-elements',
+                            "array exceeds implementation limit (4096 elements)")
+
+
 def checked_array_type(token, count, element, *, layout_only=False):
     """Abstract elements are opaque; every concrete instance rechecks layout.
 
@@ -190,9 +196,7 @@ def checked_array_type(token, count, element, *, layout_only=False):
                 not is_numeric(element) and not is_boolean(element)):
             raise UnsupportedGo(token, 'go.unsupported.array-element-types',
                                 "arrays require scalar or admitted value-record elements")
-    if count > 4096:
-        raise UnsupportedGo(token, 'go.unsupported.limit-array-elements',
-                            "array exceeds implementation limit (4096 elements)")
+    check_array_count(token, count)
     result = ArrayType(count, element)
     require_bounded_value_layout(result, token)
     if isinstance(underlying(element), StructType):
@@ -479,6 +483,11 @@ def validate_value_types(program, *, source_only=False, managed_scalar_execution
             borrow_span(expr)
         elif expr.borrowed_slice:
             require_value_type(underlying(expr.type).element, expr.token)
+        elif (expr.kind == "call" and isinstance(expr.type, Results) and expr.symbol is not None
+              and expr.symbol.library_binding is not None and expr.symbol.library_binding.borrows_bytes):
+            # Only byte views borrow the first argument. Other fields are values.
+            for item in expr.type.elements:
+                storage(item.element if isinstance(item, SliceType) else item, expr.token)
         elif expr.kind != "type" and not (
                 source_only and expr.kind in {
                     "static_catalog_range", "static_catalog_index", "static_catalog_copy_value",
@@ -522,7 +531,8 @@ def validate_value_types(program, *, source_only=False, managed_scalar_execution
                     (function.native_byte_compare_binding is None and function.native_count_binding is None)
                     or dtype != SliceType("uint8")):
                 require_value_type(dtype, function.token)
-        storage(function.result, function.token)
+        if function.library_binding is None or not function.library_binding.borrows_bytes:
+            storage(function.result, function.token)
         for symbol in function.locals + function.result_symbols:
             if (byte_equal is not None and any(symbol is formal for formal in function.parameters)
                     and symbol.type == SliceType("uint8")):
@@ -973,7 +983,8 @@ class Analyzer:
                         (function.native_byte_compare_binding is None and function.native_count_binding is None)
                         or dtype != SliceType("uint8")):
                     require_value_type(dtype, function.token)
-            if function.scalar_slice_owner_proof is None:
+            if (function.scalar_slice_owner_proof is None
+                    and not (function.library_binding is not None and function.library_binding.borrows_bytes)):
                 require_value_type(function.result, function.token)
         self.type_bindings = {}
         for symbol in self.globals.values():
@@ -1366,6 +1377,17 @@ class Analyzer:
             return self.static_initializer(expr.args[0])
         raise UnsupportedGo(expr.token, 'go.unsupported.package-initialization', "nonconstant package initializer requires shared-runtime initialization support")
 
+    def array_literal_indices(self, expr):
+        indices, next_index, used = [], 0, set()
+        for key, item in zip(expr.keys, expr.args):
+            index = next_index if key is None else self.array_index_constant(key, "array literal index")
+            if index in used:
+                raise GoDiagnostic(item.token, "duplicate array literal index")
+            used.add(index)
+            indices.append(index)
+            next_index = index + 1
+        return indices
+
     def array_index_constant(self, expr, label):
         self.expression(expr)
         integral_constant(expr)
@@ -1684,7 +1706,9 @@ class Analyzer:
             call = expressions[0]
             if call.kind != "call":
                 raise GoDiagnostic(call.token, "multiple values require a function call")
-            return [Expr("result", call.token, index, [call], type=dtype)
+            binding = call.symbol.library_binding if call.symbol is not None else None
+            return [Expr("result", call.token, index, [call], type=dtype,
+                         borrowed_slice=binding is not None and binding.borrows_bytes and isinstance(dtype, SliceType))
                     for index, dtype in enumerate(call.type.elements)]
         for expr in expressions:
             if isinstance(expr.type, Results):
@@ -1899,7 +1923,7 @@ class Analyzer:
             self.expression(expr)
             if expr.kind == "builtin_io":
                 statement.terminates = expr.value == "panic"
-            elif expr.kind not in ("indirect_call", "variadic_clear", "buffer_copy") and (expr.kind != "call" or expr.symbol is None):
+            elif expr.kind not in ("indirect_call", "variadic_clear", "buffer_copy", "owned_text") and (expr.kind != "call" or expr.symbol is None):
                 raise GoDiagnostic(expr.token, "only function calls may be expression statements")
             return
         if kind in ("defer", "go"):
@@ -2125,11 +2149,11 @@ class Analyzer:
                 self.iteration_binding = kind == "for"
                 self.statement(statement.init)
                 self.iteration_binding = False
-            if statement.exprs:
-                self.condition(statement.exprs[0])
             if kind == "for":
                 self.loop_depth += 1
                 self.break_depth += 1
+            if statement.exprs:
+                self.condition(statement.exprs[0])
             self.statements(statement.body)
             if statement.post is not None:
                 self.statement(statement.post)
@@ -2271,14 +2295,7 @@ class Analyzer:
                 if dtype is not None and not isinstance(dtype, ArrayType):
                     raise GoDiagnostic(expr.token, "composite literal requires an array or struct type")
                 expr.kind = "array"
-                indices, next_index, used = [], 0, set()
-                for key, item in zip(expr.keys, expr.args):
-                    index = next_index if key is None else self.array_index_constant(key, "array literal index")
-                    if index in used:
-                        raise GoDiagnostic(item.token, "duplicate array literal index")
-                    used.add(index)
-                    indices.append(index)
-                    next_index = index + 1
+                indices = self.array_literal_indices(expr)
                 if dtype is None:
                     count = max(indices, default=-1) + 1
                     expr.type = dtype = checked_array_type(syntax.token, count, element)
@@ -3146,6 +3163,9 @@ class Analyzer:
                                 "copied string result requires an owned call boundary")
 
     def function_reference(self, expr, function):
+        if function.library_binding is not None and function.library_binding.owned_text:
+            raise UnsupportedGo(expr.token, "go.unsupported.dynamic-string-concatenation",
+                                "an allocating string operation needs a direct call with a result owner")
         if function.managed_byte_equal is not None:
             raise UnsupportedGo(expr.token, 'go.unsupported.slice-storage',
                                 "Equal requires exact owned full-byte operands")
@@ -3172,6 +3192,10 @@ class Analyzer:
         expr.kind, expr.type = 'indirect_call', sig.result
 
     def call(self, expr, function, *, receiver=None, pointer_receiver_type=None):
+        if function.library_binding is not None and function.library_binding.owned_text:
+            from .owned_text import check
+            check(self, expr, function)
+            return
         if function.managed_count_fallback is not None:
             raise UnsupportedGo(expr.token, 'go.unsupported.slice-storage',
                                 "Count fallback has only its exact owned direct invocation")

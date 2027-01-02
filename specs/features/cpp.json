@@ -92,6 +92,16 @@
   },
   "chapters": [
     {
+      "id": "string.replace",
+      "title": "String replacement",
+      "url": "https://eel.is/c++draft/string.replace"
+    },
+    {
+      "id": "string.capacity",
+      "title": "String capacity",
+      "url": "https://eel.is/c++draft/string.capacity"
+    },
+    {
       "id": "string.view.ops",
       "title": "String view operations",
       "url": "https://eel.is/c++draft/string.view.ops"
@@ -1043,6 +1053,38 @@
     }
   ],
   "features": [
+    {
+      "id": "cpp.stdlib.buffer-growth",
+      "title": "Growth, concatenation and text edits",
+      "chapter_ids": [
+        "char.traits.require",
+        "string.capacity",
+        "string.replace"
+      ],
+      "scope": "Checked basic_string growth for append and replacement with an aliased source, followed by substring extraction.",
+      "tests": [
+        "tests/multilanguage/test_buffer_growth.py::test_growth_program[cpp]",
+        "tests/multilanguage/test_buffer_growth.py::test_growth_reference[cpp]",
+        "tests/python/test_freestanding_mem_str.py::test_growth_and_replacement_check_capacity_and_units"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:00b65b99a479cb29da45e007aae11f614569d8e68813023349e7bc70424595c0",
+        "sources": [
+          {
+            "path": "pcc/include/cpp/__pcc_string.h",
+            "sha256": "d8390d79595f725a53fdc88c7d29d2755973e1b320c68b310cb3b458ac04c7bc"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_mem_str.py",
+            "sha256": "0df07cbed0b3a88d826559c8c527c4723607a685290a54a3483172fac731627a"
+          }
+        ]
+      },
+      "acceptance": []
+    },
     {
       "id": "cpp.stdlib.shared-buffers",
       "title": "Shared buffers, slices and containers",

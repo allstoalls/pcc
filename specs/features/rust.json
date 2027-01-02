@@ -13,6 +13,16 @@
   },
   "chapters": [
     {
+      "id": "rust.string",
+      "title": "Owned UTF-8 string",
+      "url": "https://doc.rust-lang.org/std/string/struct.String.html"
+    },
+    {
+      "id": "rust.str.split-once",
+      "title": "Split once",
+      "url": "https://doc.rust-lang.org/std/primitive.str.html#method.split_once"
+    },
+    {
       "id": "rust.str.strip-prefix",
       "title": "Strip a matching string prefix",
       "url": "https://doc.rust-lang.org/std/primitive.str.html#method.strip_prefix"
@@ -619,6 +629,81 @@
     }
   ],
   "features": [
+    {
+      "id": "rust.stdlib.buffer-growth",
+      "title": "Growth, concatenation and text edits",
+      "chapter_ids": [
+        "rust.str.get",
+        "rust.str.split-once",
+        "rust.string"
+      ],
+      "scope": "Borrowed str split pairs and checked boundaries. Inferred local String values support moves, display, reserve, clear and push_str. Repeat and replacement produce fresh UTF-8 storage.",
+      "tests": [
+        "tests/multilanguage/test_buffer_growth.py::test_growth_program[rust]",
+        "tests/multilanguage/test_buffer_growth.py::test_growth_reference[rust]",
+        "tests/multilanguage/test_buffer_growth.py::test_split_objects",
+        "tests/multilanguage/test_buffer_growth.py::test_split_borrows_the_receiver",
+        "tests/multilanguage/test_buffer_growth.py::test_local_string_ownership",
+        "tests/python/test_freestanding_mem_str.py::test_growth_and_replacement_check_capacity_and_units"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:dc7ce09ce87536baf584f18fe07fda82621b7f2e282fec83a6434d7d71b032ee",
+        "sources": [
+          {
+            "path": "pcc/frontends/rust/closures.py",
+            "sha256": "0e3d76e9ea1b37811c77959a0be9322ccc7db4ca9eb3d97218b2634ffab421cd"
+          },
+          {
+            "path": "pcc/frontends/rust/lowering.py",
+            "sha256": "8f06c4b61537ab2c9b3b449f14affee67dcfffbbbae801396e5545b971b13f9c"
+          },
+          {
+            "path": "pcc/frontends/rust/moves.py",
+            "sha256": "07d344e8d41f76a07cb0dabdd47b3e2df001c3fa1f31da4c471a57867c5a51c0"
+          },
+          {
+            "path": "pcc/frontends/rust/owned_strings.py",
+            "sha256": "05840b24440a6d725dc165a3098aa7407fec61e5b3f2644a3c186c96894bef2a"
+          },
+          {
+            "path": "pcc/frontends/rust/regions.py",
+            "sha256": "7d88a855932f6d65a336796a8a8dbcf1b14798235aa1b9e081aa61761b0cd73b"
+          },
+          {
+            "path": "pcc/frontends/rust/semantics.py",
+            "sha256": "832629f1aa731469247c8f012a74c6d79c8f5adfe1d4bb25fbf8f4544bcdd347"
+          },
+          {
+            "path": "pcc/frontends/rust/standard_library.py",
+            "sha256": "dbcc0e2763fa6dd797660fabdafcb9137e282789a1711f81d7391d302424abdc"
+          },
+          {
+            "path": "pcc/frontends/rust/types.py",
+            "sha256": "ca5875a3223b70b9172ccd8219ac8bad2b514afd78a8954662139eb6982b2c74"
+          },
+          {
+            "path": "pcc/ir/stdlib_bindings.py",
+            "sha256": "c981686c87cce6b67193e91f54b388ab9b8b06b795da654f90afe2fa227ab110"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_mem_str.py",
+            "sha256": "0df07cbed0b3a88d826559c8c527c4723607a685290a54a3483172fac731627a"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_text_units.py",
+            "sha256": "548ef1c5c548e952e694ad575045b62591cdc35e1e26393c0bd71656e8ce4cbd"
+          },
+          {
+            "path": "pcc/runtime/py/py_text_buffer.py",
+            "sha256": "d9ea9c33b90ce3003aad22d315c8f3ea38dea21528e99738e3ae4c041440c7bc"
+          }
+        ]
+      },
+      "acceptance": []
+    },
     {
       "id": "rust.stdlib.shared-buffers",
       "title": "Shared buffers, slices and containers",

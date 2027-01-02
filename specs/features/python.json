@@ -725,6 +725,54 @@
   ],
   "features": [
     {
+      "id": "python.stdlib.buffer-growth",
+      "title": "Growth, concatenation and text edits",
+      "chapter_ids": [
+        "stdtypes.bytes-methods",
+        "io.bytesio",
+        "stdtypes.memoryview"
+      ],
+      "scope": "A BytesIO export and its descendants pin the stream until release. Binary concatenation, join, repetition, replacement and splitting preserve mutable result families and immutable identity where required.",
+      "tests": [
+        "tests/multilanguage/test_buffer_growth.py::test_growth_program[python]",
+        "tests/multilanguage/test_buffer_growth.py::test_growth_reference[python]",
+        "tests/python/test_buffer_ports.py::test_derived_views_keep_the_stream_until_the_last_release",
+        "tests/python/test_buffer_ports.py::test_saved_exporter_can_be_used_again_after_a_resize",
+        "tests/python/test_bytes_split_and_slice_repr.py::test_actual_split_body_matches_cpython",
+        "tests/python/test_native_bytes_join.py::test_bytes_join_matches_cpython",
+        "tests/python/test_freestanding_mem_str.py::test_growth_and_replacement_check_capacity_and_units"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:8f5d2cfd4c1438d4bfff5a931def6f19755a8ec415923f3e0d6d3322e253b189",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/freestanding_mem_str.py",
+            "sha256": "0df07cbed0b3a88d826559c8c527c4723607a685290a54a3483172fac731627a"
+          },
+          {
+            "path": "pcc/runtime/py/py_bytes_members.py",
+            "sha256": "0a8e8d61dbb2952a7f70f4ddcf175a2e171cb373ccfdab72c909462bbf4d6953"
+          },
+          {
+            "path": "pcc/runtime/py/py_memoryview_runtime.py",
+            "sha256": "ac8058b820349207f53def6fbb85d252fea8187830258343fe2992c346442b8b"
+          },
+          {
+            "path": "pcc/runtime/py/py_obj_stubs.py",
+            "sha256": "75a9b23ccd6d0ddf4f9b404882b999156a230634e9bf0f82067c79cfe70b572c"
+          },
+          {
+            "path": "pcc/stdlib/_io.py",
+            "sha256": "8050186c2bd10b2e3148d85e6cb16951375c185782deb4ce853b5a67960d9299"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
       "id": "python.stdlib.shared-buffers",
       "title": "Shared buffers, slices and containers",
       "chapter_ids": [

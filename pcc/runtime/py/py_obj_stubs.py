@@ -17,6 +17,7 @@ __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import PY_FLAG_IMMORTAL, PY_TYPE_ELLIPSIS, PY_TYPE_NOTIMPLEMENTED
 from pcc.runtime.py.py_abi_constants import (
+    C_POINTER_SIZE,
     PY_FLAG_EXC_UNICODE_PAYLOAD,
     PY_TYPE_FILE,
     PY_TYPE_WEAKREF,
@@ -116,6 +117,10 @@ _memchr = extern("memchr", (c_ptr, c_int32, c_int64), c_ptr)
 pcc_ascii_run = extern("pcc_ascii_run", (c_ptr, c_int64), c_int64)
 _reverse_items = extern("pcc_buffer_reverse", (c_ptr, c_int64, c_int64), c_void)
 _swap_items = extern("pcc_buffer_byteswap", (c_ptr, c_int64, c_int64), c_void)
+_buffer_capacity = extern("pcc_buffer_capacity", (c_int64, c_int64, c_int64, c_int64), c_int64)
+_buffer_join = extern("pcc_buffer_join", (c_ptr, c_int64, c_ptr, c_int64, c_ptr, c_int64), c_int64)
+_buffer_repeat = extern("pcc_buffer_repeat", (c_ptr, c_int64, c_ptr, c_int64, c_int64), c_int64)
+_buffer_concat = extern("pcc_buffer_concat", (c_ptr, c_int64, c_ptr, c_int64, c_ptr, c_int64), c_int64)
 pcc_byte_find = extern("pcc_byte_find", (c_ptr, c_int64, c_ptr, c_int64), c_int64)
 pcc_byte_rfind = extern("pcc_byte_rfind", (c_ptr, c_int64, c_ptr, c_int64), c_int64)
 pcc_byte_count = extern("pcc_byte_count", (c_ptr, c_int64, c_int64), c_int64)
@@ -177,7 +182,7 @@ py_func_type_tag = extern("py_func_type_tag", (c_ptr,), c_int64)
 py_member_owner = extern("py_member_owner", (c_ptr,), c_ptr)
 py_bytes_payload = extern("py_bytes_payload", (c_ptr,), c_ptr)
 py_bytearray_payload = extern("py_bytearray_payload", (c_ptr,), c_ptr)
-py_bytes_join_buffers = extern("py_bytes_join_buffers", (c_ptr, c_ptr), c_ptr)
+py_bytes_join_members = extern("py_bytes_join_members", (c_ptr,), c_ptr)
 pcc_capi_exporter_bytes = extern("pcc_capi_exporter_bytes", (c_ptr,), c_ptr)
 py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
 py_obj_index_i64 = extern("py_obj_index_i64", (c_ptr,), c_int64)
@@ -1652,7 +1657,10 @@ def _buffer_convert_owned(obj, mode: int):
 def py_bytes_new(data, byte_len: int):
     if byte_len < 0:
         byte_len = 0
-    p = pcc_gc_alloc(24 + byte_len + 1, PY_TYPE_BYTES, 0)
+    if byte_len > 9223372036854775807 - PYBYTESOBJECT_DATA_OFFSET - 1:
+        _buffer_error(15, cstr("byte count is too large"))
+        return null()
+    p = pcc_gc_alloc(PYBYTESOBJECT_DATA_OFFSET + byte_len + 1, PY_TYPE_BYTES, 0)
     if ptr_is_null(p):
         if py_err_occurred() == 0:
             py_raise_owned(py_exc_new(19, cstr("bytes: out of memory")))
@@ -2487,7 +2495,11 @@ def _bytes_is_space(byte: int) -> int:
     return 0
 
 
-def _bytes_split_piece(out, src, data, start: int, end: int) -> int:
+def _bytes_split_piece(out, src, data, start: int, end: int, reuse: int) -> int:
+    if reuse and start == 0 and _type_of(src) == PY_TYPE_BYTES and end == py_bytes_len(src):
+        py_incref(src)
+        pcc_list_append_new(out, src)
+        return 0
     part = _bytes_new_same_family(src, ptr_add(data, start), end - start)
     if ptr_is_null(part):
         return -1
@@ -2521,13 +2533,13 @@ def _bytes_split_whitespace(out, src, data, n: int, count: int) -> int:
             i = i + 1
             while i < n and _bytes_is_space(load_i8(data, i)) == 0:
                 i = i + 1
-            if _bytes_split_piece(out, src, data, start, i) != 0:
+            if _bytes_split_piece(out, src, data, start, i, 1) != 0:
                 return -1
     if i < n:
         # Only when the count ran out: the rest, without its leading space.
         while i < n and _bytes_is_space(load_i8(data, i)) != 0:
             i = i + 1
-        if i != n and _bytes_split_piece(out, src, data, i, n) != 0:
+        if i != n and _bytes_split_piece(out, src, data, i, n, 0) != 0:
             return -1
     return 0
 
@@ -2547,12 +2559,12 @@ def _bytes_rsplit_whitespace(out, src, data, n: int, count: int) -> int:
             i = i - 1
             while i >= 0 and _bytes_is_space(load_i8(data, i)) == 0:
                 i = i - 1
-            if _bytes_split_piece(out, src, data, i + 1, end + 1) != 0:
+            if _bytes_split_piece(out, src, data, i + 1, end + 1, 1) != 0:
                 return -1
     if i >= 0:
         while i >= 0 and _bytes_is_space(load_i8(data, i)) != 0:
             i = i - 1
-        if i >= 0 and _bytes_split_piece(out, src, data, 0, i + 1) != 0:
+        if i >= 0 and _bytes_split_piece(out, src, data, 0, i + 1, 0) != 0:
             return -1
     return 0
 
@@ -2567,10 +2579,10 @@ def _bytes_split_sep(out, src, data, n: int, sep_data, sep_n: int, count: int) -
         if found < 0:
             done = 1
         else:
-            if _bytes_split_piece(out, src, data, i, found) != 0:
+            if _bytes_split_piece(out, src, data, i, found, 1) != 0:
                 return -1
             i = found + sep_n
-    return _bytes_split_piece(out, src, data, i, n)
+    return _bytes_split_piece(out, src, data, i, n, 1)
 
 
 def _bytes_rsplit_sep(out, src, data, n: int, sep_data, sep_n: int, count: int) -> int:
@@ -2583,10 +2595,10 @@ def _bytes_rsplit_sep(out, src, data, n: int, sep_data, sep_n: int, count: int) 
         if found < 0:
             done = 1
         else:
-            if _bytes_split_piece(out, src, data, found + sep_n, i) != 0:
+            if _bytes_split_piece(out, src, data, found + sep_n, i, 1) != 0:
                 return -1
             i = found
-    return _bytes_split_piece(out, src, data, 0, i)
+    return _bytes_split_piece(out, src, data, 0, i, 1)
 
 
 def _bytes_like_required(o) -> None:
@@ -2618,10 +2630,6 @@ def py_bytes_split_full(src, sep, maxsplit, from_right: int):
     receiver's type. Callers keep ``src`` and ``sep`` leased: allocating a
     piece may reach a safepoint while their payloads are read.
     """
-    data = _bytes_data(src)
-    if ptr_is_null(data):
-        return null()
-    n: int = py_bytes_len(src)
     count: int = 9223372036854775807
     if ptr_is_null(maxsplit) == 0:
         limit: int = py_obj_index_i64(maxsplit)
@@ -2629,6 +2637,11 @@ def py_bytes_split_full(src, sep, maxsplit, from_right: int):
             return null()
         if limit >= 0:
             count = limit
+    # __index__ can resize the receiver or its separator.
+    data = _bytes_data(src)
+    if ptr_is_null(data):
+        return null()
+    n: int = py_bytes_len(src)
     whitespace: int = 1
     sep_data = data
     sep_n: int = 0
@@ -2831,13 +2844,7 @@ def _bytearray_replace_locked(target, leaf, raw_lo: int, raw_hi: int,
     if total > length and total > capacity and reserved < total:
         # Geometric growth bounds the entire chain of borrowed blocks by
         # twice the final capacity. No allocator or callback under a lock.
-        if capacity <= 4611686018427387899:
-            doubled: int = capacity * 2
-            if doubled < 16:
-                doubled = 16
-            if doubled > total:
-                return doubled
-        return total
+        return _buffer_capacity(capacity, 16 if total < 16 else total, 0, _BYTEARRAY_MAX_CAPACITY)
 
     data = _bytes_data(target)
     result: int = 0
@@ -3874,186 +3881,146 @@ def py_bytes_concat(a, b):
         return null()
     if not (bt == PY_TYPE_BYTES or bt == PY_TYPE_BYTEARRAY):
         return null()
-    la: int = py_bytes_len(a)
-    lb: int = py_bytes_len(b)
-    if la < 0 or lb < 0:
+    if at == PY_TYPE_BYTES and bt == PY_TYPE_BYTES:
+        if py_bytes_len(b) == 0:
+            py_incref(a)
+            return a
+        if py_bytes_len(a) == 0:
+            py_incref(b)
+            return b
+        return _concat_frozen(a, a, b)
+    left = py_bytes_from_obj(a)
+    if ptr_is_null(left):
         return null()
-    if la > 9223372036854775807 - lb:
-        return null()
-    total: int = la + lb
-    out = _bytes_new_same_family(a, null(), total)
-    if ptr_is_null(out):
-        return null()
-    dst = _bytes_data(out)
-    ad = _bytes_data(a)
-    bd = _bytes_data(b)
-    if ptr_is_null(dst) or ptr_is_null(ad) or ptr_is_null(bd):
-        return null()
-    if la > 0:
-        memcpy(dst, ad, la)
-    if lb > 0:
-        memcpy(ptr_add(dst, la), bd, lb)
-    store_i8(dst, total, 0)
+    right = py_bytes_from_obj(b)
+    out = null()
+    if not ptr_is_null(right):
+        out = _concat_frozen(a, left, right)
+        py_decref(right)
+    py_decref(left)
     return out
 
 
-def _bytes_join_list_size_locked(sep_len: int, lst, length_slot) -> int:
-    """Byte length of sep.join(lst) under the list's lock.
+def _concat_frozen(receiver, a, b):
+    la: int = py_bytes_len(a)
+    lb: int = py_bytes_len(b)
+    if la > 9223372036854775807 - lb:
+        _buffer_error(15, cstr("concatenation is too long"))
+        return null()
+    total: int = la + lb
+    out = _bytes_new_same_family(receiver, null(), total)
+    if ptr_is_null(out):
+        return null()
+    _buffer_concat(_bytes_data(out), total, _bytes_data(a), la, _bytes_data(b), lb)
+    return out
 
-    Stores the item count in length_slot. Returns -1 on overflow and
-    -2 - index for an item that is not bytes-like. Items are tagged ints
-    or valid objects, so their headers are read directly.
+
+# One span is (byte pointer, length). Bound the scratch space independently
+# of the sequence size. Later batches start with an empty span so the shared
+# join inserts exactly one separator between consecutive batches.
+_JOIN_SPANS = 32
+_JOIN_STRIDE = 16
+
+
+def _join_pass(seq, separator, dst, room: int, single) -> int:
+    """Measure or fill the current sequence under the caller's list lock.
+
+    Return -2 to normalize a mutable item outside the lock, -1 on overflow.
+    No borrowed element address survives the lock or a result allocation.
     """
-    length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
-    store_i64(length_slot, 0, length)
-    items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
-    total: int = 0
-    i: int = 0
-    while i < length:
-        e = pcc_gc_load_ptr(lst, ptr_add(items, i * 8))
-        if ptr_is_null(e) != 0:
-            return -2 - i
-        tag: int = _type_of(e)
-        if tag != PY_TYPE_BYTES and tag != PY_TYPE_BYTEARRAY:
-            return -2 - i
-        if i > 0:
-            if total > 9223372036854775807 - sep_len:
-                return -1
-            total = total + sep_len
-        elem_len: int = py_bytes_len(e)
-        if elem_len < 0 or total > 9223372036854775807 - elem_len:
+    if _type_of(seq) == PY_TYPE_LIST:
+        items = load_ptr(seq, PYLISTOBJECT_ITEMS_OFFSET)
+        length: int = load_i64(seq, PYLISTOBJECT_LENGTH_OFFSET)
+    else:
+        items = ptr_add(seq, PYTUPLEOBJECT_ITEMS_OFFSET)
+        length = load_i64(seq, PYTUPLEOBJECT_LEN_OFFSET)
+    spans = stack_alloc(_JOIN_STRIDE * _JOIN_SPANS)
+    used: int = 0
+    index: int = 0
+    while index < length:
+        count: int = 0
+        if index > 0:
+            store_ptr(spans, 0, null())
+            store_i64(spans, 8, 0)
+            count = 1
+        while count < _JOIN_SPANS and index < length:
+            item = pcc_gc_load_ptr(seq, ptr_add(items, index * C_POINTER_SIZE))
+            if ptr_is_null(item) or _type_of(item) != PY_TYPE_BYTES:
+                return -2
+            if length == 1 and not ptr_is_null(single):
+                py_incref(item)
+                store_ptr(single, 0, item)
+                return 0
+            store_ptr(spans, count * _JOIN_STRIDE, ptr_add(item, PYBYTESOBJECT_DATA_OFFSET))
+            store_i64(spans, count * _JOIN_STRIDE + 8, load_i64(item, PYBYTESOBJECT_BYTE_LEN_OFFSET))
+            count += 1
+            index += 1
+        target = null() if ptr_is_null(dst) else ptr_add(dst, used)
+        size: int = _buffer_join(target, room - used, spans, count,
+                                 ptr_add(separator, PYBYTESOBJECT_DATA_OFFSET),
+                                 load_i64(separator, PYBYTESOBJECT_BYTE_LEN_OFFSET))
+        if size < 0:
             return -1
-        total = total + elem_len
-        i = i + 1
-    return total
+        used += size
+    return used
 
 
-def _bytes_join_list(sep, sep_len: int, lst):
-    """sep.join(lst) for a list another mutator may change meanwhile.
+def _join_sequence(seq, separator, dst, room: int, single) -> int:
+    if _type_of(seq) == PY_TYPE_TUPLE:
+        return _join_pass(seq, separator, dst, room, single)
+    pcc_list_lock(seq)
+    size: int = _join_pass(seq, separator, dst, room, single)
+    pcc_list_unlock(seq)
+    return size
 
-    As _str_join_list: sized under the list's lock, allocated outside it,
-    sized again and copied in one transaction; a list that changed size
-    in between is joined again. A bytearray item resized concurrently by
-    another thread is not excluded (it has no export lock).
-    """
-    length_slot = stack_alloc(8)
+
+def _join_frozen(receiver, separator, seq):
+    # Allocate outside the list lock. Recheck all extents under the lock on
+    # the write pass. If the list changed size, discard and measure again.
+    single = stack_alloc(C_POINTER_SIZE)
+    store_ptr(single, 0, null())
     while True:
-        locked = lst
-        pcc_list_lock(locked)
-        total: int = _bytes_join_list_size_locked(sep_len, lst, length_slot)
-        pcc_list_unlock(locked)
-        if total <= -2:
-            return py_bytes_join_buffers(sep, lst)
-        if total < 0:
+        only = single if _type_of(receiver) == PY_TYPE_BYTES else null()
+        size: int = _join_sequence(seq, separator, null(), 9223372036854775807, only)
+        if not ptr_is_null(load_ptr(single, 0)):
+            return load_ptr(single, 0)
+        if size == -2:
+            members = py_bytes_join_members(seq)
+            if ptr_is_null(members):
+                return null()
+            out = _join_frozen(receiver, separator, members)
+            py_decref(members)
+            return out
+        if size < 0:
+            _buffer_error(15, cstr("join() result is too long"))
             return null()
-        length: int = load_i64(length_slot, 0)
-        if length == 0:
-            return _bytes_new_same_family(sep, null(), 0)
-        out = _bytes_new_same_family(sep, null(), total)
+        out = _bytes_new_same_family(receiver, null(), size)
         if ptr_is_null(out):
             return null()
-        # Result allocation may run a relocating collector.
-        sep = sep
-        lst = lst
-        locked = lst
-        pcc_list_lock(locked)
-        if (_bytes_join_list_size_locked(sep_len, lst, length_slot) == total
-                and load_i64(length_slot, 0) == length):
-            dst = _bytes_data(out)
-            sd = _bytes_data(sep)
-            items = load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET)
-            off: int = 0
-            i: int = 0
-            while i < length:
-                e = pcc_gc_load_ptr(lst, ptr_add(items, i * 8))
-                if i > 0 and sep_len > 0:
-                    memcpy(ptr_add(dst, off), sd, sep_len)
-                    off = off + sep_len
-                elem_len: int = py_bytes_len(e)
-                if elem_len > 0:
-                    memcpy(ptr_add(dst, off), _bytes_data(e), elem_len)
-                    off = off + elem_len
-                i = i + 1
-            pcc_list_unlock(locked)
-            store_i8(dst, total, 0)
+        if _join_sequence(seq, separator, _bytes_data(out), size, null()) == size:
             return out
-        pcc_list_unlock(locked)
         py_decref(out)
 
 
 @c_abi_export("py_bytes_join")
 def py_bytes_join(sep, lst):
-    # bytes.join / bytearray.join over a list or tuple of bytes-like items.
-    # The result takes the separator's
-    # family.  py_bytes_join_buffers takes over when an item is neither bytes
-    # nor bytearray.  This is
-    # the O(n) bulk-building primitive (chunks + one join) that replaces
-    # quadratic bytearray += under pcc1.
+    """Join a list or tuple. Keep the separator's family and stabilize its bytes."""
     if ptr_is_null(sep) or ptr_is_null(lst):
         return null()
-    sep = sep
-    lst = lst
-    st: int = _type_of(sep)
-    if not (st == PY_TYPE_BYTES or st == PY_TYPE_BYTEARRAY):
-        py_raise_owned(py_exc_new(3, cstr("bytes.join receiver must be bytes-like")))
+    tag: int = _type_of(sep)
+    if tag != PY_TYPE_BYTES and tag != PY_TYPE_BYTEARRAY:
+        _buffer_error(3, cstr("bytes.join receiver must be bytes-like"))
         return null()
-    sequence_tag: int = _type_of(lst)
-    if sequence_tag != PY_TYPE_LIST and sequence_tag != PY_TYPE_TUPLE:
-        py_raise_owned(py_exc_new(3, cstr("bytes.join argument must be a list or tuple")))
+    if _type_of(lst) != PY_TYPE_LIST and _type_of(lst) != PY_TYPE_TUPLE:
+        _buffer_error(3, cstr("bytes.join argument must be a list or tuple"))
         return null()
-    length: int = 0
-    if sequence_tag == PY_TYPE_LIST:
-        length = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
-    else:
-        length = load_i64(lst, PYTUPLEOBJECT_LEN_OFFSET)
-    if length == 0:
-        return _bytes_new_same_family(sep, null(), 0)
-    sep_len: int = py_bytes_len(sep)
-    if sequence_tag == PY_TYPE_LIST:
-        return _bytes_join_list(sep, sep_len, lst)
-    items = ptr_add(lst, PYTUPLEOBJECT_ITEMS_OFFSET)
-    total: int = 0
-    i: int = 0
-    while i < length:
-        e = pcc_gc_load_ptr(lst, ptr_add(items, i * 8))
-        if ptr_is_null(e) != 0:
-            return null()
-        tag: int = _type_of(e)
-        if tag != PY_TYPE_BYTES and tag != PY_TYPE_BYTEARRAY:
-            return py_bytes_join_buffers(sep, lst)
-        if i > 0:
-            if total > 9223372036854775807 - sep_len:
-                return null()
-            total = total + sep_len
-        elem_len: int = py_bytes_len(e)
-        if total > 9223372036854775807 - elem_len:
-            return null()
-        total = total + elem_len
-        i = i + 1
-    out = _bytes_new_same_family(sep, null(), total)
-    if ptr_is_null(out):
+    if tag == PY_TYPE_BYTES:
+        return _join_frozen(sep, sep, lst)
+    separator = py_bytes_from_obj(sep)
+    if ptr_is_null(separator):
         return null()
-    # Result allocation may run a relocating collector: refresh the rooted
-    # inputs and the list items pointer before copying payloads.
-    sep = sep
-    lst = lst
-    items = ptr_add(lst, PYTUPLEOBJECT_ITEMS_OFFSET)
-    dst = _bytes_data(out)
-    sd = _bytes_data(sep)
-    off: int = 0
-    i = 0
-    while i < length:
-        e = pcc_gc_load_ptr(lst, ptr_add(items, i * 8))
-        if i > 0 and sep_len > 0:
-            memcpy(ptr_add(dst, off), sd, sep_len)
-            off = off + sep_len
-        elem_len2: int = py_bytes_len(e)
-        ed = _bytes_data(e)
-        if elem_len2 > 0:
-            memcpy(ptr_add(dst, off), ed, elem_len2)
-        off = off + elem_len2
-        i = i + 1
-    store_i8(dst, total, 0)
+    out = _join_frozen(sep, separator, lst)
+    py_decref(separator)
     return out
 
 
@@ -4064,32 +4031,24 @@ def py_bytes_repeat(src, count: int):
     tag: int = _type_of(src)
     if not (tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY):
         return null()
-    n: int = py_bytes_len(src)
-    data = _bytes_data(src)
-    if ptr_is_null(data):
-        return null()
-    if count <= 0 or n == 0:
+    if tag == PY_TYPE_BYTES and count == 1:
+        py_incref(src)
+        return src
+    if count <= 0:
         return _bytes_new_same_family(src, null(), 0)
-    if count > 9223372036854775807 // n:
+    frozen = py_bytes_from_obj(src)
+    if ptr_is_null(frozen):
         return null()
-    total: int = count * n
+    n: int = py_bytes_len(frozen)
+    total: int = _buffer_repeat(null(), 9223372036854775807, _bytes_data(frozen), n, count)
+    if total < 0:
+        py_decref(frozen)
+        _buffer_error(15, cstr("repeated bytes are too long"))
+        return null()
     out = _bytes_new_same_family(src, null(), total)
-    if ptr_is_null(out):
-        return null()
-    dst = _bytes_data(out)
-    if ptr_is_null(dst):
-        return null()
-    # Copy the source once, then double the filled prefix; each copy reads
-    # only bytes already written, so source and destination never overlap.
-    memcpy(dst, data, n)
-    filled: int = n
-    while filled < total:
-        chunk: int = filled
-        if chunk > total - filled:
-            chunk = total - filled
-        memcpy(ptr_add(dst, filled), dst, chunk)
-        filled = filled + chunk
-    store_i8(dst, total, 0)
+    if not ptr_is_null(out):
+        _buffer_repeat(_bytes_data(out), total, _bytes_data(frozen), n, count)
+    py_decref(frozen)
     return out
 
 

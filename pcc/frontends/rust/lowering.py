@@ -9,7 +9,8 @@ from .iteration import OwnedArrayIteration, StandardIterator
 from .semantics import Binding, Checker, NEVER
 from .syntax import Expr, Function
 from .targets import RustTarget
-from .types import RUST_CHAR, RUST_U8
+from .types import OWNED_STRING, RUST_CHAR, RUST_U8
+from . import owned_strings
 from .types import STATIC_STR, ClosureType, DynTrait, is_borrowed_str, FixedArrayType, SharedReference, TupleType, integer_bits
 
 
@@ -63,6 +64,8 @@ class Lowerer:
         self.pending_closures: list[object] = []
 
     def type(self, ty):
+        if ty == OWNED_STRING:
+            return owned_strings.LAYOUT.as_pointer()
         if ty == STATIC_STR or is_borrowed_str(ty):
             # (data pointer, byte length): two integer words, as rustc passes
             # and returns a `&str` scalar pair on these targets.
@@ -210,11 +213,13 @@ class Lowerer:
         self.temps = {}
         self.loops = []
         self.iteration_scopes = []
+        self.string_owners = []
 
     def finish_body(self, body, result):
         self.allocate_locals(body)
         value = self.expression(body)
         if not self.builder.block.is_terminated:
+            owned_strings.drop_locals(self)
             if result == "()":
                 self.builder.ret_void()
             else:
@@ -225,6 +230,8 @@ class Lowerer:
             self.slots[binding.serial] = self.builder.alloca(self.type(binding.ty), name=binding.name)
 
     def allocate_locals(self, expr: Expr) -> None:
+        if expr.kind == "string_alloc":
+            owned_strings.allocate(self, expr)
         if expr.kind == "closure":
             self.temps[id(expr)] = self.builder.alloca(self.type(expr.ty), name="closure")
             return  # Its body has a function of its own.
@@ -255,7 +262,7 @@ class Lowerer:
                 for binding in pattern_bindings(pattern):
                     self.allocate(binding)
         if expr.kind == "str_piece":
-            self.temps[("str_piece", id(expr))] = self.builder.alloca(self.type(expr.children[0].ty), name="piece")
+            self.temps[("str_piece", id(expr))] = self.builder.alloca(self.type(expr.ty.arguments[0]), name="piece")
         if (expr.kind in {"tuple", "construct", "enum_construct", "array", "array_repeat", "str_position", "str_piece"}
                 or expr.kind == "variant" and self.checker.enums[expr.ty].payloads):
             self.temps[id(expr)] = self.builder.alloca(self.type(expr.ty), name="aggregate")
@@ -308,7 +315,9 @@ class Lowerer:
         b, ty = self.builder, resolve(ty)
         while isinstance(ty, SharedReference) and not is_borrowed_str(ty):
             value, ty = b.load(value), resolve(ty.referent)
-        if ty == STATIC_STR or is_borrowed_str(ty):
+        if ty == OWNED_STRING:
+            b.call(writer.write_helper(), [fd, *owned_strings.span(b, value)])
+        elif ty == STATIC_STR or is_borrowed_str(ty):
             b.call(writer.write_helper(), [fd, b.extract_value(value, 0), b.extract_value(value, 1)])
         elif ty == "bool":
             true, false = self.static_str("true"), self.static_str("false")
@@ -366,6 +375,7 @@ class Lowerer:
         fields = () if is_option else ((0, self.try_payload(operand.ty, residual, value)),)
         returned = self.enum_value(expr.binding, residual, fields, self.temps[("try_return", id(expr))])
         self.finish_iteration_scopes(0)
+        owned_strings.drop_locals(self)
         self.builder.ret(returned)
         self.builder.position_at_end(output)
         return self.try_payload(operand.ty, success, value)
@@ -417,6 +427,8 @@ class Lowerer:
                 return None
             equal = self.equal_values(left, right, children[0].ty)
             return equal if expr.value == "==" else self.builder.xor(equal, ir.Constant(ir.IntType(1), 1))
+        if kind in ("string_alloc", "string_method"):
+            return owned_strings.emit(self, expr)
         if kind in ("str_predicate", "str_position", "str_piece"):
             from .standard_library import emit_str_method
             return emit_str_method(self, expr)
@@ -712,6 +724,7 @@ class Lowerer:
             value = self.expression(children[0]) if children else None
             if not self.builder.block.is_terminated:
                 self.finish_iteration_scopes(0)
+                owned_strings.drop_locals(self)
                 if children and children[0].ty != "()":
                     self.builder.ret(value)
                 else:

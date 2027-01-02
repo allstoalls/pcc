@@ -95,6 +95,9 @@ external put : bytes -> int -> char -> unit = "%bytes_unsafe_set"
 external freeze : bytes -> string = "%identity"
 external blit_text : string -> int -> bytes -> int -> int -> unit = "%pcc_blit"
 external fill_bytes : bytes -> int -> int -> char -> unit = "%pcc_fill"
+external buffer_capacity : int -> int -> int = "%pcc_capacity"
+external concat_text : string -> string -> string = "%pcc_concat"
+external find_text : string -> string -> int -> int = "%pcc_find"
 external fill_fields : 'a array -> int -> int -> 'a -> unit = "%pcc_fill_fields"
 external copy_fields : 'a array -> int -> 'a array -> int -> int -> unit = "%pcc_copy_fields"
 external write : string -> unit = "%pcc_write"
@@ -119,10 +122,7 @@ let abs n = if n >= 0 then n else - n
 let min a b = if a <= b then a else b
 let max a b = if a >= b then a else b
 
-let ( ^ ) a b =
-  let n = text_size a and m = text_size b in
-  let result = new_bytes (n + m) in
-  blit_text a 0 result 0 n; blit_text b 0 result n m; freeze result
+let ( ^ ) a b = concat_text a b
 
 let string_of_int n =
   let rec width n count = if n > -10 then count else width (n / 10) (count + 1) in
@@ -419,6 +419,14 @@ module Char = struct
   let equal (a : char) b = a = b
 end
 
+let split_text sep s piece =
+  let delim = new_bytes 1 in put delim 0 sep;
+  let rec go at acc =
+    let next = find_text s (freeze delim) at in
+    if next < 0 then List.rev (piece at (text_size s - at) :: acc)
+    else go (next + 1) (piece at (next - at) :: acc) in
+  go 0 []
+
 module Bytes = struct
   type t = bytes
   external length : bytes -> int = "%bytes_length"
@@ -433,6 +441,8 @@ module Bytes = struct
     if at < 0 || n < 0 || at > length b - n then invalid_arg "String.sub / Bytes.sub" else
     let r = new_bytes n in blit_text (freeze b) at r 0 n; r
   let copy b = sub b 0 (length b)
+  external cat : bytes -> bytes -> bytes = "%pcc_concat"
+  let split_on_char sep b = split_text sep (freeze b) (sub b)
   let sub_string b at n = freeze (sub b at n)
   let fill b at n c =
     if at < 0 || n < 0 || at > length b - n then invalid_arg "Bytes.fill" else
@@ -479,12 +489,7 @@ module String = struct
   let index s c = index_rec s (text_size s) 0 c
   let contains s c =
     let n = text_size s in let rec go i = i < n && (text_at s i = c || go (i + 1)) in go 0
-  let split_on_char sep s =
-    let rec go last i acc =
-      if i < 0 then sub s 0 last :: acc
-      else if text_at s i = sep then go i (i - 1) (sub s (i + 1) (last - i - 1) :: acc)
-      else go last (i - 1) acc in
-    go (text_size s) (text_size s - 1) []
+  let split_on_char sep s = split_text sep s (sub s)
   let equal a b = string_equal a b
   let compare a b = string_compare a b
   let escaped s = escaped '"' s
@@ -601,22 +606,32 @@ module Queue = struct
 end
 
 module Buffer = struct
-  type t = { mutable data : bytes; mutable size : int }
-  let create n = { data = new_bytes (max 1 n); size = 0 }
+  type t = { mutable data : bytes; mutable size : int; initial : bytes }
+  let create n = let initial = new_bytes (max 1 n) in { data = initial; size = 0; initial = initial }
   let reserve b n =
     let have = Bytes.length b.data in
-    if b.size + n > have then begin
-      let data = new_bytes (max (b.size + n) (2 * have)) in
+    if n > max_int - b.size then failwith "Buffer.add: cannot grow buffer" else
+    if n > have - b.size then begin
+      let data = new_bytes (buffer_capacity have (b.size + n)) in
       blit_text (freeze b.data) 0 data 0 b.size; b.data <- data
     end
   let add_char b c = reserve b 1; put b.data b.size c; b.size <- b.size + 1
-  let add_string b s =
-    let n = text_size s in reserve b n; blit_text s 0 b.data b.size n; b.size <- b.size + n
+  let add_substring b s at n =
+    if n < 0 || at < 0 || at > text_size s - n then invalid_arg "Buffer.add_substring" else
+    (reserve b n; blit_text s at b.data b.size n; b.size <- b.size + n)
+  let add_subbytes b data at n = add_substring b (freeze data) at n
+  let add_string b s = add_substring b s 0 (text_size s)
+  let add_bytes b data = add_string b (freeze data)
+  let sub b at n =
+    if n < 0 || at < 0 || at > b.size - n then invalid_arg "Buffer.sub"
+    else Bytes.sub_string b.data at n
+  let truncate b n =
+    if n < 0 || n > b.size then invalid_arg "Buffer.truncate" else b.size <- n
   let contents b = Bytes.sub_string b.data 0 b.size
-  let add_buffer b other = add_string b (contents other)
+  let add_buffer b other = add_subbytes b other.data 0 other.size
   let length b = b.size
   let clear b = b.size <- 0
-  let reset = clear
+  let reset b = b.size <- 0; b.data <- b.initial
 end
 
 (* A balanced tree of bindings, for Map and Set. *)
@@ -835,7 +850,7 @@ end
 
 # Names that only the library itself may use.
 INTERNAL = frozenset("""
-    text_size text_at new_bytes put freeze blit_text fill_bytes fill_fields copy_fields
+    text_size text_at new_bytes put freeze blit_text fill_bytes fill_fields copy_fields buffer_capacity concat_text find_text split_text
     write write_error magic is_int is_text is_float is_array
     is_function tag_of size_of field_of float_equal float_less string_equal string_compare escaped
     exception_text exception_fields uncaught uncaught_plainly structural_compare structural_equal unordered structural_less structural_less_equal

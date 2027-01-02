@@ -63,11 +63,10 @@ def lower(byte: i64) -> i64:
 @c_abi_export("strncat")
 def strncat(target: c_ptr, source: c_ptr, count: i64) -> c_ptr:
     end: i64 = strlen(target)
-    index: i64 = 0
-    while index < count and load_i8(source, index) != 0:
-        store_i8(target, end + index, load_i8(source, index))
-        index = index + 1
-    store_i8(target, end + index, 0)
+    kept: i64 = strnlen(source, count)
+    if kept > 0:
+        memcpy(ptr_add(target, end), source, kept)
+    store_i8(target, end + kept, 0)
     return target
 
 

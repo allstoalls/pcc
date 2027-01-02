@@ -32,6 +32,19 @@ with a type error compiles and runs. Use `pcc FILE.ts -o OUT` to load a local pr
 | `runtime.py`, `runtime_*.py` | The routines behind it, in TypeScript with the operators of the layer |
 | `runtime_lowering.py` | The meaning of those operators |
 
+## Array and string storage
+
+[Array operations](runtime_arrays.py) use counted field copies for overlapping
+shifts, splice, bulk insertion and sparse concatenation. Join captures the
+length before converting its separator. Each item is converted once in order.
+[String operations](runtime_strings.py) count UTF-16 code units, so splitting
+on an empty string can separate a surrogate pair. The
+[functional layer](../../ir/functional/memory.py) passes borrowed spans to PCC
+Python for growth, concatenation, join, repetition, search and literal replacement.
+Callbacks, substitution patterns and symbol methods stay in the language layer.
+The [program check](../../../tests/multilanguage/test_buffer_growth.py) compares
+the output with Node and checks reference counts after two executions.
+
 ## The tree
 
 - A node stands at its first token. A `parenthesized` expression or type stays a node.

@@ -13,12 +13,67 @@
   },
   "chapters": [
     {
+      "id": "prolog.atom-concat",
+      "title": "Atom concatenation",
+      "url": "https://www.swi-prolog.org/pldoc/doc_for?object=atom_concat/3"
+    },
+    {
       "id": "program",
       "title": "Prolog text and directives",
       "url": "https://www.iso.org/standard/21413.html"
     }
   ],
   "features": [
+    {
+      "id": "prolog.stdlib.buffer-growth",
+      "title": "Growth, concatenation and text edits",
+      "chapter_ids": [
+        "program",
+        "prolog.atom-concat"
+      ],
+      "scope": "Concatenate atoms, split at character positions and grow counted atom storage.",
+      "tests": [
+        "tests/multilanguage/test_buffer_growth.py::test_growth_program[prolog]",
+        "tests/python/test_freestanding_mem_str.py::test_growth_and_replacement_check_capacity_and_units"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:0d8db51f898080ba419f4579eb7e121b20757161ec52a70592eef964177f274e",
+        "sources": [
+          {
+            "path": "pcc/frontends/prolog/builtins.py",
+            "sha256": "22e1577a6d9815138e395d82ab7a61ee30880a8a78d61948018e0aebd3b4fd6f"
+          },
+          {
+            "path": "pcc/frontends/prolog/texts.py",
+            "sha256": "e28d3f6ef48edd66733f3772090bd7b0a474ae1d2a4b3cba70d46f7d1bd2fd0f"
+          },
+          {
+            "path": "pcc/ir/functional/memory.py",
+            "sha256": "5aaba750f590b69e92028538d685f65c26245148cf1054f782264a7cb9f7f535"
+          },
+          {
+            "path": "pcc/ir/managed.py",
+            "sha256": "dd907cf5ca0968378e00b0f87a771ef5318205c9ca3b7e5184d66c53fab16a06"
+          },
+          {
+            "path": "pcc/ir/stdlib_bindings.py",
+            "sha256": "c981686c87cce6b67193e91f54b388ab9b8b06b795da654f90afe2fa227ab110"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_mem_str.py",
+            "sha256": "0df07cbed0b3a88d826559c8c527c4723607a685290a54a3483172fac731627a"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_text_units.py",
+            "sha256": "548ef1c5c548e952e694ad575045b62591cdc35e1e26393c0bd71656e8ce4cbd"
+          }
+        ]
+      },
+      "acceptance": []
+    },
     {
       "id": "prolog.stdlib.shared-buffers",
       "title": "Shared buffers, slices and containers",

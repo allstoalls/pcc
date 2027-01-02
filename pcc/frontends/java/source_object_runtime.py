@@ -263,6 +263,26 @@ class ObjectRuntime(ManagedRuntime):
             b.ret(stdlib_bindings.word_call(self.module, b, operation, arguments[0],
                                              function.function_type.return_type,
                                              arguments[1] if len(arguments) == 2 else None))
+        elif method.owner == "java/lang/StringBuilder" and name == "grownCapacity":
+            sizes = [b.sext(arg, I64) for arg in arguments] + [word(2), word(2147483647)]
+            b.ret(b.trunc(stdlib_bindings.call(self.module, b, "pcc_buffer_capacity", sizes), I32))
+        elif method.owner == "java/lang/String" and name in ("concatUnits", "replacementLength", "replaceUnits"):
+            # The Java methods own allocation, including the empty result.
+            # Only the private immutable inputs can be shared between passes.
+            args = []
+            if name == "replacementLength":
+                args.extend((NULL, word(2147483647 * 2)))
+            for array in arguments:
+                args.extend((self.payload(b, array), b.mul(self.element_count(b, array), word(2))))
+            if name == "concatUnits":
+                stdlib_bindings.call(self.module, b, "pcc_buffer_concat", args)
+                b.ret_void()
+            else:
+                size = stdlib_bindings.call(self.module, b, "pcc_buffer_replace", [*args, word(2147483648), word(2)])
+                if name == "replacementLength":
+                    b.ret(b.trunc(b.ashr(size, word(1)), I32))
+                else:
+                    b.ret_void()
         elif method.owner == "java/lang/StringBuilder" and name == "reverseUnits":
             stdlib_bindings.call(self.module, b, "pcc_buffer_reverse", [
                 self.payload(b, arguments[0]), b.sext(arguments[1], I64), word(2)])

@@ -13,6 +13,11 @@
   },
   "chapters": [
     {
+      "id": "c.string.strncat",
+      "title": "Append up to a byte limit",
+      "url": "https://pubs.opengroup.org/onlinepubs/9799919799/functions/strncat.html"
+    },
+    {
       "id": "c.string.memccpy",
       "title": "POSIX memccpy",
       "url": "https://pubs.opengroup.org/onlinepubs/9799919799/functions/memccpy.html"
@@ -159,6 +164,41 @@
     }
   ],
   "features": [
+    {
+      "id": "c.stdlib.buffer-growth",
+      "title": "Growth, concatenation and text edits",
+      "chapter_ids": [
+        "c.string.memmove",
+        "c.string.strncat"
+      ],
+      "scope": "Bounded strncat with NUL termination, reallocation and caller-owned tokenization.",
+      "tests": [
+        "tests/multilanguage/test_buffer_growth.py::test_growth_program[c]",
+        "tests/multilanguage/test_buffer_growth.py::test_growth_reference[c]",
+        "tests/python/test_freestanding_mem_str.py::test_growth_and_replacement_check_capacity_and_units"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:32e99e24ade044d74764514124771ccefc46a3d8ade50f030cdc55dea805ba72",
+        "sources": [
+          {
+            "path": "pcc/include/c/string.h",
+            "sha256": "53222f9eb6d76bb3a86f7b2f62fa3721dfe77fe7f96442071d15ee793e772289"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_c_library.py",
+            "sha256": "9cb89c55941190e7bf9aca8373cd20ef1c07539dfa19e3817904b3c6f1b8cdfa"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_mem_str.py",
+            "sha256": "0df07cbed0b3a88d826559c8c527c4723607a685290a54a3483172fac731627a"
+          }
+        ]
+      },
+      "acceptance": []
+    },
     {
       "id": "c.stdlib.shared-buffers",
       "title": "Shared buffers, slices and containers",

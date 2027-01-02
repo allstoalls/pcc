@@ -384,10 +384,8 @@ function concat(a, b) {
   const second = b.length
   if (first === 0) return b
   if (second === 0) return a
-  const found = $new_text(first + second)
-  $copy_text(found, 0, a, 0, first)
-  $copy_text(found, first, b, 0, second)
-  return found
+  if (first > 1073741776 - second) range_error("Invalid string length")
+  return $concat_text(a, b)
 }
 
 function slice_text(text, start, end) {

@@ -278,6 +278,9 @@ public final class String implements Serializable, Comparable<String>, CharSeque
     }
     public int indexOf(String text) { return indexOf(text, 0); }
     private static native int findUnits(char[] text, char[] part, int from);
+    private static native void concatUnits(char[] out, char[] left, char[] right);
+    private static native int replacementLength(char[] text, char[] part, char[] by);
+    private static native void replaceUnits(char[] out, char[] text, char[] part, char[] by);
     private static native int lastUnits(char[] text, char[] part, int from);
     public int indexOf(String text, int from) {
         return findUnits(value, text.value, from);
@@ -316,9 +319,9 @@ public final class String implements Serializable, Comparable<String>, CharSeque
     public CharSequence subSequence(int start, int end) { return substring(start, end); }
     public String concat(String text) {
         if (text.value.length == 0) { return this; }
+        if (text.value.length > 2147483647 - value.length) { throw new OutOfMemoryError(); }
         char[] units = new char[value.length + text.value.length];
-        System.arraycopy(value, 0, units, 0, value.length);
-        System.arraycopy(text.value, 0, units, value.length, text.value.length);
+        concatUnits(units, value, text.value);
         return wrap(units);
     }
     public String replace(char before, char after) {
@@ -332,24 +335,12 @@ public final class String implements Serializable, Comparable<String>, CharSeque
     public String replace(CharSequence before, CharSequence after) {
         String target = before.toString();
         String text = after.toString();
-        StringBuilder result = new StringBuilder();
-        int start = 0;
-        int step = target.length() == 0 ? 1 : target.length();
-        int found = indexOf(target);
-        if (found < 0) { return this; }
-        while (found >= 0) {
-            result.append(this, start, found).append(text);
-            start = found;
-            if (target.length() == 0) {
-                if (found == value.length) { break; }
-                result.append(value[found]);
-            }
-            start = found + step;
-            found = indexOf(target, start);
-            if (start > value.length - target.length() && target.length() != 0) { break; }
-        }
-        if (start < value.length) { result.append(this, start, value.length); }
-        return result.toString();
+        if (indexOf(target) < 0) { return this; }
+        int length = replacementLength(value, target.value, text.value);
+        if (length < 0) { throw new OutOfMemoryError(); }
+        char[] units = new char[length];
+        replaceUnits(units, value, target.value, text.value);
+        return wrap(units);
     }
     public String trim() {
         int start = 0;
@@ -487,10 +478,11 @@ public final class StringBuilder implements Serializable, Comparable<StringBuild
     public StringBuilder(int capacity) { units = new char[capacity]; }
     public StringBuilder(String text) { units = new char[text.length() + 16]; append(text); }
     public StringBuilder(CharSequence text) { units = new char[text.length() + 16]; append(text); }
+    private static native int grownCapacity(int current, int required);
     private void reserve(int extra) {
         if (extra > units.length - size) {
-            int capacity = units.length * 2 + 2;
-            if (capacity - size < extra) { capacity = size + extra; }
+            int capacity = grownCapacity(units.length, size + extra);
+            if (capacity < 0) { throw new OutOfMemoryError(); }
             char[] grown = new char[capacity];
             System.arraycopy(units, 0, grown, 0, size);
             units = grown;
@@ -560,6 +552,21 @@ public final class StringBuilder implements Serializable, Comparable<StringBuild
         return this;
     }
     public StringBuilder deleteCharAt(int index) { check(index); return delete(index, index + 1); }
+    public StringBuilder replace(int start, int end, String text) {
+        int last = end > size ? size : end;
+        range(start, last, size);
+        int length = text.length();
+        int extra = length - (last - start);
+        reserve(extra);
+        System.arraycopy(units, last, units, start + length, size - last);
+        text.getChars(0, length, units, start);
+        size += extra;
+        return this;
+    }
+    public StringBuilder insert(int at, String text) {
+        return replace(at, at, text == null ? "null" : text);
+    }
+    public StringBuilder insert(int at, char c) { return insert(at, String.valueOf(c)); }
     public void getChars(int start, int end, char[] dst, int at) {
         range(start, end, size);
         System.arraycopy(units, start, dst, at, end - start);
@@ -1002,6 +1009,7 @@ _throwable("java/lang/VirtualMachineError", "Error", _FULL)
 SOURCES["java/lang/VirtualMachineError"] = SOURCES["java/lang/VirtualMachineError"].replace(
     "public class", "public abstract class")
 _throwable("java/lang/InternalError", "VirtualMachineError", _FULL)
+_throwable("java/lang/OutOfMemoryError", "VirtualMachineError", _FULL[:2])
 _throwable("java/lang/InterruptedException", "Exception")
 _throwable("java/lang/CloneNotSupportedException", "Exception")
 _throwable("java/io/IOException", "Exception", _FULL)

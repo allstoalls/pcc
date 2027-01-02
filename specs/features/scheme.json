@@ -13,12 +13,59 @@
   },
   "chapters": [
     {
+      "id": "scheme.string-append",
+      "title": "Strings",
+      "url": "https://standards.scheme.org/corrected-r7rs/r7rs-Z-H-8.html#node_sec_6.7"
+    },
+    {
       "id": "program",
       "title": "Top-level programs",
       "url": "https://www.r6rs.org/final/html/r6rs/r6rs.html"
     }
   ],
   "features": [
+    {
+      "id": "scheme.stdlib.buffer-growth",
+      "title": "Growth, concatenation and text edits",
+      "chapter_ids": [
+        "program",
+        "scheme.string-append"
+      ],
+      "scope": "Two-operand string-append, substring copies, in-place edits and output-string growth.",
+      "tests": [
+        "tests/multilanguage/test_buffer_growth.py::test_growth_program[scheme]",
+        "tests/python/test_freestanding_mem_str.py::test_growth_and_replacement_check_capacity_and_units"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:a1c6ed750c7b9a9f3f36a774eabac5b398a3868f41b41cba7875b91eb8c486fe",
+        "sources": [
+          {
+            "path": "pcc/frontends/scheme/library.py",
+            "sha256": "e815aad3c5f0960e45de0906c3e75b6c68e024b74570a00e2a339815b721408f"
+          },
+          {
+            "path": "pcc/ir/functional/memory.py",
+            "sha256": "5aaba750f590b69e92028538d685f65c26245148cf1054f782264a7cb9f7f535"
+          },
+          {
+            "path": "pcc/ir/managed.py",
+            "sha256": "dd907cf5ca0968378e00b0f87a771ef5318205c9ca3b7e5184d66c53fab16a06"
+          },
+          {
+            "path": "pcc/ir/stdlib_bindings.py",
+            "sha256": "c981686c87cce6b67193e91f54b388ab9b8b06b795da654f90afe2fa227ab110"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_mem_str.py",
+            "sha256": "0df07cbed0b3a88d826559c8c527c4723607a685290a54a3483172fac731627a"
+          }
+        ]
+      },
+      "acceptance": []
+    },
     {
       "id": "scheme.stdlib.shared-buffers",
       "title": "Shared buffers, slices and containers",

@@ -833,6 +833,17 @@ class MoveChecker:
                 value |= wrap(self.place_value(children[0], state) or frozenset())  # `&w` of a `W<'a>`
             self.produced[id(expr)] = value
             return state
+        if kind in {"string_method", "string_alloc"}:
+            from .owned_strings import MUTATING
+            for i, child in enumerate(children):
+                if self.checker.place(child) is not None:
+                    effect = "write" if i == 0 and expr.value in MUTATING else "read"
+                    self.read_place(child, state, consume=False, effect=effect)
+                else:
+                    state = self.expression(child, state)
+                    if state is None:
+                        return None
+            return state
         if kind == "str_piece":
             # A successful slice borrows only the receiver, never its pattern.
             for child in children:

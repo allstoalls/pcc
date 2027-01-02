@@ -123,6 +123,9 @@ def find_captures(checker, closure):
     def note(binding, mode):
         if binding.serial >= closure.first_serial:
             return
+        from .types import OWNED_STRING
+        if binding.ty == OWNED_STRING:
+            raise closure.expression.token.error('owned String captures require closure drop support')
         previous = found.get(binding.serial, (binding, SHARED))[1]
         found[binding.serial] = binding, max(mode, previous, key=CAPTURES.index)
 

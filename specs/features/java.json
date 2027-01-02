@@ -13,6 +13,16 @@
   },
   "chapters": [
     {
+      "id": "java.builder.replace",
+      "title": "Replace in a string builder",
+      "url": "https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/StringBuilder.html#replace(int,int,java.lang.String)"
+    },
+    {
+      "id": "java.string.replace",
+      "title": "String replacement",
+      "url": "https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#replace(java.lang.CharSequence,java.lang.CharSequence)"
+    },
+    {
       "id": "java.string.getchars",
       "title": "String.getChars",
       "url": "https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#getChars(int,int,char%5B%5D,int)"
@@ -114,6 +124,54 @@
     }
   ],
   "features": [
+    {
+      "id": "java.stdlib.buffer-growth",
+      "title": "Growth, concatenation and text edits",
+      "chapter_ids": [
+        "JLS-15",
+        "java.string.replace",
+        "java.builder.replace"
+      ],
+      "scope": "Checked StringBuilder growth, insertion and replacement and UTF-16 String concatenation and literal replacement.",
+      "tests": [
+        "tests/multilanguage/test_buffer_growth.py::test_growth_program[java]",
+        "tests/multilanguage/test_buffer_growth.py::test_growth_reference[java]",
+        "tests/python/test_freestanding_mem_str.py::test_growth_and_replacement_check_capacity_and_units"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:5db98582709e86f9c37146c3c9207f97dd6f7d0431b3d0a380cecb863b6b3fc5",
+        "sources": [
+          {
+            "path": "pcc/frontends/java/object_library.py",
+            "sha256": "939b670ba64ce55244e9256a3257734043c1199cf75dff1175270ffd25b1b10a"
+          },
+          {
+            "path": "pcc/frontends/java/object_library_lang.py",
+            "sha256": "9940ab504c3ac48e9bfcc6922441fa39103dc6c77acd9c4c8dceef324c125dc5"
+          },
+          {
+            "path": "pcc/frontends/java/source_object_runtime.py",
+            "sha256": "607bc2b5a7b343f09f6b89b3c82d7c552403576ca085f032a1cdd74251a62b94"
+          },
+          {
+            "path": "pcc/ir/managed.py",
+            "sha256": "dd907cf5ca0968378e00b0f87a771ef5318205c9ca3b7e5184d66c53fab16a06"
+          },
+          {
+            "path": "pcc/ir/stdlib_bindings.py",
+            "sha256": "c981686c87cce6b67193e91f54b388ab9b8b06b795da654f90afe2fa227ab110"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_mem_str.py",
+            "sha256": "0df07cbed0b3a88d826559c8c527c4723607a685290a54a3483172fac731627a"
+          }
+        ]
+      },
+      "acceptance": []
+    },
     {
       "id": "java.stdlib.shared-buffers",
       "title": "Shared buffers, slices and containers",

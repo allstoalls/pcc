@@ -189,8 +189,10 @@ function text_split(self, separator, limit) {
   if (most === 0) return found
   const size = between.length / 2
   if (size === 0) {
-    for (let i = 0; i < count && i < most; i++) append(found, slice_text(text, i, i + 1))
-    return found
+    // An empty delimiter splits UTF-16 units, even within a surrogate pair.
+    const units = $new_array(count < most ? count : most, "")
+    for (let i = 0; i < units.length; i++) units[i] = slice_text(text, i, i + 1)
+    return array_of(units)
   }
   let start = 0
   while (1) {
@@ -202,10 +204,27 @@ function text_split(self, separator, limit) {
   return found
 }
 
+function join_parts(parts, between, size) {
+  if (parts.length === 0) return ""
+  if (parts.length === 1) return parts[0]
+  const total = size + between.length * (parts.length - 1)
+  if (total > 1073741776) range_error("Invalid string length")
+  return $join_text(parts, between, total)
+}
+
 function text_concat(self, values) {
-  let found = this_text(self)
-  for (let i = 0; i < values.length; i++) found = concat(found, to_text(values[i]))
-  return found
+  const text = this_text(self)
+  if (values.length === 0) return text
+  if (values.length === 1) return concat(text, to_text(values[0]))
+  const parts = $new_array(values.length + 1, "")
+  parts[0] = text
+  let size = text.length
+  for (let i = 0; i < values.length; i++) {
+    const part = to_text(values[i])
+    parts[i + 1] = part
+    size = size + part.length
+  }
+  return join_parts(parts, "", size)
 }
 
 function encode_uri_component(self, value) {
@@ -334,10 +353,8 @@ function text_repeat(self, times) {
   const count = to_integer(times)
   if (!$is_integer(count) || count < 0) range_error(concat("Invalid count value: ", to_text(times)))
   if (text.length === 0) return ""
-  if (count * text.length > 1073741776) range_error("Invalid string length")
-  const found = $new_text(count * text.length)
-  for (let i = 0; i < count; i++) $copy_text(found, i * text.length, text, 0, text.length)
-  return found
+  if (count > 1073741776 / text.length) range_error("Invalid string length")
+  return $repeat_text(text, count)
 }
 
 function padding(size, length, filler) {
@@ -395,6 +412,9 @@ function replace_some(self, part, by, all) {
   const change = $is(by, FUNCTION) ? by : to_text(by)
   const count = text.length / 2
   const size = search.length / 2
+  // Function replacements and $ substitutions observe individual matches.
+  if (!$is(change, FUNCTION) && text_find(change, "$", 0) < 0)
+    return $replace_text(text, search, change, all ? count + 1 : 1, 2)
   let found = ""
   let start = 0
   let from = 0

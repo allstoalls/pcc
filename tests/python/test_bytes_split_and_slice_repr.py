@@ -100,6 +100,8 @@ def _split_body(allocated, errors):
     namespace = {
         "_bytes_data": lambda obj: (obj.value, 0) if isinstance(obj.value, (bytes, bytearray)) else None,
         "py_bytes_len": lambda obj: len(obj.value),
+        "_type_of": lambda obj: type(obj.value), "PY_TYPE_BYTES": bytes,
+        "py_incref": lambda obj: setattr(obj, "refs", obj.refs + 1),
         "ptr_is_null": lambda obj: obj is None, "null": lambda: None,
         "ptr_eq": lambda left, right: left is right,
         "global_load_ptr": lambda name: none,
@@ -136,12 +138,18 @@ def test_actual_split_body_matches_cpython(family, from_right, data, separator, 
     sep = none if separator is None else _Value(separator)
     maxsplit = None if limit is None else _Value(limit)
     result = function(receiver, sep, maxsplit, from_right)
-    method = family(data).rsplit if from_right else family(data).split
+    method = receiver.value.rsplit if from_right else receiver.value.split
     expected = method(separator) if limit is None else method(separator, limit)
     assert errors == []
     assert [part.value for part in result.value] == expected
     assert all(type(part.value) is family for part in result.value)
-    assert receiver.refs == 1 and result.refs == 1 and all(part.refs == 1 for part in result.value)
+    aliases = sum(piece is receiver.value for piece in expected)
+    assert sum(part is receiver for part in result.value) == aliases
+    assert receiver.refs == 1 + aliases and result.refs == 1
+    assert all(part.refs == 1 for part in result.value if part is not receiver)
+    for part in result.value:
+        part.refs -= 1
+    assert receiver.refs == 1 and all(part.refs == 0 for part in allocated if part is not result)
 
 
 def test_actual_split_body_rejects_empty_and_non_bytes_separators():

@@ -13,6 +13,7 @@ from pcc.unsafe import (
     load_i32,
     load_i64,
     load_i8,
+    load_ptr,
     logical_shift_left_i64,
     logical_shift_right_i64,
     null,
@@ -270,6 +271,78 @@ def pcc_memset(dst, value: i64, size: i64) -> c_ptr:
         store_i8(dst, index, byte)
         index = index + 1
     return dst
+
+
+@c_abi_typed_export("pcc_buffer_capacity", "i64", ("i64", "i64", "i64", "i64"))
+def buffer_capacity(current: i64, required: i64, extra: i64, ceiling: i64) -> i64:
+    """Geometric growth in caller units. Never wrap or round above the limit."""
+    if current < 0 or required < 0 or extra < 0 or current > ceiling or required > ceiling:
+        return -1
+    if required <= current:
+        return current
+    if extra > ceiling or current > (ceiling - extra) // 2:
+        return required
+    grown: i64 = current * 2 + extra
+    return required if required > grown else grown
+
+
+@c_abi_typed_export("pcc_buffer_concat", "i64", ("ptr", "i64", "ptr", "i64", "ptr", "i64"))
+def buffer_concat(dst: c_ptr, room: i64, left: c_ptr, n: i64, right: c_ptr, m: i64) -> i64:
+    """Join into fresh storage. Check both lengths before either write."""
+    if n < 0 or m < 0 or n > room or m > room - n:
+        return -1
+    if n > 0:
+        pcc_memcpy(dst, left, n)
+    if m > 0:
+        pcc_memcpy(ptr_add(dst, n), right, m)
+    return n + m
+
+
+@c_abi_typed_export("pcc_buffer_join", "i64", ("ptr", "i64", "ptr", "i64", "ptr", "i64"))
+def buffer_join(dst: c_ptr, room: i64, parts: c_ptr, count: i64, sep: c_ptr, width: i64) -> i64:
+    """Borrow count consecutive (pointer, byte length) pairs until return."""
+    if room < 0 or count < 0 or width < 0 or count > 576460752303423487:
+        return -1
+    used: i64 = 0
+    index: i64 = 0
+    while index < count:
+        if index > 0:
+            if width > room - used:
+                return -1
+            if width > 0 and not ptr_is_null(dst):
+                pcc_memcpy(ptr_add(dst, used), sep, width)
+            used += width
+        size: i64 = load_i64(parts, index * 16 + 8)
+        if size < 0 or size > room - used:
+            return -1
+        if size > 0 and not ptr_is_null(dst):
+            pcc_memcpy(ptr_add(dst, used), load_ptr(parts, index * 16), size)
+        used += size
+        index += 1
+    return used
+
+
+@c_abi_typed_export("pcc_buffer_repeat", "i64", ("ptr", "i64", "ptr", "i64", "i64"))
+def buffer_repeat(dst: c_ptr, room: i64, src: c_ptr, n: i64, count: i64) -> i64:
+    """Repeat into fresh storage, doubling the initialized prefix at each step."""
+    if room < 0 or n < 0 or count < 0:
+        return -1
+    if n == 0 or count == 0:
+        return 0
+    if count > room // n:
+        return -1
+    total: i64 = n * count
+    if ptr_is_null(dst):
+        return total
+    pcc_memcpy(dst, src, n)
+    used: i64 = n
+    while used < total:
+        chunk: i64 = total - used
+        if chunk > used:
+            chunk = used
+        pcc_memcpy(ptr_add(dst, used), dst, chunk)
+        used += chunk
+    return total
 
 
 @c_abi_typed_export("pcc_buffer_move", "i64", ("ptr", "i64", "ptr", "i64"))
@@ -552,6 +625,8 @@ def byte_suffix(data: c_ptr, n: i64, part: c_ptr, m: i64) -> i64:
 @c_abi_typed_export("pcc_byte_find_from", "i64", ("ptr", "i64", "ptr", "i64", "i64", "i64"))
 def _find(hay: c_ptr, size: i64, part: c_ptr, width: i64, start: i64, step: i64) -> i64:
     """Lengths and offsets in bytes. A UTF-16 candidate must start on a unit boundary."""
+    if start < 0 or start > size or width < 0 or (step != 1 and step != 2):
+        return -1
     if width == 0:
         return start
     last: i64 = size - width
@@ -619,6 +694,53 @@ def pcc_byte_occurrences(hay: c_ptr, n: i64, part: c_ptr, m: i64) -> i64:
         total += 1
         at += m
     return total
+
+
+@c_abi_typed_export("pcc_buffer_replace", "i64",
+                    ("ptr", "i64", "ptr", "i64", "ptr", "i64", "ptr", "i64", "i64", "i64"))
+def buffer_replace(dst: c_ptr, room: i64, data: c_ptr, n: i64, old: c_ptr, m: i64,
+                   new: c_ptr, k: i64, limit: i64, unit: i64) -> i64:
+    """Measure with a null destination, or write a fresh, disjoint buffer.
+
+    Lengths are bytes. Empty patterns match at each byte or UTF-16 gap.
+    Recheck space on the write pass even if the caller measured the input.
+    A negative result discards the unpublished destination.
+    """
+    if n < 0 or m < 0 or k < 0 or room < 0 or limit < 0 or (unit != 1 and unit != 2):
+        return -1
+    if unit == 2 and (n | m | k) & 1:
+        return -1
+    measure: i64 = ptr_is_null(dst)
+    source: i64 = 0
+    written: i64 = 0
+    hits: i64 = 0
+    while hits < limit:
+        at: i64 = source
+        if m > 0:
+            at = _find(data, n, old, m, source, unit)
+            if at < 0:
+                break
+        elif hits > 0:
+            if source == n:
+                break
+            at += unit
+        kept: i64 = at - source
+        if kept > room - written or k > room - written - kept:
+            return -1
+        if measure == 0:
+            if kept > 0:
+                pcc_memcpy(ptr_add(dst, written), ptr_add(data, source), kept)
+            if k > 0:
+                pcc_memcpy(ptr_add(dst, written + kept), new, k)
+        written += kept + k
+        source = at + m
+        hits += 1
+    rest: i64 = n - source
+    if rest > room - written:
+        return -1
+    if measure == 0 and rest > 0:
+        pcc_memcpy(ptr_add(dst, written), ptr_add(data, source), rest)
+    return written + rest
 
 
 @c_abi_typed_export("pcc_units_find", "i64", ("ptr", "i64", "ptr", "i64", "i64"))

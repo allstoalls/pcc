@@ -212,11 +212,9 @@ def add_names(code):
     code.define("add_entry", ("buckets", "hash", "atom"), do(p("assign_field", V("buckets"), bucket, Make(
         CELL, (V("atom"), p("field_at", V("buckets"), bucket)))), V("atom")))
     code.define("grow_names", ("names", "texts"), let("n", p("length", V("texts")), let(
-        "more", p("new_array", p("multiply", V("n"), I(2)), I(0)), do(
-            call("move_fields", V("texts"), V("more"), I(0), V("n")), p("assign_field", V("names"), I(1), V("more"))))))
-    code.define("move_fields", ("from", "to", "i", "n"), If(p("less", V("i"), V("n")), do(
-        p("assign_field", V("to"), V("i"), p("field_at", V("from"), V("i"))),
-        call("move_fields", V("from"), V("to"), p("add", V("i"), I(1)), V("n"))), I(0)))
+        "more", p("new_array", p("buffer_capacity", V("n"), p("add", V("n"), I(1))), I(0)), do(
+            p("copy_fields", V("more"), I(0), V("texts"), I(0), V("n")),
+            p("assign_field", V("names"), I(1), V("more"))))))
     code.define("make_names", (), do(put(NAMES, Make(CELL, (call("known"), p("new_array", I(64), I(0)), p(
         "new_array", I(1021), I(0))))), call("add_known", I(0), call("known"))))
     code.define("add_known", ("i", "n"), If(p("less", V("i"), V("n")), let(

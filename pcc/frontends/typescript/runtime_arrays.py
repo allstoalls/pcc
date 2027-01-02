@@ -4,7 +4,10 @@ SOURCE = r'''
 function array_push(self, values) {
   need_array(self)
   if (self[3] & 6) not_extensible(self[1])
-  for (let i = 0; i < values.length; i++) append(self, values[i])
+  const start = self[1]
+  if (values.length > 4294967295 - start) range_error("Invalid array length")
+  set_length(self, start + values.length)
+  $copy_fields(self[0], start, values, 0, values.length)
   return self[1]
 }
 
@@ -26,7 +29,7 @@ function array_shift(self) {
   if (self[3] & 6) not_deletable(count - 1, self)
   const elements = self[0]
   const found = present(elements[0])
-  for (let i = 1; i < count; i++) elements[i - 1] = elements[i]
+  $copy_fields(elements, 0, elements, 1, count - 1)
   elements[count - 1] = HOLE
   self[1] = count - 1
   return found
@@ -37,10 +40,11 @@ function array_unshift(self, values) {
   if (self[3] & 6) not_extensible(self[1])
   const more = values.length
   const count = self[1]
-  for (let i = 0; i < more; i++) append(self, HOLE)
+  if (more > 4294967295 - count) range_error("Invalid array length")
+  set_length(self, count + more)
   const elements = self[0]
-  for (let i = count - 1; i >= 0; i = i - 1) elements[i + more] = elements[i]
-  for (let i = 0; i < more; i++) elements[i] = values[i]
+  $copy_fields(elements, more, elements, 0, count)
+  $copy_fields(elements, 0, values, 0, more)
   return self[1]
 }
 
@@ -66,25 +70,27 @@ function array_slice(self, start, end) {
 
 function array_splice(self, values) {
   need_array(self)
-  if (self[3] & 6) type_error("Cannot add/remove sealed array elements")
   const count = self[1]
   const start = relative(argument(values, 0), count, 0)
   let removed = 0
   if (values.length === 1) removed = count - start
   if (values.length > 1) removed = relative_count(argument(values, 1), count - start)
-  const found = new_list()
-  for (let i = 0; i < removed; i++) append(found, self[0][start + i])
+  // Coercion may have changed the array. Restore the captured range
+  // with holes before taking an overlapping snapshot.
+  if (self[3] & 6) type_error("Cannot add/remove sealed array elements")
   const added = values.length > 2 ? values.length - 2 : 0
-  if (added > removed) for (let i = removed; i < added; i++) append(self, HOLE)
+  const length = count - removed + added
+  if (length > 4294967295) range_error("Invalid array length")
+  if (self[1] < count) set_length(self, count)
+  const cut = $new_array(removed, HOLE)
+  $copy_fields(cut, 0, self[0], start, removed)
+  if (length > self[1]) set_length(self, length)
   const elements = self[0]
-  if (added > removed)
-    for (let i = count - 1; i >= start + removed; i = i - 1) elements[i + added - removed] = elements[i]
-  if (added < removed) {
-    for (let i = start + removed; i < count; i++) elements[i + added - removed] = elements[i]
-    set_length(self, count + added - removed)
-  }
-  for (let i = 0; i < added; i++) elements[start + i] = values[i + 2]
-  return found
+  if (added !== removed)
+    $copy_fields(elements, start + added, elements, start + removed, count - start - removed)
+  if (added > 0) $copy_fields(elements, start, values, 2, added)
+  if (length < self[1]) set_length(self, length)
+  return array_of(cut)
 }
 
 function relative_count(value, limit) {
@@ -98,16 +104,22 @@ function array_concat(self, values) {
   const found = array_slice(list, 0, undefined)
   for (let i = 0; i < values.length; i++) {
     const value = values[i]
-    if ($is(value, ARRAY)) for (let k = 0; k < value[1]; k++) append(found, value[0][k])
-    else append(found, value)
+    if ($is(value, ARRAY)) {
+      const at = found[1]
+      if (value[1] > 4294967295 - at) range_error("Invalid array length")
+      set_length(found, at + value[1])
+      $copy_fields(found[0], at, value[0], 0, value[1])
+    } else append(found, value)
   }
   return found
 }
 
 function array_join(self, separator) {
   const list = array_like(self)
+  // The separator's toString may shorten or extend the receiver.
+  const count = list[1]
   const between = separator === undefined ? "," : to_text(separator)
-  const parts = $new_array(list[1], "")
+  const parts = $new_array(count, "")
   let size = 0
   for (let i = 0; i < parts.length; i++) {
     const value = element(list, i)
@@ -117,19 +129,7 @@ function array_join(self, separator) {
       size = size + text.length
     }
   }
-  if (parts.length === 0) return ""
-  const found = $new_text(size + between.length * (parts.length - 1))
-  let at = 0
-  for (let i = 0; i < parts.length; i++) {
-    if (i > 0) {
-      $copy_text(found, at, between, 0, between.length)
-      at = at + between.length
-    }
-    const part = parts[i]
-    $copy_text(found, at, part, 0, part.length)
-    at = at + part.length
-  }
-  return found
+  return join_parts(parts, between, size)
 }
 
 function array_to_text(self) {

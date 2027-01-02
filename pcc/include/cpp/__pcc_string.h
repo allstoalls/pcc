@@ -11,6 +11,7 @@
 #include <initializer_list>
 
 namespace std {
+extern "C" long long pcc_buffer_capacity(long long, long long, long long, long long);
 template<class T, class CharT, class Traits>
 inline constexpr bool __pcc_is_view = is_convertible<const T &, basic_string_view<CharT, Traits> >::value
     && !is_convertible<const T &, const CharT *>::value;
@@ -81,8 +82,8 @@ class basic_string {
     size_t __limited(size_t __pos, size_t __n) const { return __n < __count - __pos ? __n : __count - __pos; }
 
     static size_t __grown(size_t __n, size_t __old) noexcept {
-        if (__n > __max / 2) return __n;
-        return __n < 2 * __old ? 2 * __old : __n;
+        // __resized and reserve have already checked __n against __max.
+        return static_cast<size_t>(pcc_buffer_capacity(__old, __n, 0, __max));
     }
     // New storage with a gap of `__fresh` at `__pos` in place of `__cut` characters.
     // The old text stays valid until __finish_growth, because the source can be part of it.

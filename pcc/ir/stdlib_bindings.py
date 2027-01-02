@@ -44,6 +44,14 @@ def _providers():
     add("freestanding_crc32", "pcc_zlib_crc32_update", ("i64", "borrowed_bytes", "i64"), "i64")
     span = ("borrowed_bytes", "i64")
     writable = ("mutable_bytes", "i64")
+    add("freestanding_mem_str", "pcc_buffer_capacity", ("i64",) * 4, "i64", "negative on overflow")
+    add("freestanding_mem_str", "pcc_buffer_concat", writable + span * 2, "i64", "negative on overflow")
+    add("freestanding_mem_str", "pcc_buffer_repeat", writable + span + ("i64",), "i64", "negative on overflow")
+    add("freestanding_mem_str", "pcc_buffer_join", writable + span * 2, "i64", "negative on overflow")
+    add("py_text_buffer", "pcc_utf8_replace", writable + span * 3 + ("i64",), "i64", "negative on overflow")
+    add("freestanding_mem_str", "pcc_buffer_replace", writable + span * 3 + ("i64", "i64"), "i64",
+        "negative on overflow")
+    add("freestanding_mem_str", "pcc_byte_find_from", span * 2 + ("i64", "i64"), "i64")
     add("freestanding_mem_str", "pcc_buffer_move", writable + span, "i64")
     for name in ("fill", "reverse", "byteswap"):
         add("freestanding_mem_str", "pcc_buffer_" + name, writable + ("i64",), "void")

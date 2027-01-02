@@ -105,6 +105,9 @@ OPERATIONS = {
     "%bytes_safe_set": term(3)(checked("length", lambda s, i, c: primitive("set_text_byte", s, i, c))),
     "%pcc_new_bytes": direct("new_text", 1),
     "%pcc_fill": unit("fill_text", 4),
+    "%pcc_capacity": direct("buffer_capacity", 2),
+    "%pcc_concat": direct("concat_text", 2),
+    "%pcc_find": direct("find_text", 3),
     "%pcc_fill_fields": unit("fill_fields", 4),
     "%pcc_copy_fields": unit("copy_fields", 5),
     "%pcc_blit": Operation(5, lambda build, arguments, types, node: primitive(

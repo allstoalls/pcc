@@ -20,6 +20,11 @@ MEM_STR_SYMBOLS = (
     "memmove",
     "memset",
     "pcc_buffer_move",
+    "pcc_buffer_capacity",
+    "pcc_buffer_concat",
+    "pcc_buffer_join",
+    "pcc_buffer_repeat",
+    "pcc_buffer_replace",
     "pcc_buffer_fill",
     "pcc_buffer_reverse",
     "pcc_buffer_byteswap",
@@ -590,6 +595,49 @@ int main(void) {
 }
 """
     assert _compile_and_run_c(tmp_path, "windows", source, _build_mem_str_self_object(tmp_path)) == ""
+
+
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
+def test_growth_and_replacement_check_capacity_and_units(tmp_path):
+    source = r"""
+#include <stdint.h>
+#include <string.h>
+int64_t pcc_buffer_capacity(int64_t, int64_t, int64_t, int64_t);
+int64_t pcc_buffer_concat(void *, int64_t, const void *, int64_t, const void *, int64_t);
+int64_t pcc_buffer_join(void *, int64_t, const void *, int64_t, const void *, int64_t);
+int64_t pcc_buffer_repeat(void *, int64_t, const void *, int64_t, int64_t);
+int64_t pcc_buffer_replace(void *, int64_t, const void *, int64_t, const void *, int64_t,
+                           const void *, int64_t, int64_t, int64_t);
+int main(void) {
+    char out[] = ".............";
+    if (pcc_buffer_capacity(0, 7, 0, 100) != 7) return 1;
+    if (pcc_buffer_capacity(10, 9, 2, 100) != 10) return 2;
+    if (pcc_buffer_capacity(10, 11, 2, 100) != 22) return 3;
+    if (pcc_buffer_capacity(10, 11, 2, 10) != -1) return 4;
+    if (pcc_buffer_capacity(INT64_MAX - 1, INT64_MAX, 2, INT64_MAX) != INT64_MAX) return 5;
+    if (pcc_buffer_concat(out, 2, "a", 1, "bc", 2) != -1 || out[0] != '.') return 6;
+    if (pcc_buffer_concat(out, 3, "a", 1, "bc", 2) != 3 || memcmp(out, "abc.", 4)) return 7;
+    if (pcc_buffer_replace(0, 12, "aaaaa", 5, "aa", 2, "XYZ", 3, 3, 1) != 7) return 8;
+    if (pcc_buffer_replace(out, 7, "aaaaa", 5, "aa", 2, "XYZ", 3, 3, 1) != 7) return 9;
+    if (memcmp(out, "XYZXYZa.", 8)) return 10;
+    if (pcc_buffer_replace(out, 4, "abc", 3, "", 0, "_", 1, 5, 1) != -1 || out[4] != 'Y') return 11;
+    if (pcc_buffer_replace(out, 10, "abcd", 4, "", 0, "00", 2, 10, 2) != 10) return 12;
+    if (memcmp(out, "00ab00cd00.", 11)) return 13;
+    if (pcc_buffer_replace(out, 4, "abcd", 4, "bc", 2, "00", 2, 2, 2) != 4) return 14;
+    if (memcmp(out, "abcd", 4)) return 15;
+    if (pcc_buffer_replace(0, INT64_MAX, "x", 1, "", 0, 0, INT64_MAX, 2, 1) != -1) return 16;
+    if (pcc_buffer_replace(out, 5, "ab", 2, "a", 1, "00", 2, 1, 2) != -1) return 17;
+    struct span { const char *data; int64_t n; } parts[] = {{"A", 1}, {0, 0}, {"b\0c", 3}};
+    if (pcc_buffer_join(0, 8, parts, 3, "::", 2) != 8) return 18;
+    if (pcc_buffer_join(out, 7, parts, 3, "::", 2) != -1 || out[7] != 'd') return 19;
+    if (pcc_buffer_join(out, 8, parts, 3, "::", 2) != 8 || memcmp(out, "A::::b\0c0", 9)) return 20;
+    if (pcc_buffer_repeat(0, INT64_MAX, "ab", 2, INT64_MAX) != -1) return 21;
+    if (pcc_buffer_repeat(out, 6, "xy", 2, -1) != -1 || out[0] != 'A') return 22;
+    if (pcc_buffer_repeat(out, 6, "xy", 2, 3) != 6 || memcmp(out, "xyxyxy\0c", 8)) return 23;
+    return 0;
+}
+"""
+    assert _compile_and_run_c(tmp_path, "growth", source, _build_mem_str_self_object(tmp_path)) == ""
 
 
 def test_pcc_python_runtime_archive_plan_selects_python_mem_str_object():

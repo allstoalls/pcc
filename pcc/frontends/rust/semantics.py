@@ -8,7 +8,7 @@ from .syntax import Enumeration, Expr, Function, Record, RustError, StaticItem, 
 from .standard_enums import RESULT, STANDARD_ENUM_IDS, STANDARD_ENUM_TYPES
 from .types import (
     CORE_PHANTOM_DATA, INTEGER_TYPES, RUST_CHAR, RUST_U8, STATIC_STR, STR_POINTEE, ClosureType, DynTrait, FixedArrayType, ProjectedParameter, SharedReference, TupleType, TypeApplication, TypeParameter, integer_bits,
-    is_borrowed_str, is_static_str,
+    OWNED_STRING, is_borrowed_str, is_static_str,
 )
 
 INTEGERS = INTEGER_TYPES
@@ -833,7 +833,13 @@ class Checker:
             if borrowed_sum:
                 # The region belongs to the caller's actual generic argument,
                 # not the first layout-cache instance or an enum lifetime.
+                from .regions import shared_str_pair
                 for field_ty in self.generics.specialized_fields(ty):
+                    if shared_str_pair(field_ty):
+                        if not semantic_regions and field_ty.elements[0].lifetime in (None, "'_"):
+                            raise token.error("a borrowed string pair in a signature needs one explicit lifetime")
+                        self.valid_type(field_ty.elements[0], token, stack + (ty,), semantic_regions=semantic_regions)
+                        continue
                     self.valid_type(field_ty, token, stack + (ty,), allow_reference=True, semantic_regions=semantic_regions)
                 return
             with self.declaration_lifetimes(enum):
@@ -1189,7 +1195,7 @@ class Checker:
             # An unsuffixed literal's integer variable is Display whatever
             # type inference later selects (i32 by default).
             if not (isinstance(ty, InferredInteger) or ty in INTEGERS or ty == "bool"
-                    or ty == STATIC_STR or is_borrowed_str(ty)):
+                    or ty in (STATIC_STR, OWNED_STRING) or is_borrowed_str(ty)):
                 raise child.token.error(
                     f"{plan.name}! argument of type {ty}: only integer, bool and &str "
                     "Display output is implemented")
@@ -1495,6 +1501,11 @@ class Checker:
                 receiver = callee.children[0]
                 from .call_inference import partial
                 receiver_type = partial(self.expression(receiver, place_context=True))
+                if receiver_type in (STATIC_STR, OWNED_STRING) or is_borrowed_str(receiver_type):
+                    from .owned_strings import method
+                    checked = method(self, expr, callee, receiver, children[1:])
+                    if checked is not None:
+                        return checked
                 if isinstance(receiver_type, SharedReference) and isinstance(receiver_type.referent, DynTrait):
                     from .trait_objects import check_dynamic_call
                     return check_dynamic_call(self, expr, receiver, receiver_type, callee, children[1:], explicit_arguments)
@@ -2094,6 +2105,9 @@ class Checker:
             if has_regions(expr.ty, self) and not self.externally_checked:
                 raise expr.token.error(REFERENCE_RETURN_GAP)
         values = [self.validate(child) for child in expr.children if not (expr.kind == "call" and child is expr.children[0])]
+        if any(child.ty == OWNED_STRING for child in expr.children):
+            from .owned_strings import validate_uses
+            validate_uses(expr)
         if isinstance(expr.binding, Binding):
             expr.binding.ty = resolve(expr.binding.ty)
             if expr.kind == "let":

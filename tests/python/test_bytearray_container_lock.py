@@ -203,6 +203,10 @@ def _functions(heap, names):
         if isinstance(const, types.CodeType):
             namespace[const.co_name] = types.FunctionType(const, namespace)
     assert heap.frames == 0
+    if "_bytearray_replace_locked" in names:
+        from tests.python.runtime_body_model import load_functions
+        load_functions(STUBS_SOURCE.with_name("freestanding_mem_str.py"), {"buffer_capacity"}, namespace)
+        namespace["_buffer_capacity"] = namespace["buffer_capacity"]
     return namespace
 
 

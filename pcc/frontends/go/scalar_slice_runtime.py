@@ -1,9 +1,10 @@
-"""Opt-in Go scalar backing calls to the shared managed envelope.
+"""Go scalar backing calls to the shared managed envelope.
 
 This does not wire up Go values, mutation, roots, or result lowering. Callers
 must consume allocation status and adopt an owning handle before exposing
-payload. The default Go compiler and default runtime build never select it.
+payload. String results also use the byte descriptor for managed storage.
 """
+from pcc.ir import stdlib_bindings
 from pcc.ir.compat import ir
 from pcc.driver.cli_program_link import is_program_target
 from pcc.support.managed_objects import ManagedContractError, pointer_map
@@ -178,10 +179,8 @@ class ScalarSliceRuntime:
         builder.ret(ir.Constant(i32, _OVERFLOW))
         builder.position_at_end(allocate)
         next_length = builder.add(count, ir.Constant(i64, 1))
-        can_double = builder.icmp_unsigned("<=", count, ir.Constant(i64, maximum // 2))
-        nonempty = builder.icmp_unsigned("!=", count, ir.Constant(i64, 0))
-        capacity = builder.select(builder.and_(can_double, nonempty),
-                                  builder.mul(count, ir.Constant(i64, 2)), next_length)
+        capacity = stdlib_bindings.call(self.module, builder, "pcc_buffer_capacity",
+                                       [count, next_length, ir.Constant(i64, 0), ir.Constant(i64, maximum)])
         temporary = builder.alloca(pointer)
         status = self.allocate(builder, element, capacity, temporary)
         builder.cbranch(builder.icmp_unsigned("==", status, ir.Constant(i32, 0)), ready, done)

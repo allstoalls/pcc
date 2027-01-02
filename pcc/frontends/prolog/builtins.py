@@ -158,10 +158,7 @@ def values(code):
     value("$code_of", ("a",), p("special_payload", V("a")))
     value("$character_of", ("n",), p("special_%d" % CHAR, V("n")))
     value("$join", ("a", "b"), call("intern", call("concatenated", call("text_of", V("a")), call("text_of", V("b")))))
-    code.define("concatenated", ("a", "b"), let("n", p("length", V("a")), let("m", p("length", V("b")), let(
-        "text", p("new_text", p("add", V("n"), V("m"))), do(
-            p("copy_text", V("text"), I(0), V("a"), I(0), V("n")),
-            p("copy_text", V("text"), V("n"), V("b"), I(0), V("m")), V("text"))))))
+    code.define("concatenated", ("a", "b"), p("concat_text", V("a"), V("b")))
     # Characters from `start` on, `count` of them.
     value("$part", ("a", "start", "count"), let("text", call("text_of", V("a")), let(
         "from", p("utf8_advance", V("text"), I(0), V("start")), let("to", p(

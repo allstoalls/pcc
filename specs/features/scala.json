@@ -13,6 +13,11 @@
   },
   "chapters": [
     {
+      "id": "java.string.replace",
+      "title": "String replacement",
+      "url": "https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#replace(java.lang.CharSequence,java.lang.CharSequence)"
+    },
+    {
       "id": "java.string.substring",
       "title": "String.substring",
       "url": "https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#substring(int,int)"
@@ -24,6 +29,56 @@
     }
   ],
   "features": [
+    {
+      "id": "scala.stdlib.buffer-growth",
+      "title": "Growth, concatenation and text edits",
+      "chapter_ids": [
+        "SLS-9",
+        "java.string.replace"
+      ],
+      "scope": "Use the managed string implementation for UTF-16 concatenation and literal replacement.",
+      "tests": [
+        "tests/multilanguage/test_buffer_growth.py::test_growth_program[scala]",
+        "tests/python/test_freestanding_mem_str.py::test_growth_and_replacement_check_capacity_and_units"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:30b2adae1eedb7e4a32be575c6379aecb4c086a305a62aabfc957e206dae326b",
+        "sources": [
+          {
+            "path": "pcc/frontends/java/object_library.py",
+            "sha256": "939b670ba64ce55244e9256a3257734043c1199cf75dff1175270ffd25b1b10a"
+          },
+          {
+            "path": "pcc/frontends/java/object_library_lang.py",
+            "sha256": "9940ab504c3ac48e9bfcc6922441fa39103dc6c77acd9c4c8dceef324c125dc5"
+          },
+          {
+            "path": "pcc/frontends/java/source_object_runtime.py",
+            "sha256": "607bc2b5a7b343f09f6b89b3c82d7c552403576ca085f032a1cdd74251a62b94"
+          },
+          {
+            "path": "pcc/frontends/scala/model.py",
+            "sha256": "0ecef9d43c0c77616f8aacee678bb12c242298947afcb0bc918c463d2b2b068d"
+          },
+          {
+            "path": "pcc/ir/managed.py",
+            "sha256": "dd907cf5ca0968378e00b0f87a771ef5318205c9ca3b7e5184d66c53fab16a06"
+          },
+          {
+            "path": "pcc/ir/stdlib_bindings.py",
+            "sha256": "c981686c87cce6b67193e91f54b388ab9b8b06b795da654f90afe2fa227ab110"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_mem_str.py",
+            "sha256": "0df07cbed0b3a88d826559c8c527c4723607a685290a54a3483172fac731627a"
+          }
+        ]
+      },
+      "acceptance": []
+    },
     {
       "id": "scala.stdlib.shared-buffers",
       "title": "Shared buffers, slices and containers",

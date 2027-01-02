@@ -13,6 +13,16 @@
   },
   "chapters": [
     {
+      "id": "ecma.string.replaceall",
+      "title": "String.prototype.replaceAll",
+      "url": "https://tc39.es/ecma262/#sec-string.prototype.replaceall"
+    },
+    {
+      "id": "ecma.array.splice",
+      "title": "Array.prototype.splice",
+      "url": "https://tc39.es/ecma262/#sec-array.prototype.splice"
+    },
+    {
       "id": "program",
       "title": "Modules",
       "url": "https://www.typescriptlang.org/docs/handbook/2/modules.html"
@@ -139,6 +149,71 @@
     }
   ],
   "features": [
+    {
+      "id": "typescript.stdlib.buffer-growth",
+      "title": "Growth, concatenation and text edits",
+      "chapter_ids": [
+        "ecma.library",
+        "ecma.array.splice",
+        "ecma.string.replaceall"
+      ],
+      "scope": "Checked ordinary array growth, overlapping shifts, sparse splice and concat. Join converted parts after capturing the original length. Split UTF-16 units, repeat and replace literal text, preserving callbacks and substitutions.",
+      "tests": [
+        "tests/multilanguage/test_buffer_growth.py::test_growth_program[typescript]",
+        "tests/multilanguage/test_buffer_growth.py::test_growth_reference[typescript]",
+        "tests/multilanguage/test_buffer_growth.py::test_typescript_growth_releases_temporaries",
+        "tests/python/test_freestanding_mem_str.py::test_growth_and_replacement_check_capacity_and_units"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:201b5320fd8d987ae78c8dc8d373c635e3f7da4adb22f969037b60b7373d8293",
+        "sources": [
+          {
+            "path": "pcc/frontends/typescript/runtime_arrays.py",
+            "sha256": "ce466a97ffbdc0353369da8b84cd128336e4a4fce966e50607943c91ad0c644e"
+          },
+          {
+            "path": "pcc/frontends/typescript/runtime_objects.py",
+            "sha256": "8b28f0b73b905a0f239634e41d81db0ff0ff82cdcacc20a1702dded3e22e6205"
+          },
+          {
+            "path": "pcc/frontends/typescript/runtime_strings.py",
+            "sha256": "2661306cb53c0f87a6dbe6ebd5c86b4a5425e8c9f1371eaa9caa2f2ebf38d937"
+          },
+          {
+            "path": "pcc/frontends/typescript/runtime_values.py",
+            "sha256": "a7db3371fc10b923a63a57bcb9f2699482ef650f6d98f2568ad7aeace3374271"
+          },
+          {
+            "path": "pcc/ir/functional/memory.py",
+            "sha256": "5aaba750f590b69e92028538d685f65c26245148cf1054f782264a7cb9f7f535"
+          },
+          {
+            "path": "pcc/ir/functional/primitives.py",
+            "sha256": "5ab137eaf7b8361a0cc52878b91221eaeb098f2058375399284099953e04f825"
+          },
+          {
+            "path": "pcc/ir/functional/runtime.py",
+            "sha256": "12335fe92d7bf68a90bafa3d71318a2b5978c1e9f28a2c4861b4254909044597"
+          },
+          {
+            "path": "pcc/ir/managed.py",
+            "sha256": "dd907cf5ca0968378e00b0f87a771ef5318205c9ca3b7e5184d66c53fab16a06"
+          },
+          {
+            "path": "pcc/ir/stdlib_bindings.py",
+            "sha256": "c981686c87cce6b67193e91f54b388ab9b8b06b795da654f90afe2fa227ab110"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_mem_str.py",
+            "sha256": "0df07cbed0b3a88d826559c8c527c4723607a685290a54a3483172fac731627a"
+          }
+        ]
+      },
+      "acceptance": []
+    },
     {
       "id": "typescript.stdlib.shared-buffers",
       "title": "Shared buffers, slices and containers",

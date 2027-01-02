@@ -335,6 +335,7 @@ def test_opt_in_full_scalar_growth_copies_after_allocation_before_publishing():
     before_alloc, rest = text.split("scalar_grow_allocate:", 1)
     assert "@pcc_rt_managed_descriptor" in before_alloc
     assert "@pcc_rt_managed_element_count" in before_alloc
+    assert rest.index("@pcc_buffer_capacity") < rest.index("@pcc_rt_managed_alloc")
     ready, done = rest.split("scalar_grow_ready:", 1)[1].split("scalar_grow_done:", 1)
     assert (ready.index("@pcc_rt_managed_data") < ready.index("@memcpy") <
             ready.index("store i64") < ready.index("store ptr"))

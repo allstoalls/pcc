@@ -209,9 +209,13 @@ class Lowerer:
             self.branch_targets = {}
             self.slots = dict(self.globals)
             self.temps = {}
+            self.text_owners = {}
             from .variadics import entry_storage
             self.pack_slots = entry_storage(self, source, ir, ir_type)
             for index, expr in enumerate(source.temporaries):
+                if expr.kind == "owned_text":
+                    from .owned_text import register
+                    register(self, expr)
                 if id(expr) not in self.temps:
                     self.temps[id(expr)] = self.builder.alloca(ir_type(expr.type), name="array_temp_" + str(index))
             for index, symbol in enumerate(source.locals):
@@ -227,12 +231,17 @@ class Lowerer:
             self.statements(source.body)
             if not self.builder.block.is_terminated:
                 if source.result == "void":
+                    self.release_text()
                     self.builder.ret_void()
                 else:
                     # Sema proved the source ends in a terminating statement;
                     # only a CFG merge without incoming edges can remain here.
                     self.builder.unreachable()
         return self.module
+
+    def release_text(self):
+        for slot in reversed(tuple(self.text_owners.values())):
+            self.text_runtime.drop(self.builder, self.builder.load(slot))
 
     def program_entry(self):
         """The startup's GO_MAIN_SYMBOL: every init function, then main.main."""
@@ -322,6 +331,7 @@ class Lowerer:
                     self.builder.store(value, self.slots[symbol])
             else:
                 values = [self.builder.load(self.slots[symbol]) for symbol in source.result_symbols]
+            self.release_text()
             if not values:
                 self.builder.ret_void()
             elif len(values) == 1:
@@ -595,6 +605,9 @@ class Lowerer:
     def expression(self, expr):
         if id(expr) in self.saved_values:
             return self.saved_values[id(expr)]
+        if expr.kind == "owned_text":
+            from .owned_text import emit
+            return emit(self, expr)
         if expr.kind == "address":
             return self.address(expr.args[0])
         if expr.kind == "nil":

@@ -22,7 +22,7 @@ def run_program(language, program, tmp_path, pcc_runtime_archive, monkeypatch):
     assert cli_main([str(source), "-o", str(exe)]) == 0
     result = subprocess.run([str(exe)], cwd=tmp_path, timeout=20, capture_output=True, text=True)
     expected = ("", output) if language == "go" else (output, "")
-    assert (result.returncode, result.stdout, result.stderr) == (0, *expected)
+    assert (result.returncode, result.stdout, result.stderr) == (0, *expected), (result.stdout, result.stderr)
 
 
 def run_reference(language, program, tmp_path):
@@ -48,4 +48,4 @@ def run_reference(language, program, tmp_path):
         command = [compiler, "-"] if language == "typescript" else [compiler, "-I", str(source)]
     result = subprocess.run(command, input=text, cwd=tmp_path, timeout=20, capture_output=True, text=True)
     expected = ("", output) if language == "go" else (output, "")
-    assert (result.returncode, result.stdout, result.stderr) == (0, *expected)
+    assert (result.returncode, result.stdout, result.stderr) == (0, *expected), (result.stdout, result.stderr)

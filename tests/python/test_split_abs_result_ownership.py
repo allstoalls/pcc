@@ -150,6 +150,8 @@ def test_actual_bytes_split_body_returns_owned_list_and_owned_same_family_parts(
         assert obj.refs >= 0
     namespace = {
         '_bytes_data': lambda obj: (obj.value, 0), 'py_bytes_len': lambda obj: len(obj.value),
+        '_type_of': lambda obj: type(obj.value), 'PY_TYPE_BYTES': bytes,
+        'py_incref': lambda obj: setattr(obj, 'refs', obj.refs + 1),
         'ptr_is_null': lambda obj: obj is None, 'null': lambda: None,
         'load_i8': lambda ptr, offset: ptr[0][ptr[1] + offset],
         'ptr_add': lambda ptr, offset: (ptr[0], ptr[1] + offset),
@@ -166,17 +168,22 @@ def test_actual_bytes_split_body_returns_owned_list_and_owned_same_family_parts(
     name = 'py_bytes_split' if limit is None else 'py_bytes_split_max'
     arguments = (receiver, sep) if limit is None else (receiver, sep, limit)
     result = runtime_body('py_obj_stubs.py', name, namespace)(*arguments)
-    assert receiver.refs == sep.refs == 1
+    assert sep.refs == 1
     if not separator:
+        assert receiver.refs == 1
         assert result is None and errors == [(2, 'empty separator')] and allocated == []
         return
-    expected = family(data).split(separator) if limit is None else family(data).split(separator, limit)
+    expected = receiver.value.split(separator) if limit is None else receiver.value.split(separator, limit)
+    aliases = sum(piece is receiver.value for piece in expected)
+    assert sum(part is receiver for part in result.value) == aliases
+    assert receiver.refs == 1 + aliases
     assert [part.value for part in result.value] == expected
     assert all(type(part.value) is family for part in result.value)
-    assert result.refs == 1 and all(part.refs == 1 for part in result.value)
+    assert result.refs == 1 and all(part.refs == 1 for part in result.value if part is not receiver)
     for part in result.value:
         decref(part)
     decref(result)
+    assert receiver.refs == 1
     assert all(obj.refs == 0 for obj in allocated)
 
 

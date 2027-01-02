@@ -12,7 +12,7 @@ from pcc.frontends.go.diagnostics import UnsupportedGo
 from pcc.frontends.go.branches import walk
 from pcc.frontends.go.records import underlying
 from pcc.frontends.go.types import (
-    ArrayType, PointerType, Results, is_float, is_integer, is_pointer, is_string, result_types,
+    ArrayType, PointerType, Results, SliceType, is_float, is_integer, is_pointer, is_string, result_types,
 )
 
 
@@ -275,8 +275,17 @@ class PointerFlow:
 
     def string_region(self, expr, state):
         """Where the bytes of a string live; empty for static storage."""
-        if not self.unsafe_strings or expr.constant is not None or not is_string(expr.type):
+        if not self.unsafe_strings or expr.constant is not None:
             return frozenset()
+        if (expr.kind == 'call' and expr.symbol is not None and expr.symbol.library_binding is not None
+                and expr.symbol.library_binding.borrows_first):
+            # Every string in a cut result, including a result tuple, borrows
+            # the first operand. The separator is dead after the call.
+            return self.string_region(expr.args[0], state)
+        if not is_string(expr.type):
+            return frozenset()
+        if expr.kind == 'owned_text':
+            return frozenset({CallLifetime(self.owner)})
         if expr.kind == 'unsafe_string':
             fact = self.evaluate(expr.args[0], state, False)
             return frozenset(item for item in fact.lifetimes if not isinstance(item, StaticLifetime))
@@ -292,12 +301,13 @@ class PointerFlow:
     def require_static_string(self, expr, state):
         if self.string_region(expr, state):
             raise UnsupportedGo(expr.token, 'go.unsupported.pointer-escape',
-                                'string made by unsafe.String over call or frame storage may only be '
-                                'kept in a local variable')
+                                'a string backed by the current call or frame may only be kept in a local variable')
 
     def string_sources(self, statement, values):
-        """The expression of each assigned value; a call's results have none."""
-        return statement.exprs if len(statement.exprs) == len(values) else [None] * len(values)
+        """All string results of a multi-valued cut share one source region."""
+        if len(statement.exprs) == len(values):
+            return statement.exprs
+        return [statement.exprs[0]] * len(values) if statement.exprs else [None] * len(values)
 
     def store_string(self, state, symbol, expr, before, check):
         region = self.string_region(expr, before) if expr is not None else frozenset()
@@ -459,9 +469,12 @@ class PointerFlow:
                 for argument, fact in [*receiver, *zip(expr.args, arguments)]:
                     if (pointer(argument.type) or argument.borrowed_slice) and fact.nulls & NONNULL:
                         self.require_live(fact, argument.token)
-                    # The callee may return or store it: every string it can
-                    # see is static storage (string_region).
-                    self.require_static_string(argument, state)
+                    # Library views propagate the input region above. A user
+                    # function could save a descriptor after the owner dies.
+                    if expr.symbol.library_binding is None:
+                        self.require_static_string(argument, state)
+            if expr.symbol.library_binding is not None and expr.symbol.library_binding.borrows_bytes:
+                return arguments[0]
             return UNPROVEN  # Pointer results are not admitted.
         if kind == 'field':
             if expr.addressable:
@@ -575,7 +588,7 @@ class PointerFlow:
     def values(self, expressions, state, check, saved=frozenset()):
         values = [self.evaluate(expr, state, check, saved) for expr in expressions]
         if len(expressions) == 1 and isinstance(expressions[0].type, Results):
-            return [UNPROVEN] * len(expressions[0].type.elements)
+            return [values[0] if isinstance(t, SliceType) else UNPROVEN for t in expressions[0].type.elements]
         return values
 
     def action(self, statement, state, check):
@@ -702,7 +715,7 @@ def validate_pointer_flow(program):
                 pending.append(expr.receiver)
             if expr.kind == 'indirect_call':
                 pending.append(expr.callee)
-            if expr.kind == 'unsafe_string':
+            if expr.kind in ('unsafe_string', 'owned_text'):
                 unsafe_strings.add(function.abi_symbol)
             if expr.kind == 'address':
                 place = expr.args[0]

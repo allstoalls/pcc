@@ -10,8 +10,8 @@ bits is a wide integer. An offset counts bytes and need not be aligned.
 """
 from pcc.ir import stdlib_bindings
 from pcc.ir.compat import ir
-from pcc.ir.managed import I8, I64, POINTER, word
-from pcc.ir.objects import ELEMENTS
+from pcc.ir.managed import I8, I32, I64, NULL, POINTER, word
+from pcc.ir.objects import ELEMENTS, FIRST
 
 from . import wide
 from .primitives import OPERATIONS, operation
@@ -156,6 +156,95 @@ def _fill(block):
         return word(1)
 
 
+@operation("buffer_capacity", "ii", "i")
+def _capacity(runtime, builder, current, required):
+    sizes = [runtime.native(builder, current), runtime.native(builder, required), word(0), word((1 << 62) - 1)]
+    return runtime.integer(builder, stdlib_bindings.call(runtime.module, builder, "pcc_buffer_capacity", sizes))
+
+
+def _spans(runtime, builder, *texts):
+    args = []
+    for text in texts:
+        args.extend((runtime.payload(builder, text), runtime.length(builder, text)))
+    return args
+
+
+@operation("concat_text", "bb")
+def _concat(runtime, builder, left, right):
+    args = _spans(runtime, builder, left, right)
+    size = builder.add(args[1], args[3])
+    result = runtime.new_bytes(builder, size)
+    stdlib_bindings.call(runtime.module, builder, "pcc_buffer_concat",
+                         [runtime.payload(builder, result), size, *args])
+    return result
+
+
+@operation("repeat_text", "bi")
+def _repeat(runtime, builder, text, times):
+    # The language checks its string limit before requesting the allocation.
+    data, length = _spans(runtime, builder, text)
+    count = runtime.native(builder, times)
+    size = builder.mul(length, count)
+    result = runtime.new_bytes(builder, size)
+    stdlib_bindings.call(runtime.module, builder, "pcc_buffer_repeat",
+                         [runtime.payload(builder, result), size, data, length, count])
+    return result
+
+
+@operation("join_text", "bbi")
+def _join_text(runtime, builder, parts, separator, total):
+    """The borrowed array keeps each converted text alive through the copy."""
+    def emit(function, b):
+        array, sep, size = function.args
+        count = runtime.length(b, array)
+        spans = runtime.new_bytes(b, b.mul(count, word(16)))
+        result = runtime.new_bytes(b, size)
+        entry = b.block
+        check, body, ready = (function.append_basic_block(name) for name in ("check", "span", "join"))
+        b.branch(check)
+        b.position_at_end(check)
+        i = b.phi(I64)
+        i.add_incoming(word(0), entry)
+        b.cbranch(b.icmp_unsigned("<", i, count), body, ready)
+        b.position_at_end(body)
+        item = runtime.read(b, array, b.add(word(FIRST), i))
+        index = b.add(word(FIRST), b.mul(i, word(2)))
+        runtime.write(b, spans, index, b.ptrtoint(runtime.payload(b, item), I64))
+        runtime.write(b, spans, b.add(index, word(1)), runtime.length(b, item))
+        i.add_incoming(b.add(i, word(1)), b.block)
+        b.branch(check)
+        b.position_at_end(ready)
+        written = stdlib_bindings.call(runtime.module, b, "pcc_buffer_join", [
+            runtime.payload(b, result), size, runtime.payload(b, spans), count, *_spans(runtime, b, sep)])
+        runtime.release(b, spans)
+        runtime.require(function, b, b.zext(b.icmp_signed("!=", written, size), I32))
+        b.ret(result)
+    return builder.call(runtime.helper("join_text", I64, [I64] * 3, emit),
+                        [parts, separator, runtime.native(builder, total)])
+
+
+@operation("find_text", "bbi", "i")
+def _find_text(runtime, builder, text, part, at):
+    args = [*_spans(runtime, builder, text, part), runtime.native(builder, at), word(1)]
+    return runtime.integer(builder, stdlib_bindings.call(runtime.module, builder, "pcc_byte_find_from", args))
+
+
+@operation("replace_text", "bbbii")
+def _replace_text(runtime, builder, text, pattern, replacement, limit, unit):
+    def emit(function, b):
+        data, old, new, maximum, width = function.args
+        args = [*_spans(runtime, b, data, old, new), maximum, width]
+        size = stdlib_bindings.call(runtime.module, b, "pcc_buffer_replace", [NULL, word((1 << 62) - 1), *args])
+        runtime.require(function, b, b.zext(b.icmp_signed("<", size, word(0)), I32))
+        result = runtime.new_bytes(b, size)
+        written = stdlib_bindings.call(runtime.module, b, "pcc_buffer_replace",
+                                       [runtime.payload(b, result), size, *args])
+        runtime.require(function, b, b.zext(b.icmp_signed("!=", written, size), I32))
+        b.ret(result)
+    return builder.call(runtime.helper("replace_text", I64, [I64] * 5, emit),
+                        [text, pattern, replacement, runtime.native(builder, limit), runtime.native(builder, unit)])
+
+
 @operation("reverse_text_elements", "biii", "i")
 def _reverse(runtime, builder, text, at, count, width):
     stdlib_bindings.call(runtime.module, builder, "pcc_buffer_reverse", [
@@ -178,8 +267,7 @@ def _utf8_advance(runtime, builder, text, start, count):
 
 @operation("text_order", "bb", "i")
 def _text_order(runtime, builder, left, right):
-    args = [runtime.payload(builder, left), runtime.length(builder, left),
-            runtime.payload(builder, right), runtime.length(builder, right)]
+    args = _spans(runtime, builder, left, right)
     return runtime.integer(builder, stdlib_bindings.call(runtime.module, builder, "pcc_byte_compare", args))
 
 

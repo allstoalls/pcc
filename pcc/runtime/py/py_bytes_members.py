@@ -65,6 +65,7 @@ from pcc.unsafe import (
 py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
 py_bytes_payload = extern("py_bytes_payload", (c_ptr,), c_ptr)
 py_bytes_concat = extern("py_bytes_concat", (c_ptr, c_ptr), c_ptr)
+py_bytes_join = extern("py_bytes_join", (c_ptr, c_ptr), c_ptr)
 py_bytes_repeat = extern("py_bytes_repeat", (c_ptr, c_int64), c_ptr)
 py_bytearray_payload = extern("py_bytearray_payload", (c_ptr,), c_ptr)
 py_bytes_mod = extern("py_bytes_mod", (c_ptr, c_ptr), c_ptr)
@@ -132,6 +133,8 @@ py_decref = extern("py_decref", (c_ptr,), c_void)
 _memcmp = extern("memcmp", (c_ptr, c_ptr, c_int64), c_int32)
 pcc_byte_find = extern("pcc_byte_find", (c_ptr, c_int64, c_ptr, c_int64), c_int64)
 pcc_byte_rfind = extern("pcc_byte_rfind", (c_ptr, c_int64, c_ptr, c_int64), c_int64)
+_buffer_replace = extern("pcc_buffer_replace", (c_ptr, c_int64, c_ptr, c_int64, c_ptr, c_int64,
+                                               c_ptr, c_int64, c_int64, c_int64), c_int64)
 pcc_byte_occurrences = extern("pcc_byte_occurrences", (c_ptr, c_int64, c_ptr, c_int64), c_int64)
 pcc_hex_digits = extern("pcc_hex_digits", (c_ptr, c_ptr, c_int64), c_void)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
@@ -1255,70 +1258,75 @@ def py_bytes_replace(receiver, old, new_value):
     return _replace(receiver, old, new_value, _MAX_INDEX)
 
 
+def _frozen_bytes(value):
+    """Snapshot an admitted buffer, bypassing a subclass's __bytes__."""
+    if _tag(value) != PY_TYPE_BYTES and _tag(value) != PY_TYPE_BYTEARRAY and _tag(value) != PY_TYPE_MEMORYVIEW:
+        payload = py_bytes_payload(value)
+        if ptr_is_null(payload):
+            payload = py_bytearray_payload(value)
+        if not ptr_is_null(payload):
+            return py_bytes_from_obj(payload)
+    return py_bytes_from_obj(value)
+
+
 def _replace(receiver, old, new_value, limit: int):
-    """At most ``limit`` replacements, in a NEW object of the receiver's type."""
-    data = py_bytes_data_ptr(receiver)
-    length: int = py_bytes_len(receiver)
-    old_data = py_bytes_data_ptr(old)
-    old_length: int = py_bytes_len(old)
-    new_length: int = py_bytes_len(new_value)
-    matches: int = 0
-    if old_length == 0:
-        matches = length + 1
-        if matches > limit:
-            matches = limit
-    else:
-        matches = pcc_byte_occurrences(data, length, old_data, old_length)
-        if matches > limit:
-            matches = limit
-    total: int = length + matches * (new_length - old_length)
-    out = py_bytes_family_new(receiver, null(), total)
-    if ptr_is_null(out) != 0:
+    """Keep both passes on the same bytes even when an argument is mutable."""
+    source = _frozen_bytes(receiver)
+    if ptr_is_null(source):
         return null()
-    data = py_bytes_data_ptr(receiver)
-    old_data = py_bytes_data_ptr(old)
-    new_data = py_bytes_data_ptr(new_value)
-    target = py_bytes_data_ptr(out)
-    written: int = 0
-    source: int = 0
-    done: int = 0
-    while done < matches:
-        # The bytes before the next match: none before the first empty one,
-        # one before each of the others.
-        kept: int = 1 if done > 0 else 0
-        if old_length > 0:
-            kept = pcc_byte_find(ptr_add(data, source), length - source, old_data, old_length)
-            if kept < 0:
-                break
-        memcpy(ptr_add(target, written), ptr_add(data, source), kept)
-        memcpy(ptr_add(target, written + kept), new_data, new_length)
-        written = written + kept + new_length
-        source = source + kept + old_length
-        done = done + 1
-    # Another thread may have written to a bytearray since the matches were
-    # counted; no more is copied than there is room for.
-    rest: int = length - source
-    if rest > total - written:
-        rest = total - written
-    if rest > 0:
-        memcpy(ptr_add(target, written), ptr_add(data, source), rest)
+    needle = _frozen_bytes(old)
+    if ptr_is_null(needle):
+        py_decref(source)
+        return null()
+    replacement = _frozen_bytes(new_value)
+    result = null()
+    if not ptr_is_null(replacement):
+        result = _replace_frozen(receiver, source, needle, replacement, limit)
+        py_decref(replacement)
+    py_decref(needle)
+    py_decref(source)
+    return result
+
+
+def _replace_frozen(receiver, source, old, replacement, limit: int):
+    length: int = py_bytes_len(source)
+    m: int = py_bytes_len(old)
+    k: int = py_bytes_len(replacement)
+    if _tag(receiver) == PY_TYPE_BYTES and (
+            limit == 0 or m > length or (m == 0 and k == 0)
+            or (m > 0 and pcc_byte_find(py_bytes_data_ptr(source), length, py_bytes_data_ptr(old), m) < 0)):
+        py_incref(receiver)
+        return receiver
+    total: int = _buffer_replace(null(), _MAX_INDEX, py_bytes_data_ptr(source), length,
+                                 py_bytes_data_ptr(old), m, py_bytes_data_ptr(replacement), k, limit, 1)
+    if total < 0:
+        return _raise(_EXC_OVERFLOW_ERROR, cstr("replace bytes is too long"))
+    out = py_bytes_family_new(receiver, null(), total)
+    if ptr_is_null(out):
+        return null()
+    written: int = _buffer_replace(py_bytes_data_ptr(out), total, py_bytes_data_ptr(source), length,
+                                   py_bytes_data_ptr(old), m, py_bytes_data_ptr(replacement), k, limit, 1)
+    if written != total:
+        py_decref(out)
+        return _raise(_EXC_BUFFER_ERROR, cstr("buffer changed during replace"))
     return out
 
 
-@c_abi_export("py_bytes_join_buffers")
-def py_bytes_join_buffers(receiver, items):
-    """``receiver.join(items)`` for a list or tuple of any bytes-like items."""
+@c_abi_export("py_bytes_join_members")
+def py_bytes_join_members(items):
+    """Normalize mutable buffers and custom exporters outside the list lock."""
     tag: int = _tag(items)
     count: int = py_tuple_len(items) if tag == PY_TYPE_TUPLE else py_list_len(items)
     # The items, with the bytes of those that export a buffer in their place.
     members = py_list_new(0)
     if ptr_is_null(members) != 0:
         return null()
-    separator_length: int = py_bytes_len(receiver)
-    total: int = 0
     index: int = 0
     while index < count:
         item = py_tuple_get(items, index) if tag == PY_TYPE_TUPLE else py_list_get(items, index)
+        if ptr_is_null(item):
+            py_decref(members)
+            return null()
         if _bytes_like(item) == 0:
             exported = null()
             if py_err_occurred() == 0:
@@ -1335,36 +1343,26 @@ def py_bytes_join_buffers(receiver, items):
                 return null()
             py_decref(item)
             item = exported
-        total = total + py_bytes_len(item)
-        if index > 0:
-            total = total + separator_length
-        pcc_list_append_new(members, item)
-        index = index + 1
-    out = py_bytes_family_new(receiver, null(), total)
-    if ptr_is_null(out) == 0:
-        target = py_bytes_data_ptr(out)
-        separator = py_bytes_data_ptr(receiver)
-        written: int = 0
-        index = 0
-        while index < count:
-            if index > 0:
-                memcpy(ptr_add(target, written), separator, separator_length)
-                written = written + separator_length
-            item = py_list_get(members, index)
-            size: int = py_bytes_len(item)
-            memcpy(ptr_add(target, written), py_bytes_data_ptr(item), size)
-            written = written + size
+        elif _tag(item) != PY_TYPE_BYTES:
+            frozen = _frozen_bytes(item)
             py_decref(item)
-            index = index + 1
-    py_decref(members)
-    return out
+            if ptr_is_null(frozen):
+                py_decref(members)
+                return null()
+            item = frozen
+        pcc_list_append_new(members, item)
+        if py_err_occurred() != 0:
+            py_decref(members)
+            return null()
+        index += 1
+    return members
 
 
 def _join_member(receiver, args):
     items = py_join_items(_arg(args, 1))
     if ptr_is_null(items) != 0:
         return null()
-    out = py_bytes_join_buffers(receiver, items)
+    out = py_bytes_join(receiver, items)
     py_decref(items)
     return out
 
