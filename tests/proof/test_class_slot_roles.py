@@ -17,7 +17,7 @@ def test_current_projection():
     ("freestanding_gc_object_slots.py","pcc_gc_visit_object_slots_slice",
      "total = n_bases + n_mro + n_methods + 3","total = n_bases + n_mro + n_methods + 2"),
     ("py_class_create.py","py_class_dealloc","py_decref(base)","py_incref(base)"),
-    ("py_class_create.py","py_class_new",
+    ("py_class_create.py","_class_new_body",
      "store_i32(c, PYCLASSOBJECT_INSTANCE_SIZE_OFFSET, inst_size + C_POINTER_SIZE)",
      "store_i32(c, PYCLASSOBJECT_INSTANCE_SIZE_OFFSET, inst_size + 2 * C_POINTER_SIZE)"),
     ("py_class.py","_instance_reserved_owner_slot",

@@ -168,7 +168,7 @@ def test_exhausted_constructor_uses_actual_partial_owner_cleanup(allocation):
         cstr=lambda text: text,
         py_runtime_error_if_unset=lambda helper, message: events.append(('error', helper, message)),
     )
-    _load(CLASS_SOURCE, ('_class_require_result', '_class_construct_finish', 'py_class_new'), env)
+    _load(CLASS_SOURCE, ('_class_require_result', '_class_construct_finish', '_class_new_body', 'py_class_new'), env)
     assert env['py_class_new']('Example', 0, 0, 0, 0) == 0
     assert ('memcpy', NAME, 'Example', len('Example') + 1) in events
     if allocation == 'class':
