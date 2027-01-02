@@ -63,11 +63,12 @@ def test_a_program_with_large_literals(tmp_path, compiler):
     source, binary = tmp_path / "literals.c", tmp_path / "literals"
     source.write_text(PROGRAM)
     if compiler == "pcc":
-        command = [sys.executable, "-m", "pcc", "--backend=self", str(source), "-o", str(binary)]
-    elif shutil.which("cc") is None:
-        pytest.skip("no reference C compiler")
+        # A cached unit is not compiled, and would not warn.
+        command = [sys.executable, "-m", "pcc", "--backend=self", "--no-cache", str(source), "-o", str(binary)]
+    elif shutil.which("clang") is None:
+        pytest.skip("no Clang; GCC gives the largest literal the type __int128")
     else:
-        command = ["cc", "-w", str(source), "-o", str(binary)]
+        command = ["clang", "-w", str(source), "-o", str(binary)]
     built = subprocess.run(command, capture_output=True, text=True, timeout=120)
     assert built.returncode == 0, built.stderr
     if compiler == "pcc":
