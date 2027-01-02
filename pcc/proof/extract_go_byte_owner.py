@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 EMITTER = ROOT / "frontends/go/native_bytealg.py"
 LOWERER = ROOT / "frontends/go/scalar_slice_group.py"
 SCALAR = ROOT / "frontends/go/scalar_slice_runtime.py"
+LIBRARY = ROOT / "frontends/go/standard_library.py"
 RUNTIME = ROOT / "runtime/py/py_shared_managed.py"
 ALLOCATOR = ROOT / "runtime/py/py_obj.py"
 OUTPUT = Path(__file__).with_name("go_byte_owner_source.py")
@@ -53,7 +54,7 @@ def digest(node):
     return hashlib.sha256(ast.dump(node,include_attributes=False).encode()).hexdigest()
 
 
-def translate(emitter=EMITTER, lowerer=LOWERER, runtime=RUNTIME, allocator=ALLOCATOR):
+def translate(emitter=EMITTER, lowerer=LOWERER, runtime=RUNTIME, allocator=ALLOCATOR, library=LIBRARY):
     require_run(ast.parse(Path(emitter).read_text()).body,text="GO_MAX_ALLOC = 1 << 48")
     emit=functions(emitter)["emit_locked_make_no_zero"]
     require_run(emit.body,text="""symbol = function_symbol("MakeNoZero", BYTEALG_PACKAGE)
@@ -97,6 +98,22 @@ self.descriptors[element] = storage""")
     if ast.unparse(scalar["allocate"].body[-1])!="return builder.call(alloc, [builder.bitcast(desc, pointer), count, output])":
         raise ValueError("Go byte owner allocator ABI differs")
     ms=functions(lowerer,"_ScalarGroupLowerer")
+    # A view that a library call borrows has neither an owner nor a length slot.
+    # Every other temporary of a slice type would be a second owner.
+    require_run([node for node in ast.walk(ms["lower_body"]) if isinstance(node,ast.If)],text="""if isinstance(expr.type, SliceType) and expr.kind not in ("library_array_bytes", "library_string_bytes"):
+    _gap(expr.token, "unproved scalar slice temporary")""")
+    require_run(ms["expression"].body,text="""if isinstance(expr.type, SliceType) and expr.kind not in ("library_array_bytes", "library_string_bytes"):
+    _gap(expr.token, "scalar slice value outside its proved owner operation")""")
+    views=functions(library)
+    require_run(views["byte_argument"].body,text="""span = Expr(kind, arg.token, args=[value], type=BYTES, borrowed_slice=True)
+checker.function.temporaries.append(span)
+return span""")
+    view=views["byte_view"]
+    reached={n.attr for n in ast.walk(view) if isinstance(n,ast.Attribute)
+             and isinstance(n.value,ast.Name) and n.value.id=="lower"}
+    calls=[n for n in ast.walk(view) if isinstance(n,ast.Call) and ast.unparse(n.func) in ("b.call","lower.builder.call")]
+    if calls or not reached<={"builder","expression","address","temps"} or ast.unparse(view.body[-1])!="return store_descriptor(lower, expr, (data, size, size), ir)":
+        raise ValueError("Go byte owner borrowed view differs")
     initialize=[node for node in ast.walk(ms["lower_body"]) if isinstance(node,ast.If)
                 and ast.unparse(node.test)=="isinstance(symbol.type, SliceType)"]
     if len(initialize)!=1:

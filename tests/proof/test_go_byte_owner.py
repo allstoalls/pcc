@@ -25,6 +25,10 @@ def test_go_byte_owner_conditional_transfer_kernel():
     ("runtime","store_ptr(handle, H_OBJECT, obj)\n    store_i64(obj, PYTUPLEOBJECT_LEN_OFFSET",
                "store_ptr(output, 0, handle)\n    store_i64(obj, PYTUPLEOBJECT_LEN_OFFSET"),
     ("allocator","memset(obj, 0, size)","memset(obj, 1, size)"),
+    ("lowerer",'if isinstance(expr.type, SliceType) and expr.kind not in ("library_array_bytes", "library_string_bytes"):\n                _gap(expr.token, "unproved scalar slice temporary")',
+               'if False:\n                _gap(expr.token, "unproved scalar slice temporary")'),
+    ("library","args=[value], type=BYTES, borrowed_slice=True)","args=[value], type=BYTES)"),
+    ("library","        string = lower.expression(value)\n","        string = lower.expression(value)\n        lower.retire()\n"),
 ])
 def test_wrong_byte_owner_projection_is_refused(tmp_path,name,old,new):
     source=getattr(extract,name.upper())

@@ -1,6 +1,12 @@
-"""Exact source projection for the ordinary Count read and owner protocol."""
+"""Exact source projection for the ordinary Count read and owner protocol.
+
+One fixed Go function goes through the ordinary analyzer and lowerer. Their
+general code is not part of the projection: the function that they emit for it
+is, so a change for other programs leaves the projection as it is.
+"""
 import ast
 from pathlib import Path
+from pcc.frontends.go import native_byte_count
 from pcc.proof import extract_go_byte_owner as owner
 from pcc.proof import extract_go_byte_compare as compare
 
@@ -9,7 +15,16 @@ EMITTER = ROOT / "pcc/frontends/go/native_byte_count.py"
 LOWERER = ROOT / "pcc/frontends/go/byte_count_group.py"
 ORDINARY = ROOT / "pcc/frontends/go/lowering.py"
 SEMA = ROOT / "pcc/frontends/go/sema.py"
+UPSTREAM = ROOT / "tests/go/upstream/go1.27.3"
 OUTPUT = Path(__file__).with_name("go_byte_count_source.py")
+
+
+def emitted():
+    """What the analyzer and the lowerer make of Go's own ``countGeneric``."""
+    original, assembly = ((UPSTREAM / name).read_bytes() for name in
+                          (native_byte_count.COUNT_SOURCE, native_byte_count.COUNT_ASSEMBLY))
+    _, function = native_byte_count.emit_original_count_fallback(original, assembly, target=native_byte_count.TRIPLE)
+    return function.render()
 
 
 def translate(emitter=EMITTER, lowerer=LOWERER, ordinary=ORDINARY, sema=SEMA):
@@ -152,8 +167,7 @@ return''')
     selected = [(name, fns[name]) for name in ("checked_count_fallback", "emit_original_count_fallback",
         "emit_count_loop", "emit_count_string_body", "emit_locked_count")]
     selected += [("Lowerer.managed_count_range_inputs", capture), ("Lowerer.range", ranged),
-                 ("Lowerer.lower", lower_methods["lower"]), ("Lowerer.span_element_address", lower_methods["span_element_address"])]
-    selected += [("Analyzer." + name, semantic[name]) for name in ("__init__", "analyze", "analyze_function", "statement")]
+                 ("Lowerer.span_element_address", lower_methods["span_element_address"])]
     selected += [("byte_count_group." + name, methods[name]) for name in ("lower", "statement")]
     header = '''"""Projected Count owner/read states; generated, do not edit.
 
@@ -167,6 +181,8 @@ from pcc.proof.runtime import Bool, Nat, suc
 '''
     for name, node in selected:
         header += "# " + name + " " + owner.digest(node) + "\n"
+    header += "#\n# What the ordinary lowerer emits for countGeneric:\n"
+    header += "".join(("# " + line).rstrip() + "\n" for line in emitted().rstrip().split("\n"))
     return header + '''
 def advance_count(total: Nat, matched: Bool) -> Nat:
     return suc(total) if matched else total
