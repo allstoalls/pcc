@@ -6,11 +6,19 @@ stx_dev_minor stx_dev stx_mode stx_nlink stx_uid stx_gid stx_ino stx_size stx_bl
 stx_btime_ns stx_ctime stx_ctime_ns stx_mtime stx_mtime_ns stx_mnt_id""".split()
 
 
+# What a reference built with older kernel headers does not ask for.
+NEWER = {"stx_mask": 0x30000, "stx_attributes_mask": 0x400000}
+
+
 def show(*arguments, **options):
     try:
         found = os.statx(*arguments, **options)
-        print([(name, getattr(found, name)) for name in COMMON])
-        print(repr(found))
+        values = [(name, getattr(found, name)) for name in COMMON]
+        if arguments[1:] == (-1,):
+            print([(name, value and value & ~NEWER.get(name, 0) if name in NEWER else value) for name, value in values])
+        else:
+            print(values)
+            print(repr(found))
     except BaseException as error:
         print(len(arguments), sorted(options), type(error).__name__, error, "|", getattr(error, "filename", "-"))
 
