@@ -42,11 +42,44 @@ def test_rank_without_a_queue_and_preserve_previous_decisions():
                   paths=["pcc/runtime/py/py_obj.py"], attempts=[dict(
                       workload="core.second, n=1024", evidence="e", verdict="loss")])
     ledger = tune.memory({"already": record})
+    # The rejected idea stays closed. The operation still costs the most.
     first, last = tune.rank(data, ledger)
-    assert first["feature"] == "core.first" and last["action"] == "review"
-    assert last["prior"][0]["reopen"] == "new samples"
+    assert first["feature"] == "core.second" and first["action"] == "profile"
+    assert first["prior"][0]["reopen"] == "new samples" and first["weight"] == first["excess"] / 2
+    assert last["feature"] == "core.first" and not last["prior"]
     assert tune.rank(data, ledger, {"core.second"})[0]["action"] == "recheck"
     assert not tune.rank(panel((10, 8))["measurements"], {})
+
+
+def idea(status, *attempts, **fields):
+    return dict(status=status, paths=["pcc/x.py"], attempts=[
+        dict(workload=f"{name}, n=1024", evidence="e", verdict=verdict) for name, verdict in attempts], **fields)
+
+
+@pytest.mark.parametrize("record,action,weight", [
+    (idea("open", next="Measure core.second on a quiet host"), "resume", 40),
+    (idea("open", ("core.second", "ineligible"), next="Repeat it"), "resume", 40),
+    (idea("open", ("core.second", "inconclusive"), next="Take more pairs"), "resume", 20),
+    (idea("adopted", ("core.second", "ineligible"), ("core.second", "gain")), "profile", 20),
+    (idea("rejected", ("core.second", "loss"), reason="slower", reopen_when="calls get cheaper"), "profile", 20),
+])
+def test_a_slow_operation_comes_up_again_however_its_last_idea_ended(record, action, weight):
+    data = panel((11, 50))["measurements"]
+    first = tune.queued(tune.rank(data, tune.memory({"earlier": record})))[0]
+    assert (first["feature"], first["action"], first["weight"]) == ("core.second", action, weight)
+
+
+def test_every_measured_idea_moves_an_operation_back_in_the_queue():
+    data = panel((30, 50))["measurements"]
+    records = {f"try-{i}": idea("adopted", ("core.second", "gain")) for i in range(2)}
+    ranking = tune.rank(data, tune.memory(records))
+    assert [(r["feature"], r["weight"]) for r in ranking] == [("core.first", 20), ("core.second", 10)]
+    assert [p["idea"] for p in ranking[1]["prior"]] == ["try-0", "try-1"]
+
+
+def test_a_module_path_is_not_an_operation():
+    record = idea("open", ("pcc.frontends.python.codegen.layer1", "gain"), next="See core.first.")
+    assert list(tune.memory({"scan": record})) == ["core.first"]
 
 
 @pytest.mark.parametrize("defect", ["checksum", "median", "failure", "absent"])

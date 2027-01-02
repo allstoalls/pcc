@@ -12,7 +12,8 @@ actual consumer and measure it before claiming a performance change.
 When the Python queue is empty, [start a survey](development-tools.md#find-and-revisit-python-bottlenecks).
 After each decision, advance the same campaign on the updated main branch.
 Check the first and previous observations, look into regression alerts and
-select one untried operation. Confirm cumulative gains on sealed programs.
+select the head of the queue. An operation that was improved and is still slow
+stays in it. Confirm cumulative gains on sealed programs.
 A framework change, profiling run or wait for the host counts as no optimization round.
 
 PCC Tune's default acceptance threshold for Python feature trials is a

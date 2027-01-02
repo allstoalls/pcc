@@ -521,10 +521,13 @@ attempt leaves its files in place. The next attempt uses a fresh directory.
 
 - `costs.json` contains the raw feature observations at 64, 256 and 1,024.
   `survey.json` ranks excess ns per operation at the largest size among
-  cases slower than CPython at two or more sizes. Its `next` is the first
-  untried operation. Review the linked `history` before proposing a change.
+  cases slower than CPython at two or more sizes. Its `next` heads that queue.
+  An earlier idea never takes an operation out of it. Each idea that was
+  measured on the operation halves its weight. `resume` marks an open idea
+  with a next step to finish. `profile` asks for a new one. Review the linked
+  `history` first. A rejected idea stays closed until its own condition holds.
   Search by mechanism and path as well. Similar work can have other names.
-- On macOS the top three untried operations get an exact-process sample.
+- On macOS the top three operations of the queue get an exact-process sample.
   Set `--profiles N` to change this, or use zero for timing diagnostics alone.
   `shared.families` classifies each self sample once by leaf name.
   `shared.symbols` shows the same weights by function. Inspect caller paths

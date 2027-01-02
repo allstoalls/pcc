@@ -23,20 +23,24 @@ DEFAULT_GROUPS = ("builtin_containers", "builtin_numbers", "builtin_objects", "o
 
 
 def memory(records):
-    """Index stable feature names, including rejected and inconclusive attempts."""
+    """Index stable feature names, including rejected and inconclusive attempts.
+
+    The latest attempt speaks for an idea. An operation that only its plan
+    names has no verdict, and a busy host leaves it as untried as before.
+    """
     index = defaultdict(list)
     for slug, record in sorted(records.items()):
-        seen = set()
+        found = {}
         for attempt in [*reversed(record["attempts"]), dict(workload=record.get("next", ""),
                                                           verdict=None, evidence=None)]:
-            for name in re.findall(r"\b(?:core|python)\.[\w.-]+", attempt["workload"]):
-                name = name.rstrip(".")
-                if name not in seen:
-                    index[name].append(dict(idea=slug, status=record["status"], paths=record["paths"],
-                                            verdict=attempt["verdict"], evidence=attempt["evidence"],
-                                            reason=record.get("reason"), reopen=record.get("reopen_when"),
-                                            next=record.get("next")))
-                    seen.add(name)
+            for name in re.findall(r"(?<![\w.])(?:core|python)\.[\w.-]+", attempt["workload"]):
+                row = found.setdefault(name.rstrip("."), dict(
+                    idea=slug, status=record["status"], paths=record["paths"],
+                    verdict=attempt["verdict"], evidence=attempt["evidence"], reason=record.get("reason"),
+                    reopen=record.get("reopen_when"), next=record.get("next"), tried=False))
+                row["tried"] |= attempt["verdict"] in ("gain", "loss", "inconclusive")
+        for name, row in found.items():
+            index[name].append(row)
     return index
 
 
@@ -98,18 +102,30 @@ def changes(previous, current):
 
 
 def rank(measurements, ledger, regressions=()):
+    """Order the operations by what is left to gain on them.
+
+    A record belongs to an idea, never to the operation. However an earlier
+    idea ended, an operation that is still slow comes up again. Each idea that
+    was measured on it halves its weight, so the queue moves on to the others
+    first. An open idea has a next step to finish. A rejected one stays closed
+    until its own condition holds and needs a different idea in its place.
+    """
     pending = []
     for name, row in measurements.items():
         history = ledger.get(name, [])
         regression = name in regressions
         if not regression and (row["excess"] <= 0 or row["scales_slower"] < 2):
             continue
-        # A regression is a request to recheck an operation, not permission
-        # to repeat a previously rejected implementation.
-        pending.append(dict(**row, prior=history, regression=regression,
-                            action="recheck" if regression else "review" if history else "profile"))
-    return sorted(pending, key=lambda r: (not r["regression"], bool(r["prior"]),
-                                           -r["excess"], -r["ratio"], r["feature"]))
+        tried = sum(idea["tried"] for idea in history)
+        unfinished = any(idea["status"] == "open" for idea in history)
+        pending.append(dict(**row, prior=history, regression=regression, weight=row["excess"] / 2 ** tried,
+                            action="recheck" if regression else "resume" if unfinished else "profile"))
+    return sorted(pending, key=lambda r: (not r["regression"], -r["weight"], -r["ratio"], r["feature"]))
+
+
+def queued(ranking):
+    """A regression gets its own sample. Every other slow operation waits in this line."""
+    return [row for row in ranking if row["action"] != "recheck"]
 
 
 def family(symbol):
@@ -265,9 +281,10 @@ def scan(args):
     now["ranking"] = rank(now["measurements"], ledger, suspect)
     # The queue has one head. The remaining observations are leads, not
     # assignments. A previous decision stays visible even on a faster run.
-    now["next"] = next((x["feature"] for x in now["ranking"] if x["action"] == "profile"), None)
+    line = queued(now["ranking"])
+    now["next"] = line[0]["feature"] if line else None
     now["history"] = {k: v for k, v in ledger.items() if k in now["measurements"]}
-    selected = [x for x in now["ranking"] if x["action"] == "profile"][:args.profiles]
+    selected = line[:args.profiles]
     if args.profiles and suspect:
         selected += [x for x in now["ranking"] if x["regression"]][:1]
     if args.profiles and sys.platform != "darwin":
@@ -298,9 +315,10 @@ def show(now):
             delta = now[key]
             alerts = [x["feature"] for x in delta["rows"] if x["investigate"]]
             print(key, f'{delta["equal_iteration_pct"]:+.1f}% equal-iteration cost, recheck', *alerts)
-    print("Next untried operation:", now["next"] or "none")
+    print("Next operation:", now["next"] or "none")
     for row in now["ranking"][:12]:
-        print(row["action"], row["feature"], f'{row["ratio"]:.2f}x, {row["excess"]:.1f} ns excess')
+        print(row["action"], row["feature"], f'{row["ratio"]:.2f}x, {row["excess"]:.1f} ns excess',
+              *(f'[{idea["status"]} {idea["idea"]}]' for idea in row["prior"]))
     for item in now["shared"]["families"]:
         print(item["owner"], item["operations"], f'{item["ceiling_ns"]:.1f} ns ceiling')
 
