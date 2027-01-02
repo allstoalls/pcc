@@ -10,8 +10,9 @@ from pcc.frontends.python.codegen.attr_load_lowering import SYS_ASSIGNABLE_LISTS
 from pcc.frontends.python.codegen.cpy_import_state import library_looks_up_import
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.import_lowering import (
-    _dataclass_field_names, _dataclass_field_value, uses_static_sys_import,
+    uses_static_sys_import,
 )
+from pcc.frontends.python.py_ast_contract import ast_field_names, ast_field_value
 from pcc.frontends.python.builtin_function_values import _target_names
 from pcc.frontends.python.pipeline_import_policy import (
     compile_time_export, native_builtin_import_from_owns, native_import_binds_value,
@@ -381,18 +382,18 @@ class ModuleGlobalLoweringMixin:
                     self._plan_unprovided_import_global(local_name, mod_name)
                 continue
             if fields is None:
-                fields = _dataclass_field_names(s)
+                fields = ast_field_names(s)
             for slot in fields:
                 if slot in ("span",):
                     continue
-                v = _dataclass_field_value(s, slot, None)
+                v = ast_field_value(s, slot, None)
                 if isinstance(v, tuple):
                     for it in v:
-                        child_fields = _dataclass_field_names(it)
+                        child_fields = ast_field_names(it)
                         if child_fields:
                             pending.append((it, child_fields))
                 elif v is not None:
-                    child_fields = _dataclass_field_names(v)
+                    child_fields = ast_field_names(v)
                     if child_fields:
                         pending.append((v, child_fields))
 
@@ -471,18 +472,18 @@ class ModuleGlobalLoweringMixin:
                 elif isinstance(s, AugAssign):
                     _maybe_declare_native_module_attr_store(self, s.target)
                 if fields is None:
-                    fields = _dataclass_field_names(s)
+                    fields = ast_field_names(s)
                 for slot in fields:
                     if slot in ("span",):
                         continue
-                    v = _dataclass_field_value(s, slot, None)
+                    v = ast_field_value(s, slot, None)
                     if isinstance(v, tuple):
                         for it in v:
-                            child_fields = _dataclass_field_names(it)
+                            child_fields = ast_field_names(it)
                             if child_fields:
                                 pending.append((it, child_fields))
                     elif v is not None:
-                        child_fields = _dataclass_field_names(v)
+                        child_fields = ast_field_names(v)
                         if child_fields:
                             pending.append((v, child_fields))
 

@@ -33,7 +33,6 @@ from pcc.frontends.python.py_ast import (
     DictExpr,
     DictType,
     DynType,
-    ExceptHandler,
     Expr,
     ExprStmt,
     FloatLit,
@@ -56,7 +55,6 @@ from pcc.frontends.python.py_ast import (
     Return,
     SetType,
     Slice,
-    Stmt,
     StrLit,
     Subscript,
     Try,
@@ -68,7 +66,7 @@ from pcc.frontends.python.py_ast import (
 )
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.errors import CPythonValueRequired, L1CodegenError
-from pcc.frontends.python.codegen.hoist_analysis import _dataclass_field_names as _ast_field_names
+from pcc.frontends.python.py_ast_contract import ast_field_names, ast_field_value
 from pcc.frontends.python.codegen.generator_frame_moves import emit_frame_cells, emit_frame_move, emit_frame_moves, emit_frame_takes, moves_itself
 from pcc.frontends.python.codegen.generator_expressions import is_generator_expression, with_first_iterable
 from pcc.frontends.python.codegen.hoist_boxing import closure_boxed_parameters
@@ -1482,70 +1480,6 @@ def emit_function_auto_park_role(host, fd: FuncDef, function_object: ir.Value, q
     host.builder.position_at_end(done)
 
 
-def _dataclass_field_value(obj, field_name: str, default=None):
-    return getattr(obj, field_name, default)
-
-
-def _dataclass_field_names(obj):
-    if obj is None:
-        return ()
-    if isinstance(obj, Call):
-        return ("span", "ty", "func", "args", "kwargs", "operand_order", "is_set_literal", "builtin_callee")
-    if isinstance(obj, Name):
-        return ("span", "ty", "ident")
-    if isinstance(obj, TupleExpr):
-        return ("span", "ty", "elems")
-    if isinstance(obj, Expr):
-        # Native dataclasses do not expose CPython's reflection dictionary.
-        # Use the shared AST schema so nested expressions retain their child
-        # continuation slots in both the host and self-hosted compiler.
-        return _ast_field_names(obj)
-    if isinstance(obj, Assign):
-        return ("span", "targets", "value", "annotation", "has_value")
-    if isinstance(obj, AugAssign):
-        return ("span", "target", "op", "value")
-    if isinstance(obj, ExprStmt):
-        return ("span", "expr")
-    if isinstance(obj, If):
-        return ("span", "cond", "body", "else_body")
-    if isinstance(obj, While):
-        return ("span", "cond", "body", "else_body")
-    if isinstance(obj, For):
-        return ("span", "target", "iter", "body", "else_body")
-    if isinstance(obj, Return):
-        return ("span", "value")
-    if isinstance(obj, Try):
-        return ("span", "body", "handlers", "else_body", "finally_body")
-    if isinstance(obj, ExceptHandler):
-        # ExceptHandler is not a Stmt, so without an entry here this table
-        # answered () for it and the generic descent stopped at the handler
-        # without ever reaching its body. Every collector built on this table
-        # silently skipped `except` bodies: the frame-slot planner reserved no
-        # delegation slot for an `await` inside a handler, and codegen then
-        # failed with "may_park call missing managed child frame slot". One
-        # caller had already worked around it by walking handlers by hand;
-        # naming the fields fixes it for all of them.
-        return ("span", "exc_type", "name", "body")
-    if isinstance(obj, With):
-        return ("span", "items", "body")
-    if isinstance(obj, FuncDef):
-        return (
-            "span",
-            "name",
-            "args",
-            "return_ty",
-            "body",
-            "decorators",
-            "is_method",
-            "is_async",
-        )
-    if isinstance(obj, ClassDef):
-        return ("span", "name", "bases", "keywords", "body", "decorators")
-    if isinstance(obj, Stmt):
-        return _ast_field_names(obj)
-    return ()
-
-
 # A resumable function suspends inside an expression wherever a call parks:
 # its resume edge enters after the park, where no SSA value computed before
 # it is defined, and every operand Python evaluated before the park must keep
@@ -1671,9 +1605,9 @@ def generator_expr_suspends(host, expr, fd, owner_class_name) -> bool:
             continue
         if isinstance(node, Call) and generator_call_suspends(host, node, fd, owner_class_name):
             return True
-        for field in _dataclass_field_names(node):
+        for field in ast_field_names(node):
             if field != "span" and field != "ty":
-                work.append(_dataclass_field_value(node, field, None))
+                work.append(ast_field_value(node, field, None))
     return False
 
 
@@ -2073,9 +2007,9 @@ def diagnostic_synchronous_generator_statement_context(host, stmt):
         if (isinstance(node, Call) and isinstance(node.func, Name)
                 and node.func.ident in ("_walrus", "__walrus__")):
             return None
-        for field in _dataclass_field_names(node):
+        for field in ast_field_names(node):
             if field != "span" and field != "ty":
-                pending.append(_dataclass_field_value(node, field, None))
+                pending.append(ast_field_value(node, field, None))
     fd, owner = function
     if generator_expr_suspends(host, expr, fd, owner):
         return None
@@ -2610,9 +2544,9 @@ def _generator_spill_last_uses(hoists, consumer, inplace=None):
             if isinstance(node, tuple):
                 pending.extend(node)
                 continue
-            for field in _dataclass_field_names(node):
+            for field in ast_field_names(node):
                 if field != "span" and field != "ty":
-                    pending.append(_dataclass_field_value(node, field, None))
+                    pending.append(ast_field_value(node, field, None))
     if inplace is not None:
         # These two uses are encoded as identifiers, not AST Name nodes.
         last[inplace[1]] = final
@@ -2829,10 +2763,10 @@ class GeneratorLoweringMixin:
             if self._vthread_suspension_call(node, fd):
                 self._funcdef_yield_sentinel_cache[cache_key] = True
                 return True
-            for slot in _dataclass_field_names(node):
-                if slot == "span":
+            for slot in ast_field_names(node):
+                if slot in ("span", "ty"):
                     continue
-                value = _dataclass_field_value(node, slot, None)
+                value = ast_field_value(node, slot, None)
                 if isinstance(value, tuple):
                     for item in value:
                         stack.append(item)
@@ -2924,9 +2858,9 @@ class GeneratorLoweringMixin:
                     # is not available during frame planning. A conservative
                     # managed temporary preserves the ordinary call semantics.
                     return True
-            for field in _dataclass_field_names(node):
+            for field in ast_field_names(node):
                 if field not in ("span", "ty"):
-                    work.append(_dataclass_field_value(node, field, None))
+                    work.append(ast_field_value(node, field, None))
         return False
 
     def _generator_finally_exception_name(self, stmt: Try) -> str:
@@ -3038,10 +2972,10 @@ class GeneratorLoweringMixin:
                 )
                 if hidden not in names:
                     names.append(hidden)
-            for slot_name in _dataclass_field_names(node):
-                if slot_name == "span":
+            for slot_name in ast_field_names(node):
+                if slot_name in ("span", "ty"):
                     continue
-                value = _dataclass_field_value(node, slot_name, None)
+                value = ast_field_value(node, slot_name, None)
                 if isinstance(value, tuple):
                     work.extend(value)
                 else:
@@ -3293,10 +3227,10 @@ class GeneratorLoweringMixin:
                         # A local method cannot simultaneously be a compiled
                         # sibling module export, so skip that independent
                         # resolution path.
-                        for slot_name in _dataclass_field_names(node):
-                            if slot_name == "span":
+                        for slot_name in ast_field_names(node):
+                            if slot_name in ("span", "ty"):
                                 continue
-                            value = _dataclass_field_value(node, slot_name, None)
+                            value = ast_field_value(node, slot_name, None)
                             if isinstance(value, tuple):
                                 for item in value:
                                     work.append(item)
@@ -3318,10 +3252,10 @@ class GeneratorLoweringMixin:
                             names.append(hidden)
                         if delegate_sites is not None:
                             delegate_sites.add(hidden)
-                        for slot_name in _dataclass_field_names(node):
-                            if slot_name == "span":
+                        for slot_name in ast_field_names(node):
+                            if slot_name in ("span", "ty"):
                                 continue
-                            value = _dataclass_field_value(node, slot_name, None)
+                            value = ast_field_value(node, slot_name, None)
                             if isinstance(value, tuple):
                                 for item in value:
                                     work.append(item)
@@ -3342,10 +3276,10 @@ class GeneratorLoweringMixin:
                             names.append(hidden)
                         if delegate_sites is not None:
                             delegate_sites.add(hidden)
-                for slot_name in _dataclass_field_names(node):
-                    if slot_name == "span":
+                for slot_name in ast_field_names(node):
+                    if slot_name in ("span", "ty"):
                         continue
-                    value = _dataclass_field_value(node, slot_name, None)
+                    value = ast_field_value(node, slot_name, None)
                     if isinstance(value, tuple):
                         for item in value:
                             work.append(item)

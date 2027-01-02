@@ -43,7 +43,8 @@ from pcc.frontends.python.py_ast import (
     While,
     With,
 )
-from pcc.frontends.python.codegen.hoist_analysis import _dataclass_field_names, _dataclass_field_value, _is_import_from_stmt, _import_names_from_stmt, append_name_once, clone_funcdef, name_in
+from pcc.frontends.python.codegen.hoist_analysis import _is_import_from_stmt, _import_names_from_stmt, append_name_once, clone_funcdef, name_in
+from pcc.frontends.python.py_ast_contract import ast_field_names, ast_field_value
 
 
 _DYN = DynType(name="dyn")
@@ -128,9 +129,9 @@ def _find_captured_cells(node, names, found) -> None:
             names = tuple(name for name in names if name != param.name)
         _find_captured_cells(node.body, names, found)
         return
-    for field in _dataclass_field_names(node):
+    for field in ast_field_names(node):
         if field != "span" and field != "ty":
-            _find_captured_cells(_dataclass_field_value(node, field, None), names, found)
+            _find_captured_cells(ast_field_value(node, field, None), names, found)
 
 
 def _cell_unbound(span):
@@ -202,13 +203,13 @@ def collect_scope_bindings(stmts, excluded_assignment_ids=None, expression_write
             return
         if isinstance(node, Lambda):
             for arg in node.params:
-                walk(_dataclass_field_value(arg, "default", None))
+                walk(ast_field_value(arg, "default", None))
             return
         if isinstance(node, FuncDef):
             append_name_once(bindings, node.name)
             walk(node.decorators)
             for arg in node.args:
-                walk(_dataclass_field_value(arg, "default", None))
+                walk(ast_field_value(arg, "default", None))
             return
         if isinstance(node, ClassDef):
             append_name_once(bindings, node.name)
@@ -238,7 +239,7 @@ def collect_scope_bindings(stmts, excluded_assignment_ids=None, expression_write
                     append_name_once(bindings, asname or imported_name)
         if isinstance(node, Try):
             for handler in node.handlers:
-                handler_name = _dataclass_field_value(handler, "name", "")
+                handler_name = ast_field_value(handler, "name", "")
                 if handler_name:
                     append_name_once(bindings, handler_name)
         if _is_walrus(node):
@@ -248,9 +249,9 @@ def collect_scope_bindings(stmts, excluded_assignment_ids=None, expression_write
                 expression_writes.append((target.ident, target.ty))
             walk(node.args[1])
             return
-        for field in _dataclass_field_names(node):
+        for field in ast_field_names(node):
             if field not in _CELL_SKIP_FIELDS:
-                walk(_dataclass_field_value(node, field, None))
+                walk(ast_field_value(node, field, None))
 
     walk(stmts)
     return tuple(bindings)
@@ -266,12 +267,12 @@ def scope_declared_names(stmts, include_global, include_nonlocal):
                 append_name_once(out, name)
         elif isinstance(stmt, (If, While, For, With, Try)):
             for field in ("body", "else_body", "finally_body"):
-                block = _dataclass_field_value(stmt, field, ())
+                block = ast_field_value(stmt, field, ())
                 for name in scope_declared_names(block, include_global, include_nonlocal):
                     append_name_once(out, name)
-            for handler in _dataclass_field_value(stmt, "handlers", ()):
+            for handler in ast_field_value(stmt, "handlers", ()):
                 for name in scope_declared_names(
-                        _dataclass_field_value(handler, "body", ()), include_global, include_nonlocal):
+                        ast_field_value(handler, "body", ()), include_global, include_nonlocal):
                     append_name_once(out, name)
     return tuple(out)
 
@@ -311,14 +312,14 @@ def _collect_import_providers(node, providers, others):
     if isinstance(node, Lambda):
         for arg in node.params:
             _collect_import_providers(
-                _dataclass_field_value(arg, "default", None), providers, others)
+                ast_field_value(arg, "default", None), providers, others)
         return
     if isinstance(node, FuncDef):
         append_name_once(others, node.name)
         _collect_import_providers(node.decorators, providers, others)
         for arg in node.args:
             _collect_import_providers(
-                _dataclass_field_value(arg, "default", None), providers, others)
+                ast_field_value(arg, "default", None), providers, others)
         return
     if isinstance(node, ClassDef):
         append_name_once(others, node.name)
@@ -352,17 +353,17 @@ def _collect_import_providers(node, providers, others):
                 _target_names(as_var, others)
     if isinstance(node, Try):
         for handler in node.handlers:
-            handler_name = _dataclass_field_value(handler, "name", "")
+            handler_name = ast_field_value(handler, "name", "")
             if handler_name:
                 append_name_once(others, handler_name)
     if _is_walrus(node):
         _target_names(node.args[0], others)
         _collect_import_providers(node.args[1], providers, others)
         return
-    for field in _dataclass_field_names(node):
+    for field in ast_field_names(node):
         if field not in _CELL_SKIP_FIELDS:
             _collect_import_providers(
-                _dataclass_field_value(node, field, None), providers, others)
+                ast_field_value(node, field, None), providers, others)
 
 
 def _function_import_providers(fd):
@@ -415,9 +416,9 @@ def names_read_as_values(body):
             found.add(node.ident)
             continue
         called = isinstance(node, Call) and isinstance(node.func, Name)
-        for field in _dataclass_field_names(node):
+        for field in ast_field_names(node):
             if field not in _CELL_SKIP_FIELDS and not (called and field == "func"):
-                pending.append(_dataclass_field_value(node, field, None))
+                pending.append(ast_field_value(node, field, None))
     return frozenset(found)
 
 
@@ -436,9 +437,9 @@ def module_import_conflict_names(statements):
         elif _is_import_from_stmt(node) or isinstance(node, Import):
             _collect_import_providers(node, providers, [])
         else:
-            for field in _dataclass_field_names(node):
+            for field in ast_field_names(node):
                 if field not in _CELL_SKIP_FIELDS:
-                    pending.append(_dataclass_field_value(node, field, None))
+                    pending.append(ast_field_value(node, field, None))
     return frozenset(name for name, keys in providers.items() if len(keys) > 1)
 
 
@@ -464,12 +465,12 @@ def stable_capture_parameters(body, param_names):
                 _target_names(target, unbound)
         if isinstance(node, Try):
             for handler in node.handlers:
-                name = _dataclass_field_value(handler, "name", None)
+                name = ast_field_value(handler, "name", None)
                 if name:
                     append_name_once(unbound, name)
-        for field in _dataclass_field_names(node):
+        for field in ast_field_names(node):
             if field not in _CELL_SKIP_FIELDS:
-                pending.append(_dataclass_field_value(node, field, None))
+                pending.append(ast_field_value(node, field, None))
     return tuple(name for name in param_names if not name_in(unbound, name))
 
 
@@ -559,8 +560,8 @@ def _is_walrus(node):
 
 def _span_suffix(span):
     return (
-        "_" + str(_dataclass_field_value(span, "line", 0))
-        + "_" + str(_dataclass_field_value(span, "col", 0))
+        "_" + str(ast_field_value(span, "line", 0))
+        + "_" + str(ast_field_value(span, "col", 0))
     )
 
 
@@ -710,14 +711,14 @@ def _box_expr(expr, boxed, suffix="", free=False):
     parts = _comprehension_parts(expr)
     if parts is not None:
         return _box_comprehension(expr, parts, boxed, suffix, free)
-    fields = _dataclass_field_names(expr)
+    fields = ast_field_names(expr)
     if not fields:
         return expr
     new_fields = {}
     for slot in fields:
         if slot == "span" or slot == "ty":
             continue
-        value = _dataclass_field_value(expr, slot, None)
+        value = ast_field_value(expr, slot, None)
         new_value = _box_expr(value, boxed, suffix, free=free)
         if new_value is not value:
             new_fields[slot] = new_value
@@ -732,7 +733,7 @@ def _box_lambda(expr, boxed, suffix, free):
     shadow = []
     changed = False
     for param in expr.params:
-        default = _dataclass_field_value(param, "default", None)
+        default = ast_field_value(param, "default", None)
         new_default = _box_expr(default, boxed, suffix, free=free)
         if new_default is not default:
             param = _replace(param, default=new_default)
@@ -887,12 +888,12 @@ def _box_handlers(handlers, boxed, boxed_function_defs, free):
     out = []
     for handler in handlers:
         body = _box_stmts(
-            _dataclass_field_value(handler, "body", ()), boxed, boxed_function_defs, free)
-        exc_type = _box_expr(_dataclass_field_value(handler, "exc_type", None), boxed, free=free)
-        name = _dataclass_field_value(handler, "name", None)
+            ast_field_value(handler, "body", ()), boxed, boxed_function_defs, free)
+        exc_type = _box_expr(ast_field_value(handler, "exc_type", None), boxed, free=free)
+        name = ast_field_value(handler, "name", None)
         if name and name_in(boxed, name):
             # Like a loop target: bind a fresh name, then fill the cell.
-            span = _dataclass_field_value(handler, "span", None)
+            span = ast_field_value(handler, "span", None)
             temp = "__pcc_boxed_" + name + _span_suffix(span)
             store = Assign(
                 span=span,
@@ -964,7 +965,7 @@ def _box_class_header(stmt, boxed, free, header_boxed=None):
             args = []
             args_changed = False
             for arg in member.args:
-                default = _dataclass_field_value(arg, "default", None)
+                default = ast_field_value(arg, "default", None)
                 new_default = _box_expr(default, class_boxed, free=free)
                 if new_default is not default:
                     arg = _replace(arg, default=new_default)
@@ -1010,7 +1011,7 @@ def _box_nested_scopes(node, boxed):
         params = []
         changed = rewritten.body is not node.body
         for param in node.params:
-            default = _dataclass_field_value(param, "default", None)
+            default = ast_field_value(param, "default", None)
             new_default = _box_nested_scopes(default, boxed)
             if new_default is not default:
                 param = _replace(param, default=new_default)
@@ -1025,10 +1026,10 @@ def _box_nested_scopes(node, boxed):
         clause = (target, _box_nested_scopes(first, boxed), ifs, source)
         return _rebuild_comprehension(node, heads, (clause,) + tuple(clauses[1:]))
     changes = {}
-    for slot in _dataclass_field_names(node):
+    for slot in ast_field_names(node):
         if slot in _CELL_SKIP_FIELDS:
             continue
-        value = _dataclass_field_value(node, slot, None)
+        value = ast_field_value(node, slot, None)
         new_value = _box_nested_scopes(value, boxed)
         if new_value is not value:
             changes[slot] = new_value
@@ -1177,7 +1178,7 @@ def _box_stmts(stmts, boxed, boxed_function_defs=None, free=False):
             # Defaults and decorators evaluate here, when the def runs.
             args = []
             for arg in stmt.args:
-                default = _dataclass_field_value(arg, "default", None)
+                default = ast_field_value(arg, "default", None)
                 new_default = _box_expr(default, boxed, free=free)
                 if new_default is not default:
                     arg = _replace(arg, default=new_default)
@@ -1281,7 +1282,7 @@ def _names_read_in_lambdas(node, bound, inside, out):
         inner = bound
         for param in node.params:
             _names_read_in_lambdas(
-                _dataclass_field_value(param, "default", None), bound, inside, out
+                ast_field_value(param, "default", None), bound, inside, out
             )
             if param.name:
                 inner = inner + (param.name,)
@@ -1304,10 +1305,10 @@ def _names_read_in_lambdas(node, bound, inside, out):
             index += 1
         _names_read_in_lambdas(heads, visible, inside, out)
         return
-    for slot in _dataclass_field_names(node):
+    for slot in ast_field_names(node):
         if slot == "span" or slot == "ty":
             continue
-        _names_read_in_lambdas(_dataclass_field_value(node, slot, None), bound, inside, out)
+        _names_read_in_lambdas(ast_field_value(node, slot, None), bound, inside, out)
 
 
 class _LateBindingScan:
@@ -1347,7 +1348,7 @@ def _scan_expr(scan, expr, loops, shadow):
     if isinstance(expr, Lambda):
         # Defaults run when the lambda is created, in this scope.
         for param in expr.params:
-            _scan_expr(scan, _dataclass_field_value(param, "default", None), loops, shadow)
+            _scan_expr(scan, ast_field_value(param, "default", None), loops, shadow)
         free = []
         _names_read_in_lambdas(expr, shadow, False, free)
         scan.lambdas.append((tuple(free), scan.tick(), loops))
@@ -1376,10 +1377,10 @@ def _scan_expr(scan, expr, loops, shadow):
             index += 1
         _scan_expr(scan, heads, inner, visible)
         return
-    for slot in _dataclass_field_names(expr):
+    for slot in ast_field_names(expr):
         if slot == "span" or slot == "ty":
             continue
-        _scan_expr(scan, _dataclass_field_value(expr, slot, None), loops, shadow)
+        _scan_expr(scan, ast_field_value(expr, slot, None), loops, shadow)
 
 
 def _scan_nested_lambdas(scan, body, loops, local):
@@ -1447,18 +1448,18 @@ def _scan_stmt(scan, stmt, loops):
     elif isinstance(stmt, Try):
         _scan_stmts(scan, stmt.body, loops)
         for handler in stmt.handlers:
-            _scan_expr(scan, _dataclass_field_value(handler, "exc_type", None), loops, ())
-            name = _dataclass_field_value(handler, "name", None)
+            _scan_expr(scan, ast_field_value(handler, "exc_type", None), loops, ())
+            name = ast_field_value(handler, "name", None)
             if name:
                 scan.bind(name, loops)
-            _scan_stmts(scan, _dataclass_field_value(handler, "body", ()), loops)
+            _scan_stmts(scan, ast_field_value(handler, "body", ()), loops)
         _scan_stmts(scan, stmt.else_body, loops)
         _scan_stmts(scan, stmt.finally_body, loops)
     elif isinstance(stmt, FuncDef):
         # The body is its own scope; defaults and decorators run here. A
         # lambda in it, made by any later call, reads this scope's variable.
         for arg in stmt.args:
-            _scan_expr(scan, _dataclass_field_value(arg, "default", None), loops, ())
+            _scan_expr(scan, ast_field_value(arg, "default", None), loops, ())
         _scan_expr(scan, stmt.decorators, loops, ())
         _scan_nested_lambdas(scan, stmt.body, loops, function_local_bindings(stmt))
         scan.bind(stmt.name, loops)
@@ -1520,9 +1521,9 @@ def _mentioned_names(node, out):
         if isinstance(item, Name):
             out[item.ident] = True
             continue
-        for field in _dataclass_field_names(item):
+        for field in ast_field_names(item):
             if field not in _CELL_SKIP_FIELDS:
-                pending.append(_dataclass_field_value(item, field, None))
+                pending.append(ast_field_value(item, field, None))
 
 
 def definitely_bound_capture_locals(body):
@@ -1652,14 +1653,14 @@ def _cells_node(node):
         if changed:
             return tuple(items)
         return node
-    fields = _dataclass_field_names(node)
+    fields = ast_field_names(node)
     if not fields:
         return node
     new_fields = {}
     for slot in fields:
         if name_in(_CELL_SKIP_FIELDS, slot):
             continue
-        value = _dataclass_field_value(node, slot, None)
+        value = ast_field_value(node, slot, None)
         new_value = _cells_node(value)
         if new_value is not value:
             new_fields[slot] = new_value

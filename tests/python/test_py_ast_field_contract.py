@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import dataclasses
 import inspect
+from pathlib import Path
 
 import pcc.frontends.python.py_ast as py_ast
 import pcc.frontends.python.pipeline as pipeline
 import pcc.frontends.python.pipeline_ast_wire as pipeline_ast_wire
-from pcc.frontends.python.py_ast_contract import PY_AST_FIELD_NAME_OVERRIDES
+from pcc.frontends.python.py_ast_contract import PY_AST_FIELD_NAME_OVERRIDES, ast_field_names
 
 
 def _ast_dataclasses():
@@ -62,3 +63,24 @@ def test_every_ast_node_is_pinned():
         "these py_ast nodes have no pinned field order; add them to "
         "py_ast_contract.py:\n  " + ", ".join(unpinned)
     )
+
+
+def test_a_walk_over_the_tree_stops_at_types_and_spans():
+    """A class type can lead back to itself, and no type holds an expression."""
+    for name in PY_AST_FIELD_NAME_OVERRIDES:
+        node = type(name, (), {})()
+        entered = () if name == "SourceSpan" or name.endswith("Type") else PY_AST_FIELD_NAME_OVERRIDES[name]
+        assert ast_field_names(node) == entered, name
+    for leaf in (None, "text", b"bytes", 1, 1.5, True, ("span",), ["span"]):
+        assert ast_field_names(leaf) == ()
+
+
+def test_the_compiler_has_one_table_of_the_fields():
+    """Seven tables named the fields once, and a new field had to reach them all."""
+    package = Path(py_ast.__file__).parent
+    others = [
+        str(path.relative_to(package)) for path in sorted(package.rglob("*.py"))
+        if path.name != "py_ast_contract.py"
+        and ('"__dataclass_fields__", None)' in path.read_text("utf-8") or '("span", "ty", "op", "lhs", "rhs")' in path.read_text("utf-8"))
+    ]
+    assert others == []

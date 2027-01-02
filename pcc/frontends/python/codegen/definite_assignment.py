@@ -39,7 +39,7 @@ from pcc.frontends.python.py_ast import (
     While,
     With,
 )
-from pcc.frontends.python.codegen.hoist_analysis import _dataclass_field_names, _dataclass_field_value
+from pcc.frontends.python.py_ast_contract import ast_field_names, ast_field_value
 
 # Synthetic calls whose operands belong to another scope or bind conditionally.
 _SCOPED_CALLS = ("_list_comp", "_dict_comp", "_set_comp", "_gen_comp", "_walrus", "__walrus__")
@@ -165,9 +165,9 @@ def _assignment_expression_names(stmts, names: set) -> None:
             continue
         if isinstance(node, Call) and isinstance(node.func, Name) and node.func.ident in _WALRUS_CALLS:
             inside = True
-        for field in _dataclass_field_names(node):
+        for field in ast_field_names(node):
             if field not in _SKIPPED_FIELDS:
-                pending.append((_dataclass_field_value(node, field, None), inside))
+                pending.append((ast_field_value(node, field, None), inside))
 
 
 def _meet(left, right):
@@ -389,9 +389,9 @@ def _scoped_loads(call, state, ctx) -> None:
             if node.ident not in state or node.ident in ctx.excluded:
                 ctx.unproven.add(node.ident)
             continue
-        for field in _dataclass_field_names(node):
+        for field in ast_field_names(node):
             if field not in _SKIPPED_FIELDS:
-                pending.append(_dataclass_field_value(node, field, None))
+                pending.append(ast_field_value(node, field, None))
 
 
 def _expr(expr, state, ctx) -> None:
@@ -412,9 +412,9 @@ def _expr(expr, state, ctx) -> None:
             if ctx.suppress == 0:
                 _scoped_loads(node, state, ctx)
             continue
-        for field in _dataclass_field_names(node):
+        for field in ast_field_names(node):
             if field not in _SKIPPED_FIELDS:
-                pending.append(_dataclass_field_value(node, field, None))
+                pending.append(ast_field_value(node, field, None))
 
 
 def _target_loads(target, state, ctx) -> None:
@@ -499,7 +499,7 @@ def _nested_nonlocal_names(stmts) -> set:
             for name in node.names:
                 names.add(name)
             continue
-        for field in _dataclass_field_names(node):
+        for field in ast_field_names(node):
             if field not in _SKIPPED_FIELDS:
-                pending.append(_dataclass_field_value(node, field, None))
+                pending.append(ast_field_value(node, field, None))
     return names

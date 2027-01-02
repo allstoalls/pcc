@@ -102,10 +102,7 @@ from pcc.frontends.python.py_ast import (
     While,
     With,
 )
-from pcc.frontends.python.codegen.hoist_analysis import (
-    _dataclass_field_names,
-    _dataclass_field_value,
-)
+from pcc.frontends.python.py_ast_contract import ast_field_names, ast_field_value
 from pcc.frontends.python.codegen.hoist_boxing import (
     FUNCTION_REDEFINE,
     GLOBAL_READ,
@@ -357,9 +354,9 @@ def _declared_reads(node, names, nested, class_reads, nested_reads):
             _declared_reads(clause[2], names, True, class_reads, nested_reads)
             outermost = False
         return
-    for field_name in _dataclass_field_names(node):
+    for field_name in ast_field_names(node):
         if field_name not in _SKIP_FIELDS:
-            _declared_reads(_dataclass_field_value(node, field_name, None), names, nested, class_reads, nested_reads)
+            _declared_reads(ast_field_value(node, field_name, None), names, nested, class_reads, nested_reads)
 
 
 def _read(block, expr):
@@ -395,10 +392,10 @@ def _read(block, expr):
 def _rewrite_fields(block, node):
     # The field walk the hoisting passes use, which self-hosted pcc runs too.
     changes = {}
-    for field_name in _dataclass_field_names(node):
+    for field_name in ast_field_names(node):
         if field_name in _SKIP_FIELDS:
             continue
-        value = _dataclass_field_value(node, field_name, None)
+        value = ast_field_value(node, field_name, None)
         rewritten = _read_value(block, value)
         if rewritten is not value:
             changes[field_name] = rewritten
@@ -416,7 +413,7 @@ def _read_value(block, value):
             changed = changed or rewritten is not item
             items.append(rewritten)
         return tuple(items) if changed else value
-    if value is None or isinstance(value, (Arg, ExceptHandler)) or not _dataclass_field_names(value):
+    if value is None or isinstance(value, (Arg, ExceptHandler)) or not ast_field_names(value):
         return value
     return _read(block, value)
 
@@ -678,8 +675,8 @@ def _calls_unknown(node) -> bool:
         return False
     if isinstance(node, Call) and decorator_name(node.func) not in _QUIET_CALLS:
         return True
-    for field_name in _dataclass_field_names(node):
-        if field_name not in _SKIP_FIELDS and _calls_unknown(_dataclass_field_value(node, field_name, None)):
+    for field_name in ast_field_names(node):
+        if field_name not in _SKIP_FIELDS and _calls_unknown(ast_field_value(node, field_name, None)):
             return True
     return False
 
@@ -861,9 +858,9 @@ def _unbound_names(statement, names) -> None:
     if not isinstance(statement, (If, While, For, With, Try)):
         return
     for field_name in ("body", "else_body", "finally_body"):
-        for inner in _dataclass_field_value(statement, field_name, ()):
+        for inner in ast_field_value(statement, field_name, ()):
             _unbound_names(inner, names)
-    for handler in _dataclass_field_value(statement, "handlers", ()):
+    for handler in ast_field_value(statement, "handlers", ()):
         if handler.name:
             names.add(handler.name)
         for inner in handler.body:
@@ -1133,10 +1130,10 @@ def _on_namespace(owner, node):
             return node.obj
         return Subscript(node.span, node.ty, node.obj, _text(node.span, node.name))
     changes = {}
-    for field_name in _dataclass_field_names(node):
+    for field_name in ast_field_names(node):
         if field_name in _SKIP_FIELDS:
             continue
-        value = _dataclass_field_value(node, field_name, None)
+        value = ast_field_value(node, field_name, None)
         rewritten = _on_namespace_value(owner, value)
         if rewritten is not value:
             changes[field_name] = rewritten
@@ -1154,6 +1151,6 @@ def _on_namespace_value(owner, value):
             changed = changed or rewritten is not item
             items.append(rewritten)
         return tuple(items) if changed else value
-    if value is None or not _dataclass_field_names(value):
+    if value is None or not ast_field_names(value):
         return value
     return _on_namespace(owner, value)

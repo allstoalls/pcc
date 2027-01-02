@@ -333,13 +333,15 @@ def managed(value: str) -> str:
 def test_raw_and_annotation_static_native_mirrors_match_schema():
     from pcc.frontends.python.py_ast_contract import PY_AST_FIELD_NAME_OVERRIDES
     from pcc.frontends.python.pipeline_ast_wire import _py_ast_field_type_override
-    from pcc.frontends.python.codegen.layer1_support import _PY_AST_STATIC_CLASS_FIELDS, _dataclass_field_names, _type_kind_key
+    from pcc.frontends.python.codegen.layer1_support import _PCC_FRONTEND_STATIC_NATIVE_EXPORTS, _type_kind_key
+    from pcc.frontends.python.py_ast_contract import ast_field_names
     for kind in ("RawPointerType", "FuncDef"):
-        assert _PY_AST_STATIC_CLASS_FIELDS[kind] == PY_AST_FIELD_NAME_OVERRIDES[kind]
+        exported = _PCC_FRONTEND_STATIC_NATIVE_EXPORTS["pcc.frontends.python.py_ast"][kind]
+        assert exported["field_names"] == PY_AST_FIELD_NAME_OVERRIDES[kind]
     assert _py_ast_field_type_override("RawPointerType", "name") == "str"
     assert _py_ast_field_type_override("FuncDef", "has_return_annotation") == "bool"
     fn = _functions(_infer("def explicit() -> object:\n    return None\n"))["explicit"]
-    assert _dataclass_field_names(fn) == PY_AST_FIELD_NAME_OVERRIDES["FuncDef"]
+    assert ast_field_names(fn) == PY_AST_FIELD_NAME_OVERRIDES["FuncDef"]
     assert _type_kind_key(RawPointerType("pcc.extern.c_rawptr")) == "RawPointerType"
 
 

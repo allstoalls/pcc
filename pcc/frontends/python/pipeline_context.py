@@ -68,7 +68,7 @@ from pcc.frontends.python.pipeline_closed_world import (
     _closed_world_object_globals,
 )
 from pcc.frontends.python.pipeline_exports import annotation_module_bindings, _qualify_export_annotation_refs
-from pcc.frontends.python.pipeline_libpython import ast_field_value as _py_ast_field_value
+from pcc.frontends.python.py_ast_contract import ast_field_value as _py_ast_field_value
 from pcc.frontends.python.pipeline_profile import profile_begin as _profile_begin, profile_counter as _profile_counter, profile_end as _profile_end
 
 

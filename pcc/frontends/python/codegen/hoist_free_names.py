@@ -8,7 +8,8 @@ from __future__ import annotations
 
 from pcc.frontends.python.py_ast import Call as _Call, ClassDef as _ClassDef, FuncDef as _FuncDef, Lambda as _Lambda, Name as _Name, TupleExpr as _TupleExpr
 from pcc.frontends.python.class_body_statements import RUN_FUNCTION, nested_scope_reads
-from pcc.frontends.python.codegen.hoist_analysis import _PY_BUILTINS_NS, _dataclass_field_names, _dataclass_field_value, append_name_once, copy_names, extend_names_once, filter_capture_names, hoist_stat_inc, name_in
+from pcc.frontends.python.codegen.hoist_analysis import _PY_BUILTINS_NS, append_name_once, copy_names, extend_names_once, filter_capture_names, hoist_stat_inc, name_in
+from pcc.frontends.python.py_ast_contract import ast_field_names, ast_field_value
 from pcc.frontends.python.codegen.hoist_boxing import (
     CELL_CAPTURE,
     CELL_READ,
@@ -163,13 +164,13 @@ def compute_free_names(
         if isinstance(t, _Name):
             append_name_once(acc, t.ident)
             return
-        for slot in _dataclass_field_names(t):
+        for slot in ast_field_names(t):
             # span/ty are metadata records (SourceSpan / structural types);
             # they can never contain a Name and their generic traversal costs
             # several dynamic lookups per scalar field.
             if slot == "span" or slot == "ty":
                 continue
-            v = _dataclass_field_value(t, slot, None)
+            v = ast_field_value(t, slot, None)
             if isinstance(v, tuple):
                 for it in v:
                     _collect_target_names(it, acc)
@@ -281,7 +282,7 @@ def compute_free_names(
         if isinstance(x, _FuncDef):
             walk(x.decorators, bound)
             for arg in x.args:
-                walk(_dataclass_field_value(arg, "default", None), bound)
+                walk(ast_field_value(arg, "default", None), bound)
             return
         if isinstance(x, _ClassDef):
             walk_class(x, bound, bound)
@@ -328,10 +329,10 @@ def compute_free_names(
                         fname = "_list_comp"
                         break
             if fname is None:
-                for slot in _dataclass_field_names(x):
+                for slot in ast_field_names(x):
                     if slot == "span" or slot == "ty":
                         continue
-                    v = _dataclass_field_value(x, slot, None)
+                    v = ast_field_value(x, slot, None)
                     if isinstance(v, tuple):
                         for it in v:
                             walk(it, bound)
@@ -416,7 +417,7 @@ def compute_free_names(
                 return
         if isinstance(x, _Lambda):
             for p in x.params:
-                walk(_dataclass_field_value(p, "default", None), bound)
+                walk(ast_field_value(p, "default", None), bound)
             lambda_bound = copy_names(bound)
             for p in x.params:
                 if p.name != "":
@@ -424,10 +425,10 @@ def compute_free_names(
             extend_names_once(lambda_bound, collect_scope_bindings((x.body,)))
             walk(x.body, lambda_bound)
             return
-        for slot in _dataclass_field_names(x):
+        for slot in ast_field_names(x):
             if slot == "span" or slot == "ty":
                 continue
-            v = _dataclass_field_value(x, slot, None)
+            v = ast_field_value(x, slot, None)
             if isinstance(v, tuple):
                 for it in v:
                     walk(it, bound)

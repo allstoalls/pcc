@@ -77,7 +77,7 @@ def test_owned_projection_exact_metadata_event_and_import_order(monkeypatch):
                         "root", "cos", "os", "sys_alias", "a"]
     events.clear()
     owned = _host(module, True, events)
-    monkeypatch.setattr(lowering, "_dataclass_field_names",
+    monkeypatch.setattr(lowering, "ast_field_names",
                         lambda *args: pytest.fail("canonical statement projection must not reflect"))
     assert collect(owned, fd) == expected
     assert events == generic_events
@@ -114,13 +114,15 @@ def test_owned_unknown_statement_subclass_retains_generic_reflection(monkeypatch
     old = fd.body[0]
     events = []
 
-    class _If(If):
+    class Watched(If):
         def __getattribute__(self, name):
             if name == "cond":
                 events.append("cond")
             return super().__getattribute__(name)
 
-    custom = _If(old.span, old.cond, old.body, old.else_body)
+    # A node's kind is the name of its class.
+    Watched.__name__ = "If"
+    custom = Watched(old.span, old.cond, old.body, old.else_body)
     fd = replace(fd, body=(custom,))
     module = replace(module, body=(fd,))
     host = _host(module, True, events)
@@ -160,8 +162,8 @@ def probe(left: str, right: str, enabled: bool) -> str:
         ir_scaffold_mode="on", verbose=False,
     )
     reflected = []
-    original = lowering._dataclass_field_names
-    monkeypatch.setattr(lowering, "_dataclass_field_names",
+    original = lowering.ast_field_names
+    monkeypatch.setattr(lowering, "ast_field_names",
                         lambda node: reflected.append(type(node).__name__) or original(node))
     assert pipeline.run_python_multi_codegen_worker(str(manifest)) == 0, (tmp_path / "result.tsv").read_text()
     owned_ir = (tmp_path / "module_0.ll").read_bytes()
@@ -186,8 +188,8 @@ def test_owned_malformed_control_container_uses_legacy_fallback(monkeypatch):
     events = []
     host = _host(module, True, events)
     reflected = []
-    original = lowering._dataclass_field_names
-    monkeypatch.setattr(lowering, "_dataclass_field_names",
+    original = lowering.ast_field_names
+    monkeypatch.setattr(lowering, "ast_field_names",
                         lambda node: reflected.append(type(node).__name__) or original(node))
     assert lowering._collect_local_metadata_names(host, fd) == ["a"]
     assert events == ["source"]

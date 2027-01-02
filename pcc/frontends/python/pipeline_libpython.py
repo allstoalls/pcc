@@ -7,14 +7,10 @@
 from __future__ import annotations
 
 from pcc.frontends.python import pipeline_import_policy as import_policy
-from pcc.frontends.python.codegen.layer1_support import _dataclass_field_names
+from pcc.frontends.python.py_ast_contract import ast_field_value
 from pcc.frontends.python.module_inputs import ProgramNames
 from pcc.frontends.python.pipeline_packages import resolve_pcc_native_extension_path
 from pcc.driver.paths import join_dotted_parts
-
-
-def ast_field_value(obj, field_name, default=None):
-    return getattr(obj, field_name, default)
 
 
 def module_import_is_scaffold(

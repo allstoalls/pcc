@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import os
 
-from pcc.frontends.python.codegen.hoist_analysis import _dataclass_field_names, _dataclass_field_value
+from pcc.frontends.python.py_ast_contract import ast_field_names, ast_field_value
 from pcc.frontends.python.pipeline_dependency_closure import _pcc_package_dir_candidates
 from pcc.frontends.python.py_ast import Expr, Import, ImportFrom, Type
 
@@ -46,8 +46,8 @@ def imports_raw_access(node) -> bool:
         if node.module == "pcc":
             return any([name in _RAW_NAMES for name, _alias in node.names])
         return _is_raw(node.module)
-    for field in _dataclass_field_names(node):
-        if imports_raw_access(_dataclass_field_value(node, field, None)):
+    for field in ast_field_names(node):
+        if imports_raw_access(ast_field_value(node, field, None)):
             return True
     return False
 

@@ -8,6 +8,7 @@ from pcc.ir.compat import ir
 
 from pcc.frontends.python.py_ast import Call, DynType, Lambda, Name
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
+from pcc.frontends.python.py_ast_contract import ast_field_names, ast_field_value
 
 _I8 = ir.IntType(8)
 _I64 = ir.IntType(64)
@@ -36,19 +37,6 @@ _PY_BUILTINS_NS = frozenset(
         "zip",
     }
 )
-
-
-def _dataclass_field_value(obj, field_name: str, default=None):
-    return getattr(obj, field_name, default)
-
-
-def _dataclass_field_names(obj):
-    fields = getattr(obj, "__dataclass_fields__", None)
-    if fields is not None:
-        return fields.keys()
-    if isinstance(obj, Lambda):
-        return ("span", "ty", "params", "body")
-    return ()
 
 
 class LambdaCallbackLoweringMixin:
@@ -95,14 +83,14 @@ class LambdaCallbackLoweringMixin:
                 for it in e:
                     collect_free_vars(it, bound, acc)
                 return
-            for slot in _dataclass_field_names(e):
+            for slot in ast_field_names(e):
                 if slot in ("span", "ty"):
                     continue
-                v = _dataclass_field_value(e, slot, None)
+                v = ast_field_value(e, slot, None)
                 if isinstance(v, tuple):
                     for it in v:
                         collect_free_vars(it, bound, acc)
-                elif v is not None and _dataclass_field_names(v):
+                elif v is not None and ast_field_names(v):
                     collect_free_vars(v, bound, acc)
 
         free_vars: set[str] = set()

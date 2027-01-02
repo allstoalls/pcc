@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pcc.frontends.python.py_ast import Assign, Attr, AugAssign, BinOp, BoolExpr, Break, Call, ClassDef, Compare, Continue, Delete, DictExpr, ExprStmt, For, FuncDef, Global, If, IfExpr, Import, ImportFrom, Lambda, ListExpr, Name, Nonlocal, Pass, Raise, Return, Slice, Subscript, Try, TupleExpr, UnaryOp, While, With
-from pcc.frontends.python.codegen.hoist_analysis import _dataclass_field_names, _dataclass_field_value
+from pcc.frontends.python.py_ast_contract import ast_field_names, ast_field_value
 
 
 _YIELD_SENTINELS = (
@@ -112,7 +112,7 @@ def _stmt_has_yield(stmt):
             return True
         for handler in stmt.handlers:
             if body_has_yield(
-                _dataclass_field_value(handler, "body", ())
+                ast_field_value(handler, "body", ())
             ):
                 return True
         return body_has_yield(stmt.else_body) or body_has_yield(stmt.finally_body)
@@ -233,11 +233,11 @@ def _stmt_needs_nested_rewrite(stmt):
             return True
         for handler in stmt.handlers:
             if _expr_needs_nested_rewrite(
-                _dataclass_field_value(handler, "exc_type", None)
+                ast_field_value(handler, "exc_type", None)
             ):
                 return True
             if body_needs_nested_rewrite(
-                _dataclass_field_value(handler, "body", ())
+                ast_field_value(handler, "body", ())
             ):
                 return True
         return False
@@ -274,9 +274,9 @@ def _stmt_needs_nested_rewrite(stmt):
         return False
     if isinstance(stmt, (Pass, Break, Continue)):
         return False
-    for slot in _dataclass_field_names(stmt):
+    for slot in ast_field_names(stmt):
         if slot != "span" and _expr_needs_nested_rewrite(
-            _dataclass_field_value(stmt, slot, None)
+            ast_field_value(stmt, slot, None)
         ):
             return True
     return False

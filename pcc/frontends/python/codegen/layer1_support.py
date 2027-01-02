@@ -4,50 +4,36 @@ from __future__ import annotations
 
 from dataclasses import replace as _replace
 
+from pcc.frontends.python.py_ast_contract import PY_AST_FIELD_NAME_OVERRIDES
 from pcc.frontends.python.py_ast import (
     RawPointerType,
-    Arg,
     Assign,
-    Attr,
     AugAssign,
-    BinOp,
-    BoolExpr,
     BoolLit,
     BoolType,
     Break,
     ByteArrayType,
     BytesType,
-    Call,
     ClassDef,
     ClassType,
-    Compare,
     ComplexType,
     Continue,
     Delete,
-    DictExpr,
     DictType,
     DynType,
-    ExceptHandler,
-    Expr,
     ExprStmt,
-    FloatLit,
     FloatType,
     For,
     FuncDef,
     FuncType,
     Global,
     If,
-    IfExpr,
     Import,
     ImportFrom,
-    IntLit,
     IntType,
-    Lambda,
-    ListExpr,
     ListType,
     SetType,
     MemoryViewType,
-    Module,
     Name,
     Nonlocal,
     NoneLit,
@@ -55,17 +41,12 @@ from pcc.frontends.python.py_ast import (
     Pass,
     Raise,
     Return,
-    Slice,
     SourceSpan,
     Stmt,
-    StrLit,
     StrType,
-    Subscript,
     Try,
-    TupleExpr,
     TupleType,
     Type,
-    UnaryOp,
     ValueArrayType,
     ValueClassType,
     While,
@@ -293,113 +274,10 @@ def _dict_str_dyn_global_export():
     return _module_global_export(("dict", ("str",), ("dyn",)))
 
 
-def _build_py_ast_static_class_fields():
-    return {
-        "Type": ("name",),
-        "RawPointerType": ("name",),
-        "IntType": ("name", "width", "signed"),
-        "FloatType": ("name", "width"),
-        "ComplexType": ("name",),
-        "BoolType": ("name",),
-        "NoneType": ("name",),
-        "StrType": ("name",),
-        "BytesType": ("name",),
-        "ByteArrayType": ("name",),
-        "MemoryViewType": ("name",),
-        "ListType": ("name", "elem"),
-        "SetType": ("name", "elem"),
-        "ValueArrayType": ("name", "elem", "length"),
-        "DictType": ("name", "key", "value"),
-        "TupleType": ("name", "elems"),
-        "FuncType": ("name", "params", "ret"),
-        "ClassType": (
-            "name",
-            "module",
-            "fields",
-            "bases",
-            "properties",
-            "valueclass",
-        ),
-        "ValueClassType": (
-            "name",
-            "module",
-            "fields",
-            "bases",
-            "properties",
-            "valueclass",
-            "flattened",
-            "nullable_fields",
-        ),
-        "DynType": ("name",),
-        "SourceSpan": ("file", "line", "col", "end_line", "end_col"),
-        "Expr": ("span", "ty"),
-        "IntLit": ("span", "ty", "value"),
-        "FloatLit": ("span", "ty", "value"),
-        "ComplexLit": ("span", "ty", "real", "imag"),
-        "BoolLit": ("span", "ty", "value"),
-        "NoneLit": ("span", "ty"),
-        "StrLit": ("span", "ty", "value"),
-        "BytesLit": ("span", "ty", "value"),
-        "Name": ("span", "ty", "ident"),
-        "BinOp": ("span", "ty", "op", "lhs", "rhs"),
-        "UnaryOp": ("span", "ty", "op", "operand"),
-        "Compare": ("span", "ty", "op", "lhs", "rhs"),
-        "BoolExpr": ("span", "ty", "op", "left", "right"),
-        "Call": ("span", "ty", "func", "args", "kwargs", "operand_order", "is_set_literal", "builtin_callee"),
-        "Attr": ("span", "ty", "obj", "name"),
-        "Subscript": ("span", "ty", "obj", "idx"),
-        "Slice": ("span", "ty", "lo", "hi", "step"),
-        "ListExpr": ("span", "ty", "elems"),
-        "DictExpr": ("span", "ty", "pairs"),
-        "TupleExpr": ("span", "ty", "elems"),
-        "IfExpr": ("span", "ty", "cond", "then_e", "else_e"),
-        "Lambda": ("span", "ty", "params", "body"),
-        "Assign": ("span", "targets", "value", "annotation", "has_value"),
-        "AugAssign": ("span", "target", "op", "value"),
-        "ExprStmt": ("span", "expr"),
-        "If": ("span", "cond", "body", "else_body"),
-        "While": ("span", "cond", "body", "else_body"),
-        "For": ("span", "target", "iter", "body", "else_body", "is_async"),
-        "Return": ("span", "value"),
-        "Pass": ("span",),
-        "Break": ("span",),
-        "Continue": ("span",),
-        "Raise": ("span", "exc", "cause"),
-        "Try": ("span", "body", "handlers", "else_body", "finally_body"),
-        "ExceptHandler": ("exc_type", "name", "body", "span"),
-        "With": ("span", "items", "body", "is_async"),
-        "Import": ("span", "names"),
-        "ImportFrom": ("span", "module", "names", "level"),
-        "Global": ("span", "names"),
-        "Nonlocal": ("span", "names"),
-        "Delete": ("span", "targets"),
-        "Arg": ("name", "annotation", "default", "kind", "has_default", "annotation_contract"),
-        "FuncDef": (
-            "span",
-            "name",
-            "args",
-            "return_ty",
-            "body",
-            "decorators",
-            "is_method",
-            "is_async",
-            "has_return_annotation",
-            "manual_pointer_abi",
-            "source_name",
-        ),
-        "ClassDef": ("span", "name", "bases", "keywords", "body", "decorators", "source_name"),
-        "Stmt": ("span",),
-        "Module": ("name", "body", "docstring"),
-    }
-
-
-_PY_AST_STATIC_CLASS_FIELDS = _build_py_ast_static_class_fields()
-
-
 def _populate_static_native_exports_0(out):
     out["pcc.frontends.python.py_ast"] = {
         name: _class_export(name, fields)
-        for name, fields in _PY_AST_STATIC_CLASS_FIELDS.items()
+        for name, fields in PY_AST_FIELD_NAME_OVERRIDES.items()
     }
     out["pcc.frontends.python.py_ast"]["is_python_scalar_annotation"] = _function_export(
         ("bool",), (("dyn",),), (_export_arg("annotation", ("dyn",)),),
@@ -423,6 +301,20 @@ def _populate_static_native_exports_0(out):
     }
     out["pcc.frontends.python.py_ast_contract"] = {
         "PY_AST_FIELD_NAME_OVERRIDES": _dict_str_dyn_global_export(),
+        "ast_field_names": _function_export(
+            ("dyn",),
+            (("dyn",),),
+            (_export_arg("node", ("dyn",)),),
+        ),
+        "ast_field_value": _function_export(
+            ("dyn",),
+            (("dyn",), ("str",), ("dyn",)),
+            (
+                _export_arg("node", ("dyn",)),
+                _export_arg("field_name", ("str",)),
+                _export_arg("default", ("dyn",), has_default=True),
+            ),
+        ),
     }
     # ``cli_bootstrap.py`` imports the shared parser choices from this module.
     # Keep the standalone fallback probe on the same static surface as the
@@ -1771,20 +1663,6 @@ def _populate_static_native_exports_5(out):
             (("str",),),
             (_export_arg("s", ("str",)),),
         ),
-        "_dataclass_field_value": _function_export(
-            ("dyn",),
-            (("dyn",), ("str",), ("dyn",)),
-            (
-                _export_arg("obj", ("dyn",)),
-                _export_arg("field_name", ("str",)),
-                _export_arg("default", ("dyn",), has_default=True),
-            ),
-        ),
-        "_dataclass_field_names": _function_export(
-            ("dyn",),
-            (("dyn",),),
-            (_export_arg("obj", ("dyn",)),),
-        ),
         "_as_native_float": _function_export(
             ("float",),
             (("dyn",),),
@@ -2641,170 +2519,6 @@ def _ascii_decimal_digit(ch: str) -> int:
     if 48 <= c <= 57:
         return c - 48
     return -1
-
-
-def _dataclass_field_value(obj, field_name: str, default=None):
-    return getattr(obj, field_name, default)
-
-
-def _dataclass_field_names(obj):
-    # This helper is on the self-host hot path.  Avoid probing
-    # ``__dataclass_fields__`` first: on the pcc-py runtime, missing
-    # attributes allocate and clear AttributeError objects, and this walker
-    # also sees many primitive leaves.
-    if obj is None:
-        return ()
-    if (
-        isinstance(obj, str)
-        or isinstance(obj, int)
-        or isinstance(obj, bool)
-        or isinstance(obj, float)
-        or isinstance(obj, bytes)
-    ):
-        return ()
-    if isinstance(obj, SourceSpan):
-        return ("file", "line", "col", "end_line", "end_col")
-    if isinstance(obj, IntType) or isinstance(obj, FloatType):
-        return ("name", "width")
-    if isinstance(obj, BoolType):
-        return ("name",)
-    if isinstance(obj, NoneType):
-        return ("name",)
-    if isinstance(obj, StrType):
-        return ("name",)
-    if isinstance(obj, ListType):
-        return ("name", "elem")
-    if isinstance(obj, SetType):
-        return ("name", "elem")
-    if isinstance(obj, ValueArrayType):
-        return ("name", "elem", "length")
-    if isinstance(obj, DictType):
-        return ("name", "key", "value")
-    if isinstance(obj, TupleType):
-        return ("name", "elems")
-    if isinstance(obj, FuncType):
-        return ("name", "params", "ret")
-    if isinstance(obj, ValueClassType):
-        return (
-            "name",
-            "module",
-            "fields",
-            "bases",
-            "properties",
-            "flattened",
-            "nullable_fields",
-        )
-    if isinstance(obj, ClassType):
-        return ("name", "module", "fields", "bases", "properties", "valueclass")
-    if isinstance(obj, DynType):
-        return ("name",)
-    if isinstance(obj, Type):
-        return ("name",)
-    if isinstance(obj, Expr):
-        if isinstance(obj, NoneLit):
-            return ("span", "ty")
-        if (
-            isinstance(obj, IntLit)
-            or isinstance(obj, FloatLit)
-            or isinstance(obj, BoolLit)
-            or isinstance(obj, StrLit)
-        ):
-            return ("span", "ty", "value")
-        if isinstance(obj, Name):
-            return ("span", "ty", "ident")
-        if isinstance(obj, BinOp):
-            return ("span", "ty", "op", "lhs", "rhs")
-        if isinstance(obj, UnaryOp):
-            return ("span", "ty", "op", "operand")
-        if isinstance(obj, Compare):
-            return ("span", "ty", "op", "lhs", "rhs")
-        if isinstance(obj, BoolExpr):
-            return ("span", "ty", "op", "left", "right")
-        if isinstance(obj, Call):
-            return ("span", "ty", "func", "args", "kwargs", "operand_order", "is_set_literal", "builtin_callee")
-        if isinstance(obj, Attr):
-            return ("span", "ty", "obj", "name")
-        if isinstance(obj, Subscript):
-            return ("span", "ty", "obj", "idx")
-        if isinstance(obj, Slice):
-            return ("span", "ty", "lo", "hi", "step")
-        if isinstance(obj, ListExpr):
-            return ("span", "ty", "elems")
-        if isinstance(obj, DictExpr):
-            return ("span", "ty", "pairs")
-        if isinstance(obj, TupleExpr):
-            return ("span", "ty", "elems")
-        if isinstance(obj, IfExpr):
-            return ("span", "ty", "cond", "then_e", "else_e")
-        if isinstance(obj, Lambda):
-            return ("span", "ty", "params", "body")
-    if isinstance(obj, Stmt):
-        if isinstance(obj, Assign):
-            return ("span", "targets", "value", "annotation", "has_value")
-        if isinstance(obj, AugAssign):
-            return ("span", "target", "op", "value")
-        if isinstance(obj, ExprStmt):
-            return ("span", "expr")
-        if isinstance(obj, If):
-            return ("span", "cond", "body", "else_body")
-        if isinstance(obj, While):
-            return ("span", "cond", "body", "else_body")
-        if isinstance(obj, For):
-            return ("span", "target", "iter", "body", "else_body")
-        if isinstance(obj, Return):
-            return ("span", "value")
-        if isinstance(obj, Pass) or isinstance(obj, Break) or isinstance(obj, Continue):
-            return ("span",)
-        if isinstance(obj, Raise):
-            return ("span", "exc", "cause")
-        if isinstance(obj, Try):
-            return ("span", "body", "handlers", "else_body", "finally_body")
-        if isinstance(obj, With):
-            return ("span", "items", "body")
-        if isinstance(obj, Import):
-            return ("span", "names")
-        if isinstance(obj, ImportFrom):
-            return ("span", "module", "names", "level")
-        if isinstance(obj, Global):
-            return ("span", "names")
-        if isinstance(obj, Nonlocal):
-            return ("span", "names")
-        if isinstance(obj, Delete):
-            return ("span", "targets")
-        if isinstance(obj, FuncDef):
-            return (
-                "span",
-                "name",
-                "args",
-                "return_ty",
-                "body",
-                "decorators",
-                "is_method",
-                "is_async",
-                "has_return_annotation",
-                "manual_pointer_abi",
-                "source_name",
-            )
-        if isinstance(obj, ClassDef):
-            return (
-                "span",
-                "name",
-                "bases",
-                "keywords",
-                "body",
-                "decorators",
-                "source_name",
-            )
-    if isinstance(obj, Arg):
-        return ("name", "annotation", "default", "kind", "has_default")
-    if isinstance(obj, ExceptHandler):
-        return ("exc_type", "name", "body", "span")
-    if isinstance(obj, Module):
-        return ("name", "body", "docstring")
-    fields = getattr(obj, "__dataclass_fields__", None)
-    if fields is not None:
-        return fields.keys()
-    return ()
 
 
 def _as_native_float(value) -> float:

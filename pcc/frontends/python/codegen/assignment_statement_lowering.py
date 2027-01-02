@@ -68,6 +68,7 @@ from pcc.frontends.python.codegen.ownership_lowering import (
     operand_just_emptied,
     reject_unowned_store,
 )
+from pcc.frontends.python.py_ast_contract import ast_field_names
 
 _I1 = ir.IntType(1)
 _I32 = ir.IntType(32)
@@ -95,13 +96,6 @@ _FLOAT_UPDATES = ("+", "-", "*")
 
 def _assign_has_attr(obj, name: str) -> bool:
     return hasattr(obj, name)
-
-
-def _assign_dataclass_field_names(obj):
-    fields = getattr(obj, "__dataclass_fields__", None)
-    if fields is None:
-        return ()
-    return fields.keys()
 
 
 def _assign_expr_type_name(obj) -> str:
@@ -826,7 +820,7 @@ class AssignmentStatementLoweringMixin:
                 for item in node:
                     visit(item)
                 return
-            for field_name in _assign_dataclass_field_names(node):
+            for field_name in ast_field_names(node):
                 if field_name in ("span", "ty", "annotation"):
                     continue
                 visit(getattr(node, field_name))

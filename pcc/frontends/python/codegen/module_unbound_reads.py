@@ -11,7 +11,7 @@ from __future__ import annotations
 from pcc.frontends.python.codegen.definite_assignment import (
     _SCOPED_CALLS, _SKIPPED_FIELDS, _Context, _stmt, load_key,
 )
-from pcc.frontends.python.codegen.hoist_analysis import _dataclass_field_names, _dataclass_field_value
+from pcc.frontends.python.py_ast_contract import ast_field_names, ast_field_value
 from pcc.frontends.python.codegen.hoist_boxing import function_local_bindings
 from pcc.frontends.python.py_ast import (
     Assign,
@@ -112,9 +112,9 @@ def _collect(value, reads, mode) -> None:
     if isinstance(value, Call) and mode == "now" and isinstance(value.func, Name):
         if value.func.ident in _SCOPED_CALLS:
             mode = "scoped"
-    for field in _dataclass_field_names(value):
+    for field in ast_field_names(value):
         if field not in _SKIPPED_FIELDS:
-            _collect(_dataclass_field_value(value, field, None), reads, mode)
+            _collect(ast_field_value(value, field, None), reads, mode)
 
 
 def _collect_target(target, reads, mode) -> None:
@@ -230,9 +230,9 @@ def _collect_outside_reads(value, names, read) -> None:
         inner = names.difference([arg.name for arg in value.params])
         _collect_outside_reads(value.body, inner, read)
         return
-    for field in _dataclass_field_names(value):
+    for field in ast_field_names(value):
         if field not in _SKIPPED_FIELDS:
-            _collect_outside_reads(_dataclass_field_value(value, field, None), names, read)
+            _collect_outside_reads(ast_field_value(value, field, None), names, read)
 
 
 def local_class_names_read_outside(body) -> tuple:

@@ -47,7 +47,8 @@ _While = While
 _With = With
 _DYN = DynType(name="dyn")
 
-from pcc.frontends.python.codegen.hoist_analysis import _PY_BUILTINS_NS, _dataclass_field_names, _dataclass_field_value, _import_names_from_stmt, _is_import_from_stmt, _is_import_stmt, append_name_once, body_uses_name_as_value, clone_funcdef, copy_name_map, extend_names_once, filter_capture_names, filter_self_capture_names, hoist_stat_inc, is_discard_capture_name, module_may_need_hoist_fast, name_in, update_name_map, write_hoist_profile
+from pcc.frontends.python.codegen.hoist_analysis import _PY_BUILTINS_NS, _import_names_from_stmt, _is_import_from_stmt, _is_import_stmt, append_name_once, body_uses_name_as_value, clone_funcdef, copy_name_map, extend_names_once, filter_capture_names, filter_self_capture_names, hoist_stat_inc, is_discard_capture_name, module_may_need_hoist_fast, name_in, update_name_map, write_hoist_profile
+from pcc.frontends.python.py_ast_contract import ast_field_names, ast_field_value
 from pcc.frontends.python.codegen.hoist_boxing import (
     CELL_READ,
     CELL_UNBOUND,
@@ -122,10 +123,10 @@ def _hoist_uses_class_cell(node):
         return (_hoist_uses_class_cell(node.bases)
                 or _hoist_uses_class_cell(node.keywords)
                 or _hoist_uses_class_cell(node.decorators))
-    for field in _dataclass_field_names(node):
+    for field in ast_field_names(node):
         if field in ("span", "ty", "annotation", "return_ty"):
             continue
-        if _hoist_uses_class_cell(_dataclass_field_value(node, field, None)):
+        if _hoist_uses_class_cell(ast_field_value(node, field, None)):
             return True
     return False
 
@@ -162,10 +163,10 @@ def _hoist_class_cell_reads(node):
     if isinstance(node, _Call) and isinstance(node.func, _Name) and node.func.ident == CELL_READ:
         return node
     replacements = {}
-    for field in _dataclass_field_names(node):
+    for field in ast_field_names(node):
         if field in ("span", "ty", "annotation", "return_ty"):
             continue
-        value = _dataclass_field_value(node, field, None)
+        value = ast_field_value(node, field, None)
         new_value = _hoist_class_cell_reads(value)
         if new_value is not value:
             replacements[field] = new_value
@@ -190,7 +191,7 @@ def _hoist_nested_scope_funcdefs(body):
             children.extend(_hoist_nested_scope_funcdefs(statement.body))
             for handler in statement.handlers:
                 children.extend(_hoist_nested_scope_funcdefs(
-                    _dataclass_field_value(handler, "body", ()),
+                    ast_field_value(handler, "body", ()),
                 ))
             children.extend(_hoist_nested_scope_funcdefs(statement.else_body))
             children.extend(_hoist_nested_scope_funcdefs(statement.finally_body))
@@ -431,9 +432,9 @@ def _hoist_reads_name_at_statement(node, target):
         else:
             args = node.params
         return any(_hoist_reads_name_at_statement(arg.default, target) for arg in args)
-    for field in _dataclass_field_names(node):
+    for field in ast_field_names(node):
         if field not in ("span", "ty", "annotation", "return_ty"):
-            if _hoist_reads_name_at_statement(_dataclass_field_value(node, field, None), target):
+            if _hoist_reads_name_at_statement(ast_field_value(node, field, None), target):
                 return True
     return False
 
@@ -672,10 +673,10 @@ def _hoist_definition_needs_binding(stmts, fd) -> bool:
                     and arg.func.ident in ("*", "__starred__", "**")
                 ):
                     return True
-        for field in _dataclass_field_names(node):
+        for field in ast_field_names(node):
             if field in ("span", "ty", "annotation", "return_ty"):
                 continue
-            pending.append(_dataclass_field_value(node, field, None))
+            pending.append(ast_field_value(node, field, None))
     return False
 
 
@@ -711,15 +712,15 @@ def _hoist_note_assigned_names(node, free, mutated) -> None:
         for target in node.targets:
             if isinstance(target, _Name) and name_in(free, target.ident):
                 append_name_once(mutated, target.ident)
-        _hoist_note_assigned_names(_dataclass_field_value(node, "value"), free, mutated)
+        _hoist_note_assigned_names(ast_field_value(node, "value"), free, mutated)
         return
     if isinstance(node, _AugAssign):
         if isinstance(node.target, _Name) and name_in(free, node.target.ident):
             append_name_once(mutated, node.target.ident)
         _hoist_note_assigned_names(node.value, free, mutated)
         return
-    for slot in _dataclass_field_names(node):
-        value = _dataclass_field_value(node, slot, None)
+    for slot in ast_field_names(node):
+        value = ast_field_value(node, slot, None)
         if isinstance(value, tuple):
             for item in value:
                 _hoist_note_assigned_names(item, free, mutated)
@@ -881,11 +882,11 @@ class _HoistLoweringPass:
                         collect_all_mutable_captures(stmt.body),
                     )
                     continue
-                for slot in _dataclass_field_names(stmt):
-                    value = _dataclass_field_value(stmt, slot, None)
+                for slot in ast_field_names(stmt):
+                    value = ast_field_value(stmt, slot, None)
                     if isinstance(value, tuple):
                         for item in value:
-                            if _dataclass_field_names(item) and isinstance(
+                            if ast_field_names(item) and isinstance(
                                 item,
                                 _FuncDef,
                             ):
@@ -946,7 +947,7 @@ class _HoistLoweringPass:
                         walk_block(stmt.body, lexical_names, call_scope_body)
                         for handler in stmt.handlers:
                             walk_block(
-                                _dataclass_field_value(handler, "body", ()),
+                                ast_field_value(handler, "body", ()),
                                 lexical_names,
                                 call_scope_body,
                             )
@@ -1200,13 +1201,13 @@ class _HoistLoweringPass:
                         walk(x.body)
                         for handler in x.handlers:
                             walk(
-                                _dataclass_field_value(
+                                ast_field_value(
                                     handler,
                                     "exc_type",
                                     None,
                                 )
                             )
-                            walk(_dataclass_field_value(handler, "body", ()))
+                            walk(ast_field_value(handler, "body", ()))
                         walk(x.else_body)
                         walk(x.finally_body)
                         return
@@ -1355,13 +1356,13 @@ class _HoistLoweringPass:
                         walk(x.body)
                         for handler in x.handlers:
                             walk(
-                                _dataclass_field_value(
+                                ast_field_value(
                                     handler,
                                     "exc_type",
                                     None,
                                 )
                             )
-                            walk(_dataclass_field_value(handler, "body", ()))
+                            walk(ast_field_value(handler, "body", ()))
                         walk(x.else_body)
                         walk(x.finally_body)
                         return
@@ -1574,7 +1575,7 @@ class _HoistLoweringPass:
                     and len(st.targets) == 1
                     and isinstance(st.targets[0], _Name)
                 ):
-                    lambda_target_ident = _dataclass_field_value(
+                    lambda_target_ident = ast_field_value(
                         st.targets[0],
                         "ident",
                         "",
@@ -2175,9 +2176,9 @@ class _HoistLoweringPass:
                         _replace(
                             h,
                             exc_type=rewrite_expr(
-                                _dataclass_field_value(h, "exc_type", None), rename_map),
+                                ast_field_value(h, "exc_type", None), rename_map),
                             body=rewrite_body(
-                                _dataclass_field_value(h, "body", ()),
+                                ast_field_value(h, "body", ()),
                                 rename_map,
                                 scope_names,
                                 enclosing_class_name,

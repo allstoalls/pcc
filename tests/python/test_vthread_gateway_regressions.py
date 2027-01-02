@@ -239,14 +239,14 @@ main()
 
 
 def test_generator_walk_covers_expressions_without_dataclass_reflection(monkeypatch):
-    from pcc.frontends.python.codegen.generator_lowering import _dataclass_field_names
+    from pcc.frontends.python.py_ast_contract import ast_field_names
     from pcc.frontends.python.py_ast import Expr, UnaryOp
 
     module = parse("def worker():\n    return not answer()\n", "unary.py")
     expression = module.body[0].body[0].value
     monkeypatch.delattr(UnaryOp, "__dataclass_fields__")
     monkeypatch.delattr(Expr, "__dataclass_fields__")
-    assert "operand" in _dataclass_field_names(expression)
+    assert "operand" in ast_field_names(expression)
 
 
 def test_parking_call_in_negated_condition(tmp_path: Path):

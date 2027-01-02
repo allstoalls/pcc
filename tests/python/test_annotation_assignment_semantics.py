@@ -420,17 +420,14 @@ def test_bare_raw_annotation_retains_lane_without_binding():
 
 
 def test_native_static_ast_mirrors_keep_initializer_presence():
-    from pcc.frontends.python.codegen import layer1_support, hoist_analysis, import_lowering, generator_lowering
-    from pcc.frontends.python.py_ast_contract import PY_AST_FIELD_NAME_OVERRIDES
+    from pcc.frontends.python.codegen import layer1_support
+    from pcc.frontends.python.py_ast_contract import PY_AST_FIELD_NAME_OVERRIDES, ast_field_names
     from pcc.frontends.python import py_parse
     statement = parse_and_lift('value: object\n', 'static.py', 'static').body[0]
     expected = PY_AST_FIELD_NAME_OVERRIDES['Assign']
-    assert layer1_support._PY_AST_STATIC_CLASS_FIELDS['Assign'] == expected
-    assert layer1_support._dataclass_field_names(statement) == expected
-    assert hoist_analysis._dataclass_field_names(statement) == expected
-    assert import_lowering._dataclass_field_names(statement) == expected
-    assert generator_lowering._dataclass_field_names(statement) == expected
+    assert ast_field_names(statement) == expected
     exports = layer1_support._PCC_FRONTEND_STATIC_NATIVE_EXPORTS
+    assert exports['pcc.frontends.python.py_ast']['Assign']['field_names'] == expected
     assert exports['pcc.frontends.python.py_parse']['_Assign']['field_names'] == tuple(f.name for f in dataclasses.fields(py_parse._Assign))
     helper = exports['pcc.frontends.python.py_ast']['assignment_storage_annotation']
     assert helper['kind'] == 'function'

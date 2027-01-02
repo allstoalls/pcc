@@ -18,6 +18,7 @@ from pcc.frontends.python.codegen.hoist_boxing import (
 from pcc.frontends.python.assignment_expressions import written_name
 from pcc.frontends.python.private_names import source_name
 from pcc.frontends.python.py_ast import Assign, Call, ExprStmt, ImportFrom, Name, StrLit
+from pcc.frontends.python.py_ast_contract import ast_field_names, ast_field_value
 from pcc.frontends.python.symbol_names import identifier_symbol
 
 _I64 = ir.IntType(64)
@@ -63,15 +64,12 @@ def lambda_captures(body, names) -> tuple:
         if isinstance(node, (tuple, list)):
             pending.extend(node)
             continue
-        fields = getattr(node, "__dataclass_fields__", None)
-        if fields is None:
-            continue
         if (isinstance(node, Call) and isinstance(node.func, Name) and node.func.ident == CELL_READ
                 and isinstance(node.args[0], Name) and isinstance(node.args[1], StrLit)):
             cells[node.args[0].ident] = node.args[1].value
-        for field in fields:
+        for field in ast_field_names(node):
             if field not in ("span", "ty"):
-                pending.append(getattr(node, field))
+                pending.append(ast_field_value(node, field))
     out = []
     for name in names:
         out.append((cells.get(name, name), name in cells))

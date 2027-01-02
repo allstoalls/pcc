@@ -5,7 +5,12 @@ nodes and name lists in, and get plain Python data structures back.
 """
 from __future__ import annotations
 
-from pcc.frontends.python.py_ast import Arg, Assign, Attr, AugAssign, BinOp, BoolExpr, BoolLit, BoolType, Break, Call, ClassDef, ClassType, Compare, Continue, Delete, DictExpr, DictType, DynType, ExceptHandler, Expr, ExprStmt, FloatLit, FloatType, For, FuncDef, FuncType, Global, If, IfExpr, Import, ImportFrom, IntLit, IntType, Lambda, ListExpr, ListType, Module, Name, Nonlocal, NoneLit, NoneType, Pass, Raise, Return, Slice, SourceSpan, Stmt, StrLit, StrType, Subscript, Try, TupleExpr, TupleType, Type, UnaryOp, While, With
+from pcc.frontends.python.py_ast import (
+    Assign, Attr, AugAssign, BinOp, BoolExpr, Break, Call, ClassDef, Compare, Continue, DictExpr, DynType, ExprStmt,
+    For, FuncDef, Global, If, IfExpr, Import, ImportFrom, Lambda, ListExpr, Name, Nonlocal, Pass, Raise, Return,
+    Slice, Subscript, Try, TupleExpr, UnaryOp, While, With,
+)
+from pcc.frontends.python.py_ast_contract import ast_field_names, ast_field_value
 
 _Assign = Assign
 _Attr = Attr
@@ -205,344 +210,6 @@ _PY_BUILTINS_NS = ('ArithmeticError',
  'type',
  'vars',
  'zip')
-
-
-_FIELD_NAMES_BY_KIND = {
-    "SourceSpan": ("file", "line", "col", "end_line", "end_col"),
-    "IntType": ("name", "width"),
-    "FloatType": ("name", "width"),
-    "BoolType": ("name",),
-    "NoneType": ("name",),
-    "StrType": ("name",),
-    "ListType": ("name", "elem"),
-    "DictType": ("name", "key", "value"),
-    "TupleType": ("name", "elems"),
-    "FuncType": ("name", "params", "ret"),
-    "ClassType": ("name", "module", "fields", "bases"),
-    "DynType": ("name",),
-    "Type": ("name",),
-    "NoneLit": ("span", "ty"),
-    "IntLit": ("span", "ty", "value"),
-    "FloatLit": ("span", "ty", "value"),
-    "BoolLit": ("span", "ty", "value"),
-    "StrLit": ("span", "ty", "value"),
-    "Name": ("span", "ty", "ident"),
-    "BinOp": ("span", "ty", "op", "lhs", "rhs"),
-    "UnaryOp": ("span", "ty", "op", "operand"),
-    "Compare": ("span", "ty", "op", "lhs", "rhs"),
-    "BoolExpr": ("span", "ty", "op", "left", "right"),
-    "Call": ("span", "ty", "func", "args", "kwargs", "operand_order", "is_set_literal", "builtin_callee"),
-    "Attr": ("span", "ty", "obj", "name"),
-    "Subscript": ("span", "ty", "obj", "idx"),
-    "Slice": ("span", "ty", "lo", "hi", "step"),
-    "ListExpr": ("span", "ty", "elems"),
-    "DictExpr": ("span", "ty", "pairs"),
-    "TupleExpr": ("span", "ty", "elems"),
-    "IfExpr": ("span", "ty", "cond", "then_e", "else_e"),
-    "Lambda": ("span", "ty", "params", "body"),
-    "Assign": ("span", "targets", "value", "annotation", "has_value"),
-    "AugAssign": ("span", "target", "op", "value"),
-    "ExprStmt": ("span", "expr"),
-    "If": ("span", "cond", "body", "else_body"),
-    "While": ("span", "cond", "body", "else_body"),
-    "For": ("span", "target", "iter", "body", "else_body"),
-    "Return": ("span", "value"),
-    "Pass": ("span",),
-    "Break": ("span",),
-    "Continue": ("span",),
-    "Raise": ("span", "exc", "cause"),
-    "Try": ("span", "body", "handlers", "else_body", "finally_body"),
-    "With": ("span", "items", "body"),
-    "Import": ("span", "names"),
-    "ImportFrom": ("span", "module", "names", "level"),
-    "Global": ("span", "names"),
-    "Nonlocal": ("span", "names"),
-    "Delete": ("span", "targets"),
-    "FuncDef": (
-        "span",
-        "name",
-        "args",
-        "return_ty",
-        "body",
-        "decorators",
-        "is_method",
-        "is_async",
-    ),
-    "ClassDef": (
-        "span",
-        "name",
-        "bases",
-        "keywords",
-        "body",
-        "decorators",
-    ),
-    "Arg": ("name", "annotation", "default", "kind", "has_default"),
-    "ExceptHandler": ("exc_type", "name", "body", "span"),
-    "Module": ("name", "body", "docstring"),
-}
-
-
-
-
-def _dataclass_field_value(obj, field_name: str, default=None):
-    return getattr(obj, field_name, default)
-
-
-def _dataclass_field_names(obj):
-    if obj is None:
-        return ()
-    if (
-        isinstance(obj, str)
-        or isinstance(obj, int)
-        or isinstance(obj, bool)
-        or isinstance(obj, float)
-        or isinstance(obj, bytes)
-    ):
-        return ()
-    kind = type(obj).__name__
-    if kind.startswith("_"):
-        kind = kind[1:]
-    cached = _FIELD_NAMES_BY_KIND.get(kind)
-    if cached is not None:
-        return cached
-    if kind == "SourceSpan":
-        return ("file", "line", "col", "end_line", "end_col")
-    if kind == "IntType" or kind == "FloatType":
-        return ("name", "width")
-    if kind == "BoolType" or kind == "NoneType" or kind == "StrType":
-        return ("name",)
-    if kind == "ListType":
-        return ("name", "elem")
-    if kind == "DictType":
-        return ("name", "key", "value")
-    if kind == "TupleType":
-        return ("name", "elems")
-    if kind == "FuncType":
-        return ("name", "params", "ret")
-    if kind == "ClassType":
-        return ("name", "module", "fields", "bases")
-    if kind == "DynType" or kind == "Type":
-        return ("name",)
-    if kind == "NoneLit":
-        return ("span", "ty")
-    if (
-        kind == "IntLit"
-        or kind == "FloatLit"
-        or kind == "BoolLit"
-        or kind == "StrLit"
-    ):
-        return ("span", "ty", "value")
-    if kind == "Name":
-        return ("span", "ty", "ident")
-    if kind == "BinOp":
-        return ("span", "ty", "op", "lhs", "rhs")
-    if kind == "UnaryOp":
-        return ("span", "ty", "op", "operand")
-    if kind == "Compare":
-        return ("span", "ty", "op", "lhs", "rhs")
-    if kind == "BoolExpr":
-        return ("span", "ty", "op", "left", "right")
-    if kind == "Call":
-        return ("span", "ty", "func", "args", "kwargs", "operand_order", "is_set_literal", "builtin_callee")
-    if kind == "Attr":
-        return ("span", "ty", "obj", "name")
-    if kind == "Subscript":
-        return ("span", "ty", "obj", "idx")
-    if kind == "Slice":
-        return ("span", "ty", "lo", "hi", "step")
-    if kind == "ListExpr":
-        return ("span", "ty", "elems")
-    if kind == "DictExpr":
-        return ("span", "ty", "pairs")
-    if kind == "TupleExpr":
-        return ("span", "ty", "elems")
-    if kind == "IfExpr":
-        return ("span", "ty", "cond", "then_e", "else_e")
-    if kind == "Lambda":
-        return ("span", "ty", "params", "body")
-    if kind == "Assign":
-        return ("span", "targets", "value", "annotation", "has_value")
-    if kind == "AugAssign":
-        return ("span", "target", "op", "value")
-    if kind == "ExprStmt":
-        return ("span", "expr")
-    if kind == "If":
-        return ("span", "cond", "body", "else_body")
-    if kind == "While":
-        return ("span", "cond", "body", "else_body")
-    if kind == "For":
-        return ("span", "target", "iter", "body", "else_body")
-    if kind == "Return":
-        return ("span", "value")
-    if kind == "Pass" or kind == "Break" or kind == "Continue":
-        return ("span",)
-    if kind == "Raise":
-        return ("span", "exc", "cause")
-    if kind == "Try":
-        return ("span", "body", "handlers", "else_body", "finally_body")
-    if kind == "With":
-        return ("span", "items", "body")
-    if kind == "Import":
-        return ("span", "names")
-    if kind == "ImportFrom":
-        return ("span", "module", "names", "level")
-    if kind == "Global":
-        return ("span", "names")
-    if kind == "Nonlocal":
-        return ("span", "names")
-    if kind == "Delete":
-        return ("span", "targets")
-    if kind == "FuncDef":
-        return (
-            "span",
-            "name",
-            "args",
-            "return_ty",
-            "body",
-            "decorators",
-            "is_method",
-            "is_async",
-        )
-    if kind == "ClassDef":
-        return (
-            "span",
-            "name",
-            "bases",
-            "keywords",
-            "body",
-            "decorators",
-        )
-    if kind == "Arg":
-        return ("name", "annotation", "default", "kind", "has_default")
-    if kind == "ExceptHandler":
-        return ("exc_type", "name", "body", "span")
-    if kind == "Module":
-        return ("name", "body", "docstring")
-    if isinstance(obj, SourceSpan):
-        return ("file", "line", "col", "end_line", "end_col")
-    if isinstance(obj, IntType) or isinstance(obj, FloatType):
-        return ("name", "width")
-    if isinstance(obj, BoolType):
-        return ("name",)
-    if isinstance(obj, NoneType):
-        return ("name",)
-    if isinstance(obj, StrType):
-        return ("name",)
-    if isinstance(obj, ListType):
-        return ("name", "elem")
-    if isinstance(obj, DictType):
-        return ("name", "key", "value")
-    if isinstance(obj, TupleType):
-        return ("name", "elems")
-    if isinstance(obj, FuncType):
-        return ("name", "params", "ret")
-    if isinstance(obj, ClassType):
-        return ("name", "module", "fields", "bases")
-    if isinstance(obj, DynType):
-        return ("name",)
-    if isinstance(obj, Type):
-        return ("name",)
-    if isinstance(obj, Expr):
-        if isinstance(obj, NoneLit):
-            return ("span", "ty")
-        if (
-            isinstance(obj, IntLit)
-            or isinstance(obj, FloatLit)
-            or isinstance(obj, BoolLit)
-            or isinstance(obj, StrLit)
-        ):
-            return ("span", "ty", "value")
-        if isinstance(obj, Name):
-            return ("span", "ty", "ident")
-        if isinstance(obj, BinOp):
-            return ("span", "ty", "op", "lhs", "rhs")
-        if isinstance(obj, UnaryOp):
-            return ("span", "ty", "op", "operand")
-        if isinstance(obj, Compare):
-            return ("span", "ty", "op", "lhs", "rhs")
-        if isinstance(obj, BoolExpr):
-            return ("span", "ty", "op", "left", "right")
-        if isinstance(obj, Call):
-            return ("span", "ty", "func", "args", "kwargs", "operand_order", "is_set_literal", "builtin_callee")
-        if isinstance(obj, Attr):
-            return ("span", "ty", "obj", "name")
-        if isinstance(obj, Subscript):
-            return ("span", "ty", "obj", "idx")
-        if isinstance(obj, Slice):
-            return ("span", "ty", "lo", "hi", "step")
-        if isinstance(obj, ListExpr):
-            return ("span", "ty", "elems")
-        if isinstance(obj, DictExpr):
-            return ("span", "ty", "pairs")
-        if isinstance(obj, TupleExpr):
-            return ("span", "ty", "elems")
-        if isinstance(obj, IfExpr):
-            return ("span", "ty", "cond", "then_e", "else_e")
-        if isinstance(obj, Lambda):
-            return ("span", "ty", "params", "body")
-    if isinstance(obj, Stmt):
-        if isinstance(obj, Assign):
-            return ("span", "targets", "value", "annotation", "has_value")
-        if isinstance(obj, AugAssign):
-            return ("span", "target", "op", "value")
-        if isinstance(obj, ExprStmt):
-            return ("span", "expr")
-        if isinstance(obj, If):
-            return ("span", "cond", "body", "else_body")
-        if isinstance(obj, While):
-            return ("span", "cond", "body", "else_body")
-        if isinstance(obj, For):
-            return ("span", "target", "iter", "body", "else_body")
-        if isinstance(obj, Return):
-            return ("span", "value")
-        if isinstance(obj, Pass) or isinstance(obj, Break) or isinstance(obj, Continue):
-            return ("span",)
-        if isinstance(obj, Raise):
-            return ("span", "exc", "cause")
-        if isinstance(obj, Try):
-            return ("span", "body", "handlers", "else_body", "finally_body")
-        if isinstance(obj, With):
-            return ("span", "items", "body")
-        if isinstance(obj, Import):
-            return ("span", "names")
-        if isinstance(obj, ImportFrom):
-            return ("span", "module", "names", "level")
-        if isinstance(obj, Global):
-            return ("span", "names")
-        if isinstance(obj, Nonlocal):
-            return ("span", "names")
-        if isinstance(obj, Delete):
-            return ("span", "targets")
-        if isinstance(obj, FuncDef):
-            return (
-                "span",
-                "name",
-                "args",
-                "return_ty",
-                "body",
-                "decorators",
-                "is_method",
-                "is_async",
-            )
-        if isinstance(obj, ClassDef):
-            return (
-                "span",
-                "name",
-                "bases",
-                "keywords",
-                "body",
-                "decorators",
-            )
-    if isinstance(obj, Arg):
-        return ("name", "annotation", "default", "kind", "has_default")
-    if isinstance(obj, ExceptHandler):
-        return ("exc_type", "name", "body", "span")
-    if isinstance(obj, Module):
-        return ("name", "body", "docstring")
-    fields = getattr(obj, "__dataclass_fields__", None)
-    if fields is not None:
-        return fields.keys()
-    return ()
 
 
 def _hoist_node_kind(obj) -> str:
@@ -931,11 +598,11 @@ def body_uses_name_walk(
             return True
         for h in x.handlers:
             if body_uses_name_walk(
-                _dataclass_field_value(h, "exc_type", None),
+                ast_field_value(h, "exc_type", None),
                 target,
                 in_lambda=in_lambda,
             ) or body_uses_name_walk(
-                _dataclass_field_value(h, "body", ()),
+                ast_field_value(h, "body", ()),
                 target,
                 in_lambda=in_lambda,
             ):
@@ -1004,9 +671,9 @@ def _class_body_uses_enclosing_value(body, target, in_lambda):
                 return True
         elif isinstance(node, (_If, _While, _For, _With, _Try)):
             for field in ("body", "else_body", "finally_body"):
-                pending.extend(_dataclass_field_value(node, field, ()))
-            for handler in _dataclass_field_value(node, "handlers", ()):
-                pending.extend(_dataclass_field_value(handler, "body", ()))
+                pending.extend(ast_field_value(node, field, ()))
+            for handler in ast_field_value(node, "handlers", ()):
+                pending.extend(ast_field_value(handler, "body", ()))
     return False
 
 
@@ -1048,10 +715,10 @@ def _hoist_fast_expr_may_need(expr) -> bool:
             if _hoist_fast_expr_may_need(item):
                 return True
         return False
-    for slot in _dataclass_field_names(expr):
+    for slot in ast_field_names(expr):
         if slot in ("span", "ty", "annotation", "return_ty"):
             continue
-        value = _dataclass_field_value(expr, slot, None)
+        value = ast_field_value(expr, slot, None)
         if isinstance(value, tuple):
             for item in value:
                 if _hoist_fast_expr_may_need(item):
@@ -1071,10 +738,10 @@ def _hoist_fast_block_may_need(block) -> bool:
 def _hoist_fast_stmt_may_need(stmt) -> bool:
     if _hoist_is_funcdef(stmt) or _hoist_is_classdef(stmt):
         return True
-    for slot in _dataclass_field_names(stmt):
+    for slot in ast_field_names(stmt):
         if slot in ("span", "annotation", "return_ty"):
             continue
-        value = _dataclass_field_value(stmt, slot, None)
+        value = ast_field_value(stmt, slot, None)
         if slot in ("body", "else_body", "finally_body"):
             if _hoist_fast_block_may_need(value):
                 return True
@@ -1082,11 +749,11 @@ def _hoist_fast_stmt_may_need(stmt) -> bool:
         if slot == "handlers":
             for handler in value:
                 if _hoist_fast_expr_may_need(
-                    _dataclass_field_value(handler, "exc_type", None)
+                    ast_field_value(handler, "exc_type", None)
                 ):
                     return True
                 if _hoist_fast_block_may_need(
-                    _dataclass_field_value(handler, "body", ())
+                    ast_field_value(handler, "body", ())
                 ):
                     return True
             continue
@@ -1116,10 +783,10 @@ def _comprehension_captures(node, inside) -> bool:
         return inside or _comprehension_captures(node.body, False)
     if isinstance(node, _Call) and isinstance(node.func, _Name) and node.func.ident in _COMPREHENSION_CALLS:
         inside = True
-    for slot in _dataclass_field_names(node):
+    for slot in ast_field_names(node):
         if slot in ("span", "ty", "annotation", "return_ty"):
             continue
-        if _comprehension_captures(_dataclass_field_value(node, slot, None), inside):
+        if _comprehension_captures(ast_field_value(node, slot, None), inside):
             return True
     return False
 
@@ -1135,13 +802,13 @@ def module_may_need_hoist_fast(stmts) -> bool:
 
     for stmt in stmts:
         if _hoist_is_funcdef(stmt):
-            if _hoist_fast_block_may_need(_dataclass_field_value(stmt, "body", ())):
+            if _hoist_fast_block_may_need(ast_field_value(stmt, "body", ())):
                 return True
             continue
         if _hoist_is_classdef(stmt):
-            for item in _dataclass_field_value(stmt, "body", ()):
+            for item in ast_field_value(stmt, "body", ()):
                 if _hoist_is_funcdef(item) and _hoist_fast_block_may_need(
-                    _dataclass_field_value(item, "body", ())
+                    ast_field_value(item, "body", ())
                 ):
                     return True
                 if not _hoist_is_funcdef(item) and _comprehension_captures(item, False):
@@ -1151,9 +818,9 @@ def module_may_need_hoist_fast(stmts) -> bool:
             return True
         # A definition in a block of a module-level compound statement.
         for slot in ("body", "else_body", "finally_body"):
-            if module_may_need_hoist_fast(_dataclass_field_value(stmt, slot, ())):
+            if module_may_need_hoist_fast(ast_field_value(stmt, slot, ())):
                 return True
-        for handler in _dataclass_field_value(stmt, "handlers", ()):
-            if module_may_need_hoist_fast(_dataclass_field_value(handler, "body", ())):
+        for handler in ast_field_value(stmt, "handlers", ()):
+            if module_may_need_hoist_fast(ast_field_value(handler, "body", ())):
                 return True
     return False

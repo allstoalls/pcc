@@ -37,7 +37,7 @@ from pcc.frontends.python.codegen.definite_assignment import (
 )
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.exact_int_lowering import collect_function_bindings
-from pcc.frontends.python.codegen.hoist_analysis import _dataclass_field_names, _dataclass_field_value
+from pcc.frontends.python.py_ast_contract import ast_field_names, ast_field_value
 from pcc.frontends.python.codegen.hoist_boxing import (
     CELL_READ, function_cells, function_local_bindings,
 )
@@ -188,9 +188,9 @@ def _captured_name_storage(host, root, names) -> dict[str, bool]:
             if host._hoisted_capture_params.get(node.func.ident):
                 pending.extend(argument for argument in node.args if not isinstance(argument, Name))
                 continue
-        for field in _dataclass_field_names(node):
+        for field in ast_field_names(node):
             if field not in ("span", "ty", "annotation", "return_ty"):
-                pending.append(_dataclass_field_value(node, field, None))
+                pending.append(ast_field_value(node, field, None))
     return storage
 
 
@@ -379,9 +379,9 @@ def _collect_local_metadata_names(host, fd):
             continue
         if owned and _append_owned_metadata_children(node, pending):
             continue
-        for field in _dataclass_field_names(node):
+        for field in ast_field_names(node):
             if field not in ("span", "ty", "annotation", "return_ty"):
-                pending.append(_dataclass_field_value(node, field, None))
+                pending.append(ast_field_value(node, field, None))
     return metadata_names
 
 

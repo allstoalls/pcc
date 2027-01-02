@@ -565,7 +565,7 @@ class OwnershipLoweringMixin:
                 return False
             if expr_ty is not None and not isinstance(expr_ty, DynType):
                 return self._is_object(expr_ty)
-            if isinstance(expr.func, Name) and expr.func.ident == "_dataclass_field_value":
+            if isinstance(expr.func, Name) and expr.func.ident == "ast_field_value":
                 return False
             if isinstance(expr.func, Attr):
                 if self._builtin_container_method_returns_owned_object(expr):

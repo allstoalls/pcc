@@ -11,9 +11,7 @@ from pcc.frontends.python.py_ast import (
     IntLit, Name, NoneLit, NoneType, StrLit, StrType, Try, TupleExpr, While, With,
 )
 from pcc.frontends.python.codegen.errors import L1CodegenError
-from pcc.frontends.python.codegen.hoist_analysis import (
-    _dataclass_field_names, _dataclass_field_value,
-)
+from pcc.frontends.python.py_ast_contract import ast_field_names, ast_field_value
 from pcc.frontends.python.codegen.hoist_boxing import function_local_bindings
 from pcc.frontends.python.codegen.local_bound_lowering import check_local_bound
 from pcc.frontends.python.codegen.builtin_exceptions import (
@@ -59,9 +57,9 @@ def _builtin_open_namespace_can_change(host):
             if isinstance(node, (tuple, list)):
                 pending.extend(node)
                 continue
-            for field in _dataclass_field_names(node):
+            for field in ast_field_names(node):
                 if field not in ("span", "ty", "annotation", "return_ty"):
-                    pending.append(_dataclass_field_value(node, field, None))
+                    pending.append(ast_field_value(node, field, None))
         return names
 
     def walk(node, aliases):
@@ -87,9 +85,9 @@ def _builtin_open_namespace_can_change(host):
                     return True
         if isinstance(node, Attr) and isinstance(node.obj, Name) and node.obj.ident in aliases:
             return node.name == "__dict__"
-        for field in _dataclass_field_names(node):
+        for field in ast_field_names(node):
             if field not in ("span", "ty", "annotation", "return_ty"):
-                if walk(_dataclass_field_value(node, field, None), aliases):
+                if walk(ast_field_value(node, field, None), aliases):
                     return True
         return False
 

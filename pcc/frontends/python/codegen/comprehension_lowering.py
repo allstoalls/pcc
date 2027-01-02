@@ -24,7 +24,7 @@ from pcc.frontends.python.codegen.for_loop_lowering import (
 )
 from pcc.frontends.python.codegen.generator_expressions import is_generator_expression
 from pcc.frontends.python.codegen.hoist_boxing import COMPREHENSION_CELL_PREFIX
-from pcc.frontends.python.codegen.layer1_support import _dataclass_field_names, _dataclass_field_value
+from pcc.frontends.python.py_ast_contract import ast_field_names, ast_field_value
 from pcc.frontends.python.codegen.local_bound_lowering import mark_bound_target
 from pcc.frontends.python.codegen.ownership_lowering import note_owned_cell
 
@@ -594,9 +594,9 @@ class ComprehensionLoweringMixin:
         if isinstance(node, Name):
             return node.ident in names
         if isinstance(node, Expr):
-            for field_name in _dataclass_field_names(node):
+            for field_name in ast_field_names(node):
                 if self._comp_expr_references_names(
-                    _dataclass_field_value(node, field_name), names
+                    ast_field_value(node, field_name), names
                 ):
                     return True
             return False

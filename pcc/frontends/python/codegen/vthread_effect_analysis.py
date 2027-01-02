@@ -29,7 +29,7 @@ from pcc.frontends.python.py_ast import (
     Stmt, StrLit, Subscript, Try, Type, UnaryOp, ValueArrayType,
     ValueClassType, While,
 )
-from pcc.frontends.python.codegen.hoist_analysis import _dataclass_field_names, _dataclass_field_value
+from pcc.frontends.python.py_ast_contract import ast_field_names, ast_field_value
 from pcc.frontends.python.vthread_loop_lowering import LOOP_MODULE
 from pcc.frontends.python.vthread_scope_lowering import SCOPE_MODULE
 from pcc.frontends.python.vthread_effect_summary_wire import (
@@ -178,10 +178,10 @@ def _module_scope_imports(module: Module) -> list[object]:
         if isinstance(node, (Import, ImportFrom)):
             out.append(node)
             continue
-        for field_name in _dataclass_field_names(node):
+        for field_name in ast_field_names(node):
             if field_name in _NON_SYNTAX_FIELDS:
                 continue
-            value = _dataclass_field_value(node, field_name, None)
+            value = ast_field_value(node, field_name, None)
             if isinstance(value, tuple):
                 for item in value:
                     work.append(item)
@@ -304,10 +304,10 @@ def _module_function_defs(module: Module) -> list[FuncDef]:
             continue
         if isinstance(node, ClassDef):
             continue
-        for field_name in _dataclass_field_names(node):
+        for field_name in ast_field_names(node):
             if field_name in _NON_SYNTAX_FIELDS:
                 continue
-            value = _dataclass_field_value(node, field_name, None)
+            value = ast_field_value(node, field_name, None)
             if isinstance(value, tuple):
                 for item in value:
                     # Import ``names`` and With ``items`` are tuples too, but
@@ -387,10 +387,10 @@ def _lexical_scope_nodes(body, _sharing_guard=None) -> list[object]:
         nodes.append(node)
         if isinstance(node, (FuncDef, ClassDef, Lambda)):
             continue
-        for field_name in _dataclass_field_names(node):
+        for field_name in ast_field_names(node):
             if field_name in _NON_SYNTAX_FIELDS:
                 continue
-            value = _dataclass_field_value(node, field_name, None)
+            value = ast_field_value(node, field_name, None)
             if isinstance(value, tuple):
                 if _sharing_guard is not None and type(value) is not tuple:
                     _sharing_guard[0] = False

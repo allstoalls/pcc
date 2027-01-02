@@ -13,7 +13,7 @@ from pcc.frontends.python.codegen.builtin_exceptions import builtin_call_is_rebo
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.cpy_import_state import live_import_expr_binding
 from pcc.frontends.python.codegen.vthread_effect_analysis import vthread_delegate_frame_name
-from pcc.frontends.python.codegen.hoist_analysis import _dataclass_field_names, _dataclass_field_value
+from pcc.frontends.python.py_ast_contract import ast_field_names, ast_field_value
 from pcc.frontends.python.codegen.hoist_boxing import function_local_bindings
 from pcc.frontends.python.codegen.operand_owner import own_operand
 from pcc.frontends.python.py_ast import (
@@ -57,7 +57,7 @@ def _exact_int_expr_rebinds_name(expr, ident: str) -> bool:
             if not isinstance(target, Name) or target.ident == ident:
                 return True
         if isinstance(node, Expr):
-            for field in _dataclass_field_names(node):
+            for field in ast_field_names(node):
                 if field != "span" and field != "ty":
                     if field == "params" and isinstance(node, Lambda):
                         # Arg records are not Expr nodes, but lambda defaults
@@ -65,7 +65,7 @@ def _exact_int_expr_rebinds_name(expr, ident: str) -> bool:
                         for param in node.params:
                             pending.append(param.default)
                     else:
-                        pending.append(_dataclass_field_value(node, field, None))
+                        pending.append(ast_field_value(node, field, None))
     return False
 
 
@@ -378,9 +378,9 @@ def _observed_float_locals(body, floats):
                 for arg in node.params if isinstance(node, Lambda) else node.args:
                     pending.append(arg.default)
             continue
-        for field in _dataclass_field_names(node):
+        for field in ast_field_names(node):
             if field not in ("span", "ty", "annotation", "return_ty"):
-                pending.append(_dataclass_field_value(node, field, None))
+                pending.append(ast_field_value(node, field, None))
     changed = True
     while changed and copies:
         before = len(observed)

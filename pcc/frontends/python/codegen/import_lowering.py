@@ -8,7 +8,10 @@ from typing import Optional
 
 from pcc.ir.compat import ir
 
-from pcc.frontends.python.py_ast import Arg, Assign, Attr, AugAssign, BinOp, BoolExpr, BoolLit, BoolType, Break, Call, ClassDef, ClassType, Compare, Continue, Delete, DictExpr, DictType, DynType, ExceptHandler, Expr, ExprStmt, FloatLit, FloatType, For, FuncDef, FuncType, Global, If, IfExpr, Import, ImportFrom, IntLit, IntType, Lambda, ListExpr, ListType, Module, Name, Nonlocal, NoneLit, NoneType, Pass, Raise, Return, Slice, SourceSpan, Stmt, StrLit, StrType, Subscript, Try, TupleExpr, TupleType, Type, UnaryOp, ValueClassType, While, With
+from pcc.frontends.python.py_ast import (
+    Assign, BoolLit, BoolType, ClassDef, DynType, FuncDef, If, Import, ImportFrom, ListExpr, Name, SourceSpan,
+    StrLit, Try, TupleExpr, Type, With,
+)
 from pcc.frontends.python.codegen.layer1_support import (
     _absolute_import_from_module,
     _import_from_binds_nothing_at_runtime,
@@ -29,6 +32,7 @@ from pcc.frontends.python.pipeline_import_policy import (
     native_builtin_import_from_owns,
     owned_base_module,
 )
+from pcc.frontends.python.py_ast_contract import ast_field_names, ast_field_value
 
 _Name = Name
 _CSTR = ir.IntType(8).as_pointer()
@@ -417,159 +421,6 @@ def _emit_main_module_import(host, span, local_name=None, names=()):
     )
 
 
-def _dataclass_field_value(obj, field_name: str, default=None):
-    return getattr(obj, field_name, default)
-
-
-def _dataclass_field_names(obj):
-    if obj is None:
-        return ()
-    if (
-        isinstance(obj, str)
-        or isinstance(obj, int)
-        or isinstance(obj, bool)
-        or isinstance(obj, float)
-        or isinstance(obj, bytes)
-    ):
-        return ()
-    if isinstance(obj, SourceSpan):
-        return ("file", "line", "col", "end_line", "end_col")
-    if isinstance(obj, IntType) or isinstance(obj, FloatType):
-        return ("name", "width")
-    if isinstance(obj, BoolType):
-        return ("name",)
-    if isinstance(obj, NoneType):
-        return ("name",)
-    if isinstance(obj, StrType):
-        return ("name",)
-    if isinstance(obj, ListType):
-        return ("name", "elem")
-    if isinstance(obj, DictType):
-        return ("name", "key", "value")
-    if isinstance(obj, TupleType):
-        return ("name", "elems")
-    if isinstance(obj, FuncType):
-        return ("name", "params", "ret")
-    if isinstance(obj, ValueClassType):
-        return (
-            "name",
-            "module",
-            "fields",
-            "bases",
-            "properties",
-            "valueclass",
-            "flattened",
-            "nullable_fields",
-        )
-    if isinstance(obj, ClassType):
-        return ("name", "module", "fields", "bases", "properties", "valueclass")
-    if isinstance(obj, DynType):
-        return ("name",)
-    if isinstance(obj, Type):
-        return ("name",)
-    if isinstance(obj, Expr):
-        if isinstance(obj, NoneLit):
-            return ("span", "ty")
-        if (
-            isinstance(obj, IntLit)
-            or isinstance(obj, FloatLit)
-            or isinstance(obj, BoolLit)
-            or isinstance(obj, StrLit)
-        ):
-            return ("span", "ty", "value")
-        if isinstance(obj, Name):
-            return ("span", "ty", "ident")
-        if isinstance(obj, BinOp):
-            return ("span", "ty", "op", "lhs", "rhs")
-        if isinstance(obj, UnaryOp):
-            return ("span", "ty", "op", "operand")
-        if isinstance(obj, Compare):
-            return ("span", "ty", "op", "lhs", "rhs")
-        if isinstance(obj, BoolExpr):
-            return ("span", "ty", "op", "left", "right")
-        if isinstance(obj, Call):
-            return ("span", "ty", "func", "args", "kwargs", "operand_order", "is_set_literal", "builtin_callee")
-        if isinstance(obj, Attr):
-            return ("span", "ty", "obj", "name")
-        if isinstance(obj, Subscript):
-            return ("span", "ty", "obj", "idx")
-        if isinstance(obj, Slice):
-            return ("span", "ty", "lo", "hi", "step")
-        if isinstance(obj, ListExpr):
-            return ("span", "ty", "elems")
-        if isinstance(obj, DictExpr):
-            return ("span", "ty", "pairs")
-        if isinstance(obj, TupleExpr):
-            return ("span", "ty", "elems")
-        if isinstance(obj, IfExpr):
-            return ("span", "ty", "cond", "then_e", "else_e")
-        if isinstance(obj, Lambda):
-            return ("span", "ty", "params", "body")
-    if isinstance(obj, Stmt):
-        if isinstance(obj, Assign):
-            return ("span", "targets", "value", "annotation", "has_value")
-        if isinstance(obj, AugAssign):
-            return ("span", "target", "op", "value")
-        if isinstance(obj, ExprStmt):
-            return ("span", "expr")
-        if isinstance(obj, If):
-            return ("span", "cond", "body", "else_body")
-        if isinstance(obj, While):
-            return ("span", "cond", "body", "else_body")
-        if isinstance(obj, For):
-            return ("span", "target", "iter", "body", "else_body")
-        if isinstance(obj, Return):
-            return ("span", "value")
-        if isinstance(obj, Pass) or isinstance(obj, Break) or isinstance(obj, Continue):
-            return ("span",)
-        if isinstance(obj, Raise):
-            return ("span", "exc", "cause")
-        if isinstance(obj, Try):
-            return ("span", "body", "handlers", "else_body", "finally_body")
-        if isinstance(obj, With):
-            return ("span", "items", "body")
-        if isinstance(obj, Import):
-            return ("span", "names")
-        if isinstance(obj, ImportFrom):
-            return ("span", "module", "names", "level")
-        if isinstance(obj, Global):
-            return ("span", "names")
-        if isinstance(obj, Nonlocal):
-            return ("span", "names")
-        if isinstance(obj, Delete):
-            return ("span", "targets")
-        if isinstance(obj, FuncDef):
-            return (
-                "span",
-                "name",
-                "args",
-                "return_ty",
-                "body",
-                "decorators",
-                "is_method",
-                "is_async",
-            )
-        if isinstance(obj, ClassDef):
-            return (
-                "span",
-                "name",
-                "bases",
-                "keywords",
-                "body",
-                "decorators",
-            )
-    if isinstance(obj, Arg):
-        return ("name", "annotation", "default", "kind", "has_default")
-    if isinstance(obj, ExceptHandler):
-        return ("exc_type", "name", "body", "span")
-    if isinstance(obj, Module):
-        return ("name", "body", "docstring")
-    fields = getattr(obj, "__dataclass_fields__", None)
-    if fields is not None:
-        return fields.keys()
-    return ()
-
-
 class ImportLoweringMixin:
     _EXTERN_SCAFFOLD_MODULES = frozenset(
         {
@@ -724,10 +575,10 @@ class ImportLoweringMixin:
                 return False
             if isinstance(x, _Name):
                 return x.ident == ident
-            for slot in _dataclass_field_names(x):
+            for slot in ast_field_names(x):
                 if slot in annotation_slots:
                     continue
-                if walk(_dataclass_field_value(x, slot, None)):
+                if walk(ast_field_value(x, slot, None)):
                     return True
             return False
 

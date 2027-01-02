@@ -30,7 +30,7 @@ from pcc.frontends.python.py_ast import (
     Type,
 )
 from pcc.frontends.python.codegen.code_descriptors import lambda_captures
-from pcc.frontends.python.codegen.layer1_support import _dataclass_field_names, _dataclass_field_value
+from pcc.frontends.python.py_ast_contract import ast_field_names, ast_field_value
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.class_body_scope import (
     class_body_qualname,
@@ -412,14 +412,14 @@ class LambdaHelperLoweringMixin:
                 for it in e:
                     collect(it, bound, acc)
                 return
-            for slot in _dataclass_field_names(e):
+            for slot in ast_field_names(e):
                 if slot in ("span", "ty"):
                     continue
-                v = _dataclass_field_value(e, slot, None)
+                v = ast_field_value(e, slot, None)
                 if isinstance(v, tuple):
                     for it in v:
                         collect(it, bound, acc)
-                elif v is not None and _dataclass_field_names(v):
+                elif v is not None and ast_field_names(v):
                     collect(v, bound, acc)
 
         free_vars: set[str] = set()
@@ -1151,14 +1151,14 @@ class LambdaHelperLoweringMixin:
                 for it in e:
                     collect_free_vars(it, bound, acc)
                 return
-            for slot in _dataclass_field_names(e):
+            for slot in ast_field_names(e):
                 if slot in ("span", "ty"):
                     continue
-                v = _dataclass_field_value(e, slot, None)
+                v = ast_field_value(e, slot, None)
                 if isinstance(v, tuple):
                     for it in v:
                         collect_free_vars(it, bound, acc)
-                elif v is not None and _dataclass_field_names(v):
+                elif v is not None and ast_field_names(v):
                     collect_free_vars(v, bound, acc)
 
         free_vars: set = set()
@@ -1405,10 +1405,10 @@ def _nested_lambda_reads(node, names, inside: bool = False) -> bool:
         for param in node.params:
             in_body.discard(param.name)
         in_body.difference_update(walrus_target_names(node.body))
-    for field in _dataclass_field_names(node):
+    for field in ast_field_names(node):
         if field in ("span", "ty"):
             continue
-        value = _dataclass_field_value(node, field, None)
+        value = ast_field_value(node, field, None)
         if field == "body" and isinstance(node, Lambda):
             if _nested_lambda_reads(value, in_body, True):
                 return True

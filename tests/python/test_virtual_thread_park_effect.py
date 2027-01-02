@@ -1688,13 +1688,13 @@ class Hidden:
 import last
 """, "imports_only.py",
     )
-    original_fields = analysis._dataclass_field_names
+    original_fields = analysis.ast_field_names
 
     def syntax_fields(node):
         assert not isinstance(node, Expr), "import-only traversal entered an expression"
         return original_fields(node)
 
-    monkeypatch.setattr(analysis, "_dataclass_field_names", syntax_fields)
+    monkeypatch.setattr(analysis, "ast_field_names", syntax_fields)
     imports = analysis._module_scope_imports(module)
     # Preserve the historical breadth-first order, including handler depth,
     # while ignoring function/class scopes and all expression subtrees.

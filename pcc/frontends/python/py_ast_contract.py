@@ -1,4 +1,9 @@
-"""Static field-order contract for ``pcc.frontends.python.py_ast`` nodes."""
+"""The fields of every ``pcc.frontends.python.py_ast`` class, in their order.
+
+A walk over the tree asks ``ast_field_names`` here: one table, the same in the
+host compiler and in pcc1, and no reflection on the dataclasses.
+tests/python/test_py_ast_field_contract.py compares the table with the classes.
+"""
 
 PY_AST_FIELD_NAME_OVERRIDES = {
     "SourceSpan": ("file", "line", "col", "end_line", "end_col"),
@@ -90,3 +95,19 @@ PY_AST_FIELD_NAME_OVERRIDES = {
     "ClassDef": ("span", "name", "bases", "keywords", "body", "decorators", "source_name"),
     "Module": ("name", "body", "docstring"),
 }
+
+# A walk over the tree does not enter a type or a span. There is no expression
+# inside one, and a class type can lead back to itself.
+_TREE_FIELD_NAMES = {
+    kind: names for kind, names in PY_AST_FIELD_NAME_OVERRIDES.items()
+    if kind != "SourceSpan" and not kind.endswith("Type")
+}
+
+
+def ast_field_names(node) -> tuple:
+    """The fields of a statement, an expression or a part of one, in their order. () for any other value."""
+    return _TREE_FIELD_NAMES.get(type(node).__name__, ())
+
+
+def ast_field_value(node, field_name: str, default=None):
+    return getattr(node, field_name, default)

@@ -28,10 +28,9 @@ from pcc.frontends.python.py_ast import (
     With,
 )
 from pcc.frontends.python.codegen.hoist_analysis import (
-    _dataclass_field_names,
-    _dataclass_field_value,
     _import_names_from_stmt,
 )
+from pcc.frontends.python.py_ast_contract import ast_field_names, ast_field_value
 from pcc.frontends.python.private_names import source_name as _source_name
 
 _DYN = DynType(name="dyn")
@@ -103,7 +102,7 @@ def map_statement_blocks(stmt, rewrite):
         handlers = []
         handler_changed = False
         for handler in stmt.handlers:
-            block = _dataclass_field_value(handler, "body", ())
+            block = ast_field_value(handler, "body", ())
             body = rewrite(block)
             if body is not block:
                 handler = _replace(handler, body=body)
@@ -149,7 +148,7 @@ def module_definition_statements(body, out):
         elif isinstance(stmt, Try):
             module_definition_statements(stmt.body, out)
             for handler in stmt.handlers:
-                module_definition_statements(_dataclass_field_value(handler, "body", ()), out)
+                module_definition_statements(ast_field_value(handler, "body", ()), out)
             module_definition_statements(stmt.else_body, out)
             module_definition_statements(stmt.finally_body, out)
 
@@ -183,10 +182,10 @@ def module_bound_names(body, taken):
         elif isinstance(stmt, Try):
             module_bound_names(stmt.body, taken)
             for handler in stmt.handlers:
-                handler_name = _dataclass_field_value(handler, "name", None)
+                handler_name = ast_field_value(handler, "name", None)
                 if handler_name:
                     taken.add(handler_name)
-                module_bound_names(_dataclass_field_value(handler, "body", ()), taken)
+                module_bound_names(ast_field_value(handler, "body", ()), taken)
             module_bound_names(stmt.else_body, taken)
             module_bound_names(stmt.finally_body, taken)
 
@@ -212,10 +211,10 @@ def _renamed_reads(node, names):
     if isinstance(node, Name):
         return _replace(node, ident=names[node.ident]) if node.ident in names else node
     replacements = {}
-    for field in _dataclass_field_names(node):
+    for field in ast_field_names(node):
         if field in ("span", "ty", "annotation", "return_ty"):
             continue
-        value = _dataclass_field_value(node, field, None)
+        value = ast_field_value(node, field, None)
         renamed = _renamed_reads(value, names)
         if renamed is not value:
             replacements[field] = renamed
