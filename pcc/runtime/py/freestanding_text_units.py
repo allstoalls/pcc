@@ -164,6 +164,21 @@ def rune_count(data: c_ptr, n: i64) -> i64:
     return count
 
 
+@c_abi_typed_export("pcc_utf8_advance", "i64", ("ptr", "i64", "i64", "i64"))
+def utf8_advance(data: c_ptr, n: i64, start: i64, count: i64) -> i64:
+    """Skip at most count runes from a byte boundary, stopping at the end."""
+    at: i64 = start
+    if at < 0:
+        at = 0
+    if at > n:
+        return n
+    while count > 0 and at < n:
+        found: i64 = _sequence(data, at, n)
+        at += (found & 7) if found > 0 else 1
+        count -= 1
+    return at
+
+
 @c_abi_typed_export("pcc_utf8_full_rune", "i64", ("ptr", "i64"))
 def full_rune(data: c_ptr, n: i64) -> i64:
     if n == 0:

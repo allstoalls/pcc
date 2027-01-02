@@ -148,32 +148,32 @@ for _name, _into, _out in (("copy_text", "text", "text"), ("copy_memory", "memor
     _copy(_name, _into, _out)
 
 
-def _fill_bytes(function, b):
-    target, count, byte = function.args
-    pattern = b.mul(b.and_(byte, word(255)), word(0x0101010101010101))
-    words, index = b.and_(count, word(-8)), b.alloca(I64)
-    b.store(word(0), index)
-    for lane, limit in ((I64, words), (I8, count)):
-        check, body, after = (function.append_basic_block(name) for name in ("check", "fill", "next"))
-        b.branch(check)
-        b.position_at_end(check)
-        current = b.load(index)
-        b.cbranch(b.icmp_signed("<", current, limit), body, after)
-        b.position_at_end(body)
-        b.store(pattern if lane is I64 else b.trunc(pattern, I8),
-                b.bitcast(b.gep(target, [current]), lane.as_pointer()), align=1)
-        b.store(b.add(current, word(lane.width // 8)), index)
-        b.branch(check)
-        b.position_at_end(after)
-    b.ret_void()
-
-
 def _fill(block):
     @operation("fill_" + block, BLOCKS[block].operand + "iii", "i")
     def emit(runtime, builder, target, at, count, byte):
-        builder.call(runtime.helper("fill", ir.VoidType(), [POINTER, I64, I64], _fill_bytes), [
+        stdlib_bindings.call(runtime.module, builder, "pcc_buffer_fill", [
             _place(runtime, builder, block, target, at), runtime.native(builder, count), runtime.native(builder, byte)])
         return word(1)
+
+
+@operation("reverse_text_elements", "biii", "i")
+def _reverse(runtime, builder, text, at, count, width):
+    stdlib_bindings.call(runtime.module, builder, "pcc_buffer_reverse", [
+        _place(runtime, builder, "text", text, at), runtime.native(builder, count), runtime.native(builder, width)])
+    return word(1)
+
+
+@operation("utf8_length", "b", "i")
+def _utf8_length(runtime, builder, text):
+    args = [runtime.payload(builder, text), runtime.length(builder, text)]
+    return runtime.integer(builder, stdlib_bindings.call(runtime.module, builder, "pcc_utf8_rune_count", args))
+
+
+@operation("utf8_advance", "bii", "i")
+def _utf8_advance(runtime, builder, text, start, count):
+    args = [runtime.payload(builder, text), runtime.length(builder, text),
+            runtime.native(builder, start), runtime.native(builder, count)]
+    return runtime.integer(builder, stdlib_bindings.call(runtime.module, builder, "pcc_utf8_advance", args))
 
 
 @operation("text_order", "bb", "i")

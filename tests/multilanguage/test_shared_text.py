@@ -3,15 +3,10 @@
 Byte offsets in Rust and Go, UTF-16 offsets in Java, Scala and TypeScript,
 code point offsets in Python. Compare the same inputs with independent tools.
 """
-import os
-import shutil
-import subprocess
-import sys
-
 import pytest
 
-from pcc.driver.cli_core import cli_main
 from pcc.driver.cli_program_link import PROGRAM_TARGETS
+from .library_programs import run_program, run_reference
 
 
 @pytest.mark.parametrize("target", PROGRAM_TARGETS)
@@ -146,40 +141,10 @@ main = print (popCount (-1 :: Int) + countTrailingZeros (0 :: Int) + countLeadin
 @pytest.mark.integration
 @pytest.mark.parametrize("language", PROGRAMS)
 def test_text_and_word_program(language, tmp_path, pcc_runtime_archive, monkeypatch):
-    name, text, output = PROGRAMS[language]
-    source = tmp_path / name
-    source.write_text(text, encoding="utf-8")
-    exe = tmp_path / ("program.exe" if os.name == "nt" else "program")
-    monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(pcc_runtime_archive))
-    if language in ("go", "rust"):
-        monkeypatch.setenv("PATH", "")
-        for key in ("GOROOT", "GOMODCACHE", "CARGO_HOME", "RUSTUP_HOME"):
-            monkeypatch.setenv(key, str(tmp_path / "absent"))
-    assert cli_main([str(source), "-o", str(exe)]) == 0
-    result = subprocess.run([str(exe)], cwd=tmp_path, timeout=20, capture_output=True, text=True)
-    expected = ("", output) if language == "go" else (output, "")
-    assert (result.returncode, result.stdout, result.stderr) == (0, *expected)
+    run_program(language, PROGRAMS[language], tmp_path, pcc_runtime_archive, monkeypatch)
 
 
 @pytest.mark.integration
 @pytest.mark.parametrize("language", ("python", "go", "rust", "typescript"))
 def test_reference_text_and_words(language, tmp_path):
-    name, text, output = PROGRAMS[language]
-    source = tmp_path / name
-    source.write_text(text, encoding="utf-8")
-    exe = tmp_path / ("reference.exe" if os.name == "nt" else "reference")
-    tool = {"python": sys.executable, "go": "go", "rust": "rustc", "typescript": "node"}[language]
-    compiler = shutil.which(tool)
-    if not compiler:
-        pytest.skip("reference unavailable " + tool)
-    if language in ("go", "rust"):
-        flags = ["build"] if language == "go" else ["--edition", "2021"]
-        subprocess.run([compiler, *flags, "-o", str(exe), str(source)], cwd=tmp_path, check=True, timeout=75,
-                       env=dict(os.environ, GOTOOLCHAIN="local", GOPROXY="off", CGO_ENABLED="0"))
-        command = [str(exe)]
-    else:
-        # The TypeScript input uses ECMAScript syntax and needs no loader.
-        command = [compiler, "-"] if language == "typescript" else [compiler, "-I", str(source)]
-    result = subprocess.run(command, input=text, cwd=tmp_path, timeout=20, capture_output=True, text=True)
-    expected = ("", output) if language == "go" else (output, "")
-    assert (result.returncode, result.stdout, result.stderr) == (0, *expected)
+    run_reference(language, PROGRAMS[language], tmp_path)

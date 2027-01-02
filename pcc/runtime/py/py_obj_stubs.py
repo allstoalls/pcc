@@ -114,6 +114,8 @@ py_decref = extern("py_decref", (c_ptr,), c_void)
 py_set_is_frozen = extern("py_set_is_frozen", (c_ptr,), c_int64)
 _memchr = extern("memchr", (c_ptr, c_int32, c_int64), c_ptr)
 pcc_ascii_run = extern("pcc_ascii_run", (c_ptr, c_int64), c_int64)
+_reverse_items = extern("pcc_buffer_reverse", (c_ptr, c_int64, c_int64), c_void)
+_swap_items = extern("pcc_buffer_byteswap", (c_ptr, c_int64, c_int64), c_void)
 pcc_byte_find = extern("pcc_byte_find", (c_ptr, c_int64, c_ptr, c_int64), c_int64)
 pcc_byte_rfind = extern("pcc_byte_rfind", (c_ptr, c_int64, c_ptr, c_int64), c_int64)
 pcc_byte_count = extern("pcc_byte_count", (c_ptr, c_int64, c_int64), c_int64)
@@ -3122,15 +3124,40 @@ def py_bytearray_clear(o) -> None:
         _bytearray_export_error()
 
 
+@c_abi_export("pcc_bytearray_exports")
+def pcc_bytearray_exports(o) -> int:
+    """Return the number of outstanding views under the storage owner's lock."""
+    if ptr_is_null(o) != 0 or _type_of(o) != PY_TYPE_BYTEARRAY:
+        py_raise_owned(py_exc_new(3, cstr("expected a bytearray")))
+        return -1
+    slot = stack_alloc(_BUFFER_BYTES)
+    store_ptr(slot, 0, o)
+    pcc_gc_frame_enter_local(global_addr("pcc_buffer_borrowed_map"), slot)
+    _bytearray_lock(o)
+    current = load_ptr(slot, 0)
+    count: int = load_i64(current, PYBYTEARRAYOBJECT_EXPORTS_OFFSET)
+    _bytearray_unlock(current)
+    pcc_gc_frame_leave_local(slot)
+    return count
+
+
 @c_abi_export("py_bytearray_reverse")
 def py_bytearray_reverse(o) -> None:
+    pcc_bytearray_reorder(o, 1, 0)
+
+
+@c_abi_export("pcc_bytearray_reorder")
+def pcc_bytearray_reorder(o, width: int, swap: int) -> None:
+    """Array and bytearray operations keep the same backing and every live view."""
     if ptr_is_null(o) != 0 or _type_of(o) != PY_TYPE_BYTEARRAY:
         py_raise_owned(py_exc_new(3, cstr("reverse() requires a bytearray")))
         return
-    # Reversal keeps the storage and length, including for exported views.
+    if width <= 0:
+        py_raise_owned(py_exc_new(2, cstr("item width must be positive")))
+        return
     if load_i32(global_addr("pcc_gc_list_container_mode"), 0) != 0:
         pcc_container_lock(o)
-        _bytearray_reverse_locked(o)
+        _bytearray_reorder_locked(o, width, swap)
         pcc_container_unlock(o)
         return
     # A graph-lock wait may park before we inspect the current storage.
@@ -3138,21 +3165,17 @@ def py_bytearray_reverse(o) -> None:
     store_ptr(slot, 0, o)
     pcc_gc_frame_enter_local(global_addr("pcc_buffer_borrowed_map"), slot)
     pcc_py_gc_minor_graph_lock()
-    _bytearray_reverse_locked(pcc_gc_resolve_borrowed_root_slot_unlocked(slot, 0))
+    _bytearray_reorder_locked(pcc_gc_resolve_borrowed_root_slot_unlocked(slot, 0), width, swap)
     pcc_py_gc_minor_graph_unlock()
     pcc_gc_frame_leave_local(slot)
 
 
-def _bytearray_reverse_locked(current) -> None:
-    data = _bytes_data(current)
-    left: int = 0
-    right: int = _bytearray_length_exact(current) - 1
-    while left < right:
-        byte: int = load_i8(data, left)
-        store_i8(data, left, load_i8(data, right))
-        store_i8(data, right, byte)
-        left = left + 1
-        right = right - 1
+def _bytearray_reorder_locked(current, width: int, swap: int) -> None:
+    count: int = _bytearray_length_exact(current) // width
+    if swap != 0:
+        _swap_items(_bytes_data(current), count, width)
+    else:
+        _reverse_items(_bytes_data(current), count, width)
 
 
 @c_abi_export("py_bytearray_pop")

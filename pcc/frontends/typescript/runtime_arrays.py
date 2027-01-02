@@ -55,11 +55,13 @@ function relative(value, count, missing) {
 
 function array_slice(self, start, end) {
   const list = array_like(self)
-  const first = relative(start, list[1], 0)
-  const last = relative(end, list[1], list[1])
-  const found = new_list()
-  for (let i = first; i < last; i++) append(found, list[0][i])
-  return found
+  const length = list[1]
+  const first = relative(start, length, 0)
+  const last = relative(end, length, length)
+  const found = $new_array(last > first ? last - first : 0, HOLE)
+  const limit = last < list[1] ? last : list[1]
+  if (limit > first) $copy_fields(found, 0, list[0], first, limit - first)
+  return array_of(found)
 }
 
 function array_splice(self, values) {
@@ -302,11 +304,44 @@ function array_reduce_right(self, values) {
   return found
 }
 
+function array_copy_within(self, target, start, end) {
+  need_array(self)
+  const length = self[1]
+  let to = relative(target, length, 0)
+  let from = relative(start, length, 0)
+  let count = relative(end, length, length) - from
+  if (count > length - to) count = length - to
+  // An argument's valueOf may have changed the receiver during conversion.
+  if (self[3] === 0 && self[1] === length) {
+    if (count > 0) $copy_fields(self[0], to, self[0], from, count)
+    return self
+  }
+  let step = 1
+  if (from < to && to < from + count) {
+    step = -1
+    from = from + count - 1
+    to = to + count - 1
+  }
+  while (count > 0) {
+    if (has_element(self, from)) array_set(self, to, self[0][from])
+    else if (has_element(self, to)) delete_property(self, to)
+    from = from + step
+    to = to + step
+    count = count - 1
+  }
+  return self
+}
+
 function array_fill(self, value, start, end) {
   need_array(self)
-  if (self[3] & 4) read_only(0, self)
-  const last = relative(end, self[1], self[1])
-  for (let i = relative(start, self[1], 0); i < last; i++) self[0][i] = value
+  const length = self[1]
+  const first = relative(start, length, 0)
+  const last = relative(end, length, length)
+  if (self[3] === 0 && self[1] === length) {
+    if (last > first) $fill_fields(self[0], first, last - first, value)
+    return self
+  }
+  for (let i = first; i < last; i++) array_set(self, i, value)
   return self
 }
 

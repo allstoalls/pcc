@@ -19,7 +19,7 @@ from collections.abc import MutableSequence as _MutableSequence
 from operator import index as _index
 from _pcc_type_alias import GenericAlias as _GenericAlias
 
-from pcc.extern import c_obj, c_rawptr, extern
+from pcc.extern import c_int64, c_obj, c_rawptr, c_void, extern
 from pcc.unsafe import abi_constant, ptr_to_int, store_i8
 
 # CPython has these functions in C.
@@ -29,6 +29,8 @@ __all__ = ["array", "ArrayType", "typecodes"]
 
 # The bytes of a bytes or bytearray object.
 _data_address: "extern" = extern("py_bytes_data_ptr", (c_obj,), c_rawptr)
+_reorder: "extern" = extern("pcc_bytearray_reorder", (c_obj, c_int64, c_int64), c_void)
+_exports: "extern" = extern("pcc_bytearray_exports", (c_obj,), c_int64)
 
 # What an item is.
 _INT = 0
@@ -370,11 +372,8 @@ class array:
     def _resizable(self):
         """Raise now what a resize would raise."""
         self._unlock()
-        try:
-            self._data += b"\0"
-        except BufferError:
-            raise BufferError("cannot resize an array that is exporting buffers") from None
-        del self._data[-1:]
+        if _exports(self._data):
+            raise BufferError("cannot resize an array that is exporting buffers")
 
     def _like(self, raw):
         """An array of this type code with the items in ``raw``."""
@@ -421,7 +420,12 @@ class array:
             start, stop, step = _bounds(key, len(data) // size)
             if step == 1:
                 return self._like(data[start * size:max(start, stop) * size])
-            return self._like(_take(data, size, range(start, stop, step)))
+            if not range(start, stop, step):
+                return self._like(bytearray())
+            # The normalized negative stop is a sentinel, not an index
+            # counted again from the end of the view.
+            with self._items()[start:None if stop < 0 else stop:step] as part:
+                return self._like(bytearray(part.tobytes()))
         length = len(self._data) // self._size
         position = _position(key)
         if position < 0:
@@ -455,9 +459,9 @@ class array:
         if value._code != self._code:
             raise TypeError("bad argument type for built-in operation")
         raw = value._data
-        if value is self:
-            raw = raw[:]
         if step == 1:
+            if value is self:
+                raw = raw[:]
             self._splice(start, max(start, stop), raw)
             return
         if not raw:
@@ -467,14 +471,8 @@ class array:
         if len(raw) != len(chosen) * size:
             raise ValueError(f"attempt to assign array of size {len(raw) // size} "
                              f"to extended slice of size {len(chosen)}")
-        data = self._data
-        for column in range(size):
-            first = start * size + column
-            last = chosen[-1] * size + column
-            if step > 0:
-                data[first:last + 1:step * size] = raw[column::size]
-            else:
-                data[last:first + 1:-step * size] = raw[column::size][::-1]
+        # memoryview takes a snapshot before scattering overlapping items.
+        self._items()[start:None if stop < 0 else stop:step] = value._items()
 
     def __delitem__(self, key, /):
         size = self._size
@@ -673,13 +671,7 @@ class array:
 
     def reverse(self, /):
         """Reverse the order of the items in the array."""
-        size = self._size
-        data = self._data
-        if not data:
-            return
-        raw = data[::-1]
-        for column in range(size):
-            data[column::size] = raw[size - 1 - column::size]
+        _reorder(self._data, self._size, 0)
 
     def clear(self, /):
         """Remove all items from the array."""
@@ -695,12 +687,7 @@ class array:
         width = self._size
         if self._kind == _COMPLEX:
             width //= 2
-        data = self._data
-        if width == 1 or not data:
-            return
-        raw = data[:]
-        for column in range(width):
-            data[column::width] = raw[width - 1 - column::width]
+        _reorder(self._data, width, 1)
 
     def buffer_info(self, /):
         """Return a tuple (address, length) giving the current memory address and the length in items of the buffer used to hold array's contents.
@@ -862,22 +849,6 @@ def _count(value):
     except TypeError:
         raise TypeError(f"can't multiply sequence by non-int of type '{type(value).__name__}'") from None
     return max(count, 0)
-
-
-def _take(data, size, positions):
-    """The items at ``positions``, a range with any step."""
-    count = len(positions)
-    out = bytearray(count * size)
-    if count:
-        step = positions.step * size
-        for column in range(size):
-            first = positions[0] * size + column
-            last = positions[-1] * size + column
-            if step > 0:
-                out[column::size] = data[first:last + 1:step]
-            else:
-                out[column::size] = data[last:first + 1:-step][::-1]
-    return out
 
 
 class arrayiterator:

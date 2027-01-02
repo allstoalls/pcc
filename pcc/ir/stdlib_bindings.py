@@ -43,6 +43,11 @@ def _providers():
         add("freestanding_bits", "pcc_bits_" + name, ("i64",) * arity, "i64")
     add("freestanding_crc32", "pcc_zlib_crc32_update", ("i64", "borrowed_bytes", "i64"), "i64")
     span = ("borrowed_bytes", "i64")
+    writable = ("mutable_bytes", "i64")
+    add("freestanding_mem_str", "pcc_buffer_move", writable + span, "i64")
+    for name in ("fill", "reverse", "byteswap"):
+        add("freestanding_mem_str", "pcc_buffer_" + name, writable + ("i64",), "void")
+    add("freestanding_mem_str", "pcc_buffer_copy_strided", writable + span + ("i64", "i64"), "void")
     for name in ("compare", "prefix", "suffix", "find", "rfind", "occurrences"):
         add("freestanding_mem_str", "pcc_byte_" + name, span + span, "i64")
     for name in ("count", "index", "last_index"):
@@ -52,6 +57,7 @@ def _providers():
     for name in ("valid", "rune_count", "full_rune"):
         add("freestanding_text_units", "pcc_utf8_" + name, span, "i64")
     add("freestanding_text_units", "pcc_utf8_boundary", span + ("i64",), "i64")
+    add("freestanding_text_units", "pcc_utf8_advance", span + ("i64", "i64"), "i64")
     add("freestanding_text_units", "pcc_utf8_rune_len", ("i64",), "i64")
     for name, args, result in (
         ("pcc_units_unit", ("borrowed_bytes", "i64"), "i64"),

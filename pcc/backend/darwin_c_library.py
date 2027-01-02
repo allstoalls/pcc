@@ -22,7 +22,7 @@ _iswblank _iswcntrl _iswctype _iswdigit _iswgraph _iswlower _iswprint _iswpunct 
 _iswxdigit _isxdigit _labs _ldexp _ldexpf _llabs _llrint _llrintf _llround _llroundf _localeconv
 _localtime _localtime_r _log _log10 _log10f _log1p _log1pf _log2 _log2f _logb _logbf _logf _lrint
 _lrintf _lround _lroundf _malloc _malloc_usable_size _mblen _mbrlen _mbrtowc _mbsinit _mbsrtowcs
-_mbstowcs _mbtowc _memalign _memchr _memcmp _memcpy _memmem _memmove _mempcpy _memrchr _memset
+_mbstowcs _mbtowc _memalign _memccpy _memchr _memcmp _memcpy _memmem _memmove _mempcpy _memrchr _memset
 _mkdtemp _mkstemp _mktime _modf _modff _nan _nanf _nearbyint _nearbyintf _nextafter _nextafterf
 _nl_langinfo _ntohl _ntohs _pclose _perror _popen _posix_memalign _pow _powf _printf _putc _putchar
 _puts _putwc _putwchar _qsort _quick_exit _rand _realloc _remainder _remainderf _remove _remquo

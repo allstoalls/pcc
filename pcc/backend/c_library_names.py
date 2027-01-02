@@ -32,7 +32,7 @@ iswdigit iswgraph iswlower iswprint iswspace iswupper isxdigit labs ldexp
 ldexpf listen llabs llrint llrintf llround llroundf localeconv localtime
 localtime_r log log10 log10f log1p log1pf log2 log2f log2l logb logbf logf logl
 lrint lrintf lround lroundf mblen mbrlen mbrtowc mbsinit mbsrtowcs mbstowcs
-mbtowc memchr memcmp memcpy memmem memmove mempcpy memrchr memset mkdtemp
+mbtowc memccpy memchr memcmp memcpy memmem memmove mempcpy memrchr memset mkdtemp
 mkstemp mktime modf modff modfl nan nanf nanosleep nearbyint nearbyintf
 nextafter nextafterf ntohl ntohs pow powf printf puts putwc putwchar qsort
 quick_exit raise rand read recv remainder remainderf remquo remquof rename

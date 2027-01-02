@@ -13,6 +13,11 @@
   },
   "chapters": [
     {
+      "id": "go.strings.cut",
+      "title": "Cutting a string",
+      "url": "https://pkg.go.dev/strings#Cut"
+    },
+    {
       "id": "source",
       "title": "Source code representation",
       "url": "https://go.dev/ref/spec#Source_code_representation"
@@ -229,6 +234,62 @@
     }
   ],
   "features": [
+    {
+      "id": "go.stdlib.shared-buffers",
+      "title": "Shared buffers, slices and containers",
+      "chapter_ids": [
+        "builtins",
+        "slices",
+        "arrays",
+        "string-types",
+        "go.strings.cut"
+      ],
+      "scope": "Checked addressable byte array indices and two-index views, overlapping byte copy, string sources and clear. Cut, CutPrefix, CutSuffix, TrimPrefix and TrimSuffix return views of the original string.",
+      "tests": [
+        "tests/multilanguage/test_shared_buffers.py::test_buffer_program[go]",
+        "tests/multilanguage/test_shared_buffers.py::test_buffer_reference[go]",
+        "tests/multilanguage/test_shared_buffers.py::test_buffer_objects",
+        "tests/multilanguage/test_shared_buffers.py::test_invalid_copy",
+        "tests/multilanguage/test_shared_buffers.py::test_freestanding_buffers[go]"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:07ff4409757a32944a32d301a6d567e51b836524c7fa79e0870672c54679763a",
+        "sources": [
+          {
+            "path": "pcc/frontends/go/lowering.py",
+            "sha256": "048ba50f8f908256a4199d405d30895c6e44b64199980a63feacc2d59c98aca2"
+          },
+          {
+            "path": "pcc/frontends/go/pointer_flow.py",
+            "sha256": "56e16c76971b883f5afce238461bb24df6e90732ffb74625fc8528783e898d35"
+          },
+          {
+            "path": "pcc/frontends/go/sema.py",
+            "sha256": "17b636e2a3333f5add085014851e4f02c32bba96fb012e1870da9ca0f6ddd425"
+          },
+          {
+            "path": "pcc/frontends/go/standard_library.py",
+            "sha256": "92d168d362145ed427f9999e7ffdfebf4f0861e336c6c3063727988c64f923fa"
+          },
+          {
+            "path": "pcc/frontends/go/unsafe_ops.py",
+            "sha256": "d7cc67abbf7d6a8f3f077d0266d27507bd0eb5e9adedcef1e4ea89a9c5f05dca"
+          },
+          {
+            "path": "pcc/ir/stdlib_bindings.py",
+            "sha256": "4b384d2c458ff1a4271aa3619d8c67e4624104063b4aa2d3caa9d7ce66b66bb7"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_mem_str.py",
+            "sha256": "359c447e1de1add75543db6913885221013f5b3da5120dfc2e2ca485714ee953"
+          }
+        ]
+      },
+      "acceptance": []
+    },
     {
       "id": "go.stdlib.shared-text-words",
       "title": "Shared text and word operations",

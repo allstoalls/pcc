@@ -530,6 +530,7 @@ function set_index(value, key, element) {
 function array_set(array, key, value) {
   if ($is_integer(key)) {
     if (key < array[1]) {
+      if (array[3] & 2) if (array[0][key] === HOLE) not_extensible(key)
       if (array[3] & 4) read_only(key, array)
       array[0][key] = value
       return undefined
@@ -562,7 +563,7 @@ function set_length(array, length) {
   if (length > old + 16777216) unsupported("sparse-array: a gap of this size in an array")
   if (length > array[0].length) grow(array, length)
   const elements = array[0]
-  if (length < old) for (let i = length; i < old; i++) elements[i] = HOLE
+  if (length < old) $fill_fields(elements, length, old - length, HOLE)
   array[1] = length
   return undefined
 }
@@ -571,7 +572,7 @@ function grow(array, length) {
   const old = array[0]
   const count = array[1]
   const elements = $new_array(length, HOLE)
-  for (let i = 0; i < count; i++) elements[i] = old[i]
+  $copy_fields(elements, 0, old, 0, count)
   array[0] = elements
   return undefined
 }

@@ -82,7 +82,11 @@ template<class CharT, class Int, class Order, Int End> struct __pcc_char_traits 
         return __to;
     }
     static CharT *assign(CharT *__to, size_t __n, CharT __c) {
-        for (size_t __i = 0; __i != __n; ++__i) __to[__i] = __c;
+        if (sizeof(CharT) == 1) {
+            if (__n != 0) __builtin_memset(__to, __c, __n);
+        } else {
+            for (size_t __i = 0; __i != __n; ++__i) __to[__i] = __c;
+        }
         return __to;
     }
     static constexpr int_type not_eof(int_type __i) noexcept { return __i == End ? int_type(0) : __i; }

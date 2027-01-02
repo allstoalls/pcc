@@ -251,14 +251,41 @@ def test_reverse_keeps_the_exported_payload(container_mode, initial):
     o = heap.bytearray(initial)
     heap.store(o, abi.PYBYTEARRAYOBJECT_EXPORTS_OFFSET, 1)
     ns = _functions(heap, [
-        "py_bytearray_reverse", "_bytearray_reverse_locked", "_bytearray_length_exact",
+        "py_bytearray_reverse", "pcc_bytearray_reorder", "_bytearray_reorder_locked", "_bytearray_length_exact",
     ])
+    from tests.python.runtime_body_model import load_functions
+    load_functions(STUBS_SOURCE.with_name("freestanding_mem_str.py"), {"buffer_reverse"}, ns)
+    ns["_reverse_items"] = ns["buffer_reverse"]
     assert ns["py_bytearray_reverse"](o) is None
     assert heap.payload(o) == initial[::-1]
     assert heap.bytes[o + DATA + len(initial)] == 0
     assert heap.load(o, abi.PYBYTEARRAYOBJECT_EXPORTS_OFFSET) == 1
     assert not heap.frames and not heap.table and not heap.graph
     assert heap.calls == (_alone(o) if container_mode else _graph())
+
+
+@pytest.mark.parametrize("container_mode", [1, 0])
+def test_array_reordering_and_export_count_share_the_owner(container_mode):
+    from tests.python.runtime_body_model import load_functions
+    heap = Heap(container_mode)
+    o = heap.bytearray(b"abcdefgh")
+    ns = _functions(heap, [
+        "_bytearray_lock", "_bytearray_unlock", "py_bytearray_view_export", "pcc_bytearray_exports",
+        "pcc_bytearray_reorder", "_bytearray_reorder_locked", "_bytearray_length_exact",
+    ])
+    load_functions(STUBS_SOURCE.with_name("freestanding_mem_str.py"), {"buffer_byteswap", "buffer_reverse"}, ns)
+    ns.update(_reverse_items=ns["buffer_reverse"], _swap_items=ns["buffer_byteswap"])
+    for delta, count in ((1, 1), (1, 2), (-1, 1)):
+        ns["py_bytearray_view_export"](o, delta)
+        assert ns["pcc_bytearray_exports"](o) == count
+    ns["pcc_bytearray_reorder"](o, 4, 0)
+    assert heap.payload(o) == b"efghabcd"
+    ns["pcc_bytearray_reorder"](o, 2, 1)
+    assert heap.payload(o) == b"fehgbadc"
+    assert ns["pcc_bytearray_exports"](o) == 1
+    ns["py_bytearray_view_export"](o, -1)
+    assert ns["pcc_bytearray_exports"](o) == 0
+    assert not heap.frames and not heap.table and not heap.graph
 
 
 @pytest.mark.parametrize("container_mode", [1, 0])

@@ -103,6 +103,7 @@ ARRAY_METHODS = {
     "some": ("array_some", 2, 1), "every": ("array_every", 2, 1), "find": ("array_find", 2, 1),
     "findIndex": ("find_first", 2, 1), "findLast": ("array_find_last", 2, 1), "findLastIndex": ("find_last", 2, 1),
     "reduce": ("array_reduce", PACKED, 1), "reduceRight": ("array_reduce_right", PACKED, 1),
+    "copyWithin": ("array_copy_within", 3, 2),
     "fill": ("array_fill", 3, 1), "at": ("array_at", 1, 1), "flat": ("array_flat", 1, 0),
     "flatMap": ("array_flat_map", 2, 1), "values": ("array_values", 0, 0), "keys": ("array_keys", 0, 0),
     "entries": ("array_entries", 0, 0), "sort": ("array_sort", 1, 1), "toSorted": ("array_to_sorted", 1, 1),

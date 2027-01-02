@@ -833,6 +833,14 @@ class MoveChecker:
                 value |= wrap(self.place_value(children[0], state) or frozenset())  # `&w` of a `W<'a>`
             self.produced[id(expr)] = value
             return state
+        if kind == "str_piece":
+            # A successful slice borrows only the receiver, never its pattern.
+            for child in children:
+                state = self.expression(child, state)
+                if state is None:
+                    return None
+            self.produced[id(expr)] = self.produced.get(id(children[0]), frozenset())
+            return state
         if kind in {"clone", "derived_eq", "str_predicate", "str_position"}:
             # Clone::clone(&x) and PartialEq::eq(&a, &b) borrow their places;
             # only temporaries are consumed.

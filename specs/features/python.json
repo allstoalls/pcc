@@ -13,6 +13,21 @@
   },
   "chapters": [
     {
+      "id": "stdtypes.memoryview",
+      "title": "Memory views",
+      "url": "https://docs.python.org/3.15/library/stdtypes.html#memory-views"
+    },
+    {
+      "id": "library.array.slice",
+      "title": "Arrays of machine values",
+      "url": "https://docs.python.org/3.15/library/array.html"
+    },
+    {
+      "id": "io.bytesio",
+      "title": "BytesIO buffer views",
+      "url": "https://docs.python.org/3.15/library/io.html#io.BytesIO.getbuffer"
+    },
+    {
       "id": "capi.unicode.search",
       "title": "Searching Unicode strings",
       "url": "https://docs.python.org/3.15/c-api/unicode.html#c.PyUnicode_Find"
@@ -709,6 +724,53 @@
     }
   ],
   "features": [
+    {
+      "id": "python.stdlib.shared-buffers",
+      "title": "Shared buffers, slices and containers",
+      "chapter_ids": [
+        "library.array.slice",
+        "io.bytesio",
+        "stdtypes.memoryview"
+      ],
+      "scope": "BytesIO export guards and overlapping readinto, signed strides, array slicing, reversal and per-component byteswap with live views.",
+      "tests": [
+        "tests/multilanguage/test_shared_buffers.py::test_buffer_program[python]",
+        "tests/multilanguage/test_shared_buffers.py::test_buffer_reference[python]",
+        "tests/python/test_buffer_ports.py::test_exported_bytesio_reads_and_errors_match_cpython",
+        "tests/python/test_buffer_ports.py::test_extended_array_slices_preserve_storage_bits",
+        "tests/python/test_bytearray_container_lock.py::test_array_reordering_and_export_count_share_the_owner",
+        "tests/python/test_freestanding_mem_str.py::test_typed_windows_preserve_sentinels_and_strides"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:68f8837ceae9e84604aa2f7134a04e0c9965ea57f1a4121654775d1a54eb8122",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/freestanding_mem_str.py",
+            "sha256": "359c447e1de1add75543db6913885221013f5b3da5120dfc2e2ca485714ee953"
+          },
+          {
+            "path": "pcc/runtime/py/py_memoryview_runtime.py",
+            "sha256": "ac8058b820349207f53def6fbb85d252fea8187830258343fe2992c346442b8b"
+          },
+          {
+            "path": "pcc/runtime/py/py_obj_stubs.py",
+            "sha256": "264df728295c9828daea8a89fe47775e52e3fd3d358d4bbb96ee2ff6482b1b85"
+          },
+          {
+            "path": "pcc/stdlib/_io.py",
+            "sha256": "74e7c00b72d5e3e57d88d7fc9fb97a1d60140492bdbf52e2014db195c41758c3"
+          },
+          {
+            "path": "pcc/stdlib/array.py",
+            "sha256": "daa5b51a7c59a23e4cbd72e26807340da7934b7cf25ffbfab92df159b17b1c49"
+          }
+        ]
+      },
+      "acceptance": []
+    },
     {
       "id": "python.stdlib.shared-text-words",
       "title": "Shared text and word operations",

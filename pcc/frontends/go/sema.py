@@ -1899,7 +1899,7 @@ class Analyzer:
             self.expression(expr)
             if expr.kind == "builtin_io":
                 statement.terminates = expr.value == "panic"
-            elif expr.kind not in ("indirect_call", "variadic_clear") and (expr.kind != "call" or expr.symbol is None):
+            elif expr.kind not in ("indirect_call", "variadic_clear", "buffer_copy") and (expr.kind != "call" or expr.symbol is None):
                 raise GoDiagnostic(expr.token, "only function calls may be expression statements")
             return
         if kind in ("defer", "go"):
@@ -2172,6 +2172,13 @@ class Analyzer:
     def terminates(self, statements):
         return bool(statements and statements[-1].terminates)
 
+    def byte_array_view(self, base):
+        """Preserve the address and lexical region for a checked byte access."""
+        view = Expr("library_array_bytes", base.token, args=[base],
+                    type=SliceType("uint8"), borrowed_slice=True)
+        self.function.temporaries.append(view)
+        return view
+
     def expression(self, expr):
         if expr.type is not None:
             return
@@ -2313,6 +2320,16 @@ class Analyzer:
                 return
             if not is_string(base.type):
                 dtype = underlying(base.type)
+                if (isinstance(dtype, ArrayType) and dtype.element == "uint8" and maximum is None
+                        and base.addressable and self.function is not None):
+                    # Borrow the original address. The region checker rejects
+                    # every use that could outlive the array's frame.
+                    if any(v is not None and v.constant is not None and v.constant > dtype.count
+                           for v in (low, high)):
+                        raise GoDiagnostic(expr.token, "array slice index out of bounds")
+                    base = self.byte_array_view(base)
+                    expr.args[0] = base
+                    dtype = base.type
                 if isinstance(dtype, PointerType):
                     dtype = underlying(dtype.element)
                     valid = isinstance(dtype, ArrayType)
@@ -2485,6 +2502,15 @@ class Analyzer:
             else:
                 upper = self.index_upper_bound(index)
                 if upper is None or upper >= array_type.count:
+                    if array_type.element == "uint8" and base.addressable and self.function is not None:
+                        # Reuse the slice bounds panic, including delayed checks
+                        # for assignment targets and a single evaluation of i.
+                        coerce(index, default_type(index.type))
+                        expr.args[0] = self.byte_array_view(base)
+                        borrow_span(expr.args[0])
+                        expr.kind, expr.type, expr.addressable = "slice_index", "uint8", True
+                        expr.storage_depth, expr.iteration_binding = base.storage_depth, base.iteration_binding
+                        return
                     raise UnsupportedGo(index.token, 'go.unsupported.array-bounds-panic', "unproven array bounds require shared-runtime bounds-panic support")
             coerce(index, default_type(index.type))
             expr.type, expr.addressable = array_type.element, base.addressable
@@ -2748,6 +2774,10 @@ class Analyzer:
                 return
             if name in ("min", "max"):
                 self.minmax(expr)
+                return
+            if name == "copy":
+                from .standard_library import check_copy
+                check_copy(self, expr)
                 return
             if name == "clear" and len(expr.args) == 1:
                 arg = expr.args[0]

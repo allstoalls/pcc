@@ -15,9 +15,15 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 MEM_STR_SOURCE = REPO_ROOT / "pcc" / "runtime" / "py" / "freestanding_mem_str.py"
 MEM_STR_SYMBOLS = (
     "memcpy",
+    "memccpy",
     "mempcpy",
     "memmove",
     "memset",
+    "pcc_buffer_move",
+    "pcc_buffer_fill",
+    "pcc_buffer_reverse",
+    "pcc_buffer_byteswap",
+    "pcc_buffer_copy_strided",
     "pcc_memmove_address",
     "pcc_memset_address",
     "bzero",
@@ -550,6 +556,40 @@ def test_explicit_bzero_remains_an_explicit_store_body(tmp_path):
     assert "store i8" in body
     assert "call ptr @memset" not in body
     assert "call void @bzero" not in body
+
+
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
+def test_typed_windows_preserve_sentinels_and_strides(tmp_path):
+    source = r"""
+#include <stdint.h>
+#include <string.h>
+int64_t pcc_buffer_move(void *, int64_t, const void *, int64_t);
+void pcc_buffer_fill(void *, int64_t, int64_t);
+void pcc_buffer_reverse(void *, int64_t, int64_t);
+void pcc_buffer_byteswap(void *, int64_t, int64_t);
+void pcc_buffer_copy_strided(void *, int64_t, const void *, int64_t, int64_t, int64_t);
+
+int main(void) {
+    char buf[] = ".abcdefgh!";
+    char out[] = ".--------!";
+    if (pcc_buffer_move(0, 0, 0, 4) != 0) return 1;
+    if (pcc_buffer_move(buf + 2, 5, buf + 1, 8) != 5) return 2;
+    if (strcmp(buf, ".aabcdegh!")) return 3;
+    if (pcc_buffer_move(buf + 1, 8, buf + 2, 5) != 5) return 4;
+    pcc_buffer_fill(buf + 5, 2, 0x178);
+    if (strcmp(buf, ".abcdxxgh!")) return 5;
+    pcc_buffer_reverse(buf + 1, 4, 2);
+    if (strcmp(buf, ".ghxxcdab!")) return 6;
+    pcc_buffer_byteswap(buf + 1, 4, 2);
+    if (strcmp(buf, ".hgxxdcba!")) return 7;
+    pcc_buffer_copy_strided(out + 1, 2, buf + 7, -2, 4, 2);
+    if (strcmp(out, ".badcxxhg!")) return 8;
+    pcc_buffer_copy_strided(buf + 8, -2, out + 1, 2, 4, 1);
+    if (strcmp(buf, ".hhxxddbb!")) return 9;
+    return 0;
+}
+"""
+    assert _compile_and_run_c(tmp_path, "windows", source, _build_mem_str_self_object(tmp_path)) == ""
 
 
 def test_pcc_python_runtime_archive_plan_selects_python_mem_str_object():

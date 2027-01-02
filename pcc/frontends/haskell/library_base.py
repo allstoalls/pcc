@@ -135,6 +135,7 @@ foreign import prim "exit" exit# :: Int -> Int
 foreign import prim "new_array" newArray# :: Int -> a -> Array# a
 foreign import prim "read_field" readArray# :: Array# a -> Int -> (# State# s, a #)
 foreign import prim "assign_field" writeArray# :: Array# a -> Int -> a -> Int
+foreign import prim "copy_fields" copyFields# :: Array# a -> Int -> Array# a -> Int -> Int -> Int
 
 -- Functions and data ------------------------------------------------------
 

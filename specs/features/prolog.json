@@ -20,6 +20,59 @@
   ],
   "features": [
     {
+      "id": "prolog.stdlib.shared-buffers",
+      "title": "Shared buffers, slices and containers",
+      "chapter_ids": [
+        "program"
+      ],
+      "scope": "UTF-8 character counting and bounded advancement for atom_length/2, sub_atom/5 and atom_concat/3 with backtracking.",
+      "tests": [
+        "tests/multilanguage/test_shared_buffers.py::test_buffer_program[prolog]",
+        "tests/multilanguage/test_shared_buffers.py::test_functional_buffers[prolog]"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:d97fe6d15e7882901e293055c1e0894b3e3c740988101351831c00073937c6c3",
+        "sources": [
+          {
+            "path": "pcc/frontends/prolog/builtins.py",
+            "sha256": "e8bfed984eddac54da914c50a7ea6849266fa18576b4e65ae9fbc03171aca9b7"
+          },
+          {
+            "path": "pcc/frontends/prolog/library_data.py",
+            "sha256": "0b76420e55a1c14de6f61739922d4625bf053f07e009a38fecd0d8c79be086d7"
+          },
+          {
+            "path": "pcc/frontends/prolog/texts.py",
+            "sha256": "26580072e3f694434f7ab21464d9f3f10c8de3a5b1c6ef243d3dd04cbb2f22e9"
+          },
+          {
+            "path": "pcc/ir/functional/memory.py",
+            "sha256": "9c5025984b6793a7cfbadab1ddaf1405c650e21c2d29128e41ef2461e3d98a36"
+          },
+          {
+            "path": "pcc/ir/managed.py",
+            "sha256": "dd907cf5ca0968378e00b0f87a771ef5318205c9ca3b7e5184d66c53fab16a06"
+          },
+          {
+            "path": "pcc/ir/stdlib_bindings.py",
+            "sha256": "4b384d2c458ff1a4271aa3619d8c67e4624104063b4aa2d3caa9d7ce66b66bb7"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_mem_str.py",
+            "sha256": "359c447e1de1add75543db6913885221013f5b3da5120dfc2e2ca485714ee953"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_text_units.py",
+            "sha256": "548ef1c5c548e952e694ad575045b62591cdc35e1e26393c0bd71656e8ce4cbd"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
       "id": "prolog.stdlib.shared-text-words",
       "title": "Shared text and word operations",
       "chapter_ids": [

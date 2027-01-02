@@ -246,6 +246,12 @@ function fill_view(object, value, start, end) {
   return object
 }
 
+function reverse_view(object) {
+  const view = view_of(object)
+  $reverse_text_elements(view[0], view[1], view[2], view_size(view[3]))
+  return object
+}
+
 function move_in_view(object, to, from, count) {
   const view = view_of(object)
   const size = view_size(view[3])
@@ -485,14 +491,7 @@ class TypedArray {
   }
   find(call, receiver) { return this[this.findIndex(call, receiver)] }
   findLast(call, receiver) { return this[this.findLastIndex(call, receiver)] }
-  reverse() {
-    for (let i = 0, k = this.length - 1; i < k; i++, k--) {
-      const value = this[i]
-      this[i] = this[k]
-      this[k] = value
-    }
-    return this
-  }
+  reverse() { return $reverse_view(this) }
   sort(compare) {
     if (compare !== undefined) $need_function(compare)
     const values = Array.from(this)

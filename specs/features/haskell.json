@@ -20,6 +20,64 @@
   ],
   "features": [
     {
+      "id": "haskell.stdlib.shared-buffers",
+      "title": "Shared buffers, slices and containers",
+      "chapter_ids": [
+        "program"
+      ],
+      "scope": "Fill and move byte array windows, retain boxed Data.Array elements during updates without forcing them.",
+      "tests": [
+        "tests/multilanguage/test_shared_buffers.py::test_buffer_program[haskell]",
+        "tests/multilanguage/test_shared_buffers.py::test_buffer_reference[haskell]",
+        "tests/multilanguage/test_shared_buffers.py::test_functional_buffers[haskell]"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:868ebc333f1a8e865194b2c89a399411f3b2eeb4853c5d66d62e261667a5fdd1",
+        "sources": [
+          {
+            "path": "pcc/frontends/haskell/library_arrays.py",
+            "sha256": "3ecf18c0e2b3f4e936fb2b66dec1cc5b72a83babda496c9d6055225b13e5b450"
+          },
+          {
+            "path": "pcc/frontends/haskell/library_base.py",
+            "sha256": "5303279bd9927e44ef3e8811bfd9d73dea00a6d2cd3572300c8083edbc182dda"
+          },
+          {
+            "path": "pcc/frontends/haskell/library_prim.py",
+            "sha256": "9f8722da42bdfaaa48cf0fa9a0d0ce0a23d07da8cbfba24d077a5a1a00a20edb"
+          },
+          {
+            "path": "pcc/ir/functional/memory.py",
+            "sha256": "9c5025984b6793a7cfbadab1ddaf1405c650e21c2d29128e41ef2461e3d98a36"
+          },
+          {
+            "path": "pcc/ir/functional/primitives.py",
+            "sha256": "5ab137eaf7b8361a0cc52878b91221eaeb098f2058375399284099953e04f825"
+          },
+          {
+            "path": "pcc/ir/functional/runtime.py",
+            "sha256": "12335fe92d7bf68a90bafa3d71318a2b5978c1e9f28a2c4861b4254909044597"
+          },
+          {
+            "path": "pcc/ir/managed.py",
+            "sha256": "dd907cf5ca0968378e00b0f87a771ef5318205c9ca3b7e5184d66c53fab16a06"
+          },
+          {
+            "path": "pcc/ir/stdlib_bindings.py",
+            "sha256": "4b384d2c458ff1a4271aa3619d8c67e4624104063b4aa2d3caa9d7ce66b66bb7"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_mem_str.py",
+            "sha256": "359c447e1de1add75543db6913885221013f5b3da5120dfc2e2ca485714ee953"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
       "id": "haskell.stdlib.shared-text-words",
       "title": "Shared text and word operations",
       "chapter_ids": [

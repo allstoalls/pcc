@@ -10,34 +10,45 @@ _STR_METHODS = {
     "starts_with": "pcc_byte_prefix", "ends_with": "pcc_byte_suffix",
     "contains": "pcc_byte_find", "find": "pcc_byte_find", "rfind": "pcc_byte_rfind",
     "is_char_boundary": "pcc_utf8_boundary",
+    "strip_prefix": "pcc_byte_prefix", "strip_suffix": "pcc_byte_suffix",
 }
 
 
 def str_method(checker, expr, callee, receiver, arguments):
-    """The str pattern subset borrows both inputs and returns no references."""
+    """Resolve byte offsets and borrowed subslices without widening their lifetime."""
     from .semantics import unify
     from .standard_enums import OPTION
 
     name = callee.value
-    if name not in _STR_METHODS:
+    if name != "get" and name not in _STR_METHODS:
         return None
     if callee.type_arguments is not None or len(arguments) != 1:
         raise callee.token.error("str::" + name + " expects one value and no explicit type arguments")
     arg = arguments[0]
-    ty = checker.expression(arg)
-    if name == "is_char_boundary":
-        unify("usize", ty, arg.token)
-    elif ty != STATIC_STR and not is_borrowed_str(ty):
-        raise arg.token.error("str::" + name + " requires a borrowed str pattern")
-    if name in ("find", "rfind"):
+    if name == "get":
+        if arg.kind != "range_argument":
+            raise arg.token.error("str::get requires a byte range")
+        for bound in arg.children:
+            unify("usize", checker.expression(bound), bound.token)
+    else:
+        ty = checker.expression(arg)
+        if name == "is_char_boundary":
+            unify("usize", ty, arg.token)
+        elif ty != STATIC_STR and not is_borrowed_str(ty):
+            raise arg.token.error("str::" + name + " requires a borrowed str pattern")
+    piece = name in ("get", "strip_prefix", "strip_suffix")
+    if piece or name in ("find", "rfind"):
         checker.generics.ensure_standard_enum(OPTION.identity)
-        result = TypeApplication(OPTION.identity, ("usize",))
-        checker.valid_type(result, expr.token)
-        expr.kind = "str_position"
+        result = TypeApplication(OPTION.identity, (receiver.ty if piece else "usize",))
+        # A named region here came from the already checked receiver.
+        checker.valid_type(result, expr.token, semantic_regions=piece)
+        expr.kind = "str_piece" if piece else "str_position"
     else:
         result = "bool"
         expr.kind = "str_predicate"
-    expr.value, expr.children, expr.ty = name, [receiver, arg], result
+    expr.value = arg.value if name == "get" else name
+    expr.children = [receiver, *arg.children] if name == "get" else [receiver, arg]
+    expr.ty = result
     return result
 
 
@@ -55,17 +66,39 @@ def emit_str_method(lower, expr):
             args.append(value)
         else:
             args.extend(stdlib_bindings.span_values(b, value))
-    value = stdlib_bindings.call(lower.module, b, _STR_METHODS[expr.value], args)
-    zero = ir.Constant(value.type, 0)
-    if expr.kind == "str_predicate":
-        return b.icmp_signed(">=" if expr.value == "contains" else "!=", value, zero)
-    # Construct an ordinary Option<usize>, including the inactive zeroed
-    # payload. A missing match must never reach the user as usize::MAX.
+    data, size = args[:2]
+    zero = ir.Constant(size.type, 0)
+    if isinstance(expr.value, tuple):
+        has_start, has_end, inclusive = expr.value
+        start = args[2] if has_start else zero
+        end = args[-1] if has_end else size
+        if inclusive:
+            end = b.add(end, ir.Constant(size.type, 1))
+        present = b.icmp_unsigned("<=", start, end)
+        if inclusive:
+            present = b.and_(present, b.icmp_unsigned("!=", end, zero))
+        for bound in (start, end):
+            ok = stdlib_bindings.call(lower.module, b, "pcc_utf8_boundary", [data, size, bound])
+            present = b.and_(present, b.icmp_unsigned("!=", ok, zero))
+    else:
+        value = stdlib_bindings.call(lower.module, b, _STR_METHODS[expr.value], args)
+        if expr.kind == "str_predicate":
+            return b.icmp_signed(">=" if expr.value == "contains" else "!=", value, zero)
+        if expr.kind == "str_piece":
+            present = b.icmp_signed("!=", value, zero)
+            start, end = (args[3], size) if expr.value == "strip_prefix" else (zero, b.sub(size, args[3]))
+        else:
+            present = b.icmp_signed(">=", value, zero)
     storage = lower.temps[id(expr)]
-    found, absent, done = (lower.function.append_basic_block("find." + label)
+    found, absent, done = (lower.function.append_basic_block("str." + label)
                            for label in ("some", "none", "done"))
-    b.cbranch(b.icmp_signed(">=", value, zero), found, absent)
+    b.cbranch(present, found, absent)
     b.position_at_end(found)
+    if expr.kind == "str_piece":
+        piece = lower.temps[("str_piece", id(expr))]
+        for index, part in enumerate((b.gep(data, [start]), b.sub(end, start))):
+            b.store(part, b.gep(piece, [ir.Constant(ir.IntType(32), 0), ir.Constant(ir.IntType(32), index)]))
+        value = b.load(piece)
     lower.enum_value(expr.ty, "Some", ((0, value),), storage)
     b.branch(done)
     b.position_at_end(absent)

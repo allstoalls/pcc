@@ -179,7 +179,7 @@ class GenericDeclarations:
         if isinstance(ty, TupleType):
             return TupleType(tuple(self.normalize(t, token, scope, placeholder_context=placeholder_context)
                                    for t in ty.elements))
-        if is_borrowed_str(ty):
+        if ty == STATIC_STR or is_borrowed_str(ty):
             return ty  # concrete generic replay: already in the internal pointee namespace
         if (isinstance(ty, SharedReference) and ty.referent == "str"
                 and self.primitive_str(token, scope)):

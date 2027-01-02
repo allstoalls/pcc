@@ -221,6 +221,18 @@ def _new_array(runtime, builder, count, value):
     return runtime.new_array(builder, runtime.native(builder, count), value)
 
 
+@operation("copy_fields", "bibii", "i")
+def _copy_fields(runtime, builder, target, at, source, start, count):
+    return runtime.replace_fields(builder, target, runtime.native(builder, at),
+                                  runtime.native(builder, count), source, runtime.native(builder, start))
+
+
+@operation("fill_fields", "biib", "i")
+def _fill_fields(runtime, builder, target, at, count, value):
+    return runtime.replace_fields(builder, target, runtime.native(builder, at),
+                                  runtime.native(builder, count), value)
+
+
 @operation("length", "b", "i")
 def _length(runtime, builder, value):
     """Elements of an array or bytes of a text."""

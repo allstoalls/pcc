@@ -153,7 +153,7 @@ def values(code):
         value(name, ("a",), let("text", call("text_of", V("a")), call("literal", V("text"), I(codes))))
     code.define("literal", ("text", "codes"), call(
         "text_list", V("text"), p("length", V("text")), V("codes"), code.atom("[]")))
-    value("$atom_length", ("a",), call("text_length", call("text_of", V("a")), I(0), I(0)))
+    value("$atom_length", ("a",), p("utf8_length", call("text_of", V("a"))))
     value("$atom_of", ("list",), call("intern", call("list_text", V("list"))))
     value("$code_of", ("a",), p("special_payload", V("a")))
     value("$character_of", ("n",), p("special_%d" % CHAR, V("n")))
@@ -164,13 +164,10 @@ def values(code):
             p("copy_text", V("text"), V("n"), V("b"), I(0), V("m")), V("text"))))))
     # Characters from `start` on, `count` of them.
     value("$part", ("a", "start", "count"), let("text", call("text_of", V("a")), let(
-        "from", call("skip", V("text"), I(0), V("start")), let("to", call(
-            "skip", V("text"), V("from"), V("count")), let(
+        "from", p("utf8_advance", V("text"), I(0), V("start")), let("to", p(
+            "utf8_advance", V("text"), V("from"), V("count")), let(
             "n", p("subtract", V("to"), V("from")), let("part", p("new_text", V("n")), do(
                 p("copy_text", V("part"), I(0), V("text"), V("from"), V("n")), call("intern", V("part")))))))))
-    code.define("skip", ("text", "i", "count"), If(p("equal", V("count"), I(0)), V("i"), call(
-        "skip", V("text"), p("add", V("i"), call("width", call("character_at", V("text"), V("i")))),
-        p("subtract", V("count"), I(1)))))
     code.define("$operators/1", (), get(OPERATORS))
     value("$float_parts", ("f",), call("float_parts", V("f"), I(0)))
     # A positive float as integer * 2 ^ exponent, where the integer has 53 bits when the exponent allows that.

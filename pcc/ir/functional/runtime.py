@@ -86,6 +86,46 @@ class FunctionalRuntime(CountedObjects):
     def field(self, builder, value, index, raw=0):
         return self.fetch(builder, value, raw + index)
 
+    def replace_fields(self, builder, target, at, count, source, start=None):
+        """Assign a checked range of slots. Both inputs stay borrowed throughout.
+
+        A copy retains the old source field before replacing a destination.
+        A fill retains its single value once for each new owner. Neither forces
+        a delayed value or moves reference slots through a byte pointer.
+        """
+        copy = start is not None
+
+        def emit(function, b):
+            dst, offset, size, src = function.args[:4]
+            if copy:
+                first = function.args[4]
+                backward = b.and_(b.icmp_unsigned("==", dst, src), b.icmp_unsigned(">", offset, first))
+            check, body, done = (function.append_basic_block(name) for name in ("check", "assign", "done"))
+            entry = b.block
+            b.branch(check)
+            b.position_at_end(check)
+            i = b.phi(I64)
+            i.add_incoming(word(0), entry)
+            b.cbranch(b.icmp_signed("<", i, size), body, done)
+            b.position_at_end(body)
+            if copy:
+                k = b.select(backward, b.sub(b.sub(size, word(1)), i), i)
+                item = self.fetch(b, src, b.add(first, k))
+            else:
+                k, item = i, src
+                self.retain(b, item)
+            self.assign(b, dst, b.add(offset, k), item)
+            i.add_incoming(b.add(i, word(1)), b.block)
+            b.branch(check)
+            b.position_at_end(done)
+            b.ret(word(1))
+
+        args = [target, at, count, source]
+        if copy:
+            args.append(start)
+        name = "copy_fields" if copy else "fill_fields"
+        return builder.call(self.helper(name, I64, [I64] * len(args), emit), args)
+
     def new_array(self, builder, count, value):
         """`count` elements, each a copy of `value`, which is consumed."""
         def emit(function, b):

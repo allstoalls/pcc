@@ -94,6 +94,9 @@ external new_bytes : int -> bytes = "%pcc_new_bytes"
 external put : bytes -> int -> char -> unit = "%bytes_unsafe_set"
 external freeze : bytes -> string = "%identity"
 external blit_text : string -> int -> bytes -> int -> int -> unit = "%pcc_blit"
+external fill_bytes : bytes -> int -> int -> char -> unit = "%pcc_fill"
+external fill_fields : 'a array -> int -> int -> 'a -> unit = "%pcc_fill_fields"
+external copy_fields : 'a array -> int -> 'a array -> int -> int -> unit = "%pcc_copy_fields"
 external write : string -> unit = "%pcc_write"
 external write_error : string -> unit = "%pcc_write_error"
 external exit : int -> 'a = "%pcc_exit"
@@ -424,17 +427,29 @@ module Bytes = struct
   let make n c =
     if n < 0 then invalid_arg "Bytes.create" else
     let b = new_bytes n in
-    for i = 0 to n - 1 do put b i c done; b
+    fill_bytes b 0 n c; b
   let create n = make n '\000'
-  let sub_string (b : bytes) at n =
+  let sub (b : bytes) at n =
     if at < 0 || n < 0 || at > length b - n then invalid_arg "String.sub / Bytes.sub" else
-    let r = new_bytes n in blit_text (freeze b) at r 0 n; freeze r
+    let r = new_bytes n in blit_text (freeze b) at r 0 n; r
+  let copy b = sub b 0 (length b)
+  let sub_string b at n = freeze (sub b at n)
+  let fill b at n c =
+    if at < 0 || n < 0 || at > length b - n then invalid_arg "Bytes.fill" else
+    fill_bytes b at n c
+  let blit_string s start b at n =
+    if start < 0 || at < 0 || n < 0 || start > text_size s - n || at > length b - n
+    then invalid_arg "String.blit / Bytes.blit_string" else blit_text s start b at n
+  let blit src start dst at n =
+    if start < 0 || at < 0 || n < 0 || start > length src - n || at > length dst - n
+    then invalid_arg "Bytes.blit" else blit_text (freeze src) start dst at n
   let to_string b = sub_string b 0 (length b)
   let of_string s = let n = text_size s in let b = new_bytes n in blit_text s 0 b 0 n; b
 end
 
 module String = struct
   type t = string
+  let blit = Bytes.blit_string
   external length : string -> int = "%string_length"
   external get : string -> int -> char = "%string_safe_get"
   let make n c = freeze (Bytes.make n c)
@@ -494,11 +509,10 @@ module Array = struct
     if at < 0 || n < 0 || at > length a - n then invalid_arg "Array.sub" else init n (fun i -> unsafe_get a (at + i))
   let fill a at n v =
     if at < 0 || n < 0 || at > length a - n then invalid_arg "Array.fill" else
-    for i = at to at + n - 1 do unsafe_set a i v done
+    fill_fields a at n v
   let blit a i b j n =
     if n < 0 || i < 0 || i > length a - n || j < 0 || j > length b - n then invalid_arg "Array.blit" else
-    if i < j then for k = n - 1 downto 0 do unsafe_set b (j + k) (unsafe_get a (i + k)) done
-    else for k = 0 to n - 1 do unsafe_set b (j + k) (unsafe_get a (i + k)) done
+    copy_fields b j a i n
   let iter f a = for i = 0 to length a - 1 do f (unsafe_get a i) done
   let iteri f a = for i = 0 to length a - 1 do f i (unsafe_get a i) done
   let map f a = init (length a) (fun i -> f (unsafe_get a i))
@@ -821,7 +835,8 @@ end
 
 # Names that only the library itself may use.
 INTERNAL = frozenset("""
-    text_size text_at new_bytes put freeze blit_text write write_error magic is_int is_text is_float is_array
+    text_size text_at new_bytes put freeze blit_text fill_bytes fill_fields copy_fields
+    write write_error magic is_int is_text is_float is_array
     is_function tag_of size_of field_of float_equal float_less string_equal string_compare escaped
     exception_text exception_fields uncaught uncaught_plainly structural_compare structural_equal unordered structural_less structural_less_equal
     pad digits char_text quoted_text quoted_char format_run unsafe_char

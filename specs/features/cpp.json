@@ -92,6 +92,16 @@
   },
   "chapters": [
     {
+      "id": "string.view.ops",
+      "title": "String view operations",
+      "url": "https://eel.is/c++draft/string.view.ops"
+    },
+    {
+      "id": "char.traits.require",
+      "title": "Character traits requirements",
+      "url": "https://eel.is/c++draft/char.traits.require"
+    },
+    {
       "id": "cstring.syn",
       "title": "Header <cstring> synopsis",
       "url": "https://eel.is/c++draft/cstring.syn"
@@ -1033,6 +1043,41 @@
     }
   ],
   "features": [
+    {
+      "id": "cpp.stdlib.shared-buffers",
+      "title": "Shared buffers, slices and containers",
+      "chapter_ids": [
+        "char.traits.require",
+        "string.view.ops"
+      ],
+      "scope": "Move characters from string_view subranges with the default traits. Single-byte assignment uses the shared fill and wider units preserve the full character.",
+      "tests": [
+        "tests/multilanguage/test_shared_buffers.py::test_buffer_program[cpp]",
+        "tests/multilanguage/test_shared_buffers.py::test_buffer_reference[cpp]",
+        "tests/multilanguage/test_shared_buffers.py::test_freestanding_buffers[cpp]"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:775f5fbfd07bf35412862278f2343330964a1ea976fe377ef369162c00ccbb3b",
+        "sources": [
+          {
+            "path": "pcc/include/cpp/__pcc_char_traits.h",
+            "sha256": "f415f3e4b61e76a3abd564283a88e712a4f5e21326044504532b1146670ef513"
+          },
+          {
+            "path": "pcc/include/cpp/__pcc_string_view.h",
+            "sha256": "81c64c30de8e3c7d7ca1a70fb12021e83b3ccd55976a06362547e3ab6865d8ab"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_mem_str.py",
+            "sha256": "359c447e1de1add75543db6913885221013f5b3da5120dfc2e2ca485714ee953"
+          }
+        ]
+      },
+      "acceptance": []
+    },
     {
       "id": "cpp.stdlib.shared-text-words",
       "title": "Shared text and word operations",

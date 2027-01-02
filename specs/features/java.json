@@ -13,6 +13,11 @@
   },
   "chapters": [
     {
+      "id": "java.string.getchars",
+      "title": "String.getChars",
+      "url": "https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#getChars(int,int,char%5B%5D,int)"
+    },
+    {
       "id": "JLS-1",
       "title": "Introduction",
       "url": "https://docs.oracle.com/javase/specs/jls/se21/html/jls-1.html"
@@ -109,6 +114,53 @@
     }
   ],
   "features": [
+    {
+      "id": "java.stdlib.shared-buffers",
+      "title": "Shared buffers, slices and containers",
+      "chapter_ids": [
+        "JLS-15",
+        "java.string.getchars"
+      ],
+      "scope": "Copy UTF-16 ranges from String and StringBuilder, reverse builder units with surrogate-pair repair and move overlapping primitive array ranges.",
+      "tests": [
+        "tests/multilanguage/test_shared_buffers.py::test_buffer_program[java]",
+        "tests/multilanguage/test_shared_buffers.py::test_buffer_reference[java]",
+        "tests/multilanguage/test_shared_buffers.py::test_managed_buffers[java]"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:6d0f8c2cd54b2297859d38b39aa11393374538f035a3d2793037f92092914376",
+        "sources": [
+          {
+            "path": "pcc/frontends/java/object_library.py",
+            "sha256": "265b366547bdbe744c779db6fd55a5ed3235ebcfbe1591b46d748f9b7a0df101"
+          },
+          {
+            "path": "pcc/frontends/java/object_library_lang.py",
+            "sha256": "42c264d70ebeef0d3c58a276da0e9b511e639d49213579fdebd138ee82ff1264"
+          },
+          {
+            "path": "pcc/frontends/java/source_object_runtime.py",
+            "sha256": "605948b791a8c63f1da4f97c82c97f9730e43699c53171969ff53b01386fde2d"
+          },
+          {
+            "path": "pcc/ir/managed.py",
+            "sha256": "dd907cf5ca0968378e00b0f87a771ef5318205c9ca3b7e5184d66c53fab16a06"
+          },
+          {
+            "path": "pcc/ir/stdlib_bindings.py",
+            "sha256": "4b384d2c458ff1a4271aa3619d8c67e4624104063b4aa2d3caa9d7ce66b66bb7"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_mem_str.py",
+            "sha256": "359c447e1de1add75543db6913885221013f5b3da5120dfc2e2ca485714ee953"
+          }
+        ]
+      },
+      "acceptance": []
+    },
     {
       "id": "java.stdlib.shared-text-words",
       "title": "Shared text and word operations",

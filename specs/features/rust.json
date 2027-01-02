@@ -13,6 +13,16 @@
   },
   "chapters": [
     {
+      "id": "rust.str.strip-prefix",
+      "title": "Strip a matching string prefix",
+      "url": "https://doc.rust-lang.org/std/primitive.str.html#method.strip_prefix"
+    },
+    {
+      "id": "rust.str.get",
+      "title": "Checked string slicing",
+      "url": "https://doc.rust-lang.org/std/primitive.str.html#method.get"
+    },
+    {
       "id": "rust.ref.1",
       "title": "Notation",
       "url": "https://doc.rust-lang.org/reference/toc.html"
@@ -609,6 +619,67 @@
     }
   ],
   "features": [
+    {
+      "id": "rust.stdlib.shared-buffers",
+      "title": "Shared buffers, slices and containers",
+      "chapter_ids": [
+        "rust.str.get",
+        "rust.str.strip-prefix"
+      ],
+      "scope": "Checked byte ranges including optional bounds and inclusive ends on str::get, and borrowed string patterns for strip_prefix and strip_suffix. Option<&str> carries the receiver region.",
+      "tests": [
+        "tests/multilanguage/test_shared_buffers.py::test_buffer_program[rust]",
+        "tests/multilanguage/test_shared_buffers.py::test_buffer_reference[rust]",
+        "tests/multilanguage/test_shared_buffers.py::test_buffer_objects",
+        "tests/multilanguage/test_shared_buffers.py::test_invalid_borrow_or_index",
+        "tests/multilanguage/test_shared_buffers.py::test_freestanding_buffers[rust]"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:fc64d35bba7da03bac439a2c970712d7caa8f2178325e72a3c561eaf6a2267ca",
+        "sources": [
+          {
+            "path": "pcc/frontends/rust/closures.py",
+            "sha256": "c8b3b5b1629005b12626a5d23045bd49e64e7e60ca8f1e1b152f580589f4cdd7"
+          },
+          {
+            "path": "pcc/frontends/rust/generics.py",
+            "sha256": "e6b816bdf8c5142006e18a95b1aa6e29bc21a01bf353916ae4abd33a0c6d5085"
+          },
+          {
+            "path": "pcc/frontends/rust/lowering.py",
+            "sha256": "92a9b12a5b4bdd018ec509f5ed0a945fccdebd293df3d1db38d6d184d1a16ebd"
+          },
+          {
+            "path": "pcc/frontends/rust/moves.py",
+            "sha256": "4e7fab1ab7bff358b54cdc01288f83266fc6dc68a44399bbb42b9edba8392b28"
+          },
+          {
+            "path": "pcc/frontends/rust/standard_library.py",
+            "sha256": "3d60d1813e40492a391a439bfa60d6ae702fccc5dacacf80692d35ceec811dc0"
+          },
+          {
+            "path": "pcc/frontends/rust/syntax.py",
+            "sha256": "d8d7d3e8ec067a7f0352821397e538547817f2ba5b088b342bc6f5e2256f8004"
+          },
+          {
+            "path": "pcc/ir/stdlib_bindings.py",
+            "sha256": "4b384d2c458ff1a4271aa3619d8c67e4624104063b4aa2d3caa9d7ce66b66bb7"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_mem_str.py",
+            "sha256": "359c447e1de1add75543db6913885221013f5b3da5120dfc2e2ca485714ee953"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_text_units.py",
+            "sha256": "548ef1c5c548e952e694ad575045b62591cdc35e1e26393c0bd71656e8ce4cbd"
+          }
+        ]
+      },
+      "acceptance": []
+    },
     {
       "id": "rust.stdlib.shared-text-words",
       "title": "Shared text and word operations",

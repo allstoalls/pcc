@@ -366,8 +366,9 @@ def lower_slice_view(lower, expr, ir):
     data, length, capacity = [b.extract_value(span, index) for index in range(3)]
     panic = lower.builtin_io.string_bounds_panic
     if high is not None:
+        extent = b"length" if expr.args[0].kind == "library_array_bytes" else b"capacity"
         panic_unless(lower, b.icmp_unsigned("<=", high, capacity), "slice_high",
-                     lambda: panic(high, capacity, signed=signed[1], mode="slice_high", extent=b"capacity"))
+                     lambda: panic(high, capacity, signed=signed[1], mode="slice_high", extent=extent))
     else:
         high = length
     if low is None:

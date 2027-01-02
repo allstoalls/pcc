@@ -272,6 +272,67 @@ def pcc_memset(dst, value: i64, size: i64) -> c_ptr:
     return dst
 
 
+@c_abi_typed_export("pcc_buffer_move", "i64", ("ptr", "i64", "ptr", "i64"))
+def buffer_move(dst: c_ptr, room: i64, src: c_ptr, available: i64) -> i64:
+    """Copy the shorter initialized window, including overlapping windows."""
+    count: i64 = room if room < available else available
+    if count <= 0:
+        return 0
+    pcc_memmove(dst, src, count)
+    return count
+
+
+@c_abi_typed_export("pcc_buffer_fill", "void", ("ptr", "i64", "i64"))
+def buffer_fill(dst: c_ptr, size: i64, byte: i64) -> None:
+    if size > 0:
+        pcc_memset(dst, byte, size)
+
+
+@c_abi_typed_export("pcc_buffer_reverse", "void", ("ptr", "i64", "i64"))
+def buffer_reverse(data: c_ptr, count: i64, width: i64) -> None:
+    """Reverse fixed-width elements in place, preserving each bit pattern."""
+    if width <= 0 or count < 2:
+        return
+    left: i64 = 0
+    right: i64 = (count - 1) * width
+    while left < right:
+        column: i64 = 0
+        while column < width:
+            saved: i64 = load_i8(data, left + column)
+            store_i8(data, left + column, load_i8(data, right + column))
+            store_i8(data, right + column, saved)
+            column += 1
+        left += width
+        right -= width
+
+
+@c_abi_typed_export("pcc_buffer_byteswap", "void", ("ptr", "i64", "i64"))
+def buffer_byteswap(data: c_ptr, count: i64, width: i64) -> None:
+    """Reverse bytes inside each component without changing component order."""
+    if width > 1:
+        i: i64 = 0
+        while i < count:
+            buffer_reverse(ptr_add(data, i * width), width, 1)
+            i += 1
+
+
+@c_abi_typed_export("pcc_buffer_copy_strided", "void", ("ptr", "i64", "ptr", "i64", "i64", "i64"))
+def buffer_copy_strided(dst: c_ptr, to_step: i64, src: c_ptr, from_step: i64, count: i64, width: i64) -> None:
+    """Gather or scatter disjoint buffers. Strides are signed byte distances.
+
+    An assignment with arbitrary aliases needs a snapshot before scattering.
+    The caller owns that storage and all bounds, including the first element
+    of a reversed view.
+    """
+    index: i64 = 0
+    while index < count:
+        if width == 1:
+            store_i8(dst, index * to_step, load_i8(src, index * from_step))
+        else:
+            pcc_memcpy(ptr_add(dst, index * to_step), ptr_add(src, index * from_step), width)
+        index += 1
+
+
 @c_abi_export("bzero")
 def pcc_bzero(dst, size: i64) -> None:
     pcc_memset(dst, 0, size)
@@ -448,6 +509,16 @@ def byte_index(data: c_ptr, size: i64, byte: i64) -> i64:
     if ptr_is_null(found):
         return -1
     return ptr_diff(found, data)
+
+
+@c_abi_typed_export("memccpy", "ptr", ("ptr", "ptr", "i32", "i64"))
+def pcc_memccpy(dst: c_ptr, src: c_ptr, value: i64, size: i64) -> c_ptr:
+    """Copy through the first matching byte and return the next destination."""
+    end: i64 = byte_index(src, size, value)
+    if end < 0:
+        pcc_memcpy(dst, src, size)
+        return null()
+    return pcc_mempcpy(dst, src, end + 1)
 
 
 @c_abi_typed_export("pcc_byte_compare", "i64", ("ptr", "i64", "ptr", "i64"))

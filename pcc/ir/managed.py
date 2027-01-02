@@ -14,6 +14,7 @@ rules is never scanned.
 Java uses these handles. The functional languages count references themselves
 (`objects.py`) and share the helpers below. Only what a module calls is emitted.
 """
+from pcc.ir import stdlib_bindings
 from pcc.ir.compat import ir
 
 
@@ -127,38 +128,5 @@ class ManagedRuntime:
         return builder.load(builder.bitcast(builder.gep(storage, [word(offset)]), dtype.as_pointer()))
 
     def move(self, builder, target, source, size):
-        """Overlapping byte copy: whole words, then the rest, in a safe order."""
-        def emit(function, b):
-            target, source, size = function.args
-            words = b.and_(size, word(-8))
-            index = b.alloca(I64)
-            forward, backward, done = (function.append_basic_block(name) for name in ("forward", "backward", "done"))
-            b.cbranch(b.icmp_unsigned("<=", b.ptrtoint(target, I64), b.ptrtoint(source, I64)), forward, backward)
-
-            def loop(width, start, limit, following):
-                """Copy units of `width` bytes; a negative step runs down to `limit`."""
-                check, body, after = (function.append_basic_block(name) for name in ("check", "copy", "next"))
-                b.store(start, index)
-                b.branch(check)
-                b.position_at_end(check)
-                current = b.load(index)
-                b.cbranch(b.icmp_signed("<" if following > 0 else ">", current, limit), body, after)
-                b.position_at_end(body)
-                at = current if following > 0 else b.sub(current, word(width))
-                lane = ir.IntType(8 * width).as_pointer()
-                b.store(b.load(b.bitcast(b.gep(source, [at]), lane)), b.bitcast(b.gep(target, [at]), lane))
-                b.store(b.add(current, word(following)), index)
-                b.branch(check)
-                b.position_at_end(after)
-
-            b.position_at_end(forward)
-            loop(8, word(0), words, 8)
-            loop(1, words, size, 1)
-            b.branch(done)
-            b.position_at_end(backward)
-            loop(1, size, words, -1)
-            loop(8, words, word(0), -8)
-            b.branch(done)
-            b.position_at_end(done)
-            b.ret_void()
-        builder.call(self.helper("move", ir.VoidType(), [POINTER, POINTER, I64], emit), [target, source, size])
+        """Copy checked scalar payloads. Reference slots stay with the collector."""
+        stdlib_bindings.call(self.module, builder, "pcc_buffer_move", [target, size, source, size])

@@ -104,6 +104,9 @@ OPERATIONS = {
     "%bytes_safe_get": term(2)(checked("length", lambda s, i: primitive("text_byte", s, i))),
     "%bytes_safe_set": term(3)(checked("length", lambda s, i, c: primitive("set_text_byte", s, i, c))),
     "%pcc_new_bytes": direct("new_text", 1),
+    "%pcc_fill": unit("fill_text", 4),
+    "%pcc_fill_fields": unit("fill_fields", 4),
+    "%pcc_copy_fields": unit("copy_fields", 5),
     "%pcc_blit": Operation(5, lambda build, arguments, types, node: primitive(
         "copy_text", arguments[2], arguments[3], arguments[0], arguments[1], arguments[4])),
     "%pcc_write": unit("write", 1), "%pcc_write_error": unit("write_error", 1),

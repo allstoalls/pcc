@@ -44,7 +44,7 @@ assocs :: Ix i => Array i e -> [(i, e)]
 assocs a = zip (indices a) (elems a)
 copyArray# :: Int -> Array# e -> Array# e
 copyArray# n a = case newArray# n missing# of
-  !b -> let go i = if i >= n then b else case readArray# a i of Result x -> case writeArray# b i x of !_ -> go (i + 1) in go 0
+  !b -> case copyFields# b 0 a 0 n of !_ -> b
 (//) :: Ix i => Array i e -> [(i, e)] -> Array i e
 (//) (Array l u n a) ies = case copyArray# n a of
   !b -> let go [] = Array l u n b

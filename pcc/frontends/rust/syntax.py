@@ -2506,6 +2506,17 @@ class Parser:
             return self.text_macro(token)
         self.unknown_macro(token)
 
+    def get_argument(self) -> Expr:
+        """Keep the optional bounds separate until the receiver type is known."""
+        start = None if self.token.text in {"..", "..="} else self.expression(range_start=True)
+        if self.token.text not in {"..", "..="}:
+            return start
+        operator = self.take()
+        inclusive = operator.text == "..="
+        end = self.expression() if inclusive or self.token.text not in {")", ","} else None
+        return Expr("range_argument", operator, (start is not None, end is not None, inclusive),
+                    [bound for bound in (start, end) if bound is not None])
+
     def expression(self, minimum: int = 1, allow_struct: bool = True, *, complete_block: bool = False,
                    range_start: bool = False) -> Expr:
         """One expression; `range_start` lets the caller read a `..` after it."""
@@ -2729,7 +2740,10 @@ class Parser:
                 args: list[Expr] = []
                 if not self.accept(")"):
                     while True:
-                        args.append(self.expression())
+                        if expr.kind == "field" and expr.value == "get":
+                            args.append(self.get_argument())
+                        else:
+                            args.append(self.expression())
                         if self.accept(")"):
                             break
                         self.expect(",")

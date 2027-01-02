@@ -63,6 +63,7 @@ However, please consider using encoding="utf-8" for new APIs."""
 # value.__index__(), or CPython's TypeError.
 _has_index = extern("py_obj_has_index", (c_obj,), c_int64)
 _as_index = extern("py_obj_index", (c_obj,), c_obj)
+_bytearray_exports = extern("pcc_bytearray_exports", (c_obj,), c_int64)
 _MOST = (1 << 63) - 1
 _LEAST = -_MOST - 1
 
@@ -2377,12 +2378,19 @@ class BytesIO(_BufferedIOBase):
         return self
 
     def __init__(self, initial_bytes=b""):
+        self._check_exports()
         del self._buf[:]
         self._pos = 0
         if initial_bytes is not None:
             if not isinstance(initial_bytes, bytes):
                 self._check()
             self._buf += _bytes_argument(initial_bytes)
+
+    def _check_exports(self):
+        # A view freezes stream writes, including equal-length overwrites.
+        # Writes through the exported memoryview itself are still permitted.
+        if _bytearray_exports(self._buf):
+            raise BufferError("Existing exports of data: object cannot be re-sized")
 
     def _check(self):
         if self._closed:
@@ -2422,6 +2430,7 @@ BytesIO objects are not connected to a TTY-like device."""
     def close(self):
         """Disable all I/O operations."""
         try:
+            self._check_exports()
             del self._buf[:]
         except BufferError:
             # In CPython the view of getbuffer() holds the object. Here it
@@ -2446,6 +2455,7 @@ BytesIO objects are not connected to a TTY-like device."""
 Return the number of bytes written."""
         data = _bytes_argument(b)
         self._check()
+        self._check_exports()
         count = len(data)
         buf = self._buf
         at = self._pos
@@ -2510,11 +2520,24 @@ reached.  Return an empty bytes object at EOF."""
 
 Returns number of bytes read (0 for EOF), or None if the object
 is set not to block and has no data to read."""
-        view = _writable_view(buffer, "readinto")
-        self._check()
-        data = self._read(len(view))
-        view[:len(data)] = data
-        return len(data)
+        return self._read_buffer(buffer, "readinto")
+
+    def readinto1(self, buffer, /):
+        return self._read_buffer(buffer, "readinto1")
+
+    def _read_buffer(self, buffer, name):
+        with _writable_view(buffer, name) as view:
+            self._check()
+            at = self._pos
+            count = min(len(view), len(self._buf) - at)
+            if count <= 0:
+                return 0
+            # The destination can be a subview of this very stream.
+            with memoryview(self._buf) as source:
+                with source[at:at + count] as piece:
+                    view[:count] = piece
+            self._pos = at + count
+            return count
 
     def readline(self, size=-1, /):
         """Next line from the file, as a bytes object.
@@ -2565,6 +2588,7 @@ Size defaults to the current file position, as returned by
 tell().  The current file position is unchanged.  Returns the
 new size."""
         self._check()
+        self._check_exports()
         if size is None:
             size = self._pos
         else:
@@ -2615,6 +2639,7 @@ Returns the new absolute position."""
     def __setstate__(self, state, /):
         if not isinstance(state, tuple) or len(state) < 3:
             raise TypeError(f"{_type_name(self)}.__setstate__ argument should be 3-tuple, got {type(state).__name__}")
+        self._check_exports()
         del self._buf[:]
         self._pos = 0
         BytesIO.write(self, state[0])
@@ -2662,16 +2687,22 @@ def _bytes_argument(value):
     if isinstance(value, str) or value is None:
         raise TypeError("a bytes-like object is required, not '" + type(value).__name__ + "'")
     try:
-        return memoryview(value).tobytes()
+        with memoryview(value) as view:
+            if not view.c_contiguous:
+                raise BufferError("memoryview: underlying buffer is not C-contiguous")
+            return view.tobytes()
     except TypeError as error:
         raise TypeError(str(error).removeprefix("memoryview: ")) from None
 
 
 def _writable_view(buffer, name):
-    view = memoryview(buffer)
-    if view.readonly:
-        raise TypeError(name + "() argument must be read-write bytes-like object, not " + type(buffer).__name__)
-    return view.cast("B")
+    try:
+        with memoryview(buffer) as view:
+            if not view.readonly and view.c_contiguous:
+                return view.cast("B")
+    except (TypeError, BufferError):
+        pass
+    raise TypeError(name + "() argument must be read-write bytes-like object, not " + type(buffer).__name__)
 
 
 def _open_text(binary, mode, line_buffering, encoding, errors, newline):

@@ -629,7 +629,18 @@ class Lowerer:
             length=self.builder.gep(slot,[ir.Constant(word,0),ir.Constant(word,1)])
             self.builder.store(ir.Constant(ir.IntType(64),0),length)
             return self.builder.load(slot)
+        if expr.kind == "buffer_copy":
+            from pcc.ir import stdlib_bindings
+            args = []
+            for operand in expr.args:
+                args.extend(stdlib_bindings.span_values(self.builder, self.expression(operand)))
+            return stdlib_bindings.call(self.module, self.builder, "pcc_buffer_move", args)
         if expr.kind == 'variadic_clear':
+            if expr.args[0].borrowed_slice and expr.args[0].type == SliceType("uint8"):
+                from pcc.ir import stdlib_bindings
+                args = stdlib_bindings.span_values(self.builder, self.expression(expr.args[0]))
+                return stdlib_bindings.call(self.module, self.builder, "pcc_buffer_fill",
+                                            [*args, ir.Constant(ir.IntType(64), 0)])
             from .variadics import clear_span
             return clear_span(self, expr.args[0], ir, ir_type)
         if expr.kind in ('variadic_len','variadic_cap'):

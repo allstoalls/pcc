@@ -23,10 +23,14 @@ NULs, and `.is_empty()` inspects the same byte count. With a borrowed string
 pattern, `find` and `rfind` return an ordinary `Option<usize>` containing
 a byte offset on success. `contains`, `starts_with` and `ends_with` borrow
 the same buffers. `is_char_boundary` tests a byte position, including
-the end of the slice. Character predicates and other pattern types remain
+the end of the slice. `get` accepts byte ranges with optional bounds and an
+inclusive or exclusive end. It returns `None` for invalid bounds, overflow
+or an index inside a UTF-8 sequence. `strip_prefix` and `strip_suffix`
+accept borrowed string patterns. All three return `Option<&str>` tied to
+the receiver. Character predicates and other pattern types remain
 outside this subset. User types and type
 parameters called `str` keep their lexical identity. Mutable string views,
-unsized by-value access, the general equality operators, indexing/slicing, String/Deref
+unsized by-value access, the general equality operators, bracket indexing and slicing, String/Deref
 coercions and an external C string ABI are outside this implementation.
 A string literal in a pattern, including a string-only alternative, compares
 the UTF-8 bytes of a static or shared string slice. It tests length before any

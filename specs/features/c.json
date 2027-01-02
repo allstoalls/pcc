@@ -13,6 +13,16 @@
   },
   "chapters": [
     {
+      "id": "c.string.memccpy",
+      "title": "POSIX memccpy",
+      "url": "https://pubs.opengroup.org/onlinepubs/9799919799/functions/memccpy.html"
+    },
+    {
+      "id": "c.string.memmove",
+      "title": "C11 7.24.2.2 The memmove function",
+      "url": "https://port70.net/~nsz/c/c11/n1570.html#7.24.2.2"
+    },
+    {
       "id": "c.string.strstr",
       "title": "C11 7.24.5.7 The strstr function",
       "url": "https://port70.net/~nsz/c/c11/n1570.html#7.24.5.7"
@@ -149,6 +159,49 @@
     }
   ],
   "features": [
+    {
+      "id": "c.stdlib.shared-buffers",
+      "title": "Shared buffers, slices and containers",
+      "chapter_ids": [
+        "c.string.memmove",
+        "c.string.memccpy"
+      ],
+      "scope": "Overlap-safe memmove, byte fill and bounded memccpy with a converted byte delimiter and a pointer just past the copied match.",
+      "tests": [
+        "tests/multilanguage/test_shared_buffers.py::test_buffer_program[c]",
+        "tests/multilanguage/test_shared_buffers.py::test_buffer_reference[c]",
+        "tests/multilanguage/test_shared_buffers.py::test_freestanding_buffers[c]"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:aebf9f11540caa91124f6de372e9784eee31f45c1be0cf3ce74a73137c46bf15",
+        "sources": [
+          {
+            "path": "pcc/backend/c_library_names.py",
+            "sha256": "38414b1060abbec39123699d47d08503f0008bcdb6bf108c2b3c5c51eb0aa54d"
+          },
+          {
+            "path": "pcc/backend/darwin_c_library.py",
+            "sha256": "a8a13710e23bdde625a7cc5df6ae077b4ef109d968bdf45a2444a5b2b789e2d9"
+          },
+          {
+            "path": "pcc/backend/linux_c_library.py",
+            "sha256": "f650010b29667b9dc8b7943ee8f421b415a3b2037dd24398a5e0fd74a61920ef"
+          },
+          {
+            "path": "pcc/include/c/string.h",
+            "sha256": "5af48b7740f2d301b071040b7901ca765aa57fb2ef0fa05bdb522ed491d024b3"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_mem_str.py",
+            "sha256": "359c447e1de1add75543db6913885221013f5b3da5120dfc2e2ca485714ee953"
+          }
+        ]
+      },
+      "acceptance": []
+    },
     {
       "id": "c.stdlib.shared-text-words",
       "title": "Shared text and word operations",

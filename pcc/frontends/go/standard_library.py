@@ -11,7 +11,7 @@ from pcc.ir.compat import ir
 from .diagnostics import GoDiagnostic
 from .records import underlying
 from .syntax import ArraySyntax, Expr, Function, Program, SliceSyntax, Stmt, Token
-from .types import ArrayType, SliceType, is_string
+from .types import Results, SliceType, is_string
 
 BYTES = SliceType("uint8")
 
@@ -19,7 +19,7 @@ BYTES = SliceType("uint8")
 @dataclass(frozen=True)
 class Binding:
     parameters: tuple
-    result: str
+    result: object
     operation: str
     word: bool = False
 
@@ -67,6 +67,12 @@ def _search(dtype):
         functions[name] = Binding((dtype, "uint8"), "int", "pcc_byte_" + operation)
     if dtype == BYTES:
         functions["Equal"] = Binding((dtype, dtype), "bool", "pcc_byte_compare")
+    else:
+        for side in ("Prefix", "Suffix"):
+            symbol = "pcc_byte_" + side.lower()
+            functions["Trim" + side] = Binding((dtype, dtype), dtype, symbol)
+            functions["Cut" + side] = Binding((dtype, dtype), Results((dtype, "bool")), symbol)
+        functions["Cut"] = Binding((dtype, dtype), Results((dtype, dtype, "bool")), "pcc_byte_find")
     return functions
 
 
@@ -152,17 +158,6 @@ def byte_argument(checker, arg):
         arg.value = ArraySyntax(arg.token, None, arg.value.element)
         checker.expression(arg)
         value, kind = arg, "library_array_bytes"
-    elif arg.kind == "slice" and not any(arg.slice_bounds):
-        value = arg.args[0]
-        checker.expression(value)
-        dtype = underlying(value.type)
-        if isinstance(dtype, ArrayType) and dtype.element == "uint8" and value.addressable:
-            kind = "library_array_bytes"
-        else:
-            checker.expression(arg)
-            coerce(arg, BYTES)
-            borrow(arg)
-            return arg
     else:
         checker.expression(arg)
         coerce(arg, BYTES)
@@ -171,6 +166,35 @@ def byte_argument(checker, arg):
     span = Expr(kind, arg.token, args=[value], type=BYTES, borrowed_slice=True)
     checker.function.temporaries.append(span)
     return span
+
+
+def check_copy(checker, expr):
+    """copy into borrowed bytes from another byte window or a string."""
+    from .sema import coerce
+    from .variadics import borrow
+
+    if len(expr.args) != 2 or expr.spread is not None or checker.function is None:
+        raise GoDiagnostic(expr.token, "copy requires a destination and a source")
+    dst, src = expr.args
+    if dst.kind == "composite" and isinstance(dst.value, SliceSyntax):
+        dst = byte_argument(checker, dst)
+    else:
+        checker.expression(dst)
+        if underlying(dst.type) != BYTES:
+            raise GoDiagnostic(dst.token, "copy destination requires []byte")
+        borrow(dst)
+    if ((src.kind == "composite" and isinstance(src.value, SliceSyntax))
+            or (src.kind == "call" and src.callee is not None and isinstance(src.callee.value, SliceSyntax))):
+        src = byte_argument(checker, src)
+    else:
+        checker.expression(src)
+        if src.type == "untyped string":
+            coerce(src, "string")
+        if underlying(src.type) == BYTES:
+            borrow(src)
+        elif not is_string(src.type):
+            raise GoDiagnostic(src.token, "copy source requires []byte or string")
+    expr.args, expr.kind, expr.type = [dst, src], "buffer_copy", "int"
 
 
 def check_byte_call(checker, expr, function):
@@ -206,6 +230,37 @@ def byte_view(lower, expr):
     return store_descriptor(lower, expr, (data, size, size), ir)
 
 
+def _cut(builder, function, binding, args, match):
+    """Return string descriptors over the original bytes, never a new allocation."""
+    data, size, _, width = args
+    i32, i64 = ir.IntType(32), ir.IntType(64)
+    zero = ir.Constant(i64, 0)
+    slot = builder.alloca(function.function_type.return_type)
+
+    def store(value, *indices):
+        builder.store(value, builder.gep(slot, [ir.Constant(i32, i) for i in (0, *indices)]))
+
+    if binding.operation == "pcc_byte_find":
+        found = builder.icmp_signed(">=", match, zero)
+        after = builder.select(found, builder.add(match, width), size)
+        store(data, 0, 0)
+        store(builder.select(found, match, size), 0, 1)
+        store(builder.gep(data, [after]), 1, 0)
+        store(builder.sub(size, after), 1, 1)
+        store(found, 2)
+    else:
+        found = builder.icmp_signed("!=", match, zero)
+        removed = builder.select(found, width, zero)
+        if binding.operation == "pcc_byte_prefix":
+            data = builder.gep(data, [removed])
+        path = () if binding.result == "string" else (0,)
+        store(data, *path, 0)
+        store(builder.sub(size, removed), *path, 1)
+        if path:
+            store(found, 1)
+    return builder.load(slot)
+
+
 def _text_body(builder, function, binding):
     """Go counts the gaps around runes for an empty pattern, even for []byte."""
     module = function.module
@@ -229,6 +284,8 @@ def _text_body(builder, function, binding):
         builder.ret(builder.add(count, ir.Constant(i64, 1)))
         builder.position_at_end(search)
     value = stdlib_bindings.call(module, builder, op, args)
+    if binding.result == "string" or isinstance(binding.result, Results):
+        return _cut(builder, function, binding, args, value)
     if binding.result != "bool":
         return value
     if op in ("pcc_byte_find", "pcc_utf8_rune_len"):

@@ -79,7 +79,6 @@ from pcc.unsafe import (
     logical_shift_right_i64,
     malloc,
     memcpy,
-    memmove,
     null,
     ptr_add,
     ptr_eq,
@@ -98,6 +97,8 @@ from pcc.unsafe import (
     wrapping_mul_i64,
 )
 
+_move_bytes = extern("pcc_buffer_move", (c_ptr, c_int64, c_ptr, c_int64), c_int64)
+_copy_strided = extern("pcc_buffer_copy_strided", (c_ptr, c_int64, c_ptr, c_int64, c_int64, c_int64), c_void)
 pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_ptr)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
@@ -789,13 +790,7 @@ def _gather(view, dim: int, source, out):
         if stride == itemsize:
             memcpy(out, source, length * itemsize)
             return ptr_add(out, length * itemsize)
-        index: int = 0
-        while index < length:
-            if itemsize == 1:
-                store_i8(out, index, load_i8(source, index * stride))
-            else:
-                memcpy(ptr_add(out, index * itemsize), ptr_add(source, index * stride), itemsize)
-            index = index + 1
+        _copy_strided(out, itemsize, source, stride, length, itemsize)
         return ptr_add(out, length * itemsize)
     position: int = 0
     while position < length:
@@ -1494,13 +1489,6 @@ def _same_shape(left, right) -> int:
     return 1
 
 
-def _copy_strided(target, target_stride: int, source, source_stride: int, count: int, itemsize: int) -> None:
-    index: int = 0
-    while index < count:
-        memcpy(ptr_add(target, index * target_stride), ptr_add(source, index * source_stride), itemsize)
-        index = index + 1
-
-
 def _assign_slice(view, key, value) -> int:
     """view[slice] = buffer of the same format and shape (copy_single)."""
     source = stack_alloc(_REC_BYTES)
@@ -1533,7 +1521,7 @@ def _assign_slice(view, key, value) -> int:
     status: int = 0
     if target_stride == itemsize and source_stride == itemsize:
         if count > 0:
-            memmove(into, from_, count * itemsize)
+            _move_bytes(into, count * itemsize, from_, count * itemsize)
     elif count > 0:
         # The two may overlap in any pattern: copy through a private block.
         block = malloc(count * itemsize)

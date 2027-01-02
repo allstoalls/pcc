@@ -13,12 +13,67 @@
   },
   "chapters": [
     {
+      "id": "java.string.substring",
+      "title": "String.substring",
+      "url": "https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html#substring(int,int)"
+    },
+    {
       "id": "SLS-9",
       "title": "Top-Level Definitions",
       "url": "https://www.scala-lang.org/files/archive/spec/2.13/09-top-level-definitions.html"
     }
   ],
   "features": [
+    {
+      "id": "scala.stdlib.shared-buffers",
+      "title": "Shared buffers, slices and containers",
+      "chapter_ids": [
+        "SLS-9",
+        "java.string.substring"
+      ],
+      "scope": "Select the managed string model for substring operations, preserving UTF-16 offsets and the shared primitive array copy.",
+      "tests": [
+        "tests/multilanguage/test_shared_buffers.py::test_buffer_program[scala]",
+        "tests/multilanguage/test_shared_buffers.py::test_managed_buffers[scala]"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:03d2a39e1c09064d0ea1d2d57140a9143f933ad4575e9cda61cfbb4c71e50db1",
+        "sources": [
+          {
+            "path": "pcc/frontends/java/object_library.py",
+            "sha256": "265b366547bdbe744c779db6fd55a5ed3235ebcfbe1591b46d748f9b7a0df101"
+          },
+          {
+            "path": "pcc/frontends/java/object_library_lang.py",
+            "sha256": "42c264d70ebeef0d3c58a276da0e9b511e639d49213579fdebd138ee82ff1264"
+          },
+          {
+            "path": "pcc/frontends/java/source_object_runtime.py",
+            "sha256": "605948b791a8c63f1da4f97c82c97f9730e43699c53171969ff53b01386fde2d"
+          },
+          {
+            "path": "pcc/frontends/scala/model.py",
+            "sha256": "6b343a04f682f7fd46e5123e49c10a9c23c9e247cd1b542a21d0b41726214ac9"
+          },
+          {
+            "path": "pcc/ir/managed.py",
+            "sha256": "dd907cf5ca0968378e00b0f87a771ef5318205c9ca3b7e5184d66c53fab16a06"
+          },
+          {
+            "path": "pcc/ir/stdlib_bindings.py",
+            "sha256": "4b384d2c458ff1a4271aa3619d8c67e4624104063b4aa2d3caa9d7ce66b66bb7"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_mem_str.py",
+            "sha256": "359c447e1de1add75543db6913885221013f5b3da5120dfc2e2ca485714ee953"
+          }
+        ]
+      },
+      "acceptance": []
+    },
     {
       "id": "scala.stdlib.shared-text-words",
       "title": "Shared text and word operations",

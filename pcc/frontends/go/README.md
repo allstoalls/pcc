@@ -26,7 +26,7 @@ The command resolves supported members of `math`, `math/bits`, `hash/crc32`,
 from [typed declarations](standard_library.py) without reading `GOROOT`.
 Calls use the same [PCC Python providers](../../ir/stdlib_bindings.py) as
 other languages. Constants alone need no runtime. `ChecksumIEEE` borrows
-its input until return, including full byte array slices, byte literals
+its input until return, including two-index byte array slices, byte literals
 and immediate string conversions. General escaping slices still require
 managed storage. A program with a proved, exclusive `[]uintptr` producer and
 consumer can use these imports alongside PCC's managed slice backing. The
@@ -38,6 +38,13 @@ handles nil and empty inputs. Positions are byte offsets. An empty pattern
 in `Count` counts the boundaries around runes, with one rune for each invalid
 byte. The UTF-8 package checks validity, complete initial runes, rune widths
 and counts without making a temporary string.
+
+`strings.Cut`, `CutPrefix`, `CutSuffix`, `TrimPrefix` and `TrimSuffix`
+return descriptors over the original bytes. Two-index slices of addressable
+byte arrays borrow the original storage. `copy` accepts borrowed byte windows
+and string sources, handles overlap and returns the shorter length. `clear`
+zeros the selected bytes. Dynamic byte array indices use the checked slice
+access path, including the delayed bounds check of an assignment target.
 
 Explicit reference loaders can read the pinned source snapshot under
 `tests/go/upstream/go1.27.3`. They verify the manifest and original bytes

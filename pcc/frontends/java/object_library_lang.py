@@ -364,6 +364,12 @@ public final class String implements Serializable, Comparable<String>, CharSeque
         for (int i = 0; i < count; i++) { result.append(this); }
         return result.toString();
     }
+    public void getChars(int start, int end, char[] dst, int at) {
+        if (start < 0 || end > value.length || start > end) {
+            throw new StringIndexOutOfBoundsException("begin " + start + ", end " + end + ", length " + value.length);
+        }
+        System.arraycopy(value, start, dst, at, end - start);
+    }
     public char[] toCharArray() {
         char[] units = new char[value.length];
         System.arraycopy(value, 0, units, 0, units.length);
@@ -554,23 +560,19 @@ public final class StringBuilder implements Serializable, Comparable<StringBuild
         return this;
     }
     public StringBuilder deleteCharAt(int index) { check(index); return delete(index, index + 1); }
+    public void getChars(int start, int end, char[] dst, int at) {
+        range(start, end, size);
+        System.arraycopy(units, start, dst, at, end - start);
+    }
+    private static native void reverseUnits(char[] data, int count);
     public StringBuilder reverse() {
-        boolean surrogates = false;
-        for (int i = 0, j = size - 1; i <= j; i++, j--) {
-            char left = units[i];
-            char right = units[j];
-            units[i] = right;
-            units[j] = left;
-            surrogates = surrogates || left >= 0xd800 && left <= 0xdfff || right >= 0xd800 && right <= 0xdfff;
-        }
-        if (surrogates) {
-            for (int i = 0; i < size - 1; i++) {
-                char low = units[i];
-                char high = units[i + 1];
-                if (low >= 0xdc00 && low <= 0xdfff && high >= 0xd800 && high <= 0xdbff) {
-                    units[i++] = high;
-                    units[i] = low;
-                }
+        reverseUnits(units, size);
+        for (int i = 0; i < size - 1; i++) {
+            char low = units[i];
+            char high = units[i + 1];
+            if (low >= 0xdc00 && low <= 0xdfff && high >= 0xd800 && high <= 0xdbff) {
+                units[i++] = high;
+                units[i] = low;
             }
         }
         return this;

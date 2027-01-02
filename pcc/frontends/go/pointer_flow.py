@@ -389,6 +389,12 @@ class PointerFlow:
             return PointerFact(NONNULL, frozenset(StaticLifetime(symbol) for symbol in expr.catalog_pointees))
         if kind == 'address':
             return self.address(expr.args[0], state, check, saved)
+        if kind == 'buffer_copy':
+            for arg in expr.args:
+                fact = self.evaluate(arg, state, check, saved)
+                if check and arg.borrowed_slice and fact.nulls & NONNULL:
+                    self.require_live(fact, arg.token)
+            return UNPROVEN
         if kind == 'library_array_bytes':
             array = expr.args[0]
             if array.addressable:

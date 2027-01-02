@@ -169,9 +169,6 @@ def add_lists(code):
         "i", call("character_start", V("text"), p("subtract", V("end"), I(1))), let(
             "c", call("character_at", V("text"), V("i")), call("text_list", V("text"), V("i"), V("codes"), code.make(
                 ".", element, V("tail")))))))
-    code.define("text_length", ("text", "i", "n"), If(p("less", V("i"), p("length", V("text"))), call(
-        "text_length", V("text"), p("add", V("i"), call("width", call("character_at", V("text"), V("i")))),
-        p("add", V("n"), I(1))), V("n")))
     # The bytes of a list of characters or codes that the library has checked.
     code.define("list_text", ("list",), let("text", p("new_text", call("list_size", V("list"), I(0))), do(
         call("put_list", V("list"), V("text"), I(0)), V("text"))))

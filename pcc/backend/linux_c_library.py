@@ -35,7 +35,7 @@ _NAMES = """
     iswpunct iswspace iswupper iswxdigit isxdigit kill labs ldexp ldexpf link linkat listen llabs llrint llrintf
     llround llroundf localeconv localtime localtime_r log log10 log10f log1p log1pf log2 log2f logb
     logbf logf lrint lrintf lround lroundf lseek lstat madvise malloc malloc_usable_size mblen
-    mbrlen mbrtowc mbsinit mbsrtowcs mbstowcs mbtowc memalign memchr memcmp memcpy memmem memmove
+    mbrlen mbrtowc mbsinit mbsrtowcs mbstowcs mbtowc memalign memccpy memchr memcmp memcpy memmem memmove
     mempcpy memrchr memset mkdir mkdtemp mkstemp mktime mmap modf modff mprotect munmap nan nanf
     nanosleep nearbyint nearbyintf nextafter nextafterf ntohl ntohs open opendir pclose perror pipe
     poll popen posix_memalign pow powf pread printf pthread_atfork pthread_cond_broadcast pthread_cond_destroy

@@ -263,6 +263,10 @@ class ObjectRuntime(ManagedRuntime):
             b.ret(stdlib_bindings.word_call(self.module, b, operation, arguments[0],
                                              function.function_type.return_type,
                                              arguments[1] if len(arguments) == 2 else None))
+        elif method.owner == "java/lang/StringBuilder" and name == "reverseUnits":
+            stdlib_bindings.call(self.module, b, "pcc_buffer_reverse", [
+                self.payload(b, arguments[0]), b.sext(arguments[1], I64), word(2)])
+            b.ret_void()
         elif method.owner == "java/lang/String" and name in ("findUnits", "lastUnits"):
             # The checked String methods pass their private, immutable char
             # arrays. Both handles remain live throughout this leaf call.

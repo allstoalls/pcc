@@ -101,6 +101,8 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    [shared standard library bindings](multilanguage-roadmap.md#shared-standard-library-bindings)
    use PCC Python providers. [Byte and text operations](multilanguage-roadmap.md#byte-and-text-operations)
    exercise the same code through Python, its C API and other languages.
+   [Buffers, slices and containers](multilanguage-roadmap.md#buffers-slices-and-containers)
+   require separate checks for overlapping writes, live views and reference ownership.
    Qualify Go and Rust without upstream library sources
    separately from the original-source comparison programs.
 5. **P0, NumPy and the value model.** Both pcc0 and pcc1 must independently build and link unmodified

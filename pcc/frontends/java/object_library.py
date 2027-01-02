@@ -11,6 +11,7 @@ LIBRARY = {**LANG, **UTIL, **MATH}
 INTRINSICS = frozenset((
     *WORD_INTRINSICS,
     ("java/lang/String", "findUnits", "([C[CI)I"),
+    ("java/lang/StringBuilder", "reverseUnits", "([CI)V"),
     ("java/lang/String", "lastUnits", "([C[CI)I"),
     *(("java/lang/Math", name, desc) for name, desc in MATH_METHODS.items()),
     ("java/lang/Object", "hashCode", "()I"),
