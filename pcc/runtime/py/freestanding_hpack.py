@@ -12,8 +12,8 @@ own size in 4 bytes, so that one can walk from the newest to older ones.
 from pcc import i64
 from pcc.extern import c_abi_export, c_abi_typed_export, c_ptr
 from pcc.unsafe import (
-    cstr, define_global_i64_array, global_addr, load_i8, load_i32, load_i64, logical_shift_right_i64, memcpy, memmove,
-    memset, ptr_add, store_i8, store_i32, store_i64,
+    cstr, define_global_i64_array, global_addr, load_i8, load_i32, load_i64, memcpy, memmove, memset, ptr_add, store_i8,
+    store_i32, store_i64,
 )
 
 __pcc_freestanding__ = True
@@ -31,6 +31,7 @@ STATIC: i64 = 61
 LARGE: i64 = 1 << 30
 BAD: i64 = -1  # The input breaks the rules of the standard.
 SHORT: i64 = -2  # The output needs more room. The context is as before.
+LOST: i64 = -3  # A block has more fields than fit. The context is right for the next block.
 
 # RFC 7541, appendix A: where the name and the value of each entry stand in `_static_text`, as place and size of 16
 # bits each.
@@ -334,17 +335,9 @@ def _copy(c: c_ptr, index: i64, out: c_ptr, room: i64, whole: i64) -> i64:
     return name_size << 32 | value_size
 
 
-@c_abi_typed_export("pcc_hpack_decode", "i64", ("ptr", "ptr", "i64", "i64", "ptr", "i64"))
-def decode(context: c_ptr, block: c_ptr, size: i64, at: i64, out: c_ptr, room: i64) -> i64:
-    """Read the field of a header block that starts at `at`, and give where the next one starts, or BAD or SHORT.
-
-    `out` gets three numbers of 4 bytes, the lowest first, and then the name and the value: the size of the name, that
-    of the value, and 1 for a field that must never be put into a table, 2 if the block ends without a field, else 0.
-    """
-    room -= 12
-    if room < 0 or at < 0 or at > size:
-        return SHORT if room < 0 else BAD
-    texts = ptr_add(out, 12)
+@c_abi_export("pcc_hpack_field")
+def _field(context: c_ptr, block: c_ptr, size: i64, at: i64, out: c_ptr, texts: c_ptr, room: i64) -> i64:
+    """Read one field: three numbers to `out`, name and value to `texts`."""
     began: i64 = at
     sizes: i64 = 0
     first: i64 = 0
@@ -400,6 +393,54 @@ def decode(context: c_ptr, block: c_ptr, size: i64, at: i64, out: c_ptr, room: i
     store_i32(out, 4, sizes & 0xFFFFFFFF)
     store_i32(out, 8, 1 if first & 240 == 16 else 0)
     return sizes >> 32
+
+
+@c_abi_typed_export("pcc_hpack_decode", "i64", ("ptr", "ptr", "i64", "i64", "ptr", "i64"))
+def decode(context: c_ptr, block: c_ptr, size: i64, at: i64, out: c_ptr, room: i64) -> i64:
+    """Read the field of a header block that starts at `at`, and give where the next one starts, or BAD or SHORT.
+
+    `out` gets three numbers of 4 bytes, the lowest first, and then the name and the value: the size of the name, that
+    of the value, and 1 for a field that must never be put into a table, 2 if the block ends without a field, else 0.
+    """
+    if room < 12:
+        return SHORT
+    if at < 0 or at > size:
+        return BAD
+    return _field(context, block, size, at, out, ptr_add(out, 12), room - 12)
+
+
+@c_abi_typed_export("pcc_hpack_decode_block", "i64", ("ptr", "ptr", "i64", "ptr", "i64", "ptr", "i64"))
+def decode_block(context: c_ptr, block: c_ptr, size: i64, texts: c_ptr, room: i64, sizes: c_ptr, sizes_room: i64) -> i64:
+    """Read a whole header block: names and values one after the other, and for each field three numbers of 4 bytes as
+    `pcc_hpack_decode` gives them. Gives how many fields there are, or BAD, LOST, or SHORT for a single field that is
+    larger than `texts`. After BAD and SHORT the context cannot be used any more.
+    """
+    most: i64 = sizes_room // 12
+    at: i64 = 0
+    used: i64 = 0
+    count: i64 = 0
+    lost: i64 = 0
+    if most < 1:
+        return SHORT
+    while at < size:
+        if count == most:
+            lost = 1
+            count = 0
+            used = 0
+        head = ptr_add(sizes, count * 12)
+        after: i64 = _field(context, block, size, at, head, ptr_add(texts, used), room - used)
+        if after == SHORT and used > 0:
+            lost = 1
+            count = 0
+            used = 0
+            continue
+        if after < 0:
+            return after
+        at = after
+        if load_i32(head, 8) != 2:
+            used += load_i32(head, 0) + load_i32(head, 4)
+            count += 1
+    return LOST if lost != 0 else count
 
 
 # Writing ---------------------------------------------------------------
@@ -540,4 +581,35 @@ def encode(context: c_ptr, name: c_ptr, name_size: i64, value: c_ptr, value_size
     at = _write_text(out, at, value, value_size)
     if secret == 0 and kept != 0:
         _add(context, name, name_size, value, value_size)
+    return at
+
+
+@c_abi_typed_export("pcc_hpack_encode_block", "i64", ("ptr", "ptr", "i64", "ptr", "i64", "ptr", "i64"))
+def encode_block(context: c_ptr, texts: c_ptr, size: i64, sizes: c_ptr, sizes_size: i64, out: c_ptr, room: i64) -> i64:
+    """Write a whole header block. Names and values stand one after the other in `texts`, and `sizes` has three numbers
+    of 4 bytes for each field: both sizes, and 1 for a secret one. Gives the bytes, BAD for sizes that go beyond the
+    texts, or SHORT if there is no room for the texts and 40 bytes for each field. The context is as before then.
+    """
+    count: i64 = sizes_size // 12
+    used: i64 = 0
+    i: i64 = 0
+    while i < count:
+        name_size: i64 = load_i32(sizes, i * 12)
+        value_size: i64 = load_i32(sizes, i * 12 + 4)
+        if name_size < 0 or value_size < 0 or name_size + value_size > size - used:
+            return BAD
+        used += name_size + value_size
+        i += 1
+    if room < used + count * 40:
+        return SHORT
+    at: i64 = 0
+    used = 0
+    i = 0
+    while i < count:
+        name_size = load_i32(sizes, i * 12)
+        value_size = load_i32(sizes, i * 12 + 4)
+        at += encode(context, ptr_add(texts, used), name_size, ptr_add(texts, used + name_size), value_size,
+                     load_i32(sizes, i * 12 + 8), ptr_add(out, at), room - at)
+        used += name_size + value_size
+        i += 1
     return at

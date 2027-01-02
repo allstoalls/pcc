@@ -142,3 +142,30 @@ def test_bad_blocks(loaded):
     before = side.context.raw
     assert side.decode(bytes.fromhex(REQUESTS[0][0][6:]), 30) == -2 and side.context.raw == before
     assert side.call("encode", side.context, b"a", 1, b"b", 1, 0, side.out, 41) == -2
+
+
+def test_whole_blocks(loaded):
+    writer, single, reader = Side(loaded), Side(loaded), Side(loaded)
+    sizes = (ctypes.c_int32 * 300)()
+    for _ in range(3):
+        fields = [(b":path", b"/a"), (b"authorization", b"secret", "secret"), (b"x-empty", b"")]
+        fields += [(b"x-%d" % i, b"value %d" % i) for i in range(40)]
+        texts = b"".join(name + value for name, value, *_ in fields)
+        given = b"".join(size.to_bytes(4, "little") for name, value, *secret in fields
+                         for size in (len(name), len(value), len(secret)))
+        size = writer.call("encode_block", writer.context, texts, len(texts), given, len(given), writer.out, ROOM)
+        block = writer.out.raw[:size]
+        assert block == single.encode(fields)
+        before = writer.context.raw
+        few = len(texts) + 40 * len(fields) - 1
+        assert writer.call("encode_block", writer.context, texts, len(texts), given, len(given), writer.out, few) == -2
+        assert writer.call("encode_block", writer.context, texts, 9, given, len(given), writer.out, ROOM) == -1
+        assert writer.context.raw == before
+        found = reader.call("decode_block", reader.context, block, size, reader.out, ROOM, sizes, 1200)
+        assert found == len(fields) and bytes(sizes)[:len(given)] == given and reader.out.raw[:len(texts)] == texts
+        assert reader.numbers() == writer.numbers()
+    for room, most in ((ROOM, 36), (60, 1200)):  # Too many for the place, but the next block can be read.
+        assert reader.call("decode_block", reader.context, block, size, reader.out, room, sizes, most) == -3
+        assert reader.numbers() == writer.numbers()
+    assert reader.call("decode_block", reader.context, block, size, reader.out, 4, sizes, 1200) == -2
+    assert reader.call("decode_block", reader.context, b"\x80", 1, reader.out, ROOM, sizes, 1200) == -1

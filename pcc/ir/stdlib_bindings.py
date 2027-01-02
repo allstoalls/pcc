@@ -90,6 +90,9 @@ def _providers():
     add(hpack, "pcc_hpack_resize", context + ("i64",), "i64")
     add(hpack, "pcc_hpack_decode", context + span + ("i64",) + writable, "i64", "-1 for bad input, -2 for little room")
     add(hpack, "pcc_hpack_encode", context + span + span + ("i64",) + writable, "i64", "-2 for little room")
+    add(hpack, "pcc_hpack_decode_block", context + span + writable + writable, "i64",
+        "-1 for bad input, -2 for a field without room, -3 for more fields than fit")
+    add(hpack, "pcc_hpack_encode_block", context + span + span + writable, "i64", "-1 for bad sizes, -2 for little room")
     add(hpack, "pcc_hpack_huffman_size", span, "i64")
     add(hpack, "pcc_hpack_huffman_encode", span + writable, "i64", "-2 for little room")
     add(hpack, "pcc_hpack_huffman_decode", span + writable, "i64", "-1 for bad input, -2 for little room")
