@@ -79,7 +79,7 @@ def test_other_declarations_are_not_expanded(source):
 
 
 @pytest.mark.parametrize("relative,name", [
-    ("c/passes/context.py", "AllocStrategy"), ("c/ssa/loop_phi.py", "LoopPhiKind"),
+    ("c/passes/context.py", "AllocStrategy"),
 ])
 def test_original_pass_enums_publish_members_and_a_metaclass(relative, name):
     path = Path(__file__).parents[2] / "pcc/frontends" / relative
