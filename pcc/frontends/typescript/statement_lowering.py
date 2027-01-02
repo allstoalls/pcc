@@ -347,7 +347,7 @@ class StatementLowering(CallLowering):
     def lower_yield(self, node):
         value = NOTHING if node.value is None else self.plain(self.expression(node.value))
         if node.delegate:
-            return self.delegate(value.term, self.describe(node.value))
+            return self.delegate(value.term, self.describe(node.value), node.waits)
         sent = self.let(Suspend(self.let(Make(TUPLE, (value.term,))).term if node.waits else value.term))
         self.follow(sent.term, THROWN, self.branch(lambda: self.throw(Field(sent.term, 0))))
         self.follow(sent.term, RETURNED, self.branch(lambda: self.give_back(
@@ -366,13 +366,19 @@ class StatementLowering(CallLowering):
         self.follow(sent.term, THROWN, self.branch(lambda: self.throw(Field(sent.term, 0))))
         return sent
 
-    def delegate(self, source, name):
+    def delegate(self, source, name, waits):
         """`yield*` as a loop that passes on what the other iterator gives and what the caller sends."""
-        source = self.let(self.runtime("delegate", source, text_of(name))).term
+        source = self.let(self.runtime("async_delegate" if waits else "delegate", source, text_of(name))).term
         loop, sent, found = self.fresh("loop"), self.fresh("sent"), self.fresh("found")
         again = Call(Var(loop), (Suspend(Field(Var(found), 0)),))
-        body = Let(found, self.runtime("delegated", source, Var(sent)),
-                   Switch(Var(found), ((("tag", TUPLE), again),), Var(found)))
+        step = self.runtime("delegated", source, Var(sent))
+        if waits:
+            # The TUPLE is what marks the value of a `yield`.
+            again = Call(Var(loop), (Suspend(Var(found)),))
+            asked, reply = self.fresh("asked"), self.fresh("reply")
+            step = Let(asked, self.runtime("async_delegated", source, Var(sent)),
+                       Let(reply, Suspend(Var(asked)), self.runtime("async_reply", source, Var(reply))))
+        body = Let(found, step, Switch(Var(found), ((("tag", TUPLE), again),), Var(found)))
         result = self.let(LetRec(((loop, Lambda((sent,), body, "loop")),), Call(Var(loop), (UNDEFINED,)))).term
         self.follow(result, RETURNED, self.branch(lambda: self.give_back(Value(Field(result, 0)))))
         return self.let(Field(result, 0))

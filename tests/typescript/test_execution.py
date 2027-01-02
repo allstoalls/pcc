@@ -373,7 +373,6 @@ console.log(Object.getOwnPropertyNames(B.prototype), Object.keys(B.prototype))
 
 @pytest.mark.parametrize("source, slug, column", [
     ("await 1; export {}", "async", 1),
-    ("async function* f() { yield* [1] }", "async", 23),
     ("for await (const x of [1]) ; export {}", "async", 1),
     (r"/[a--b]/v.test('a')", "regular-expression", 1),
     ("@dec class A {}", "decorator", 1),

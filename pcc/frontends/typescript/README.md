@@ -152,7 +152,7 @@ the last reference goes. Objects that refer to each other in a cycle are left to
 
 | Code | Construct |
 | --- | --- |
-| `async` | `yield*` in an async generator, `await` and `for await` outside a function |
+| `async` | `await` and `for await` outside a function |
 | `regular-expression` | The flag `v`. When the program runs, also `\p{...}` |
 | `bigint`, `tagged-template` | The literals |
 | `decorator`, `accessor`, `using`, `namespace` | Decorators, `accessor` fields, `using`, namespaces with values |

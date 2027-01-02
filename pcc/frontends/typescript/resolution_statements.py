@@ -411,7 +411,8 @@ class Resolver(FunctionResolver):
         if not self.function.waits:
             return tree.Yield(node.position, value, node.value == "*")
         if node.value == "*":
-            raise unsupported(node.position, "async", "'yield*' in an async generator")
+            self.suspends = True
+            return tree.Yield(node.position, value, True, True)
         return tree.Yield(node.position, tree.Await(node.position, value or tree.Constant(node.position, tree.UNDEFINED)),
                           waits=True)
 

@@ -121,6 +121,37 @@ function async_open(source, name) {
   return construct2($error("AsyncSteps"), iterator, get(iterator, $key("next")))
 }
 
+function async_delegate(source, name) {
+  // The iterator of a `yield*` in an async generator.
+  const method = get(source, $symbol(1))
+  if (!is_nothing(method)) {
+    const iterator = call0(method, source)
+    if (!is_object(iterator)) type_error("Result of the Symbol.asyncIterator method is not an object")
+    return construct2($error("AsyncDelegate"), iterator, false)
+  }
+  if (!is_iterable(source)) type_error("undefined is not a function")
+  return construct2($error("AsyncDelegate"), source, true)
+}
+
+function async_delegated(source, sent) {
+  // What the generator has to wait for.
+  const value = $is(sent, THROWN) || $is(sent, RETURNED) ? sent[0] : sent
+  return call2(get(source, $key("ask")), source, $is(sent, THROWN) ? 2 : $is(sent, RETURNED) ? 1 : 0, value)
+}
+
+function async_reply(source, reply) {
+  // TUPLE with a value to pass on, CELL with the value of the whole expression, or RETURNED.
+  if ($is(reply, THROWN)) throw_value(reply[0])
+  const mode = get(source, $key("mode"))
+  if (mode === 3) return $make(RETURNED, reply)
+  if (mode !== 5) check_result(reply)
+  if (mode > 3) type_error("The iterator does not provide a 'throw' method.")
+  const done = truthy(get(reply, $key("done")))
+  const value = get(reply, $key("value"))
+  if (!done) return $make(TUPLE, value)
+  return mode === 1 ? $make(RETURNED, value) : $make(CELL, value)
+}
+
 function is_iterable(source) {
   if ($is(source, OBJECT)) return !is_nothing(get(source, $symbol(0)))
   return $is(source, ARRAY) || $is(source, ITERATOR) || $is(source, MAP) || $is_text(source)
@@ -161,6 +192,40 @@ class AsyncSteps {
     } catch (error) {
       if (!failed) throw error
     }
+  }
+}
+''', "AsyncDelegate": r'''
+class AsyncDelegate {
+  // The mode is the kind of the last request, 3 for a `return` that the source does not have, and 4 or 5 for a
+  // `throw` that it does not have: 4 if the source is closed instead.
+  constructor(source, sync) {
+    this.source = sync ? source[Symbol.iterator]() : source
+    this.step = this.source.next
+    this.sync = sync
+    this.mode = 0
+  }
+  ask(kind, value) {
+    const source = this.source
+    let result
+    this.mode = kind
+    if (kind === 0) result = this.step.call(source, value)
+    else {
+      const method = kind === 1 ? source.return : source.throw
+      if (method === undefined || method === null) {
+        if (this.sync) return kind === 1 ? { value, done: true } : Promise.reject(value)
+        this.mode = kind === 1 ? 3 : 5
+        if (kind === 1) return value
+        const end = source.return
+        if (end === undefined || end === null) return undefined
+        this.mode = 4
+        return end.call(source)
+      }
+      result = method.call(source, value)
+    }
+    if (!this.sync) return result
+    $check_result(result)
+    const done = result.done
+    return Promise.resolve(result.value).then((value) => ({ value, done }))
   }
 }
 ''', "SyncSteps": r'''

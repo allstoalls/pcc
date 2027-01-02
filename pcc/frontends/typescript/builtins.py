@@ -167,11 +167,11 @@ toLocaleLowerCase toLocaleUpperCase toLowerCase toUpperCase isWellFormed toWellF
     "set": OBJECT_NAMES + """has add delete clear entries forEach size values keys union intersection difference
 symmetricDifference isSubsetOf isSupersetOf isDisjointFrom""".split(),
     "iterator": OBJECT_NAMES + """next map filter take drop flatMap reduce toArray forEach some every
-find return""".split(),
+find""".split(),
 }
 STANDARD_MEMBERS["promise"] = OBJECT_NAMES + ["then", "catch", "finally"]
 STANDARD_MEMBERS["symbol"] = OBJECT_NAMES + ["description"]
-STANDARD_MEMBERS["generator"] = STANDARD_MEMBERS["iterator"] + ["throw"]
+STANDARD_MEMBERS["generator"] = STANDARD_MEMBERS["iterator"] + ["return", "throw"]
 
 # Methods that no object of the runtime has. A program that uses one must define it itself.
 IN_TYPED_ARRAYS = frozenset(("copyWithin", "toReversed", "toSorted", "with"))

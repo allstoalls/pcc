@@ -1,0 +1,68 @@
+0 1 2 a 3 4 5 6 l 7 8 9 10 m 11 12 13 14 15 16 end 17 ! 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39
+a y
+b z
+inner ends
+r result
+outer ends
+{ value: 1, done: false } { value: 2, done: false } { value: 'more', done: false } { value: undefined, done: true } { value: undefined, done: true }
+caught Error: in
+inner ends
+r r
+outer ends
+{ value: 'after', done: false } { value: 'more', done: false } { value: undefined, done: true }
+inner ends
+outer ends
+{ value: 'back', done: true } { value: undefined, done: true }
+plain y
+r sync
+outer ends
+{ value: 1, done: false } { value: 'p', done: false } { value: 'more', done: false } { value: undefined, done: true }
+sync caught Error: s
+r 3
+outer ends
+{ value: 'more', done: false } { value: undefined, done: true }
+outer ends
+{ value: 7, done: true }
+1
+2
+r undefined
+more
+outer ends
+h
+é
+r undefined
+more
+outer ends
+3
+r undefined
+more
+outer ends
+[ 1, 2 ]
+r undefined
+more
+outer ends
+outer ends
+{ value: 'list', done: true }
+outer ends
+Error: none
+outer ends
+{ value: 'v', done: true }
+outer ends
+TypeError: The iterator does not provide a 'throw' method.
+closed
+outer ends
+TypeError: The iterator does not provide a 'throw' method.
+{ value: 'other', done: false } { value: 1, done: false }
+outer ends
+TypeError: undefined is not a function
+outer ends
+TypeError: undefined is not a function
+outer ends
+TypeError: Cannot read properties of undefined (reading 'Symbol(Symbol.asyncIterator)')
+outer ends
+TypeError: Result of the Symbol.asyncIterator method is not an object
+outer ends
+TypeError: Iterator result 3 is not an object
+outer ends
+Error: next
+done
