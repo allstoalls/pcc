@@ -59,6 +59,17 @@ PROGRAMS = {
         '    return c;}\n'
         'int main(void){printf("%d\\n",f(3));return 0;}',
         '6\n'),
+    "unroll-statement-expr": (
+        'int f(void){int p=0,i=100;for(int i=0;i<2;i++){p+=({i;});}return p;}\n'
+        'int g(void){int p=0;for(int i=0;i<7;i++){p+=({int k=i;k*k;});}return p;}\n'
+        'int main(void){printf("%d %d\\n",f(),g());return 0;}',
+        '1 91\n'),
+    "unroll-literal-and-generic": (
+        'struct s{int i;};\n'
+        'int f(void){int p=0,i=9;for(int i=0;i<3;i++){p+=((struct s){.i=i+1}).i;}return p;}\n'
+        'int g(void){int p=0,i=9;for(int i=0;i<3;i++){p+=_Generic(i,int:i,default:50);}return p;}\n'
+        'int main(void){printf("%d %d\\n",f(),g());return 0;}',
+        '6 3\n'),
     "licm-zero": (
         'int f(int n){int x=1,y=5;for(int i=0;i<n;i++){x=y;}return x;}\n'
         'int main(void){printf("%d %d\\n",f(0),f(2));return 0;}',

@@ -260,6 +260,8 @@ class _LoopFullUnrollTransformer(_LoopCompoundTransformer):
             replacer = _IVConstantReplacer(var_name, value, type_names)
             for body_item in body_items:
                 emitted.append(replacer.visit(copy.deepcopy(body_item)))
+        if any(var_name in collect_ids(copied) for copied in emitted):
+            return None  # The substitution does not reach into a statement expression, for one.
 
         self._mark("full_unroll", item, f"trip_count={trip_count}")
         return emitted
