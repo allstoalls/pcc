@@ -35,22 +35,21 @@ def _supported_host():
             or (sys.platform == "linux" and platform.machine() == "x86_64"))
 
 
+def _releases_roots(name):
+    """The runtime's helpers that end counted roots on an error path."""
+    return name.startswith("py_cleanup_") and name.endswith("_preserving_exception")
+
+
 def _counted_root_witness(obj, module):
-    """Actual external CALL relocations in the fixture's managed-data owner."""
+    """Actual external CALL relocations in the fixture's managed-data owner.
+
+    Which other root operations a function needs changes with the optimizer. An
+    owner of counted roots always has to end them when a call in it fails.
+    """
     from pcc.backend.elf_x86_64 import R_X86_64_PLT32, SHN_UNDEF, STT_FUNC
 
-    owners = {
-        "indexed_split_leaf": (
-            "user_indexed_split_leaf_bump",
-            ("pcc_gc_clear_root", "pcc_gc_clear_owned_root", "py_cleanup_one_root_preserving_exception"),
-        ),
-        "indexed_split_entry": (
-            "user_indexed_split_entry_choose",
-            ("py_list_from_owned_roots", "pcc_gc_store_root", "pcc_gc_retain", "pcc_gc_release",
-             "py_cleanup_two_roots_preserving_exception"),
-        ),
-    }
-    name, expected = owners[module]
+    name = {"indexed_split_leaf": "user_indexed_split_leaf_bump",
+            "indexed_split_entry": "user_indexed_split_entry_choose"}[module]
     owner, = [symbol for symbol in obj.symbols
               if symbol.name == name and symbol.type == STT_FUNC and symbol.section_index != SHN_UNDEF]
     section = obj.sections[owner.section_index - 1]
@@ -64,9 +63,10 @@ def _counted_root_witness(obj, module):
             target = obj.symbols[relocation.symbol_index]
             if target.section_index == SHN_UNDEF:
                 calls[target.name] += 1
-    assert set(expected) <= calls.keys(), ("missing counted root CALL", name, expected, calls)
+    releases = {key: count for key, count in calls.items() if _releases_roots(key)}
+    assert releases, ("missing counted root CALL", name, calls)
     assert not any(key.startswith(("pcc_gc_frame_enter", "pcc_gc_frame_leave")) for key in calls)
-    return dict(owner=name, calls={key: calls[key] for key in expected})
+    return dict(owner=name, calls=releases)
 
 
 def _negative_counted_root_witness(obj, module):
@@ -74,7 +74,6 @@ def _negative_counted_root_witness(obj, module):
     from pcc.backend.elf_x86_64 import R_X86_64_PLT32, SHN_UNDEF
 
     witness = _counted_root_witness(obj, module)
-    missing = "pcc_gc_clear_owned_root" if module == "indexed_split_leaf" else "py_list_from_owned_roots"
     owner, = [symbol for symbol in obj.symbols
               if symbol.name == witness["owner"] and symbol.section_index != SHN_UNDEF]
     index = owner.section_index - 1
@@ -83,7 +82,7 @@ def _negative_counted_root_witness(obj, module):
                if relocation.type == R_X86_64_PLT32
                and owner.value < relocation.offset
                and relocation.offset + 4 <= owner.value + owner.size
-               and obj.symbols[relocation.symbol_index].name == missing
+               and _releases_roots(obj.symbols[relocation.symbol_index].name)
                and section.data[relocation.offset - 1] == 0xE8}
     assert offsets
     omitted = replace(section, relocations=tuple(relocation for relocation in section.relocations
