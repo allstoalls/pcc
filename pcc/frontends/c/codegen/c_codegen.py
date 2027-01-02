@@ -2867,6 +2867,12 @@ class CCodeGenerator(
                 and isinstance(node.expr.expr, c_ast.FuncCall) and isinstance(node.expr.expr.name, c_ast.ID)
                 and node.expr.expr.name.name == "__builtin_va_arg")
 
+    def _is_bound_to_value(self, name):
+        """Whether a name has no storage: an enumerator, or a local that is set once and never addressed."""
+        stored = self.env.get(name)
+        binding = stored[1] if isinstance(stored, tuple) and len(stored) == 2 else None
+        return isinstance(binding, ir.Value) and not isinstance(binding.type, ir.PointerType)
+
     def _is_stored_lvalue_shape(self, node):
         """Select the address path without evaluating or probing a value path.
 
@@ -2876,7 +2882,9 @@ class CCodeGenerator(
         operands = self._slot_value_operands(node)
         if operands is not None:
             return self._is_stored_lvalue_shape(operands[1])
-        if isinstance(node, (c_ast.ID, c_ast.ArrayRef, c_ast.CompoundLiteral)):
+        if isinstance(node, c_ast.ID):
+            return not self._is_bound_to_value(node.name)
+        if isinstance(node, (c_ast.ArrayRef, c_ast.CompoundLiteral)):
             return True
         if isinstance(node, c_ast.Constant):
             return node.type in ('string', 'wstring')

@@ -19,6 +19,7 @@ from pcc.frontends.c.parse import make_c_parser
 from pcc.frontends.c.passes.context import PassContext
 from tests.c.c_statement_address_extensions import OUTER_ADDRESS_EXTENSIONS
 from tests.c.test_c_aggregate_identity import compile_unit
+from tests.owned_c_execution import compile_and_run_owned_c
 
 TARGET = 'x86_64-unknown-linux-gnu'
 
@@ -345,6 +346,17 @@ def _check_gnu_outer_address_rejection(built, original, line, column, reference)
         if context is not None and int(context.group(1)) == line and context.group(2) == source_line:
             continue
         assert re.fullmatch(r'\s*\|[ ~^]*\^[ ~^]*', row), text
+
+
+def test_statement_expression_in_a_conditional_may_end_in_a_name_without_storage():
+    run = compile_and_run_owned_c("""
+#include <stdio.h>
+enum { E = 7 };
+int set_once(int a, int b) { const int v = a * 2; return b ? ({ int w = a + 1; w; }) : ({ v; }); }
+int constant(int b) { return b ? ({ E; }) : ({ 3; E; }) + 1; }
+int main(void) { printf("%d %d %d %d\\n", set_once(4, 0), set_once(4, 1), constant(1), constant(0)); return 0; }
+""")
+    assert (run.returncode, run.stdout) == (0, "8 5 7 8\n"), run.stderr
 
 
 @pytest.mark.parametrize('kind', ('wrong-column', 'wrong-file', 'wrong-error', 'extra-error',
