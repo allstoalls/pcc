@@ -135,6 +135,7 @@ function need_callable_class(f) {
   // The classes of errors and RegExp are also functions.
   if (f[3] !== undefined) {
     if (f[3][4] & 512) return undefined
+    if (f[3][4] & 32768) type_error(join4("Constructor ", function_name(f[2] / 256), " requires 'new'", ""))
     if (f[3][4] & 2048) unsupported("builtin: Date without 'new'")
   }
   type_error(join4("Class constructor ", function_name(f[2] / 256), " cannot be invoked without 'new'", ""))
@@ -166,9 +167,9 @@ function class_call_packed(f, values) {
 }
 
 function mark_class(f, kind) {
-  // A class of the standard library: 1 for Error, 2 for Date. All errors inherit the mark of the prototype of Error.
+  // A class of the standard library: 1 for Error, 2 for Date, 3 for typed arrays, 4 for others that need `new`. All errors inherit the mark of the prototype of Error.
   const statics = properties_of(f)
-  statics[4] = statics[4] | (kind === 2 ? 2048 : 512)
+  statics[4] = statics[4] | (kind === 2 ? 2048 : kind === 3 ? 36864 : kind === 4 ? 32768 : 512)
   if (kind === 1) f[4][4] = f[4][4] | 1024
   return undefined
 }

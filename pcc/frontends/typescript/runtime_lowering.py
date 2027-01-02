@@ -29,7 +29,7 @@ LAYOUT = {name: Int(getattr(blocks, name)) for name in (
     "PRIVATE", "SAFE", "SUSPENDED", "FINISHED", "THROWN", "RETURNED", "TUPLE", "PROMISE",
     "NAMED")}
 LAYOUT.update({name: getattr(blocks, name) for name in ("UNREADY", "OBJECT_PROTOTYPE", "MISSING", "HOLE", "NAME", "OTHERS",
-                                                         "BUILD", "TEST")})
+                                                         "BUILD", "TEST", "DATA")})
 LAYOUT.update(TEXT=Int(-2), FLOAT=Int(-3), NAN=Float(float("nan")), INFINITY=Float(float("inf")),
               MINUS_INFINITY=Float(float("-inf")), MINUS_ZERO=Float(-0.0))
 

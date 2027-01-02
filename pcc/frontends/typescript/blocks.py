@@ -17,6 +17,7 @@ UNDEFINED, NULL, FALSE, TRUE = Special(0), Special(1), Special(2, 0), Special(2,
 UNREADY, OBJECT_PROTOTYPE, MISSING, HOLE = (Special(3, index) for index in range(4))
 KEY, SYMBOL, PRIVATE = 4, 5, 6  # Kinds of the constants that stand for names of properties.
 NAME = Special(PRIVATE, 0)  # In a prototype, the name of its class.
+DATA = Special(PRIVATE, (1 << 40) + 3)  # In a typed array, an ArrayBuffer or a DataView, its bytes.
 # In an object of the standard library: the names that exist in JavaScript but not here, what `new` does, and what
 # `instanceof` asks.
 OTHERS, BUILD, TEST = (Special(PRIVATE, (1 << 40) + index) for index in range(3))

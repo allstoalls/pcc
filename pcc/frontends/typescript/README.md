@@ -113,6 +113,9 @@ A program does what the same text does as a module in Node.js 22, and `console.l
   called and constructed, and `constructor`, `prototype` and `Object.getPrototypeOf` lead to them. `Error` and `RegExp`
   work without `new`, also with `call`. A member that Node has and pcc lacks is refused when the program uses it, and
   so are a change of a member, a new member of a prototype, and a list of their names.
+- **Typed arrays**: `ArrayBuffer`, `DataView` and the arrays of 8, 16 and 32-bit integers and of both kinds of
+  floating-point numbers, with their methods. Classes can extend them. The arrays of 64-bit integers, which hold
+  `bigint` values, and buffers that change their size are refused.
 - **Dates**: the class `Date` in the time zone of the system. `Date.parse` reads the format of the specification and
   the other texts that V8 reads. The name of a time zone other than UTC and the forms of a locale are refused. The
   clock, the time zone and the seed of `Math.random` come from the C library.

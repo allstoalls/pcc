@@ -120,7 +120,18 @@ function object_shown(c, value, level) {
   let name = "Function"
   let base = ""
   let open = "{"
-  if (list) {
+  let array = list ? value : undefined
+  const views = tag === OBJECT ? value[4] & 28672 : 0
+  if (views) {
+    name = constructor_name(value)
+    const view = value[1][1]
+    if (views === 4096) {
+      array = new_list()
+      for (let i = 0; i < view[2]; i++) append(array, view_get(view, i))
+      open = join4(name, "(", integer_text(view[2]), join4(")", shown_tag(value, name), " [", ""))
+      if (view[2] === 0 && places[1] === 0) return concat(open, "]")
+    } else open = join4(name, shown_tag(value, name), " {", "")
+  } else if (list) {
     name = "Array"
     open = "["
     if (value[1] === 0 && places[1] === 0) return "[]"
@@ -163,7 +174,16 @@ function object_shown(c, value, level) {
   append(c[2], value)
   c[1] = level + 1
   const parts = new_list()
-  if (list) show_elements(c, value, level + 1, parts)
+  if (array !== undefined) show_elements(c, array, level + 1, parts)
+  if (views === 8192) {
+    append(parts, concat("[Uint8Contents]: ", view_shown(value[1][1], 0, value[1][1].length)))
+    append(parts, concat("[byteLength]: ", integer_text(value[1][1].length)))
+  }
+  if (views === 16384) {
+    append(parts, concat("[byteLength]: ", integer_text(value[1][1][2])))
+    append(parts, concat("[byteOffset]: ", integer_text(value[1][1][1])))
+    append(parts, concat("[buffer]: ", value_shown(c, value[1][1][4], level + 1)))
+  }
   if (tag === MAP) show_entries(c, value, level + 1, parts)
   if (tag === PROMISE) append(parts, value[0] === 0 ? "<pending>"
     : value[0] === 1 ? shown(c, value[1], level + 1) : concat("<rejected> ", shown(c, value[1], level + 1)))
@@ -179,7 +199,7 @@ function object_shown(c, value, level) {
   c[2][1] = c[2][1] - 1
   c[2][0][c[2][1]] = HOLE
   if (base.length > 0) open = join4(base, " ", open, "")
-  return joined_parts(c, parts, base, open, list ? value : undefined, level + 1)
+  return joined_parts(c, parts, base, open, array, level + 1)
 }
 
 function error_shown(c, value, name, places) {

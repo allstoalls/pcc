@@ -163,6 +163,10 @@ function visit_own(value, kind) {
     unsupported("builtin: the names in an object of the standard library")
   const found = new_list()
   const tag = $tag_of(value)
+  if (tag === OBJECT) if (value[4] & 4096) {
+    const view = value[1][1]
+    for (let i = 0; i < view[2]; i++) append(found, visited(i, view_get(view, i), kind))
+  }
   if (tag === ARRAY) {
     for (let i = 0; i < value[1]; i++) if (has_element(value, i)) append(found, visited(i, value[0][i], kind))
     if (kind === 3) append(found, "length")

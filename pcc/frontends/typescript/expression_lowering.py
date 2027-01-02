@@ -68,7 +68,7 @@ class ExpressionLowering(VariableLowering):
             return self.let(self.runtime("get_member" if node.member else "get_global", self.key(node.name)))
         if node.name in builtins.VALUES:
             return number_of(builtins.VALUES[node.name])
-        if node.name in builtins.CLASSES:
+        if node.name in builtins.CLASSES or self.library and node.name == "TypedArray":
             return Value(Global(self.program.library_class(node.name)))
         if node.name in builtins.OBJECTS:
             return Value(Global(self.program.library_value(node.name)))
@@ -79,6 +79,8 @@ class ExpressionLowering(VariableLowering):
     def is_program_global(self, node):
         """Whether the value is a property of the global object that only the running program knows."""
         name = node.name
+        if self.library:
+            return False
         return name in self.program.globals or name not in builtins.KNOWN and name not in builtins.HOST
 
     def lower_this(self, node):

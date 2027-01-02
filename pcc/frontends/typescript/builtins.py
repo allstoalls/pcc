@@ -174,11 +174,14 @@ STANDARD_MEMBERS["symbol"] = OBJECT_NAMES + ["description"]
 STANDARD_MEMBERS["generator"] = STANDARD_MEMBERS["iterator"] + ["throw"]
 
 # Methods that no object of the runtime has. A program that uses one must define it itself.
+IN_TYPED_ARRAYS = frozenset(("copyWithin", "toReversed", "toSorted", "with"))
 MISSING_MEMBERS = frozenset(name for kind, names in STANDARD_MEMBERS.items() for name in names) - frozenset(
-    name for members in MEMBERS.values() for name in members) - {"constructor", "prototype", "size", "return", "description"}
+    name for members in MEMBERS.values() for name in members) - {"constructor", "prototype", "size", "return",
+                                                                 "description"} - IN_TYPED_ARRAYS
 
 CLASSES = ("Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "EvalError", "URIError", "AggregateError",
-           "RegExp", "Date")
+           "RegExp", "Date", "ArrayBuffer", "DataView", "Int8Array", "Uint8Array", "Uint8ClampedArray", "Int16Array",
+           "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array")
 CONSTRUCTORS = {"Array": "new_array_object", "Map": "new_map", "Set": "new_set", "Promise": "new_promise_object"}
 INSTANCES = {"Array": "is_array_object", "Map": "is_map", "Set": "is_set", "Object": "has_object_prototype",
              "Function": "is_function_object", "Promise": "is_promise"}

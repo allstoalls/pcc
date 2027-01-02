@@ -165,6 +165,7 @@ function join4(a, b, c, d) {
 }
 
 function object_get(object, key, self) {
+  if (object[4] & 4096) if ($is_integer(key)) return view_get(object[1][1], key)
   let holder = object
   while (1) {
     const slots = holder[1]
@@ -192,12 +193,14 @@ function property_get(property, self) {
 function get_length(value) {
   if ($is(value, ARRAY)) return value[1]
   if ($is_text(value)) return value.length / 2
+  if ($is(value, OBJECT)) if (value[4] & 4096) return value[1][1][2]
   return get(value, $key("length"))
 }
 
 function get_index(value, key) {
   if ($is_integer(key)) {
     if ($is(value, ARRAY)) if ($below(key, value[1])) return present(value[0][key])
+    if ($is(value, OBJECT)) if (value[4] & 4096) return view_get(value[1][1], key)
     if ($is_text(value)) if ($below(key, value.length / 2)) return slice_text(value, key, key + 1)
   }
   if (value === undefined || value === null)
@@ -362,6 +365,7 @@ function set(value, key, element) {
 }
 
 function object_set(object, key, value, self) {
+  if (object[4] & 4096) if ($is_integer(key)) return view_set(object[1][1], key, value)
   const slots = object[1]
   const at = find(slots, object[2] * 2, key)
   if (at >= 0) {
@@ -517,6 +521,7 @@ function set_index(value, key, element) {
     value[0][key] = element
     return undefined
   }
+  if ($is_integer(key)) if ($is(value, OBJECT)) if (value[4] & 4096) return view_set(value[1][1], key, element)
   if (value === undefined || value === null)
     type_error(join4("Cannot set properties of ", to_text(value), " (setting '", concat(to_text(key), "')")))
   return set(value, to_key(key), element)
@@ -718,7 +723,11 @@ function delete_own(object, key) {
 function own_property(value, key) {
   // The entry of an own property, or MISSING.
   const tag = $tag_of(value)
-  if (tag === OBJECT) return own_entry(value, key)
+  if (tag === OBJECT) {
+    if (value[4] & 4096) if ($is_integer(key))
+      return $below(key, value[1][1][2]) ? view_get(value[1][1], key) : MISSING
+    return own_entry(value, key)
+  }
   if (tag === ARRAY) {
     if ($is_integer(key)) return $below(key, value[1]) ? missing_hole(value[0][key]) : MISSING
     if (key === $key("length")) return value[1]

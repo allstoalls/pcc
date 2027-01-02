@@ -78,6 +78,8 @@ class ClassLowering(FrameLowering):
         value = self.let(Make(CLASS, (code, kind, info, UNDEFINED if statics is None else statics, prototype,
                                       parent.term)))
         self.do(self.runtime("link_constructor", value.term))
+        if node.parent is not None and not self.library:
+            self.do(self.runtime("link_view_class", value.term))
         return value
 
     def shared(self, value, binding, name):
