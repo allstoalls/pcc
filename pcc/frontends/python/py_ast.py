@@ -388,7 +388,9 @@ def augmented_scalar_changes_type(stmt: AugAssign) -> bool:
     if isinstance(incoming, BoolType):
         return not (stmt.op in ("&=", "|=", "^=") and isinstance(stmt.value.ty, BoolType))
     if isinstance(incoming, FloatType) and incoming.name == "float":
-        return isinstance(stmt.value.ty, ComplexType)
+        # A value of unknown type can be a complex number, or give any object
+        # in its own __radd__.
+        return not isinstance(stmt.value.ty, (IntType, FloatType, BoolType))
     return False
 
 
