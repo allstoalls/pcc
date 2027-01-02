@@ -30,7 +30,7 @@ import subprocess
 import sys
 import time
 
-from pcc.frontends.python.worker_process_template import GUARD_ENV, WORKER_ENV, WORKER_MODES, switched_off
+from pcc.frontends.python.worker_process_template import GUARD_ENV, WORKER_MODES, of_a_worker, switched_off
 
 _PACKAGE_PARENT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 _server = None
@@ -179,7 +179,7 @@ def _forks_workers(env):
 
 
 def _shared_env(env):
-    return {name: value for name, value in env.items() if name not in WORKER_ENV}
+    return {name: value for name, value in env.items() if not of_a_worker(name)}
 
 
 def start_server():

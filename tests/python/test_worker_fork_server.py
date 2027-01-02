@@ -452,7 +452,7 @@ kind.__getitem__ = note
 server._import_compiler()
 from pcc.ir.compat import ir
 import threading
-print(sorted(read & server.WORKER_ENV), threading.active_count(), len(ir.global_context.identified_types))
+print(sorted(filter(server.of_a_worker, read)), threading.active_count(), len(ir.global_context.identified_types))
 '''], capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
     assert done.stdout == "[] 1 0\n"

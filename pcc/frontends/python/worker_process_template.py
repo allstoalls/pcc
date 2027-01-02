@@ -28,14 +28,17 @@ WORKER_MODES = (
     "--pcc-self-backend-split-worker",
 )
 #: What differs between the workers of one compile, or is set by the command
-#: after its template or server has started. No module reads one of these while
-#: it is imported.
+#: after its template or server has started. No module reads one of these, or
+#: an answer about the program, while it is imported.
 WORKER_ENV = frozenset((
     "PCC_WORKER_RESOURCE_REPORT", "PCC_WORKER_RESOURCE_TOKEN",
     "PCC_WORKER_POOL_ADMISSION_STATE", "PCC_INDEXED_HANDOFF_SEAL_SHA256",
     "PCC_PY_FRONTEND_JOBS", "PCC_PACKAGE_SITE",
     "PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "PCC_DIRECT_INDEXED_KERNEL_EMIT",
 ))
+#: What the command finds out about the program, which a template has not read
+#: (program_annotations.py).
+PROGRAM_ENV = "PCC_PROGRAM_"
 GUARD_ENV = "PCC_WORKER_TREE_STATE_PATH"
 OFF_ENV = "PCC_HOST_FORK_WORKERS"
 
@@ -52,6 +55,11 @@ class _Template:
         self.programs = programs
         self.env = dict(os.environ)
         self.directory = os.getcwd()
+
+
+def of_a_worker(name) -> bool:
+    """Whether a copied process can take another value of this variable."""
+    return name in WORKER_ENV or name.startswith(PROGRAM_ENV)
 
 
 def switched_off(env) -> bool:
@@ -110,7 +118,7 @@ def worker_spec(argv, env):
         return argv, vector
     changes = [name + "=" + value for name, value in env.items() if template.env.get(name) != value]
     changes += [name for name in template.env if name not in env]
-    if any(change.partition("=")[0] not in WORKER_ENV for change in changes):
+    if any(not of_a_worker(change.partition("=")[0]) for change in changes):
         return argv, vector
     request = os.fsencode("\0".join([str(len(argv)), *argv, *changes]))
     return argv, vector, len(request).to_bytes(4, "little") + request, template.requests, template.answers
