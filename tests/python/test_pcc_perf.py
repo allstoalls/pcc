@@ -826,7 +826,8 @@ def test_compile_sampler_counts_processor_time_not_waiting(tmp_path, argv):
     self_time = dict(rows["self"])
     spinning = sum(count for frame, count in self_time.items() if frame.startswith("spinning "))
     waiting = sum(count for frame, count in self_time.items() if frame.startswith("waiting "))
-    assert spinning >= 0.7 * rows["samples"] and spinning > 100
+    # A kernel that ticks 250 times a second takes at most 100 samples of 0.4 s.
+    assert spinning >= 0.7 * rows["samples"] and spinning > 50
     assert waiting <= 0.02 * rows["samples"]
 
 
