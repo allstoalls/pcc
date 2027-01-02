@@ -47,10 +47,12 @@ LOCKS = {
     'blank_final': '769ecd06b22cc8312fe3b7a8218d864bac4b311ccebb93c4f6d97da61ef0c47d',
     # `halt` ends a program through PlatformOutput.exit: the same instructions as
     # before on every target but Windows, which had none. No unwinding passes it.
-    'runtime': '6b1c7edefe31eac86482e2b02e066d6e772ae73fd957fe429dd7bc3fe2748242',
-    'managed_ir': '89d547c5c477c024a831751c7eaf82cc1d0db8362c98d2c720bfb3812d0942d0',
+    # The bodies of the owned `native` methods are outside the digest:
+    # leaf_methods reads them instead.
+    'runtime': 'aad9aeca0943ed6d5bbedd6308f7b432e92656d21242e4bf14a0d2d8df50d602',
+    'managed_ir': '9ffd9fd8541e5808262ca871d1c138518750f9e1861c0417bfacfa144e717cb2',
     'managed_runtime': '899ef70ae9caeb1ecc787d72917624873a3746bc8055b72f05417b4b5f6c2c15',
-    'backend': '7f63202916e693ec39cd5b0cb3189223ad54bc49be9520919769314076a2d08f',
+    'backend': 'e88d3b9d9f9b1eb049a91a6caa11290417dc002aed8951f25728e1498e65ef07',
 }
 
 
@@ -62,7 +64,40 @@ def locked_digest(tree, owner='', excluded=frozenset()):
     return digest(cloned)
 
 
+# What the body of a native method may reach of the runtime that emits it. None
+# of these takes, moves or drops a handle but `clone`, which only hands a new
+# one to the caller as the result.
+LEAF_PARTS = frozenset((
+    'module', 'output', 'payload', 'element_count', 'descriptor_word', 'string', 'move', 'initialization_depth', 'clone',
+))
+LEAF_BINDINGS = frozenset(('call', 'word_call', 'unary_instruction'))
+
+
+def leaf_methods(runtime, managed, bindings):
+    """The native methods and the copy of scalar bytes own nothing: they read
+    the handles that the caller keeps and enter no code that can throw."""
+    body_of_natives = methods(runtime, 'ObjectRuntime')['intrinsic']
+    for emitter in (body_of_natives, methods(managed, 'ManagedRuntime')['move']):
+        for node in ast.walk(emitter):
+            if not isinstance(node, ast.Attribute) or not isinstance(node.value, ast.Name):
+                continue
+            if (node.value.id == 'self' and node.attr not in LEAF_PARTS
+                    or node.value.id == 'stdlib_bindings' and node.attr not in LEAF_BINDINGS):
+                raise ValueError('unreviewed Java catch source inventory: native method reaches ' + ast.unparse(node))
+    handles = [node for node in ast.walk(body_of_natives) if isinstance(node, ast.Attribute) and node.attr == 'clone']
+    given = [node for node in ast.walk(body_of_natives) if ast.unparse(node) == 'b.ret(self.clone(b, self.string(b, record)))']
+    if len(handles) != len([node for node in given if isinstance(node, ast.Call)]):
+        raise ValueError('unreviewed Java catch source inventory: a native method keeps a handle')
+    declare, = (node for node in bindings.body if isinstance(node, ast.FunctionDef) and node.name == 'declare')
+    if not any(isinstance(node, ast.If) and ast.unparse(node.test) == 'spec.blocks or spec.allocates'
+               and isinstance(node.body[0], ast.Raise) for node in declare.body):
+        raise ValueError('unreviewed Java catch source inventory: shared runtime calls may allocate')
+
+
 def lock_sources(lowering, frame):
+    runtime = ast.parse((ROOT/'frontends/java/source_object_runtime.py').read_text())
+    managed = ast.parse((ROOT/'ir/managed.py').read_text())
+    leaf_methods(runtime, managed, ast.parse((ROOT/'ir/stdlib_bindings.py').read_text()))
     trees = {
         'lowerer': locked_digest(lowering, 'ObjectLowerer', {'try_statement'}),
         'frame': locked_digest(frame, 'CatchFrame', CORE),
@@ -75,8 +110,8 @@ def lock_sources(lowering, frame):
         'object_types': digest(ast.parse((ROOT/'frontends/java/source_object_types.py').read_text())),
         'types': digest(ast.parse((ROOT/'frontends/java/source_types.py').read_text())),
         'blank_final': digest(ast.parse((ROOT/'frontends/java/source_blank_final.py').read_text())),
-        'runtime': digest(ast.parse((ROOT/'frontends/java/source_object_runtime.py').read_text())),
-        'managed_ir': digest(ast.parse((ROOT/'ir/managed.py').read_text())),
+        'runtime': locked_digest(runtime, 'ObjectRuntime', {'intrinsic'}),
+        'managed_ir': locked_digest(managed, 'ManagedRuntime', {'move'}),
         'managed_runtime': digest(ast.parse((ROOT/'runtime/py/py_shared_managed.py').read_text())),
         'backend': digest(ast.parse((ROOT/'backend/self_backend_unwind.py').read_text())),
     }

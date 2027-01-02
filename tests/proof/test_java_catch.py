@@ -113,3 +113,30 @@ def test_inherited_catch_flow_dependencies_are_locked(monkeypatch, file, key, ol
     monkeypatch.setattr(Path, 'read_text', read)
     with pytest.raises(ValueError, match='unreviewed Java catch source inventory: ' + key):
         extract.translate()
+
+
+@pytest.mark.parametrize('file,old,new,refused', [
+    # A native method that keeps, drops or makes a handle, or calls Java code.
+    ('frontends/java/source_object_runtime.py', 'b.ret(self.clone(b, self.string(b, record)))',
+     'self.clone(b, self.string(b, record))\n            b.ret(NULL)', 'keeps a handle'),
+    ('frontends/java/source_object_runtime.py', 'text, part, start = arguments\n',
+     'text, part, start = arguments\n            self.drop(b, text)\n', 'reaches self.drop'),
+    ('frontends/java/source_object_runtime.py', 'text, part, start = arguments\n',
+     'text, part, start = arguments\n            self.lowerer.language_call(function, [], b)\n', 'reaches self.lowerer'),
+    ('ir/managed.py', 'stdlib_bindings.call(self.module, builder, "pcc_buffer_move", [target, size, source, size])',
+     'self.drop(builder, target)', 'reaches self.drop'),
+    ('ir/stdlib_bindings.py', 'if spec.blocks or spec.allocates:', 'if spec.blocks:', 'may allocate'),
+    # Everything else of these two modules is still pinned.
+    ('ir/managed.py', 'def drop(self, builder, handle):\n', 'def drop(self, builder, handle):\n        return\n', 'managed_ir'),
+    ('frontends/java/source_object_runtime.py', 'def conforms(self, builder, handle, target):\n',
+     'def conforms(self, builder, handle, target):\n        handle = target\n', 'runtime'),
+])
+def test_native_methods_own_nothing(monkeypatch, file, old, new, refused):
+    target = extract.ROOT / file
+    genuine = Path.read_text
+    source = genuine(target)
+    assert source.count(old) == 1
+    monkeypatch.setattr(Path, 'read_text', lambda path, *args, **kwargs: source.replace(old, new)
+                        if path == target else genuine(path, *args, **kwargs))
+    with pytest.raises(ValueError, match='(unreviewed Java catch source inventory|premise changed): .*' + refused):
+        extract.translate()

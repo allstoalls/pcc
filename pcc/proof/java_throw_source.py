@@ -18,7 +18,7 @@ from pcc.proof.runtime import Bool, Data, Int, Nat, nonneg
 # ir/managed.py:drop 8c1026f76efd56bf83ce38e8dc14896a55a106f6550387de2852785a8711cf40
 # ir/managed.py:allocate 13d92a8db59e7548c6e3ee6a24f0f383812eadaa9804afafdd80a3233e5d6c83
 # ir/managed.py:owning_call 077987035b1a11cba94be8427e0d6d56dcf0e2900c1acc22720c554e22ae2482
-# frontends/java/object_library_lang.py 268993f8a5a4fa88de97736ff3cee36662e11a60ff452248721601189d2f15fd
+# frontends/java/object_library_lang.py:java/lang/PccRuntime aa89db49d2606a6e73a9102f34b548ecadd9a4610023dd6c96f876256f0d50e4
 # backend/self_backend_unwind.py:begin_site a99671a59b09bd0924ca220bc7cae6f41d85af81eaacf4f6797ff918b41b57c2
 # frontends/java/artifact.py:method_body_symbol 2c50075c71a35fe3f87c15206d482a11c24cf5206b1eec6f8b9b218960b1e234
 # frontends/java/source_object_runtime.py:bind_entries c6094036421b217b8bdc0c06e8431851d23b3380dbaabb22ce4a06cca0c1fce4

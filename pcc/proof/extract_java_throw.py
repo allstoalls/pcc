@@ -20,6 +20,7 @@ MANAGED_IR = ROOT / "ir/managed.py"
 MANAGED_RUNTIME = ROOT / "runtime/py/py_shared_managed.py"
 LIBRARY = ROOT / "frontends/java/object_library_lang.py"
 OUTPUT = Path(__file__).with_name("java_throw_source.py")
+TRAPS = "java/lang/PccRuntime"
 
 
 def body(node):
@@ -104,6 +105,16 @@ def digest(node):
     return hashlib.sha256(ast.dump(node, include_attributes=False).encode()).hexdigest()
 
 
+def traps(library):
+    """The Java class that throws for a null and reports what nobody caught.
+    No other class of the library is on the way of a throw without a handler."""
+    found = [ast.literal_eval(node.value) for node in library.body if isinstance(node, ast.Assign)
+             and ast.unparse(node.targets[0]) == f"SOURCES[{TRAPS!r}]"]
+    if len(found) != 1:
+        raise ValueError("Java terminal class changed")
+    return found[0]
+
+
 def source_premises():
     """Bind the current existing root contract and null/report library owners."""
     runtime = {x.name: x for x in ast.parse(MANAGED_RUNTIME.read_text()).body if isinstance(x, ast.FunctionDef)}
@@ -123,7 +134,7 @@ def source_premises():
                          ("allocate", "pcc_rt_managed_alloc")):
         if symbol not in ast.unparse(ir[name]):
             raise ValueError("managed Java lowering premise changed: " + name)
-    lib = LIBRARY.read_text()
+    lib = traps(ast.parse(LIBRARY.read_text()))
     if 'static void nullReference() { throw new NullPointerException(); }' not in lib:
         raise ValueError("Java null conversion changed")
     if 'static void uncaught(Throwable error)' not in lib or 'halt(1);' not in lib:
@@ -131,7 +142,7 @@ def source_premises():
     return [(MANAGED_RUNTIME.relative_to(ROOT).as_posix() + ':' + name, digest(runtime[name])) for name in
             ("_new_handle", "_clone_object", "pcc_rt_managed_alloc", "pcc_rt_managed_clone", "pcc_rt_managed_drop")] + [
         (MANAGED_IR.relative_to(ROOT).as_posix() + ':' + name, digest(ir[name])) for name in ("clone", "drop", "allocate", "owning_call")
-    ] + [(LIBRARY.relative_to(ROOT).as_posix(), hashlib.sha256(LIBRARY.read_bytes()).hexdigest())]
+    ] + [(LIBRARY.relative_to(ROOT).as_posix() + ':' + TRAPS, hashlib.sha256(lib.encode()).hexdigest())]
 
 
 def translate(path=LOWERING, unwind_path=UNWIND):

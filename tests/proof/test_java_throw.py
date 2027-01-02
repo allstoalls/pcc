@@ -61,6 +61,22 @@ def test_unknown_or_unowned_routes_are_refused(tmp_path, old, new):
         extract.translate(mutant)
 
 
+def test_only_the_reporting_class_of_the_library_counts(monkeypatch):
+    current = extract.translate()
+    genuine = Path.read_text
+    source = genuine(extract.LIBRARY)
+
+    def projected(old, new):
+        assert source.count(old) == 1
+        monkeypatch.setattr(Path, 'read_text', lambda path, *args, **kwargs: source.replace(old, new)
+                            if path == extract.LIBRARY else genuine(path, *args, **kwargs))
+        return extract.translate()
+
+    assert projected('public int indexOf(String text) { return indexOf(text, 0); }',
+                     'public int indexOf(String text) { return -1; }') == current
+    assert projected('if (error == null) { error = new NullPointerException(); }', '') != current
+
+
 def test_mismatched_neutral_pass_decoder_is_refused(tmp_path):
     text = extract.UNWIND.read_text()
     old = 'if (code[2] == 0x90) return 1;'
