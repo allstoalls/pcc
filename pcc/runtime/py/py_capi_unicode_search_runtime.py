@@ -43,16 +43,13 @@ py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
 py_str_len = extern("py_str_len", (c_ptr,), c_int64)
-py_str_count = extern("py_str_count", (c_ptr, c_ptr), c_int64)
-py_str_find = extern("py_str_find", (c_ptr, c_ptr), c_int64)
-py_str_rfind = extern("py_str_rfind", (c_ptr, c_ptr), c_int64)
-py_decref = extern("py_decref", (c_ptr,), c_void)
+pcc_str_count_bounds = extern("pcc_str_count_bounds", (c_ptr, c_ptr, c_int64, c_int64), c_int64)
+py_str_find_range = extern("py_str_find_range", (c_ptr, c_ptr, c_int64, c_int64), c_int64)
+py_str_rfind_range = extern("py_str_rfind_range", (c_ptr, c_ptr, c_int64, c_int64), c_int64)
 py_raise = extern("py_raise", (c_ptr,), c_void)
 # py_raise increfs; a caller that created the exception must release it.
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
-PyUnicode_Substring = extern("PyUnicode_Substring", (c_ptr, c_int64, c_int64), c_ptr)
-PyUnicode_GetLength = extern("PyUnicode_GetLength", (c_ptr,), c_int64)
 
 
 def _type_error(message) -> None:
@@ -150,22 +147,9 @@ def PyUnicode_Count(text, substr, start: int, end: int) -> int:
     if ptr_is_null(text) or ptr_is_null(substr):
         _type_error(cstr("expected str"))
         return -1
-    length = _ucs4_len(text)
-    if length < 0:
-        return -1
-    start = _clamp_index(start, length)
-    end = _clamp_index(end, length)
-    if end < start:
-        end = start
-    window = PyUnicode_Substring(text, start, end)
-    if ptr_is_null(window):
-        return -1
-    if py_str_byte_len(substr) == 0:
-        count = PyUnicode_GetLength(window) + 1
-    else:
-        count = py_str_count(window, substr)
-    py_decref(window)
-    return count
+    # Bounds belong to the original text. Making an empty substring would
+    # lose the difference between start == len(text) and start > len(text).
+    return pcc_str_count_bounds(text, substr, start, end)
 
 
 @c_abi_typed_export("PyUnicode_Find", "i64", ("ptr", "ptr", "i64", "i64", "i32"))
@@ -175,24 +159,9 @@ def PyUnicode_Find(text, substr, start: int, end: int, direction: int) -> int:
     if ptr_is_null(text) or ptr_is_null(substr):
         _type_error(cstr("expected str"))
         return -2
-    length = _ucs4_len(text)
-    if length < 0:
-        return -2
-    start = _clamp_index(start, length)
-    end = _clamp_index(end, length)
-    if end < start:
-        end = start
-    window = PyUnicode_Substring(text, start, end)
-    if ptr_is_null(window):
-        return -2
     if direction < 0:
-        found = py_str_rfind(window, substr)
-    else:
-        found = py_str_find(window, substr)
-    py_decref(window)
-    if found < 0:
-        return -1
-    return start + found
+        return py_str_rfind_range(text, substr, start, end)
+    return py_str_find_range(text, substr, start, end)
 
 
 @c_abi_typed_export("PyUnicode_FindChar", "i64", ("ptr", "i32", "i64", "i64", "i32"))
@@ -201,9 +170,8 @@ def PyUnicode_FindChar(text, ch: int, start: int, end: int, direction: int) -> i
     if ptr_is_null(text):
         _type_error(cstr("expected str"))
         return -2
-    if ch > 0x10FFFF:
-        _value_error(cstr("unicode character out of range"))
-        return -2
+    if ch < 0 or ch > 0x10FFFF:
+        return -1
     length = _ucs4_len(text)
     if length < 0:
         return -2

@@ -140,6 +140,59 @@
   ],
   "features": [
     {
+      "id": "typescript.stdlib.shared-text-words",
+      "title": "Shared text and word operations",
+      "chapter_ids": [
+        "ecma.library"
+      ],
+      "scope": "UTF-16 substring search and integer bit length with JavaScript coercion and position normalization.",
+      "tests": [
+        "tests/multilanguage/test_shared_text.py::test_text_and_word_program[typescript]",
+        "tests/multilanguage/test_shared_text.py::test_reference_text_and_words[typescript]"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:ab0964c0e74f6bd3515d55dbcbf66a8b29fc40454f4199f52d83b7bda5ad417e",
+        "sources": [
+          {
+            "path": "pcc/frontends/typescript/runtime_numbers.py",
+            "sha256": "ee7961160cc7ba8bfd09d495e3874c661f1c715d4a67dceec4206d07d99ef4a8"
+          },
+          {
+            "path": "pcc/frontends/typescript/runtime_objects.py",
+            "sha256": "baa77f5343ee029a1196d2eede5ddcad581f7564a64211cd219c94da0ae680c2"
+          },
+          {
+            "path": "pcc/frontends/typescript/runtime_strings.py",
+            "sha256": "7b74748a0a835e3ac7735ecd90a908e75b7f07f3bc0702d1ab18a3b55382eeb5"
+          },
+          {
+            "path": "pcc/ir/functional/memory.py",
+            "sha256": "d74a1898b2ed7b660950aa99fa4453d6fc1abed7e54a9957df1ee94a2c72b105"
+          },
+          {
+            "path": "pcc/ir/functional/wide.py",
+            "sha256": "8e1de52b0246d13c9957625f1319e9c8ac190e640a39b5d5ccc481c322f10183"
+          },
+          {
+            "path": "pcc/ir/stdlib_bindings.py",
+            "sha256": "f19839dd46345d25d456bd41ecdebdbba3f5a479f11bc152bcecbb56683a43e3"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_bits.py",
+            "sha256": "a94cd91047520275bd70f2f30c93226bc682e7ae17ec0c9ec3dd714bf583bcd5"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_mem_str.py",
+            "sha256": "86ca7089af6e04db5a00778b4281d77405e32ecf9f00c784cbf83d9dcb500903"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
       "id": "typescript.stdlib.shared-numeric",
       "title": "Shared PCC Python numeric bindings",
       "chapter_ids": [

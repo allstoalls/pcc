@@ -49,12 +49,7 @@ function match_at(text, at, part) {
 }
 
 function text_find(text, part, start) {
-  const last = (text.length - part.length) / 2
-  if (part.length === 0) return start
-  const first = $text_byte(part, 1)
-  for (let at = start; at <= last; at++)
-    if ($text_byte(text, at * 2 + 1) === first) if (match_at(text, at, part)) return at
-  return -1
+  return $units_find(text, part, start)
 }
 
 function text_index_of(self, part, start) {
@@ -67,14 +62,8 @@ function text_last_index_of(self, part, start) {
   const text = this_text(self)
   const search = to_text(part)
   const limit = to_number(start)
-  let at = (text.length - search.length) / 2
-  if ($is_integer(limit)) if (limit < at) at = limit < 0 ? 0 : limit
-  if (text.length < search.length) return -1
-  while (at >= 0) {
-    if (match_at(text, at, search)) return at
-    at = at - 1
-  }
-  return -1
+  const at = $is_float(limit) && !$float_equal(limit, limit) ? text.length / 2 : relative_count(limit, text.length / 2)
+  return $units_rfind(text, search, at)
 }
 
 function text_includes(self, part, start) {

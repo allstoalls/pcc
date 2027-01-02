@@ -97,6 +97,7 @@ OPERATIONS = {
     "%array_safe_set": term(3)(checked("length", lambda a, i, v: primitive("assign_field", a, i, v))),
     "caml_make_vect": term(2)(new_array), "caml_array_make": term(2)(new_array),
     "%string_length": direct("length", 1), "%bytes_length": direct("length", 1),
+    "caml_string_compare": direct("text_order", 2),
     "%string_unsafe_get": direct("text_byte", 2), "%bytes_unsafe_get": direct("text_byte", 2),
     "%bytes_unsafe_set": unit("set_text_byte", 3),
     "%string_safe_get": term(2)(checked("length", lambda s, i: primitive("text_byte", s, i))),

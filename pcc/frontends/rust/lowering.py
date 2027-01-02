@@ -254,7 +254,7 @@ class Lowerer:
             for pattern in patterns:
                 for binding in pattern_bindings(pattern):
                     self.allocate(binding)
-        if (expr.kind in {"tuple", "construct", "enum_construct", "array", "array_repeat"}
+        if (expr.kind in {"tuple", "construct", "enum_construct", "array", "array_repeat", "str_position"}
                 or expr.kind == "variant" and self.checker.enums[expr.ty].payloads):
             self.temps[id(expr)] = self.builder.alloca(self.type(expr.ty), name="aggregate")
         if (expr.kind == "reference_coerce" and isinstance(expr.ty, SharedReference)
@@ -415,6 +415,9 @@ class Lowerer:
                 return None
             equal = self.equal_values(left, right, children[0].ty)
             return equal if expr.value == "==" else self.builder.xor(equal, ir.Constant(ir.IntType(1), 1))
+        if kind in ("str_predicate", "str_position"):
+            from .standard_library import emit_str_method
+            return emit_str_method(self, expr)
         if kind == "str_length":
             value = self.expression(children[0])  # evaluate the receiver exactly once
             if self.builder.block.is_terminated:

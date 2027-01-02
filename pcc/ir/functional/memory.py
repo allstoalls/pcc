@@ -176,47 +176,35 @@ def _fill(block):
         return word(1)
 
 
-def _compare_bytes(function, b):
-    left, right, count = function.args
-    index = b.alloca(I64)
-    b.store(word(0), index)
-    whole, both, same, rest, one, following, differs, equal = (function.append_basic_block(name) for name in (
-        "words", "word", "same", "bytes", "byte", "next", "differs", "equal"))
+@operation("text_order", "bb", "i")
+def _text_order(runtime, builder, left, right):
+    args = [runtime.payload(builder, left), runtime.length(builder, left),
+            runtime.payload(builder, right), runtime.length(builder, right)]
+    return runtime.integer(builder, stdlib_bindings.call(runtime.module, builder, "pcc_byte_compare", args))
 
-    def load(lane):
-        at = b.load(index)
-        return at, *(b.load(b.bitcast(b.gep(item, [at]), lane.as_pointer()), align=1) for item in (left, right))
-    b.branch(whole)
-    b.position_at_end(whole)
-    b.cbranch(b.icmp_signed("<=", b.add(b.load(index), word(8)), count), both, rest)
-    b.position_at_end(both)
-    at, first, second = load(I64)
-    b.cbranch(b.icmp_unsigned("==", first, second), same, rest)
-    b.position_at_end(same)
-    b.store(b.add(at, word(8)), index)
-    b.branch(whole)
-    b.position_at_end(rest)
-    b.cbranch(b.icmp_signed("<", b.load(index), count), one, equal)
-    b.position_at_end(one)
-    at, first, second = load(I8)
-    difference = b.sub(b.zext(first, I64), b.zext(second, I64))
-    b.cbranch(b.icmp_unsigned("==", difference, word(0)), following, differs)
-    b.position_at_end(differs)
-    b.ret(difference)
-    b.position_at_end(following)
-    b.store(b.add(at, word(1)), index)
-    b.branch(rest)
-    b.position_at_end(equal)
-    b.ret(word(0))
+
+def _unit_search(name):
+    @operation("units_" + name, "bbi", "i")
+    def emit(runtime, builder, text, pattern, offset):
+        # Text lengths are bytes. The language counts UTF-16 code units.
+        args = []
+        for value in (text, pattern):
+            args.extend([runtime.payload(builder, value), builder.lshr(runtime.length(builder, value), word(1))])
+        args.append(runtime.native(builder, offset))
+        return runtime.integer(builder, stdlib_bindings.call(runtime.module, builder, "pcc_units_" + name, args))
+
+
+_unit_search("find")
+_unit_search("rfind")
 
 
 def _compare(block):
     @operation("compare_" + block, (BLOCKS[block].operand + "i") * 2 + "i", "i")
     def emit(runtime, builder, left, at, right, start, count):
         """Below, equal to or above zero, by the first byte that differs."""
-        return runtime.integer(builder, builder.call(runtime.helper("compare", I64, [POINTER, POINTER, I64], _compare_bytes), [
-            _place(runtime, builder, block, left, at), _place(runtime, builder, block, right, start),
-            runtime.native(builder, count)]))
+        n = runtime.native(builder, count)
+        return runtime.integer(builder, stdlib_bindings.call(runtime.module, builder, "pcc_byte_compare", [
+            _place(runtime, builder, block, left, at), n, _place(runtime, builder, block, right, start), n]))
 
 
 for _block in BLOCKS:

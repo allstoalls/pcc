@@ -833,7 +833,7 @@ class MoveChecker:
                 value |= wrap(self.place_value(children[0], state) or frozenset())  # `&w` of a `W<'a>`
             self.produced[id(expr)] = value
             return state
-        if kind in {"clone", "derived_eq"}:
+        if kind in {"clone", "derived_eq", "str_predicate", "str_position"}:
             # Clone::clone(&x) and PartialEq::eq(&a, &b) borrow their places;
             # only temporaries are consumed.
             for child in children:

@@ -20,6 +20,54 @@
   ],
   "features": [
     {
+      "id": "haskell.stdlib.shared-text-words",
+      "title": "Shared text and word operations",
+      "chapter_ids": [
+        "program"
+      ],
+      "scope": "Finite bit counts on both tagged and boxed machine words. Byte arrays use the shared unsigned byte order.",
+      "tests": [
+        "tests/multilanguage/test_shared_text.py::test_text_and_word_program[haskell]"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:9057af3920b68d6ca24a4a3866ff185dc42e521a92ffb2bfa663e581b4bf3138",
+        "sources": [
+          {
+            "path": "pcc/frontends/haskell/library_numbers.py",
+            "sha256": "694f34f88f050ac9c1f6c7963649c68e17624039633f4edc56a80a9a2a61d7c9"
+          },
+          {
+            "path": "pcc/frontends/haskell/library_prim.py",
+            "sha256": "9f8722da42bdfaaa48cf0fa9a0d0ce0a23d07da8cbfba24d077a5a1a00a20edb"
+          },
+          {
+            "path": "pcc/ir/functional/memory.py",
+            "sha256": "d74a1898b2ed7b660950aa99fa4453d6fc1abed7e54a9957df1ee94a2c72b105"
+          },
+          {
+            "path": "pcc/ir/functional/wide.py",
+            "sha256": "8e1de52b0246d13c9957625f1319e9c8ac190e640a39b5d5ccc481c322f10183"
+          },
+          {
+            "path": "pcc/ir/stdlib_bindings.py",
+            "sha256": "f19839dd46345d25d456bd41ecdebdbba3f5a479f11bc152bcecbb56683a43e3"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_bits.py",
+            "sha256": "a94cd91047520275bd70f2f30c93226bc682e7ae17ec0c9ec3dd714bf583bcd5"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_mem_str.py",
+            "sha256": "86ca7089af6e04db5a00778b4281d77405e32ecf9f00c784cbf83d9dcb500903"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
       "id": "haskell.stdlib.shared-numeric",
       "title": "Shared PCC Python numeric bindings",
       "chapter_ids": [

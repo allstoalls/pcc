@@ -69,7 +69,9 @@ def needs_managed_model(template):
         pending = [method.body] if method.body else []
         while pending:
             node = pending.pop()
-            if _array_type(node.value) or _math_qualifier(node):
+            if (_array_type(node.value) or _math_qualifier(node)
+                    or node.kind == "invoke" and node.value in ("indexOf", "lastIndexOf", "contains",
+                                                               "startsWith", "endsWith", "compareTo")):
                 return True
             pending.extend(node.children)
     return False

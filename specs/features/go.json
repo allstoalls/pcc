@@ -230,6 +230,54 @@
   ],
   "features": [
     {
+      "id": "go.stdlib.shared-text-words",
+      "title": "Shared text and word operations",
+      "chapter_ids": [
+        "imports",
+        "string-types"
+      ],
+      "scope": "strings and bytes search, comparison and counting, plus unicode/utf8 validation, rune widths and counts. Borrowed inputs cannot escape.",
+      "tests": [
+        "tests/multilanguage/test_shared_text.py::test_text_and_word_program[go]",
+        "tests/multilanguage/test_shared_text.py::test_reference_text_and_words[go]",
+        "tests/multilanguage/test_shared_text.py::test_cross_target_text_objects",
+        "tests/multilanguage/test_shared_text.py::test_bytes_admission_requires_correct_types_and_arity"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:407a7bfd79047f1044fd3a8304b10c8f4cc6c8ccb2b53026dbdb75a333421fa6",
+        "sources": [
+          {
+            "path": "pcc/frontends/go/pointer_flow.py",
+            "sha256": "d8db9c6d45d5323a63bd03f071ae10d5db983f84ec0bb9d4cbc9bfbba571a0b8"
+          },
+          {
+            "path": "pcc/frontends/go/sema.py",
+            "sha256": "6881783956c954a3e9e320c768a004be45f673137f39834debe881bda68c21e8"
+          },
+          {
+            "path": "pcc/frontends/go/standard_library.py",
+            "sha256": "2f53ccdfdd88fbb9632a9e135a3b08fdd4c4e2fd6aa2a81d11121129ea4522f6"
+          },
+          {
+            "path": "pcc/ir/stdlib_bindings.py",
+            "sha256": "f19839dd46345d25d456bd41ecdebdbba3f5a479f11bc152bcecbb56683a43e3"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_mem_str.py",
+            "sha256": "86ca7089af6e04db5a00778b4281d77405e32ecf9f00c784cbf83d9dcb500903"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_text_units.py",
+            "sha256": "ffcd11c23cde1006e4589288f43a0206e9461ac0179120f0404b7e7bf7797421"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
       "id": "go.stdlib.shared-numeric",
       "title": "Shared PCC Python numeric bindings",
       "chapter_ids": [

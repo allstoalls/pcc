@@ -277,13 +277,10 @@ public final class String implements Serializable, Comparable<String>, CharSeque
         return -1;
     }
     public int indexOf(String text) { return indexOf(text, 0); }
+    private static native int findUnits(char[] text, char[] part, int from);
+    private static native int lastUnits(char[] text, char[] part, int from);
     public int indexOf(String text, int from) {
-        int start = from < 0 ? 0 : from;
-        if (start > value.length) { start = value.length; }
-        for (int i = start; i <= value.length - text.value.length; i++) {
-            if (matches(text, i)) { return i; }
-        }
-        return -1;
+        return findUnits(value, text.value, from);
     }
     public int lastIndexOf(int point) { return lastIndexOf(point, value.length - 1); }
     public int lastIndexOf(int point, int from) {
@@ -295,11 +292,7 @@ public final class String implements Serializable, Comparable<String>, CharSeque
     }
     public int lastIndexOf(String text) { return lastIndexOf(text, value.length); }
     public int lastIndexOf(String text, int from) {
-        int last = value.length - text.value.length;
-        for (int i = from < last ? from : last; i >= 0; i--) {
-            if (matches(text, i)) { return i; }
-        }
-        return -1;
+        return lastUnits(value, text.value, from);
     }
     private boolean matches(String text, int offset) {
         char[] other = text.value;
@@ -609,6 +602,13 @@ public abstract class Number implements Serializable {
 """
 
 
+WORD_METHODS = {
+    "bitCount": "ones", "numberOfLeadingZeros": "leading", "numberOfTrailingZeros": "trailing",
+    "reverse": "reverse", "reverseBytes": "swap", "rotateLeft": "rotate_left", "rotateRight": "rotate_right",
+}
+WORD_INTRINSICS = {}
+
+
 def _integral(name, primitive, bits):
     """Byte, Short, Integer and Long share one definition (JLS 5.1.7, 4.2.1)."""
     parse = "int" if bits < 64 else "long"
@@ -658,9 +658,15 @@ def _integral(name, primitive, bits):
               + compare + "; }"]
     if bits >= 32:
         top = str(bits - 1)
-        mask = {32: ("0x55555555", "0x33333333", "0x0f0f0f0f", "0x01010101", "24"),
-                64: ("0x5555555555555555L", "0x3333333333333333L", "0x0f0f0f0f0f0f0f0fL",
-                     "0x0101010101010101L", "56")}[bits]
+        descriptor = "I" if bits == 32 else "J"
+        for method, operation in WORD_METHODS.items():
+            count = operation in ("ones", "leading", "trailing")
+            rotate = operation in ("rotate_left", "rotate_right")
+            arguments = primitive + " item" + (", int distance" if rotate else "")
+            result = "int" if count else primitive
+            parts.append("    public static native " + result + " " + method + "(" + arguments + ");")
+            signature = "(" + descriptor + ("I" if rotate else "") + ")" + ("I" if count else descriptor)
+            WORD_INTRINSICS["java/lang/" + name, method, signature] = operation
         unsigned = "item" if bits == 64 else "item & 0xffffffffL"
         one = "1" if bits == 32 else "1L"
         parts += [
@@ -672,34 +678,11 @@ def _integral(name, primitive, bits):
             "    public static " + primitive + " sum(" + primitive + " a, " + primitive + " b) { return a + b; }",
             "    public static " + primitive + " max(" + primitive + " a, " + primitive + " b) { return a >= b ? a : b; }",
             "    public static " + primitive + " min(" + primitive + " a, " + primitive + " b) { return a <= b ? a : b; }",
-            "    public static int bitCount(" + primitive + " item) {",
-            "        item = item - (item >>> 1 & " + mask[0] + ");",
-            "        item = (item & " + mask[1] + ") + (item >>> 2 & " + mask[1] + ");",
-            "        return (int) ((item + (item >>> 4) & " + mask[2] + ") * " + mask[3] + " >>> " + mask[4] + ");",
-            "    }",
-            "    public static int numberOfTrailingZeros(" + primitive + " item) {",
-            "        return bitCount((item & -item) - 1);",
-            "    }",
-            "    public static int numberOfLeadingZeros(" + primitive + " item) {",
-            "        int count = 0;",
-            "        while (count < " + str(bits) + " && item >= 0) { item <<= 1; count++; }",
-            "        return count;" if bits == 32 else "        return count;",
-            "    }",
             "    public static " + primitive + " lowestOneBit(" + primitive + " item) { return item & -item; }",
             "    public static " + primitive + " highestOneBit(" + primitive + " item) {",
             "        return item == 0 ? 0 : " + one + " << " + top + " - numberOfLeadingZeros(item);",
             "    }",
-            "    public static " + primitive + " rotateLeft(" + primitive + " item, int distance) {",
-            "        return item << distance | item >>> -distance;",
-            "    }",
-            "    public static " + primitive + " rotateRight(" + primitive + " item, int distance) {",
-            "        return item >>> distance | item << -distance;",
-            "    }",
-            "    public static " + primitive + " reverse(" + primitive + " item) {",
-            "        " + primitive + " result = 0;",
-            "        for (int i = 0; i < " + str(bits) + "; i++) { result = result << 1 | item & 1; item >>>= 1; }",
-            "        return result;",
-            "    }"]
+        ]
     parts.append("}")
     assert parse in ("int", "long")
     return "\n".join(parts)

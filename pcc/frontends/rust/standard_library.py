@@ -3,7 +3,76 @@
 Resolve the receiver's Rust type before choosing a native word width.
 In particular, a count always returns u32, even on a u64 or usize.
 """
-from .types import INTEGER_TYPES, RUST_U8
+from .types import INTEGER_TYPES, RUST_U8, STATIC_STR, TypeApplication, is_borrowed_str
+
+
+_STR_METHODS = {
+    "starts_with": "pcc_byte_prefix", "ends_with": "pcc_byte_suffix",
+    "contains": "pcc_byte_find", "find": "pcc_byte_find", "rfind": "pcc_byte_rfind",
+    "is_char_boundary": "pcc_utf8_boundary",
+}
+
+
+def str_method(checker, expr, callee, receiver, arguments):
+    """The str pattern subset borrows both inputs and returns no references."""
+    from .semantics import unify
+    from .standard_enums import OPTION
+
+    name = callee.value
+    if name not in _STR_METHODS:
+        return None
+    if callee.type_arguments is not None or len(arguments) != 1:
+        raise callee.token.error("str::" + name + " expects one value and no explicit type arguments")
+    arg = arguments[0]
+    ty = checker.expression(arg)
+    if name == "is_char_boundary":
+        unify("usize", ty, arg.token)
+    elif ty != STATIC_STR and not is_borrowed_str(ty):
+        raise arg.token.error("str::" + name + " requires a borrowed str pattern")
+    if name in ("find", "rfind"):
+        checker.generics.ensure_standard_enum(OPTION.identity)
+        result = TypeApplication(OPTION.identity, ("usize",))
+        checker.valid_type(result, expr.token)
+        expr.kind = "str_position"
+    else:
+        result = "bool"
+        expr.kind = "str_predicate"
+    expr.value, expr.children, expr.ty = name, [receiver, arg], result
+    return result
+
+
+def emit_str_method(lower, expr):
+    from pcc.ir import stdlib_bindings
+    from pcc.ir.compat import ir
+
+    b = lower.builder
+    args = []
+    for child in expr.children:
+        value = lower.expression(child)
+        if b.block.is_terminated:
+            return None
+        if child.ty == "usize":
+            args.append(value)
+        else:
+            args.extend(stdlib_bindings.span_values(b, value))
+    value = stdlib_bindings.call(lower.module, b, _STR_METHODS[expr.value], args)
+    zero = ir.Constant(value.type, 0)
+    if expr.kind == "str_predicate":
+        return b.icmp_signed(">=" if expr.value == "contains" else "!=", value, zero)
+    # Construct an ordinary Option<usize>, including the inactive zeroed
+    # payload. A missing match must never reach the user as usize::MAX.
+    storage = lower.temps[id(expr)]
+    found, absent, done = (lower.function.append_basic_block("find." + label)
+                           for label in ("some", "none", "done"))
+    b.cbranch(b.icmp_signed(">=", value, zero), found, absent)
+    b.position_at_end(found)
+    lower.enum_value(expr.ty, "Some", ((0, value),), storage)
+    b.branch(done)
+    b.position_at_end(absent)
+    lower.enum_value(expr.ty, "None", (), storage)
+    b.branch(done)
+    b.position_at_end(done)
+    return b.load(storage)
 
 _WORD_METHODS = {
     "count_ones": "ones",

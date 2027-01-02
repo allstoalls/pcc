@@ -92,6 +92,11 @@
   },
   "chapters": [
     {
+      "id": "cstring.syn",
+      "title": "Header <cstring> synopsis",
+      "url": "https://eel.is/c++draft/cstring.syn"
+    },
+    {
       "id": "fs.class.rec.dir.itr",
       "title": "C++17 [fs.class.directory.entry], [fs.class.rec.dir.itr] and [stmt.ranged]",
       "url": "https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2017/n4659.pdf"
@@ -1028,6 +1033,34 @@
     }
   ],
   "features": [
+    {
+      "id": "cpp.stdlib.shared-text-words",
+      "title": "Shared text and word operations",
+      "chapter_ids": [
+        "cstring.syn"
+      ],
+      "scope": "The pointer result of std::strstr aliases the original character array through the C string provider.",
+      "tests": [
+        "tests/multilanguage/test_shared_text.py::test_text_and_word_program[cpp]"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:1e6483d465826cdde54bbccc76a1758e38da9a90585047d6a1e5d36aa726e69e",
+        "sources": [
+          {
+            "path": "pcc/include/cpp/cstring",
+            "sha256": "5d479dc1fa2e8347061666c09c73ba4275813fd35a81b05b101e36d6bccea8dc"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_mem_str.py",
+            "sha256": "86ca7089af6e04db5a00778b4281d77405e32ecf9f00c784cbf83d9dcb500903"
+          }
+        ]
+      },
+      "acceptance": []
+    },
     {
       "id": "cpp.stdlib.shared-numeric",
       "title": "Shared PCC Python numeric bindings",

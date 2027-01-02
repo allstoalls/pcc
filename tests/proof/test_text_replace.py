@@ -115,11 +115,15 @@ def test_other_loops_are_not_proved(old, new):
 
 @pytest.mark.parametrize(("old", "new"), [
     ("        write = write + found + new_len\n", "        write = write + found\n"),
-    ("        found = _memchr(ptr_add(hay, i), first_need, last - i + 1)\n", "        found = _memchr(ptr_add(hay, i), first_need, last - i)\n"),
+    ("pcc_memchr(ptr_add(hay, at), first, last - at + 1)", "pcc_memchr(ptr_add(hay, at), first, last - at)"),
+    ("return _find(hay, n, part, m, 0, 1)", "return _find(hay, n, part, m, 0, 2)"),
 ])
 def test_another_runtime_is_not_read(tmp_path, old, new):
-    text = (Path(RUNTIME) / extract_text_replace.SOURCE).read_text("utf-8")
-    assert text.count(old) == 1
-    (tmp_path / extract_text_replace.SOURCE).write_text(text.replace(old, new), "utf-8")
+    changed = 0
+    for name in (extract_text_replace.SOURCE, extract_text_replace.SEARCH):
+        text = (Path(RUNTIME) / name).read_text("utf-8")
+        changed += text.count(old)
+        (tmp_path / name).write_text(text.replace(old, new), "utf-8")
+    assert changed == 1
     with pytest.raises(Unsupported):
         extract_text_replace.translate(tmp_path)

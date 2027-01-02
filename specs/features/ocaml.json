@@ -20,6 +20,50 @@
   ],
   "features": [
     {
+      "id": "ocaml.stdlib.shared-text-words",
+      "title": "Shared text and word operations",
+      "chapter_ids": [
+        "program"
+      ],
+      "scope": "String comparison through the common byte order, including relational operators and embedded NULs.",
+      "tests": [
+        "tests/multilanguage/test_shared_text.py::test_text_and_word_program[ocaml]"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:e0664749b8d6a91953e8bab9afa35bfc5492e466f79df15d1346e0854a4868e7",
+        "sources": [
+          {
+            "path": "pcc/frontends/ocaml/evaluation.py",
+            "sha256": "18c9646d6fd5046336adc8815a8a07b6bd1004f21cc3e58e35bcb238047248b5"
+          },
+          {
+            "path": "pcc/frontends/ocaml/externals.py",
+            "sha256": "f8a21a712061ec19cf820528b3ddb664a418899da85b0acbacaeb4b6f7aab1f7"
+          },
+          {
+            "path": "pcc/frontends/ocaml/library.py",
+            "sha256": "1c4b4a1e64fbc354e0fa58d8c4b1620ca8848fefc9bbe282bc648f6fa36299af"
+          },
+          {
+            "path": "pcc/ir/functional/memory.py",
+            "sha256": "d74a1898b2ed7b660950aa99fa4453d6fc1abed7e54a9957df1ee94a2c72b105"
+          },
+          {
+            "path": "pcc/ir/stdlib_bindings.py",
+            "sha256": "f19839dd46345d25d456bd41ecdebdbba3f5a479f11bc152bcecbb56683a43e3"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_mem_str.py",
+            "sha256": "86ca7089af6e04db5a00778b4281d77405e32ecf9f00c784cbf83d9dcb500903"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
       "id": "ocaml.stdlib.shared-numeric",
       "title": "Shared PCC Python numeric bindings",
       "chapter_ids": [

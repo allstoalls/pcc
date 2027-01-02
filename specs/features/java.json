@@ -110,6 +110,50 @@
   ],
   "features": [
     {
+      "id": "java.stdlib.shared-text-words",
+      "title": "Shared text and word operations",
+      "chapter_ids": [
+        "JLS-15"
+      ],
+      "scope": "String search at UTF-16 unit boundaries and Integer and Long bit operations.",
+      "tests": [
+        "tests/multilanguage/test_shared_text.py::test_text_and_word_program[java]"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:91cfec53529bb06b7b7c78ed8fdf48fcfdda8492facf8506aa116c76b8265df5",
+        "sources": [
+          {
+            "path": "pcc/frontends/java/object_library.py",
+            "sha256": "d49637f9891ff059ffe07cdb7fdc3d595c4bf6c7997a2a9fbf55f2a9ffa9e939"
+          },
+          {
+            "path": "pcc/frontends/java/object_library_lang.py",
+            "sha256": "dd161968d43d5e29d7b42df469d21ca0cba99cc1be2e6222709efff40085ee21"
+          },
+          {
+            "path": "pcc/frontends/java/source_object_runtime.py",
+            "sha256": "1eec59f2b1f2bb0604ac85bb0c4c7e3c800ea160471afe3b87734778f26db79e"
+          },
+          {
+            "path": "pcc/ir/stdlib_bindings.py",
+            "sha256": "f19839dd46345d25d456bd41ecdebdbba3f5a479f11bc152bcecbb56683a43e3"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_bits.py",
+            "sha256": "a94cd91047520275bd70f2f30c93226bc682e7ae17ec0c9ec3dd714bf583bcd5"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_mem_str.py",
+            "sha256": "86ca7089af6e04db5a00778b4281d77405e32ecf9f00c784cbf83d9dcb500903"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
       "id": "java.stdlib.shared-numeric",
       "title": "Shared PCC Python numeric bindings",
       "chapter_ids": [

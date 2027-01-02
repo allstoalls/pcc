@@ -21,7 +21,7 @@ from pcc.ir.managed import (
 
 from .diagnostics import UnsupportedJava
 from .managed_objects import PRIMITIVE_SIZES
-from .object_library_lang import MATH_METHODS
+from .object_library_lang import MATH_METHODS, WORD_INTRINSICS
 from .source_object_project import method_key
 from .source_object_types import OBJECT, STRING, erased, is_array, is_class
 from .source_types import ArrayType, ClassType, descriptor
@@ -258,7 +258,20 @@ class ObjectRuntime(ManagedRuntime):
     def intrinsic(self, method, function, b):
         """The body of one owned `native` method."""
         name, arguments = method.token.text, function.args
-        if method.owner == "java/lang/Math" and MATH_METHODS.get(name) == method.descriptor:
+        operation = WORD_INTRINSICS.get((method.owner, name, method.descriptor))
+        if operation is not None:
+            b.ret(stdlib_bindings.word_call(self.module, b, operation, arguments[0],
+                                             function.function_type.return_type,
+                                             arguments[1] if len(arguments) == 2 else None))
+        elif method.owner == "java/lang/String" and name in ("findUnits", "lastUnits"):
+            # The checked String methods pass their private, immutable char
+            # arrays. Both handles remain live throughout this leaf call.
+            text, part, start = arguments
+            args = [self.payload(b, text), self.element_count(b, text),
+                    self.payload(b, part), self.element_count(b, part), b.sext(start, I64)]
+            symbol = "pcc_units_find" if name == "findUnits" else "pcc_units_rfind"
+            b.ret(b.trunc(stdlib_bindings.call(self.module, b, symbol, args), I32))
+        elif method.owner == "java/lang/Math" and MATH_METHODS.get(name) == method.descriptor:
             if name == "sqrt":
                 b.ret(stdlib_bindings.unary_instruction(self.module, b, name, arguments[0]))
             else:

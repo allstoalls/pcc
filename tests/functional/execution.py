@@ -20,7 +20,7 @@ from pcc.backend.owned_object_emit import emit_owned_object
 from pcc.ir.functional.primitives import LIBRARY
 from tests.java.object_execution import (
     DARWIN, DARWIN_STARTUP, HOST, LINUX_STARTUP, PROGRAM, WASM64, Outcome, UNAVAILABLE, c_object, command,
-    link_wasm64_observed, observer_object,
+    link_wasm64_observed, observer_object, provider_objects,
 )
 
 
@@ -52,6 +52,7 @@ def link(module, entry="run", objects=()):
     program = emit_owned_object(str(module), HOST)
     if HOST == WASM64:
         return link_wasm64_observed(entry, [*objects, program])
+    objects = (*objects, *provider_objects(module))
     if HOST == DARWIN:
         from pcc.backend import macho_exec, macho_obj
         from pcc.backend.arm64_asm_driver import assemble_file
@@ -128,7 +129,10 @@ def link_with_runtime(module, directory, archive, objects=()):
         from pcc.backend.macho_shared import link_shared_library
         # The program and the runtime host must agree on the math functions
         # supplied by the archive. LibSystem does not own this part of the ABI.
-        library_names = math_imports(module)
+        from pcc.ir.stdlib_bindings import PROVIDERS
+        library_names = tuple(sorted(set(math_imports(module)) | {
+            f.name for f in module.functions if f.is_declaration and f.name in PROVIDERS
+        }))
         library = Path(directory) / "program.dylib"
         library.unlink(missing_ok=True)
         library.write_bytes(link_shared_library(

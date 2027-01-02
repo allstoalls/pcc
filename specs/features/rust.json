@@ -610,6 +610,61 @@
   ],
   "features": [
     {
+      "id": "rust.stdlib.shared-text-words",
+      "title": "Shared text and word operations",
+      "chapter_ids": [
+        "rust.ref.8"
+      ],
+      "scope": "Borrowed str patterns for contains, starts_with, ends_with, find and rfind. Byte offsets use Option<usize>. Check UTF-8 boundaries with is_char_boundary.",
+      "tests": [
+        "tests/multilanguage/test_shared_text.py::test_text_and_word_program[rust]",
+        "tests/multilanguage/test_shared_text.py::test_reference_text_and_words[rust]",
+        "tests/multilanguage/test_shared_text.py::test_cross_target_text_objects",
+        "tests/multilanguage/test_shared_text.py::test_str_admission_requires_a_supported_pattern_or_index"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:344fd7fa336764e5089f773b9c8e175ddaa66efcf92edce8ca1062a1f1bfb0b7",
+        "sources": [
+          {
+            "path": "pcc/frontends/rust/closures.py",
+            "sha256": "7a51ab591ec0f5c7e53c842cf6e95187da967224a3de421225735923201b6a4a"
+          },
+          {
+            "path": "pcc/frontends/rust/lowering.py",
+            "sha256": "86f908f1a7d62d71f704ebb8cfe06d082e3abc7a377e5bd657dfe676b9aca30e"
+          },
+          {
+            "path": "pcc/frontends/rust/moves.py",
+            "sha256": "1a4ce91ebf204b90055ca71f36a2b52ebd5d72e6a338aa2450ce412b2f090309"
+          },
+          {
+            "path": "pcc/frontends/rust/semantics.py",
+            "sha256": "d32ae6ee261f81c29b8e13195ddddd014ff7ac9400c7a8a6025ad6c238f455d0"
+          },
+          {
+            "path": "pcc/frontends/rust/standard_library.py",
+            "sha256": "ae9dac4f7e2e946946e76710cb7b7d34147b977a06b2125ab1004e7b41231f2e"
+          },
+          {
+            "path": "pcc/ir/stdlib_bindings.py",
+            "sha256": "f19839dd46345d25d456bd41ecdebdbba3f5a479f11bc152bcecbb56683a43e3"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_mem_str.py",
+            "sha256": "86ca7089af6e04db5a00778b4281d77405e32ecf9f00c784cbf83d9dcb500903"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_text_units.py",
+            "sha256": "ffcd11c23cde1006e4589288f43a0206e9461ac0179120f0404b7e7bf7797421"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
       "id": "rust.stdlib.shared-numeric",
       "title": "Shared PCC Python numeric bindings",
       "chapter_ids": [

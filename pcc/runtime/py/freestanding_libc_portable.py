@@ -95,20 +95,6 @@ def strpbrk(text, accepted) -> c_ptr:
     return null() if load_i8(found, 0) == 0 else found
 
 
-@c_abi_export("strstr")
-def strstr(text, wanted) -> c_ptr:
-    start: i64 = 0
-    while True:
-        index: i64 = 0
-        while load_i8(wanted, index) != 0 and load_i8(text, start + index) == load_i8(wanted, index):
-            index = index + 1
-        if load_i8(wanted, index) == 0:
-            return ptr_add(text, start)
-        if load_i8(text, start) == 0:
-            return null()
-        start = start + 1
-
-
 @c_abi_export("round")
 def round_c(value: float) -> float:
     # Halfway cases go away from zero. Both operands of the difference are

@@ -134,10 +134,14 @@ class StringMemory(Memory):
         exec(_compile_once([fn],dispatch),self.ns)
         # Execute the actual byte-scanning bodies as well. Host str methods are
         # used only on the reference side of each assertion.
+        from tests.python.runtime_body_model import load_functions
+        self.ns.update(pcc_memchr=self.memchr, pcc_memcmp=self.memcmp,
+                       ptr_diff=lambda a, b: self.pointer_address(a) - self.pointer_address(b))
+        load_functions(PORT.with_name("freestanding_mem_str.py"), {"pcc_byte_find", "pcc_byte_occurrences"}, self.ns)
         primitives={"_bytes_eq","_utf8_codepoint_count","_str_cp_len","_str_count_cp","_str_known_cp_len","_utf8_word_starts",
             "py_str_member_takes_receiver",
             "_utf8_byte_offset_for_codepoint","_str_tailmatch_one",
-            "py_str_tailmatch_range","py_str_count_range","py_str_len","_int_or_default","_type_of"}
+            "py_str_tailmatch_range","py_str_count_range","pcc_str_count_bounds","py_str_len","_int_or_default","_type_of"}
         p=PORT.with_name("py_str_accessors.py")
         body=[n for n in _runtime_tree("py_str_accessors.py").body if isinstance(n,ast.FunctionDef) and n.name in primitives
             or isinstance(n,ast.Assign) and n.targets[0].id.startswith(("_OFFSETS_","_STR_MEMBER_"))]

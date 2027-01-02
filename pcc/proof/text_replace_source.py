@@ -20,7 +20,7 @@ def first(hit: Fn[Nat, Bool], at: Nat, places: Nat) -> Nat:
 
 
 def seek(letter: Fn[Nat, Bool], rest: Fn[Nat, Bool], rounds: Nat, at: Nat, places: Nat) -> Nat:
-    """``_byte_find``: memchr goes to the next first letter, memcmp asks for the rest."""
+    """``pcc_byte_find``: memchr goes to the next first letter, memcmp asks for the rest."""
     match rounds:
         case 0:
             return places

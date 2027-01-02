@@ -13,6 +13,11 @@
   },
   "chapters": [
     {
+      "id": "capi.unicode.search",
+      "title": "Searching Unicode strings",
+      "url": "https://docs.python.org/3.15/c-api/unicode.html#c.PyUnicode_Find"
+    },
+    {
       "id": "library.bisect",
       "title": "Array bisection algorithm",
       "url": "https://docs.python.org/3.15/library/bisect.html"
@@ -704,6 +709,48 @@
     }
   ],
   "features": [
+    {
+      "id": "python.stdlib.shared-text-words",
+      "title": "Shared text and word operations",
+      "chapter_ids": [
+        "stdtypes.string-methods",
+        "stdtypes.bytes-methods",
+        "capi.unicode.search"
+      ],
+      "scope": "Byte search, reverse search and counting for str and bytes. C Unicode search keeps code point bounds, including invalid empty windows.",
+      "tests": [
+        "tests/multilanguage/test_shared_text.py::test_text_and_word_program[python]",
+        "tests/multilanguage/test_shared_text.py::test_reference_text_and_words[python]",
+        "tests/python/test_native_unicode_bounds.py::test_unicode_search_preserves_original_slice_bounds",
+        "tests/proof/test_text_replace.py::test_the_translation_is_that_of_the_source",
+        "tests/proof/test_str_split.py::test_production_cuts_match_proved_search_and_python"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:1655e7c3276fd020d1afc0abdc90d25106c7bcdcc3e0867e425c43added87946",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/freestanding_mem_str.py",
+            "sha256": "86ca7089af6e04db5a00778b4281d77405e32ecf9f00c784cbf83d9dcb500903"
+          },
+          {
+            "path": "pcc/runtime/py/py_bytes_members.py",
+            "sha256": "8c126ee6b338d84f81b6498559d153828f233967cd4e3feda7f15ff633ef5631"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_unicode_search_runtime.py",
+            "sha256": "0389a8fe5bee033a2f551df47e229b7c5b3ba4aa3d9340a0c00bb0db5c280924"
+          },
+          {
+            "path": "pcc/runtime/py/py_str_accessors.py",
+            "sha256": "13acd5c5f25255cd94d89c76d6c6595eb31b1fe62a15308dff983445380c54c1"
+          }
+        ]
+      },
+      "acceptance": []
+    },
     {
       "id": "python.stdlib.bisect.keys",
       "title": "Keyed search and insertion",

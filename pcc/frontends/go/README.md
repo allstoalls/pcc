@@ -21,7 +21,8 @@ Unlisted nested modules stay outside the package. Ambiguous providers fail.
 The loader does not run Go, fetch dependencies, solve new version constraints,
 read `go.work`, or rewrite module files.
 
-The command resolves supported members of `math`, `math/bits` and `hash/crc32`
+The command resolves supported members of `math`, `math/bits`, `hash/crc32`,
+`strings`, `bytes` and `unicode/utf8`
 from [typed declarations](standard_library.py) without reading `GOROOT`.
 Calls use the same [PCC Python providers](../../ir/stdlib_bindings.py) as
 other languages. Constants alone need no runtime. `ChecksumIEEE` borrows
@@ -30,6 +31,13 @@ and immediate string conversions. General escaping slices still require
 managed storage. A program with a proved, exclusive `[]uintptr` producer and
 consumer can use these imports alongside PCC's managed slice backing. The
 owner cannot escape to a library function. Missing members produce a diagnostic.
+
+`strings` and `bytes` share `Index`, `LastIndex`, `IndexByte`, `LastIndexByte`,
+`Contains`, `HasPrefix`, `HasSuffix`, `Compare` and `Count`. `bytes.Equal` also
+handles nil and empty inputs. Positions are byte offsets. An empty pattern
+in `Count` counts the boundaries around runes, with one rune for each invalid
+byte. The UTF-8 package checks validity, complete initial runes, rune widths
+and counts without making a temporary string.
 
 Explicit reference loaders can read the pinned source snapshot under
 `tests/go/upstream/go1.27.3`. They verify the manifest and original bytes

@@ -3147,12 +3147,9 @@ class Analyzer:
                                 "Count fallback has only its exact owned direct invocation")
         function.references.append(expr)
         self.require_copied_result_boundary(expr, function)
-        if function.library_binding is not None and function.library_binding.parameters == (SliceType("uint8"),):
-            from .standard_library import byte_argument
-            if len(expr.args) != 1 or self.function is None:
-                raise GoDiagnostic(expr.token, "expected one []byte argument in a function")
-            expr.args = [byte_argument(self, expr.args[0])]
-            expr.type, expr.symbol = function.result, function
+        if function.library_binding is not None and SliceType("uint8") in function.library_binding.parameters:
+            from .standard_library import check_byte_call
+            check_byte_call(self, expr, function)
             return
         consumer = getattr(self.function, "scalar_slice_consumer_proof", None)
         producer_call = ((self.source_only or self.managed_scalar_execution)

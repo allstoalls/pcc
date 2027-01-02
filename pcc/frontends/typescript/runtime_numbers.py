@@ -105,10 +105,7 @@ function big_bits(a) {
 }
 
 function bit_length(value) {
-  let count = 0
-  let rest = value
-  while (rest !== 0) { rest = rest >> 1; count = count + 1 }
-  return count
+  return $bit_length(value)
 }
 
 function big_is_zero(a) {

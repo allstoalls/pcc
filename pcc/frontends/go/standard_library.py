@@ -54,9 +54,40 @@ def _bits():
     return functions
 
 
+def _search(dtype):
+    functions = {}
+    for name, operation, result in (
+        ("Index", "find", "int"), ("LastIndex", "rfind", "int"),
+        ("Compare", "compare", "int"), ("Contains", "find", "bool"),
+        ("HasPrefix", "prefix", "bool"), ("HasSuffix", "suffix", "bool"),
+        ("Count", "occurrences", "int"),
+    ):
+        functions[name] = Binding((dtype, dtype), result, "pcc_byte_" + operation)
+    for name, operation in (("IndexByte", "index"), ("LastIndexByte", "last_index")):
+        functions[name] = Binding((dtype, "uint8"), "int", "pcc_byte_" + operation)
+    if dtype == BYTES:
+        functions["Equal"] = Binding((dtype, dtype), "bool", "pcc_byte_compare")
+    return functions
+
+
+def _utf8():
+    functions = {}
+    for name, operation, result in (
+        ("Valid", "valid", "bool"), ("RuneCount", "rune_count", "int"), ("FullRune", "full_rune", "bool")
+    ):
+        for dtype, suffix in ((BYTES, ""), ("string", "String" if name == "Valid" else "InString")):
+            functions[name + suffix] = Binding((dtype,), result, "pcc_utf8_" + operation)
+    functions["RuneLen"] = Binding(("int32",), "int", "pcc_utf8_rune_len")
+    functions["ValidRune"] = Binding(("int32",), "bool", "pcc_utf8_rune_len")
+    return functions
+
+
 PACKAGES = {
     "math": _math(),
     "math/bits": _bits(),
+    "strings": _search("string"),
+    "bytes": _search(BYTES),
+    "unicode/utf8": _utf8(),
     "hash/crc32": {"ChecksumIEEE": Binding((BYTES,), "uint32", "pcc_zlib_crc32_update")},
 }
 
@@ -70,6 +101,7 @@ CONSTANTS = {
     },
     "math/bits": {"UintSize": "64"},
     "hash/crc32": {"Size": "4", "IEEE": "0xedb88320"},
+    "unicode/utf8": {"RuneError": "65533", "RuneSelf": "128", "MaxRune": "1114111", "UTFMax": "4"},
 }
 
 
@@ -141,6 +173,21 @@ def byte_argument(checker, arg):
     return span
 
 
+def check_byte_call(checker, expr, function):
+    from .sema import coerce
+
+    types = function.library_binding.parameters
+    if len(expr.args) != len(types) or checker.function is None:
+        raise GoDiagnostic(expr.token, "argument count mismatch for " + function.token.text)
+    for index, (arg, dtype) in enumerate(zip(expr.args, types)):
+        if dtype == BYTES:
+            expr.args[index] = byte_argument(checker, arg)
+        else:
+            checker.expression(arg)
+            coerce(arg, dtype)
+    expr.type, expr.symbol = function.result, function
+
+
 def byte_view(lower, expr):
     from .unsafe_ops import store_descriptor
 
@@ -159,16 +206,48 @@ def byte_view(lower, expr):
     return store_descriptor(lower, expr, (data, size, size), ir)
 
 
+def _text_body(builder, function, binding):
+    """Go counts the gaps around runes for an empty pattern, even for []byte."""
+    module = function.module
+    i64 = ir.IntType(64)
+    zero = ir.Constant(i64, 0)
+    args = []
+    for dtype, argument in zip(binding.parameters, function.args):
+        if dtype in (BYTES, "string"):
+            args.extend(stdlib_bindings.span_values(builder, argument))
+        elif dtype == "uint8":
+            args.append(builder.zext(argument, i64))
+        else:
+            args.append(builder.sext(argument, i64))
+    op = binding.operation
+    if op == "pcc_byte_occurrences":
+        empty = function.append_basic_block("empty")
+        search = function.append_basic_block("search")
+        builder.cbranch(builder.icmp_unsigned("==", args[3], zero), empty, search)
+        builder.position_at_end(empty)
+        count = stdlib_bindings.call(module, builder, "pcc_utf8_rune_count", args[:2])
+        builder.ret(builder.add(count, ir.Constant(i64, 1)))
+        builder.position_at_end(search)
+    value = stdlib_bindings.call(module, builder, op, args)
+    if binding.result != "bool":
+        return value
+    if op in ("pcc_byte_find", "pcc_utf8_rune_len"):
+        return builder.icmp_signed(">=", value, zero)
+    return builder.icmp_signed("==" if op == "pcc_byte_compare" else "!=", value, zero)
+
+
 def emit_body(function, binding):
     """Make the adapter a normal Go function, also usable as a function value."""
     builder = ir.IRBuilder(function.append_basic_block("entry"))
     args = function.args
-    if binding.parameters == (BYTES,):
+    if binding.operation == "pcc_zlib_crc32_update":
         data = builder.extract_value(args[0], 0)
         length = builder.extract_value(args[0], 1)
         crc = stdlib_bindings.call(function.module, builder, binding.operation,
                                    [ir.Constant(ir.IntType(64), 0), data, length])
         result = builder.trunc(crc, function.function_type.return_type)
+    elif binding.operation.startswith(("pcc_byte_", "pcc_utf8_")):
+        result = _text_body(builder, function, binding)
     elif binding.word:
         result = stdlib_bindings.word_call(function.module, builder, binding.operation, args[0],
                                             function.function_type.return_type, args[1] if len(args) > 1 else None)

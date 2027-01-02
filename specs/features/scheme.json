@@ -20,6 +20,42 @@
   ],
   "features": [
     {
+      "id": "scheme.stdlib.shared-text-words",
+      "title": "Shared text and word operations",
+      "chapter_ids": [
+        "program"
+      ],
+      "scope": "Order and equality of the supported byte strings, retaining string type checks.",
+      "tests": [
+        "tests/multilanguage/test_shared_text.py::test_text_and_word_program[scheme]"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:cb0796fa5812445239590c9792fa5c839a8c0262f22d4cab22af3b71d7de4e7b",
+        "sources": [
+          {
+            "path": "pcc/frontends/scheme/library.py",
+            "sha256": "a06ca038f2a72fa2c52fb71561c422031f532731530daf08b66c4be928ec7efe"
+          },
+          {
+            "path": "pcc/ir/functional/memory.py",
+            "sha256": "d74a1898b2ed7b660950aa99fa4453d6fc1abed7e54a9957df1ee94a2c72b105"
+          },
+          {
+            "path": "pcc/ir/stdlib_bindings.py",
+            "sha256": "f19839dd46345d25d456bd41ecdebdbba3f5a479f11bc152bcecbb56683a43e3"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_mem_str.py",
+            "sha256": "86ca7089af6e04db5a00778b4281d77405e32ecf9f00c784cbf83d9dcb500903"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
       "id": "scheme.stdlib.shared-numeric",
       "title": "Shared PCC Python numeric bindings",
       "chapter_ids": [

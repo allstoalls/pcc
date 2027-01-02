@@ -276,8 +276,7 @@ function absent_member(key, missing, holder) {
 }
 
 function text_equal_at(text, start, name, size) {
-  for (let i = 0; i < size; i++) if ($text_byte(text, start + i) !== $text_byte(name, i)) return 0
-  return 1
+  return $compare_text(text, start, name, 0, size) === 0 ? 1 : 0
 }
 
 function absent_static(holder, key) {

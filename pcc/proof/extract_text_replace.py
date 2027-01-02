@@ -1,10 +1,10 @@
 """Read how ``str.replace`` finds and writes.
 
-``python -m pcc.proof.extract_text_replace`` reads ``_byte_find`` and
-``_py_str_replace_impl`` of ``pcc/runtime/py/py_str_accessors.py`` and prints
+``python -m pcc.proof.extract_text_replace`` reads the shared byte search and
+the replacement loop in the PCC Python runtime and prints
 ``pcc/proof/text_replace_source.py``. A test repeats this.
 
-This translator is trusted. Both functions must have the statements below. A
+This translator is trusted. The adapter, search and replacement loop must have the statements below. A
 search from ``read`` has ``s_len - read - old_len + 1`` starts, none if that is
 negative: ``monus(size, w)`` for the ``size`` bytes that are left and an
 ``old`` of ``w + 1`` bytes.
@@ -17,22 +17,29 @@ import sys
 from pcc.proof.ways import RUNTIME, Unsupported, functions_of, statements
 
 SOURCE = "py_str_accessors.py"
+SEARCH = "freestanding_mem_str.py"
+# For byte strings step is 1 and start is 0. The alignment branch for
+# UTF-16 searches is unreachable with these fixed adapter arguments.
+ADAPTER = "return _find(hay, n, part, m, 0, 1)"
 FIND = """
-if need_len == 0:
-    return 0
-if need_len > hay_len:
+if width == 0:
+    return start
+last: i64 = size - width
+if start > last:
     return -1
-last: int = hay_len - need_len
-first_need: int = load_i8(need, 0) & 0xFF
-i: int = 0
-while i <= last:
-    found = _memchr(ptr_add(hay, i), first_need, last - i + 1)
-    if ptr_is_null(found) != 0:
+first: i64 = load_i8(part, 0) & 255
+at: i64 = start
+while at <= last:
+    found = pcc_memchr(ptr_add(hay, at), first, last - at + 1)
+    if ptr_is_null(found):
         return -1
-    i = ptr_to_int(found) - ptr_to_int(hay)
-    if need_len == 1 or _bytes_eq(ptr_add(found, 1), ptr_add(need, 1), need_len - 1) != 0:
-        return i
-    i = i + 1
+    at = ptr_diff(found, hay)
+    if step == 2 and at & 1:
+        at = at + 1
+        continue
+    if width == 1 or pcc_memcmp(ptr_add(found, 1), ptr_add(part, 1), width - 1) == 0:
+        return at
+    at = at + step
 return -1
 """
 REPLACE = """
@@ -47,14 +54,14 @@ if maxreplace == 0:
     return py_str_unchanged(s)
 if old_len == 0:
     return _py_str_interleave(data, s_len, new_data, new_len, maxreplace)
-first: int = _byte_find(data, s_len, old_data, old_len)
+first: int = pcc_byte_find(data, s_len, old_data, old_len)
 if first < 0:
     return py_str_unchanged(s)
 matches: int = 1
 read: int = first + old_len
 found: int = 0
 while found >= 0 and matches != maxreplace:
-    found = _byte_find(ptr_add(data, read), s_len - read, old_data, old_len)
+    found = pcc_byte_find(ptr_add(data, read), s_len - read, old_data, old_len)
     if found >= 0:
         matches = matches + 1
         read = read + found + old_len
@@ -76,7 +83,7 @@ while matches > 0:
     read = read + found + old_len
     matches = matches - 1
     if matches > 0:
-        found = _byte_find(ptr_add(data, read), s_len - read, old_data, old_len)
+        found = pcc_byte_find(ptr_add(data, read), s_len - read, old_data, old_len)
 memmove(ptr_add(dst, write), ptr_add(data, read), s_len - read)
 return out
 """
@@ -88,8 +95,10 @@ def normal(text):
 
 def translate(root=RUNTIME):
     functions = functions_of(root, SOURCE)
-    if [ast.unparse(node) for node in statements(functions["_byte_find"])] != normal(FIND):
-        raise Unsupported("_byte_find")
+    search = functions_of(root, SEARCH)
+    for name, body in (("pcc_byte_find", ADAPTER), ("_find", FIND)):
+        if [ast.unparse(node) for node in statements(search[name])] != normal(body):
+            raise Unsupported(name)
     replace = [ast.unparse(node) for node in statements(functions["_py_str_replace_impl"])]
     wanted = normal(REPLACE)
     if replace[-len(wanted):] != wanted:
@@ -119,7 +128,7 @@ def first(hit: Fn[Nat, Bool], at: Nat, places: Nat) -> Nat:
 
 
 def seek(letter: Fn[Nat, Bool], rest: Fn[Nat, Bool], rounds: Nat, at: Nat, places: Nat) -> Nat:
-    """``_byte_find``: memchr goes to the next first letter, memcmp asks for the rest."""
+    """``pcc_byte_find``: memchr goes to the next first letter, memcmp asks for the rest."""
     match rounds:
         case 0:
             return places

@@ -55,20 +55,43 @@ and raises a Python exception. Go and Rust retain floating-point results.
    with independent reference tools outside the offline build. Check host pcc0,
    native pcc1 and installed wheels separately on each release target.
 
-| Source language | First shared surface | Next boundary |
+### Byte and text operations
+
+[Issue #412](https://github.com/allstoalls/pcc/issues/412) extends the bindings
+to [search and comparison](../pcc/runtime/py/freestanding_mem_str.py),
+[UTF-8 decoding](../pcc/runtime/py/freestanding_text_units.py) and
+[word operations](../pcc/runtime/py/freestanding_bits.py). The
+[source programs](../tests/multilanguage/test_shared_text.py) exercise each
+language's public entry. An operation shared with Python must also preserve
+Python's observable behavior. Check [keyed bisection](../tests/python/test_bisect_keys.py)
+and [Unicode search through the C API](../tests/python/test_native_unicode_bounds.py)
+directly against CPython 3.15.3.
+
+* Search borrows buffers until return. Each pointer travels with its initialized
+  length. For C and C++ `strstr`, the first NUL terminates each input. A NUL
+  inside a length-delimited buffer is ordinary data.
+* In `a😀ababa`, `aba` starts at character 2 in Python, UTF-16 unit 3 in
+  Java, Scala and TypeScript, and byte 5 in Rust and Go. The UTF-16 paths
+  match whole code units, including unpaired surrogates. Neither byte order
+  requires transcoding when both buffers use that order.
+* Leave range and failure semantics with each caller. Python distinguishes
+  an empty search at the end from one starting beyond it. Go counts gaps
+  around UTF-8 runes for an empty pattern. Rust represents absence as `None`.
+
+| Source language | Shared surface | Next boundary |
 | --- | --- | --- |
-| Python | Literal extern declarations for binary64 math | Separate byte algorithms from Python object conversion |
-| C | Native math prototypes | Check additional C declarations against runtime exports |
-| C++ | Math overload families | Share byte operations while retaining templates and destruction |
-| Go | `math`, `math/bits`, `hash/crc32.ChecksumIEEE` alongside exclusive managed `[]uintptr` | Shared and escaping slices and strings, then interfaces and formatting |
-| Rust | Integer methods and binary64 math | Owned core types, allocation and Drop, then IO |
-| Java | Native methods in `java.lang.Math` | Text and BigInteger magnitudes |
-| Scala | Java math bindings through the object model | Keep overload resolution and trait dispatch in Scala |
-| TypeScript | Math operations and checked `pcc:system` calls | Shared text conversions with JS coercion and buffer lifetimes |
-| Scheme | Flonum functions | Exact integer magnitudes and numeric promotion |
-| OCaml | Floating-point externals | Bytes and file handles with OCaml exceptions |
-| Prolog | Arithmetic functions through functional IR | Preserve arithmetic errors and backtracking |
-| Haskell | Floating primitives through functional IR | Integer magnitudes with lazy evaluation and sharing |
+| Python | Binary64 math, byte and text search, counting, Unicode C API bounds | Extend the same coverage to sliced buffers |
+| C | Native math prototypes, memory operations, `strstr` | Check additional C declarations against runtime exports |
+| C++ | Math overload families and `std::strstr` | Keep constant evaluation and custom traits when sharing string view search |
+| Go | Math, bit operations, CRC32, byte and string search, UTF-8 validation and counting | Escaping slices and strings, then interfaces and formatting |
+| Rust | Integer methods, binary64 math, borrowed string search and UTF-8 boundaries | Other patterns and owned strings with Drop |
+| Java | Math, Integer and Long bit operations, UTF-16 substring search | BigInteger magnitudes |
+| Scala | Java math and string bindings through the object model | Keep overload resolution and trait dispatch in Scala |
+| TypeScript | Math, bit lengths, UTF-16 search and checked `pcc:system` calls | Shared conversions with JS coercion and buffer lifetimes |
+| Scheme | Flonum functions and string order | Exact integer magnitudes and numeric promotion |
+| OCaml | Floating-point externals and string comparison | Bytes and file handles with OCaml exceptions |
+| Prolog | Arithmetic, atom comparison and interning | Preserve errors and backtracking across library calls |
+| Haskell | Floating primitives, finite bit counts and byte array comparison | Integer magnitudes with lazy evaluation and sharing |
 
 Go and Rust standard library **implementations belong in PCC Python**. Keep
 language declarations and compiler-only operations in the frontend. Do not

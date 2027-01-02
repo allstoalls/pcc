@@ -363,6 +363,9 @@ def py_str_forget_interned(value) -> None:
         node = load_ptr(link, 0)
     _intern_unlock()
     free(node)
+pcc_byte_find = extern("pcc_byte_find", (c_ptr, c_int64, c_ptr, c_int64), c_int64)
+pcc_byte_occurrences = extern("pcc_byte_occurrences", (c_ptr, c_int64, c_ptr, c_int64), c_int64)
+pcc_byte_rfind = extern("pcc_byte_rfind", (c_ptr, c_int64, c_ptr, c_int64), c_int64)
 _memchr = extern("memchr", (c_ptr, c_int32, c_int64), c_ptr)
 pcc_gc_counts_alone = extern("pcc_gc_counts_alone", (), c_int64)
 pcc_ascii_image_char = extern("pcc_ascii_image_char", (c_int64,), c_ptr)
@@ -503,92 +506,6 @@ def _utf8_skip(data, start: int, byte_len: int, count: int) -> int:
     return byte_len
 
 
-@c_abi_export("pcc_byte_find")
-def pcc_byte_find(hay, hay_len: int, need, need_len: int) -> int:
-    return _byte_find(hay, hay_len, need, need_len)
-
-
-@c_abi_export("pcc_byte_rfind")
-def pcc_byte_rfind(hay, hay_len: int, need, need_len: int) -> int:
-    return _byte_rfind(hay, hay_len, need, need_len)
-
-
-def _byte_find(hay, hay_len: int, need, need_len: int) -> int:
-    """The first offset of need in hay, or -1: memchr finds each candidate
-    first byte, memcmp checks the rest."""
-    if need_len == 0:
-        return 0
-    if need_len > hay_len:
-        return -1
-    last: int = hay_len - need_len
-    first_need: int = load_i8(need, 0) & 0xFF
-    i: int = 0
-    while i <= last:
-        found = _memchr(ptr_add(hay, i), first_need, last - i + 1)
-        if ptr_is_null(found) != 0:
-            return -1
-        i = ptr_to_int(found) - ptr_to_int(hay)
-        if need_len == 1 or _bytes_eq(ptr_add(found, 1), ptr_add(need, 1), need_len - 1) != 0:
-            return i
-        i = i + 1
-    return -1
-
-
-def _bytes_that_differ(word: i64, repeated: i64) -> i64:
-    """The top bit of each byte in which ``word`` is not like ``repeated``.
-
-    A byte of the difference is zero exactly where its low seven bits plus
-    127 leave its top bit clear and that bit was clear before; no sum
-    carries into the next byte.
-    """
-    differ: i64 = word ^ repeated
-    return (((differ & 9187201950435737471) + 9187201950435737471) | differ) & -9187201950435737472
-
-
-def _byte_before(data, byte: int, count: int) -> int:
-    """The place of the last ``byte`` in the first ``count`` bytes, or -1."""
-    repeated: i64 = i64(wrapping_mul_i64(byte, 72340172838076673))
-    at: i64 = i64(count)
-    while at >= 8:
-        apart: i64 = _bytes_that_differ(i64(load_i64(data, at - 8)), repeated)
-        if apart != -9187201950435737472:
-            break
-        at = at - 8
-    while at > 0:
-        at = at - 1
-        if (load_i8(data, at) & 0xFF) == byte:
-            return int(at)
-    return -1
-
-
-@c_abi_export("pcc_byte_count")
-def pcc_byte_count(data, count: int, byte: int) -> int:
-    """How often ``byte`` is among the first ``count`` bytes at ``data``."""
-    repeated: i64 = i64(wrapping_mul_i64(byte, 72340172838076673))
-    end: i64 = i64(count)
-    total: i64 = 0
-    at: i64 = 0
-    while at + 8 <= end:
-        # Each byte of ``sums`` counts the hits of one column of at most 255
-        # words, so no column carries into the next one.
-        sums: i64 = 0
-        stop: i64 = at + 2040
-        if stop > end - 7:
-            stop = end - 7
-        while at < stop:
-            differ: i64 = _bytes_that_differ(i64(load_i64(data, at)), repeated)
-            sums = sums + (((differ >> 7) & 72340172838076673) ^ 72340172838076673)
-            at = at + 8
-        pairs: i64 = (sums & 71777214294589695) + ((sums >> 8) & 71777214294589695)
-        lanes: i64 = i64(wrapping_mul_i64(pairs, 281479271743489))
-        total = total + ((lanes >> 48) & 65535)
-    while at < end:
-        if (load_i8(data, at) & 0xFF) == byte:
-            total = total + 1
-        at = at + 1
-    return int(total)
-
-
 @c_abi_export("pcc_hex_digits")
 def pcc_hex_digits(target, data, count: int) -> None:
     """The two lowercase digits of each of ``count`` bytes."""
@@ -638,37 +555,6 @@ def pcc_hex_run(target, data, count: int) -> int:
         store_i32(target, at >> 1, pairs & 4294967295)
         at = at + 8
     return int(at)
-
-
-@c_abi_export("pcc_byte_occurrences")
-def pcc_byte_occurrences(hay, hay_len: int, need, need_len: int) -> int:
-    """How often ``need``, at least one byte, is in hay without overlapping."""
-    if need_len == 1:
-        return pcc_byte_count(hay, hay_len, load_i8(need, 0) & 0xFF)
-    count: int = 0
-    at: int = 0
-    while True:
-        found: int = _byte_find(ptr_add(hay, at), hay_len - at, need, need_len)
-        if found < 0:
-            return count
-        count = count + 1
-        at = at + found + need_len
-
-
-def _byte_rfind(hay, hay_len: int, need, need_len: int) -> int:
-    if need_len == 0:
-        return hay_len
-    if need_len > hay_len:
-        return -1
-    first_need: int = load_i8(need, 0) & 0xFF
-    before: int = hay_len - need_len + 1
-    while before > 0:
-        before = _byte_before(hay, first_need, before)
-        if before < 0:
-            return -1
-        if need_len == 1 or _bytes_eq(ptr_add(hay, before + 1), ptr_add(need, 1), need_len - 1) != 0:
-            return before
-    return -1
 
 
 def _stringlike_data(o):
@@ -2222,7 +2108,7 @@ def py_str_contains(s, sub) -> int:
         return 0
     sn: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
     pn: int = load_i64(sub, PYSTROBJECT_BYTE_LEN_OFFSET)
-    bo: int = _byte_find(ptr_add(s, PYSTROBJECT_DATA_OFFSET), sn, ptr_add(sub, PYSTROBJECT_DATA_OFFSET), pn)
+    bo: int = pcc_byte_find(ptr_add(s, PYSTROBJECT_DATA_OFFSET), sn, ptr_add(sub, PYSTROBJECT_DATA_OFFSET), pn)
     if bo < 0:
         return 0
     return 1
@@ -2236,7 +2122,7 @@ def py_str_find(s, sub) -> int:
         return -1
     sn: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
     pn: int = load_i64(sub, PYSTROBJECT_BYTE_LEN_OFFSET)
-    bo: int = _byte_find(ptr_add(s, PYSTROBJECT_DATA_OFFSET), sn, ptr_add(sub, PYSTROBJECT_DATA_OFFSET), pn)
+    bo: int = pcc_byte_find(ptr_add(s, PYSTROBJECT_DATA_OFFSET), sn, ptr_add(sub, PYSTROBJECT_DATA_OFFSET), pn)
     if bo < 0:
         return -1
     return _byte_offset_to_cp_offset(s, bo)
@@ -2250,7 +2136,7 @@ def py_str_rfind(s, sub) -> int:
         return -1
     sn: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
     pn: int = load_i64(sub, PYSTROBJECT_BYTE_LEN_OFFSET)
-    bo: int = _byte_rfind(ptr_add(s, PYSTROBJECT_DATA_OFFSET), sn, ptr_add(sub, PYSTROBJECT_DATA_OFFSET), pn)
+    bo: int = pcc_byte_rfind(ptr_add(s, PYSTROBJECT_DATA_OFFSET), sn, ptr_add(sub, PYSTROBJECT_DATA_OFFSET), pn)
     if bo < 0:
         return -1
     return _byte_offset_to_cp_offset(s, bo)
@@ -2293,7 +2179,7 @@ def py_str_find_range(s, sub, start: int, end: int) -> int:
         win_len: int = end_byte - start_byte
         if win_len >= 0:
             pn: int = load_i64(sub, PYSTROBJECT_BYTE_LEN_OFFSET)
-            bo: int = _byte_find(
+            bo: int = pcc_byte_find(
                 ptr_add(s, PYSTROBJECT_DATA_OFFSET + start_byte), win_len, ptr_add(sub, PYSTROBJECT_DATA_OFFSET), pn
             )
             if bo >= 0:
@@ -2333,7 +2219,7 @@ def py_str_rfind_range(s, sub, start: int, end: int) -> int:
         win_len: int = end_byte - start_byte
         if win_len >= 0:
             pn: int = load_i64(sub, PYSTROBJECT_BYTE_LEN_OFFSET)
-            bo: int = _byte_rfind(
+            bo: int = pcc_byte_rfind(
                 ptr_add(s, PYSTROBJECT_DATA_OFFSET + start_byte), win_len, ptr_add(sub, PYSTROBJECT_DATA_OFFSET), pn
             )
             if bo >= 0:
@@ -4132,6 +4018,12 @@ def py_str_count_range(s, sub, start, end) -> int:
     cp_len: int = _str_cp_len(s)
     lo: int = _int_or_default(start, 0)
     hi: int = _int_or_default(end, cp_len)
+    return pcc_str_count_bounds(s, sub, lo, hi)
+
+
+@c_abi_export("pcc_str_count_bounds")
+def pcc_str_count_bounds(s, sub, lo: int, hi: int) -> int:
+    cp_len: int = _str_cp_len(s)
     # Match CPython's empty-substring boundary: a start past len(s) returns
     # zero rather than the one match an already-clamped empty slice would have.
     if lo > cp_len:
@@ -4154,26 +4046,8 @@ def py_str_count_range(s, sub, start, end) -> int:
         return hi - lo + 1
     byte_lo: int = _utf8_byte_offset_for_codepoint(s, lo)
     byte_hi: int = _utf8_byte_offset_for_codepoint(s, hi)
-    sdata = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
-    pdata = ptr_add(sub, PYSTROBJECT_DATA_OFFSET)
-    count: int = 0
-    i: int = byte_lo
-    while i + pn <= byte_hi:
-        # Compare pn bytes at sdata+i vs pdata.
-        ok: int = 1
-        k: int = 0
-        while k < pn and ok == 1:
-            ba: int = load_i8(sdata, i + k) & 0xFF
-            bb: int = load_i8(pdata, k) & 0xFF
-            if ba != bb:
-                ok = 0
-            k = k + 1
-        if ok == 1:
-            count = count + 1
-            i = i + pn
-        else:
-            i = i + 1
-    return count
+    return pcc_byte_occurrences(ptr_add(s, PYSTROBJECT_DATA_OFFSET + byte_lo), byte_hi - byte_lo,
+                                ptr_add(sub, PYSTROBJECT_DATA_OFFSET), pn)
 
 
 @c_abi_export("pcc_compiler_ascii_text_bucket")
@@ -4490,14 +4364,14 @@ def _str_split_literal(s, receiver, sep, maxsplit: int, reverse: int):
     # limit is unlimited. Allocate only for parts we actually find.
     while maxsplit != 0 and hi - lo >= width:
         if reverse != 0:
-            cut: int = _byte_rfind(data, hi, sep_data, width)
+            cut: int = pcc_byte_rfind(data, hi, sep_data, width)
             if cut < 0:
                 break
             if _list_append_str_range(out, data, cut + width, hi - cut - width) != 0:
                 return null()
             hi = cut
         else:
-            offset: int = _byte_find(ptr_add(data, lo), hi - lo, sep_data, width)
+            offset: int = pcc_byte_find(ptr_add(data, lo), hi - lo, sep_data, width)
             if offset < 0:
                 break
             if _list_append_str_range(out, data, lo, offset) != 0:
@@ -4917,7 +4791,7 @@ def py_str_partition(s, sep):
     sep_len: int = load_i64(sep, PYSTROBJECT_BYTE_LEN_OFFSET)
     found: int = -1
     if sep_len > 0:
-        found = _byte_find(data, byte_len, sep_data, sep_len)
+        found = pcc_byte_find(data, byte_len, sep_data, sep_len)
     t = py_tuple_new(3)
     if ptr_is_null(t) != 0:
         return null()
@@ -4959,7 +4833,7 @@ def py_str_rpartition(s, sep):
     sep_len: int = load_i64(sep, PYSTROBJECT_BYTE_LEN_OFFSET)
     found: int = -1
     if sep_len > 0:
-        found = _byte_rfind(data, byte_len, sep_data, sep_len)
+        found = pcc_byte_rfind(data, byte_len, sep_data, sep_len)
     t = py_tuple_new(3)
     if ptr_is_null(t) != 0:
         return null()
@@ -5385,14 +5259,14 @@ def _py_str_replace_impl(s, old, new_value, maxreplace: int):
         return py_str_unchanged(s)
     if old_len == 0:
         return _py_str_interleave(data, s_len, new_data, new_len, maxreplace)
-    first: int = _byte_find(data, s_len, old_data, old_len)
+    first: int = pcc_byte_find(data, s_len, old_data, old_len)
     if first < 0:
         return py_str_unchanged(s)
     matches: int = 1
     read: int = first + old_len
     found: int = 0
     while found >= 0 and matches != maxreplace:
-        found = _byte_find(ptr_add(data, read), s_len - read, old_data, old_len)
+        found = pcc_byte_find(ptr_add(data, read), s_len - read, old_data, old_len)
         if found >= 0:
             matches = matches + 1
             read = read + found + old_len
@@ -5414,7 +5288,7 @@ def _py_str_replace_impl(s, old, new_value, maxreplace: int):
         read = read + found + old_len
         matches = matches - 1
         if matches > 0:
-            found = _byte_find(ptr_add(data, read), s_len - read, old_data, old_len)
+            found = pcc_byte_find(ptr_add(data, read), s_len - read, old_data, old_len)
     memmove(ptr_add(dst, write), ptr_add(data, read), s_len - read)
     return out
 

@@ -141,6 +141,57 @@ def _sequence(data: c_ptr, at: i64, size: i64) -> i64:
     return code << 3 | length
 
 
+@c_abi_typed_export("pcc_utf8_valid", "i64", ("ptr", "i64"))
+def valid_utf8(data: c_ptr, n: i64) -> i64:
+    at: i64 = 0
+    while at < n:
+        found: i64 = _sequence(data, at, n)
+        if found <= 0:
+            return 0
+        at += found & 7
+    return 1
+
+
+@c_abi_typed_export("pcc_utf8_rune_count", "i64", ("ptr", "i64"))
+def rune_count(data: c_ptr, n: i64) -> i64:
+    """One rune for each invalid byte, including a truncated final sequence."""
+    at: i64 = 0
+    count: i64 = 0
+    while at < n:
+        found: i64 = _sequence(data, at, n)
+        at += (found & 7) if found > 0 else 1
+        count += 1
+    return count
+
+
+@c_abi_typed_export("pcc_utf8_full_rune", "i64", ("ptr", "i64"))
+def full_rune(data: c_ptr, n: i64) -> i64:
+    if n == 0:
+        return 0
+    return 0 if _sequence(data, 0, n) == 0 else 1
+
+
+@c_abi_typed_export("pcc_utf8_boundary", "i64", ("ptr", "i64", "i64"))
+def boundary(data: c_ptr, n: i64, index: i64) -> i64:
+    """A byte index into a known valid UTF-8 string."""
+    if index < 0 or index > n:
+        return 0
+    if index == n:
+        return 1
+    return 0 if (load_i8(data, index) & 192) == 128 else 1
+
+
+@c_abi_typed_export("pcc_utf8_rune_len", "i64", ("i64",))
+def rune_length(code: i64) -> i64:
+    if code < 0 or code > 1114111 or (code >= 55296 and code < 57344):
+        return -1
+    if code < 128:
+        return 1
+    if code < 2048:
+        return 2
+    return 3 if code < 65536 else 4
+
+
 @c_abi_typed_export("pcc_units_of_utf8", "i64", ("ptr", "ptr", "i64"))
 def of_utf8(out: c_ptr, data: c_ptr, size: i64) -> i64:
     """Write the units of ``size`` bytes of UTF-8 and return their number.

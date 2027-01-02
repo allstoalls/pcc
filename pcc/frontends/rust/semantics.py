@@ -1511,6 +1511,11 @@ class Checker:
                     result = "usize" if callee.value == "len" else "bool"
                     expr.kind, expr.value, expr.children, expr.ty = "str_length", callee.value, [receiver], result
                     return result
+                if receiver_type == STATIC_STR or is_borrowed_str(receiver_type):
+                    from .standard_library import str_method
+                    result = str_method(self, expr, callee, receiver, children[1:])
+                    if result is not None:
+                        return result
                 if isinstance(array_type, FixedArrayType) and callee.value == "len":
                     if explicit_arguments:
                         raise callee.token.error("array len is not a generic method")

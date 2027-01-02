@@ -136,20 +136,8 @@ let string_of_int n =
 
 let string_of_bool b = if b then "true" else "false"
 
-let string_equal a b =
-  let n = text_size a in
-  let rec go i = i = n || text_at a i = text_at b i && go (i + 1) in
-  n = text_size b && go 0
-
-let string_compare a b =
-  let n = text_size a and m = text_size b in
-  let rec go i =
-    if i = n then (if i = m then 0 else -1)
-    else if i = m then 1
-    else
-      let x = text_at a i and y = text_at b i in
-      if x < y then -1 else if x > y then 1 else go (i + 1) in
-  go 0
+external string_compare : string -> string -> int = "caml_string_compare"
+let string_equal a b = text_size a = text_size b && string_compare a b = 0
 
 let escaped quote s =
   let n = text_size s in

@@ -109,7 +109,7 @@ class Expressions(Patterns):
             same = call("string_equal" if text else "structural_equal", a, b)
             return same if name == "equal" else primitive("equal", same, Int(0))
         if text or name == "compare":
-            order = call("string_compare" if text else "structural_compare", a, b)
+            order = primitive("text_order", a, b) if text else call("structural_compare", a, b)
             return order if name == "compare" else primitive(name, order, Int(0))
         low, high = (a, b) if name.startswith("less") else (b, a)
         return call("structural_less_equal" if name.endswith("equal") else "structural_less", low, high)

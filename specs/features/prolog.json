@@ -20,6 +20,42 @@
   ],
   "features": [
     {
+      "id": "prolog.stdlib.shared-text-words",
+      "title": "Shared text and word operations",
+      "chapter_ids": [
+        "program"
+      ],
+      "scope": "Standard atom order and equality in the name table using UTF-8 byte order.",
+      "tests": [
+        "tests/multilanguage/test_shared_text.py::test_text_and_word_program[prolog]"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:26e0039edb283cceb4be536c7751def3b50026fed3d0f407e74165b8e2cf3547",
+        "sources": [
+          {
+            "path": "pcc/frontends/prolog/texts.py",
+            "sha256": "d9312ec1d286d024b28c1a16127a337174b59ad29b6f40fac49be07a7cd1bcd3"
+          },
+          {
+            "path": "pcc/ir/functional/memory.py",
+            "sha256": "d74a1898b2ed7b660950aa99fa4453d6fc1abed7e54a9957df1ee94a2c72b105"
+          },
+          {
+            "path": "pcc/ir/stdlib_bindings.py",
+            "sha256": "f19839dd46345d25d456bd41ecdebdbba3f5a479f11bc152bcecbb56683a43e3"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_mem_str.py",
+            "sha256": "86ca7089af6e04db5a00778b4281d77405e32ecf9f00c784cbf83d9dcb500903"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
       "id": "prolog.stdlib.shared-numeric",
       "title": "Shared PCC Python numeric bindings",
       "chapter_ids": [

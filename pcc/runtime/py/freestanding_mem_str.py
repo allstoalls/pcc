@@ -18,6 +18,7 @@ from pcc.unsafe import (
     null,
     ptr_add,
     ptr_diff,
+    ptr_is_null,
     store_i32,
     store_i8,
     store_i64,
@@ -377,15 +378,198 @@ def pcc_memchr(ptr, value: i64, size: i64) -> c_ptr:
     return ptr_add(word, logical_shift_right_i64(wrapping_mul_i64(below, 72340172838076673), 56))
 
 
+@c_abi_export("pcc_byte_difference_mask")
+def _bytes_that_differ(word: i64, repeated: i64) -> i64:
+    """The top bit of each byte in which ``word`` is not like ``repeated``.
+
+    A byte of the difference is zero exactly where its low seven bits plus
+    127 leave its top bit clear and that bit was clear before; no sum
+    carries into the next byte.
+    """
+    differ: i64 = word ^ repeated
+    return (((differ & 9187201950435737471) + 9187201950435737471) | differ) & -9187201950435737472
+
+
+@c_abi_typed_export("pcc_byte_last_index", "i64", ("ptr", "i64", "i64"))
+def _byte_before(data: c_ptr, count: i64, byte: i64) -> i64:
+    """The place of the last ``byte`` in the first ``count`` bytes, or -1."""
+    byte = byte & 255
+    repeated: i64 = wrapping_mul_i64(byte, 72340172838076673)
+    at: i64 = i64(count)
+    while at >= 8:
+        apart: i64 = _bytes_that_differ(i64(load_i64(data, at - 8)), repeated)
+        if apart != -9187201950435737472:
+            break
+        at = at - 8
+    while at > 0:
+        at = at - 1
+        if (load_i8(data, at) & 0xFF) == byte:
+            return at
+    return -1
+
+
+@c_abi_typed_export("pcc_byte_count", "i64", ("ptr", "i64", "i64"))
+def pcc_byte_count(data: c_ptr, count: i64, byte: i64) -> i64:
+    """How often ``byte`` is among the first ``count`` bytes at ``data``."""
+    repeated: i64 = i64(wrapping_mul_i64(byte, 72340172838076673))
+    end: i64 = i64(count)
+    total: i64 = 0
+    at: i64 = 0
+    while at + 8 <= end:
+        # Each byte of ``sums`` counts the hits of one column of at most 255
+        # words, so no column carries into the next one.
+        sums: i64 = 0
+        stop: i64 = at + 2040
+        if stop > end - 7:
+            stop = end - 7
+        while at < stop:
+            differ: i64 = _bytes_that_differ(i64(load_i64(data, at)), repeated)
+            sums = sums + (((differ >> 7) & 72340172838076673) ^ 72340172838076673)
+            at = at + 8
+        pairs: i64 = (sums & 71777214294589695) + ((sums >> 8) & 71777214294589695)
+        lanes: i64 = i64(wrapping_mul_i64(pairs, 281479271743489))
+        total = total + ((lanes >> 48) & 65535)
+    while at < end:
+        if (load_i8(data, at) & 0xFF) == byte:
+            total = total + 1
+        at = at + 1
+    return total
+
+
 @c_abi_export("memrchr")
 def pcc_memrchr(ptr, value: i64, size: i64) -> c_ptr:
-    target: i64 = value & 255
-    i: i64 = size
-    while i > 0:
-        i = i - 1
-        if (load_i8(ptr, i) & 255) == target:
-            return ptr_add(ptr, i)
-    return null()
+    at: i64 = _byte_before(ptr, size, value)
+    return null() if at < 0 else ptr_add(ptr, at)
+
+
+@c_abi_typed_export("pcc_byte_index", "i64", ("ptr", "i64", "i64"))
+def byte_index(data: c_ptr, size: i64, byte: i64) -> i64:
+    found = pcc_memchr(data, byte, size)
+    if ptr_is_null(found):
+        return -1
+    return ptr_diff(found, data)
+
+
+@c_abi_typed_export("pcc_byte_compare", "i64", ("ptr", "i64", "ptr", "i64"))
+def byte_compare(left: c_ptr, n: i64, right: c_ptr, m: i64) -> i64:
+    """A three-way order over unsigned bytes, including embedded zeroes."""
+    common: i64 = n if n < m else m
+    order: i64 = pcc_memcmp(left, right, common)
+    if order != 0:
+        return -1 if order < 0 else 1
+    if n == m:
+        return 0
+    return -1 if n < m else 1
+
+
+@c_abi_typed_export("pcc_byte_prefix", "i64", ("ptr", "i64", "ptr", "i64"))
+def byte_prefix(data: c_ptr, n: i64, part: c_ptr, m: i64) -> i64:
+    if m > n:
+        return 0
+    return 1 if pcc_memcmp(data, part, m) == 0 else 0
+
+
+@c_abi_typed_export("pcc_byte_suffix", "i64", ("ptr", "i64", "ptr", "i64"))
+def byte_suffix(data: c_ptr, n: i64, part: c_ptr, m: i64) -> i64:
+    if m > n:
+        return 0
+    if m == 0:
+        return 1
+    return 1 if pcc_memcmp(ptr_add(data, n - m), part, m) == 0 else 0
+
+
+@c_abi_typed_export("pcc_byte_find_from", "i64", ("ptr", "i64", "ptr", "i64", "i64", "i64"))
+def _find(hay: c_ptr, size: i64, part: c_ptr, width: i64, start: i64, step: i64) -> i64:
+    """Lengths and offsets in bytes. A UTF-16 candidate must start on a unit boundary."""
+    if width == 0:
+        return start
+    last: i64 = size - width
+    if start > last:
+        return -1
+    first: i64 = load_i8(part, 0) & 255
+    at: i64 = start
+    while at <= last:
+        found = pcc_memchr(ptr_add(hay, at), first, last - at + 1)
+        if ptr_is_null(found):
+            return -1
+        at = ptr_diff(found, hay)
+        if step == 2 and at & 1:
+            at = at + 1
+            continue
+        if width == 1 or pcc_memcmp(ptr_add(found, 1), ptr_add(part, 1), width - 1) == 0:
+            return at
+        at = at + step
+    return -1
+
+
+@c_abi_typed_export("pcc_byte_rfind_from", "i64", ("ptr", "ptr", "i64", "i64", "i64"))
+def _rfind(hay: c_ptr, part: c_ptr, width: i64, last: i64, step: i64) -> i64:
+    if last < 0:
+        return -1
+    if width == 0:
+        return last
+    first: i64 = load_i8(part, 0) & 255
+    before: i64 = last + 1
+    while before > 0:
+        before = _byte_before(hay, before, first)
+        if before < 0:
+            return -1
+        if step == 2 and before & 1:
+            continue
+        if width == 1 or pcc_memcmp(ptr_add(hay, before + 1), ptr_add(part, 1), width - 1) == 0:
+            return before
+        before = before - (step - 1)
+    return -1
+
+
+@c_abi_typed_export("pcc_byte_find", "i64", ("ptr", "i64", "ptr", "i64"))
+def pcc_byte_find(hay: c_ptr, n: i64, part: c_ptr, m: i64) -> i64:
+    return _find(hay, n, part, m, 0, 1)
+
+
+@c_abi_typed_export("pcc_byte_rfind", "i64", ("ptr", "i64", "ptr", "i64"))
+def pcc_byte_rfind(hay: c_ptr, n: i64, part: c_ptr, m: i64) -> i64:
+    return _rfind(hay, part, m, n - m, 1)
+
+
+@c_abi_typed_export("pcc_byte_occurrences", "i64", ("ptr", "i64", "ptr", "i64"))
+def pcc_byte_occurrences(hay: c_ptr, n: i64, part: c_ptr, m: i64) -> i64:
+    """Count nonoverlapping matches. Empty byte patterns include both endpoints."""
+    if m == 0:
+        return n + 1
+    if m == 1:
+        return pcc_byte_count(hay, n, load_i8(part, 0) & 255)
+    total: i64 = 0
+    at: i64 = 0
+    while at <= n - m:
+        at = _find(hay, n, part, m, at, 1)
+        if at < 0:
+            break
+        total += 1
+        at += m
+    return total
+
+
+@c_abi_typed_export("pcc_units_find", "i64", ("ptr", "i64", "ptr", "i64", "i64"))
+def units_find(hay: c_ptr, n: i64, part: c_ptr, m: i64, start: i64) -> i64:
+    """Unit counts, for either byte order when both inputs have the same one."""
+    if start < 0:
+        start = 0
+    if start > n:
+        start = n
+    at: i64 = _find(hay, n * 2, part, m * 2, start * 2, 2)
+    return -1 if at < 0 else at >> 1
+
+
+@c_abi_typed_export("pcc_units_rfind", "i64", ("ptr", "i64", "ptr", "i64", "i64"))
+def units_rfind(hay: c_ptr, n: i64, part: c_ptr, m: i64, start: i64) -> i64:
+    if start < 0 or m > n:
+        return -1
+    last: i64 = n - m
+    if start < last:
+        last = start
+    at: i64 = _rfind(hay, part, m * 2, last * 2, 2)
+    return -1 if at < 0 else at >> 1
 
 
 @c_abi_export("strlen")
@@ -397,6 +581,15 @@ def pcc_strlen(ptr) -> i64:
     while load_i8(ptr, size) != 0:
         size = size + 1
     return size
+
+
+@c_abi_export("strstr")
+def strstr(text, wanted) -> c_ptr:
+    width: i64 = pcc_strlen(wanted)
+    if width == 0:
+        return text
+    at: i64 = pcc_byte_find(text, pcc_strlen(text), wanted, width)
+    return null() if at < 0 else ptr_add(text, at)
 
 
 @c_abi_export("strnlen")

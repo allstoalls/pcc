@@ -204,7 +204,7 @@ def add_names(code):
         "found", call("find_in", p("field_at", V("buckets"), bucket), V("text")), If(
             p("is_integer", V("found")), call("add_name", V("text"), V("hash")), V("found"))))))
     code.define("find_in", ("entry", "text"), If(p("is_integer", V("entry")), I(0), If(
-        p("equal", call("order_texts", call("atom_text", Field(V("entry"), 0)), V("text"), I(0)), I(0)),
+        p("equal", p("text_order", call("atom_text", Field(V("entry"), 0)), V("text")), I(0)),
         Field(V("entry"), 0), call("find_in", Field(V("entry"), 1), V("text")))))
     code.define("add_name", ("text", "hash"), let("names", get(NAMES), let("n", Field(V("names"), 0), let(
         "texts", Field(V("names"), 1), let("slot", p("subtract", V("n"), call("known")), do(
@@ -226,14 +226,9 @@ def add_names(code):
         "atom", p("special_%d" % ATOM, V("i")), do(call("add_entry", Field(get(NAMES), 2), call(
             "hash", call("atom_text", V("atom")), I(0), I(7)), V("atom")), call(
                 "add_known", p("add", V("i"), I(1)), V("n")))), I(0)))
-    code.define("order_atoms", ("a", "b"), If(p("same_word", V("a"), V("b")), I(0), call(
-        "order_texts", call("atom_text", V("a")), call("atom_text", V("b")), I(0))))
     # The order of UTF-8 bytes is that of the characters.
-    code.define("order_texts", ("a", "b", "i"), If(p("less", V("i"), p("length", V("a"))), If(
-        p("less", V("i"), p("length", V("b"))), let("x", p("text_byte", V("a"), V("i")), let(
-            "y", p("text_byte", V("b"), V("i")), If(p("equal", V("x"), V("y")), call(
-                "order_texts", V("a"), V("b"), p("add", V("i"), I(1))), call("order", V("x"), V("y"))))),
-        I(1)), If(p("equal", V("i"), p("length", V("b"))), I(0), I(-1))))
+    code.define("order_atoms", ("a", "b"), If(p("same_word", V("a"), V("b")), I(0), p(
+        "text_order", call("atom_text", V("a")), call("atom_text", V("b")))))
 
 
 def is_missing():

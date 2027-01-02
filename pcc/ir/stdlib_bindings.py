@@ -42,6 +42,17 @@ def _providers():
     for name, arity in (("ones", 1), ("len", 1), ("trailing", 2), ("swap", 2), ("reverse", 2), ("rotate", 3)):
         add("freestanding_bits", "pcc_bits_" + name, ("i64",) * arity, "i64")
     add("freestanding_crc32", "pcc_zlib_crc32_update", ("i64", "borrowed_bytes", "i64"), "i64")
+    span = ("borrowed_bytes", "i64")
+    for name in ("compare", "prefix", "suffix", "find", "rfind", "occurrences"):
+        add("freestanding_mem_str", "pcc_byte_" + name, span + span, "i64")
+    for name in ("count", "index", "last_index"):
+        add("freestanding_mem_str", "pcc_byte_" + name, span + ("i64",), "i64")
+    for name in ("find", "rfind"):
+        add("freestanding_mem_str", "pcc_units_" + name, span + span + ("i64",), "i64")
+    for name in ("valid", "rune_count", "full_rune"):
+        add("freestanding_text_units", "pcc_utf8_" + name, span, "i64")
+    add("freestanding_text_units", "pcc_utf8_boundary", span + ("i64",), "i64")
+    add("freestanding_text_units", "pcc_utf8_rune_len", ("i64",), "i64")
     for name, args, result in (
         ("pcc_units_unit", ("borrowed_bytes", "i64"), "i64"),
         ("pcc_units_put", ("mutable_bytes", "i64", "i64"), "void"),
@@ -126,6 +137,11 @@ def unary_instruction(module, builder, symbol, value):
     elif not isinstance(fn, ir.Function) or fn.function_type != signature(spec) or fn.blocks:
         raise ValueError("incompatible intrinsic ABI: " + name)
     return builder.call(fn, [value])
+
+
+def span_values(builder, value):
+    """Borrow a Go string, a slice's initialized prefix or a Rust str for one call."""
+    return [builder.extract_value(value, 0), builder.extract_value(value, 1)]
 
 
 def word_call(module, builder, operation, value, result_type, distance=None):

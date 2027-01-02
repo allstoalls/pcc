@@ -5,6 +5,7 @@ with the machine word when it does not. The choice is unique, so an integer
 word never equals a box. The usual case is tested and done where it stands.
 A function does the rest. Every result wraps to 64 bits.
 """
+from pcc.ir import stdlib_bindings
 from pcc.ir.compat import ir
 from pcc.ir.managed import I64, word
 
@@ -214,34 +215,24 @@ _comparison("wide_below", "<", unsigned=True)
 _comparison("wide_below_equal", "<=", unsigned=True)
 
 
-def _ones(function, b, value):
-    """The number of ones in a machine word."""
-    pairs = b.sub(value, b.and_(b.lshr(value, word(1)), word(0x5555555555555555)))
-    fours = b.add(b.and_(pairs, word(0x3333333333333333)), b.and_(b.lshr(pairs, word(2)), word(0x3333333333333333)))
-    bytes_ = b.and_(b.add(fours, b.lshr(fours, word(4))), word(0x0F0F0F0F0F0F0F0F))
-    return b.lshr(b.mul(bytes_, word(0x0101010101010101)), word(56))
-
-
-def _leading(function, b, value):
-    for count in (1, 2, 4, 8, 16, 32):
-        value = b.or_(value, b.lshr(value, word(count)))
-    return b.sub(word(64), _ones(function, b, value))
-
-
-def _trailing(function, b, value):
-    lowest = b.and_(value, b.sub(word(0), value))
-    return _ones(function, b, b.sub(lowest, word(1)))
-
-
-def _count(name, compute):
+def _count(name, operation_name):
     @operation(name, "b", "i")
     def emit(runtime, builder, value):
-        return _general(runtime, builder, name, compute, (value,))
+        # Unbox before counting bits. Every result, including 64, fits in
+        # the ordinary tagged integer representation.
+        result = stdlib_bindings.word_call(runtime.module, builder, operation_name, read(runtime, builder, value), I64)
+        return runtime.integer(builder, result)
 
 
-_count("wide_ones", _ones)
-_count("wide_leading_zeros", _leading)
-_count("wide_trailing_zeros", _trailing)
+_count("wide_ones", "ones")
+_count("wide_leading_zeros", "leading")
+_count("wide_trailing_zeros", "trailing")
+
+
+@operation("bit_length", "i", "i")
+def _bit_length(runtime, builder, value):
+    size = stdlib_bindings.word_call(runtime.module, builder, "len", runtime.native(builder, value), I64)
+    return runtime.integer(builder, size)
 
 
 @operation("float_of_wide", "b")

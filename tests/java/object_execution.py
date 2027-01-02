@@ -132,6 +132,32 @@ def observer_object():
     return c_object(OBSERVER.name, OBSERVER, OBSERVER.read_text(encoding="utf-8"))
 
 
+@functools.lru_cache(maxsize=None)
+def _provider_object(name, target, archive):
+    """Link a leaf implementation without replacing the observer's heap."""
+    from pcc.backend.owned_object_emit import emit_owned_object
+    from tests.owned_runtime_c_fixture import runtime_ir, runtime_member
+
+    with tempfile.TemporaryDirectory(prefix="pcc_test_provider_") as directory:
+        if archive:
+            return runtime_member(Path(directory), name).read_bytes()
+        source = Path(__file__).resolve().parents[2] / "pcc/runtime/py" / (name + ".py")
+        text = runtime_ir(source, Path(directory) / (name + ".ll"), target)
+        return emit_owned_object(text.read_text(), target)
+
+
+def provider_objects(module):
+    """The archive supplies its own definitions on wasm64."""
+    from pcc.ir.stdlib_bindings import PROVIDERS
+
+    if HOST == WASM64:
+        return ()
+    modules = {PROVIDERS[f.name].module for f in module.functions
+               if f.is_declaration and f.name in PROVIDERS}
+    leaves = modules & {"freestanding_mem_str", "freestanding_bits", "freestanding_text_units"}
+    return tuple(_provider_object(name, HOST, os.environ.get("PCC_RUNTIME_ARCHIVE")) for name in sorted(leaves))
+
+
 @functools.lru_cache(maxsize=1)
 def wasm64_library():
     """What the target's runtime defines. The archive must be there: tests start no build."""
@@ -163,11 +189,13 @@ def link_program(compilation):
         from pcc.backend.arm64_asm_driver import assemble_file
         sections, undefined = assemble_file(DARWIN_STARTUP.replace("ENTRY", symbol))
         startup = macho_obj.emit_object(sections, undefined=undefined)
-        return macho_exec.link_executable([compilation.emit_object(), observer_object(), startup])
+        return macho_exec.link_executable([compilation.emit_object(), observer_object(),
+                                           *provider_objects(compilation.module), startup])
     from pcc.backend.elf_x86_64 import link_static_executable, parse_relocatable
     from pcc.backend.x86_64_asm_driver import assemble_file
     return link_static_executable([assemble_file(LINUX_STARTUP.replace("ENTRY", symbol)),
-                                   parse_relocatable(observer_object()), parse_relocatable(compilation.emit_object())],
+                                   parse_relocatable(observer_object()), parse_relocatable(compilation.emit_object()),
+                                   *map(parse_relocatable, provider_objects(compilation.module))],
                                   entry="_start")
 
 

@@ -13,6 +13,11 @@
   },
   "chapters": [
     {
+      "id": "c.string.strstr",
+      "title": "C11 7.24.5.7 The strstr function",
+      "url": "https://port70.net/~nsz/c/c11/n1570.html#7.24.5.7"
+    },
+    {
       "id": "c.math.functions",
       "title": "C11 7.12 Mathematics",
       "url": "https://port70.net/~nsz/c/c11/n1570.html#7.12"
@@ -144,6 +149,34 @@
     }
   ],
   "features": [
+    {
+      "id": "c.stdlib.shared-text-words",
+      "title": "Shared text and word operations",
+      "chapter_ids": [
+        "c.string.strstr"
+      ],
+      "scope": "Find the first substring in a NUL-terminated string, returning the address of that match or a null pointer.",
+      "tests": [
+        "tests/multilanguage/test_shared_text.py::test_text_and_word_program[c]"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:0e6ba388a9d170235b50fd39f5fe199074d32cfb5038e9086c02aebb5898b048",
+        "sources": [
+          {
+            "path": "pcc/include/c/string.h",
+            "sha256": "5c7f5cb08f7fef1202c6808719fcc21cfcf01db9a76ff1e760cab3ed03877801"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_mem_str.py",
+            "sha256": "86ca7089af6e04db5a00778b4281d77405e32ecf9f00c784cbf83d9dcb500903"
+          }
+        ]
+      },
+      "acceptance": []
+    },
     {
       "id": "c.stdlib.shared-numeric",
       "title": "Shared PCC Python numeric bindings",

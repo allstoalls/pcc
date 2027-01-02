@@ -57,8 +57,10 @@ def _runtime():
         py_incref=lambda obj: None,
     )
     path = Path(__file__).parents[2] / "pcc/runtime/py/py_str_accessors.py"
+    env.update(pcc_memchr=memchr, pcc_memcmp=env["_memcmp"], ptr_diff=lambda a, b: a[1] - b[1])
+    load_functions(path.with_name("freestanding_mem_str.py"), {"pcc_byte_find", "pcc_byte_rfind"}, env)
     load_functions(path, {"_str_split_literal"}, env)
-    search = env["_byte_rfind"]
+    search = env["pcc_byte_rfind"]
 
     def checked(data, end, target, width):
         text = span(data, end)
@@ -68,7 +70,7 @@ def _runtime():
         assert result + 1 == chosen
         return result
 
-    env["_byte_rfind"] = checked
+    env["pcc_byte_rfind"] = checked
     return env
 
 
@@ -93,6 +95,6 @@ def test_production_cuts_match_proved_search_and_python():
                 result = split(value, value, sep.encode(), limit, reverse)
                 assert [part.decode() for part in result] == method(sep, limit)
     # The baseline selected the first occurrence of an overlapping match.
-    env["_byte_rfind"] = env["_byte_find"]
+    env["pcc_byte_rfind"] = env["pcc_byte_find"]
     value = b"ababa"
     assert split(value, value, b"aba", -1, 1) != value.rsplit(b"aba")

@@ -80,8 +80,6 @@ class FindMemory(str_support.StringMemory):
             "unsigned_div_i64": lambda left, right: left // right,
             "store_i8": self.write,
             "ptr_diff": lambda end, start: self.pointer_address(end) - self.pointer_address(start),
-            # The export of py_str_accessors is its _byte_find.
-            "pcc_byte_find": lambda *text: self.ns["_byte_find"](*text),
             "py_obj_has_index": self.has_index,
             "py_obj_index_slots": self.index_slots,
             "pcc_capi_is_cext_type_tag": lambda tag: 0,
@@ -90,7 +88,7 @@ class FindMemory(str_support.StringMemory):
             "py_memoryview_bytes_len": lambda view: self.ns["py_bytes_len"](self.read(view, 16)),
         })
         _load_functions(self.ns, "py_str_accessors.py", {
-            "_bytes_eq", "_byte_find", "_byte_offset_to_cp_offset",
+            "_bytes_eq", "_byte_offset_to_cp_offset",
             "_utf8_codepoint_count", "_str_cp_len",
             "_utf8_byte_offset_for_codepoint", "py_str_find_range",
         })

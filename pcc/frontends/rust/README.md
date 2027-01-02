@@ -19,7 +19,12 @@ initializers, assignments and returns; other strings cannot be promoted to
 `'static`. Mixed literal/borrowed control-flow joins and aggregate member
 coercions are not implemented. Function inputs/results use the same checked lifetime and elision
 rules as other shared references. `.len()` counts bytes including embedded
-NULs, and `.is_empty()` inspects the same byte count. User types and type
+NULs, and `.is_empty()` inspects the same byte count. With a borrowed string
+pattern, `find` and `rfind` return an ordinary `Option<usize>` containing
+a byte offset on success. `contains`, `starts_with` and `ends_with` borrow
+the same buffers. `is_char_boundary` tests a byte position, including
+the end of the slice. Character predicates and other pattern types remain
+outside this subset. User types and type
 parameters called `str` keep their lexical identity. Mutable string views,
 unsized by-value access, the general equality operators, indexing/slicing, String/Deref
 coercions and an external C string ABI are outside this implementation.
