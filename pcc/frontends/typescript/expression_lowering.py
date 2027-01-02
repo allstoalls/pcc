@@ -186,9 +186,7 @@ class ExpressionLowering(VariableLowering):
         if operator == "instanceof" and isinstance(node.right, tree.GlobalName) and \
                 not self.is_program_global(node.right):
             return self.builtin_instance(node)
-        left = self.expression(node.left)
-        if not is_atom(left.term):
-            left = self.atom(left)
+        left = self.atom(self.expression(node.left))
         right = self.plain(self.expression(node.right))
         return self.operate(operator, left, right)
 

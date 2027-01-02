@@ -131,3 +131,26 @@ def test_native_program_runs_once_with_its_own_arguments(status, tmp_path, monke
     assert process.returncode == status, process.stderr
     assert process.stdout == b"".join(os.fsencode(arg) + b"\0" for arg in command)
     assert process.stderr == b"on stderr\n"
+
+
+@pytest.mark.pcc_gate(unavailable=None if host_target_triple() in (DARWIN, LINUX) else "no program entry for this host")
+def test_a_large_program_in_parts_does_what_it_does_in_one(tmp_path, monkeypatch, pcc_runtime_archive):
+    from pcc.frontends.typescript.lowering import compile_source
+
+    target = host_target_triple()
+    source = "let sum = 0\n" + "".join(
+        f"function f{index}(x: number): number {{ return x > {index} ? f{index - 1 if index else 0}(x - 1) + {index} : x }}\n"
+        for index in range(60)) + "for (let i = 0; i < 90; i++) sum += f59(i)\nconsole.log(sum, f3.name)\n"
+    text = str(compile_source(source, str(tmp_path / "program.ts"), target)) + linker._MAIN
+    monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(pcc_runtime_archive))
+    monkeypatch.setattr(linker, "_PART", len(text) // 6)
+    outputs = []
+    for jobs in ("1", "3"):
+        monkeypatch.setenv("PCC_SELF_BACKEND_JOBS", jobs)
+        objects = linker.program_objects(text, target)
+        assert (len(objects) > 1) == (jobs != "1")
+        path = tmp_path / ("program" + jobs)
+        path.write_bytes(linker.link_with_runtime(objects, str(pcc_runtime_archive), target))
+        path.chmod(0o755)
+        outputs.append(subprocess.run([str(path)], capture_output=True, timeout=20, check=True).stdout)
+    assert outputs[0] == outputs[1] and outputs[0].endswith(b" f3\n")

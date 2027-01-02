@@ -291,8 +291,9 @@ def test_a_wrong_call_of_c_is_an_error_in_the_source(source):
 
 @native
 @pytest.mark.parametrize("collection, status", [("WeakMap", 0), ("Map", 99)])
-def test_an_entry_of_a_weak_map_ends_with_its_key(tmp_path, collection, status):
-    """The memory of the observer is too small for all of these entries at once."""
+def test_an_entry_of_a_weak_map_ends_with_its_key(tmp_path, monkeypatch, collection, status):
+    """The memory of the observer is too small for all of these entries at once. That of the runtime is not."""
+    monkeypatch.delenv("PCC_RUNTIME_ARCHIVE", raising=False)
     outcome = run(f"""
 const kept = new {collection}<object, number[]>()
 let found = 0

@@ -79,3 +79,10 @@ console.log(last, 1 && 2, 0 || "a", null ?? 5, 0 ?? 5, "" || null, NaN && 1, !0,
 if (0) console.log("x"); else if ("") console.log("y"); else console.log("z")
 console.log((() => { do { return "once" } while (true) })())
 export {}
+
+// Results of comparisons are compared.
+function compared(a: any, b: any) {
+  if ((a === 0) !== (b === 0)) return "different"
+  return [(a === 0) === (b === 0), (a < 1) === (b < 1), (a === 0) == (b === 0), (a === 0) != (b === 0), !a === (b === 0)].join()
+}
+console.log(compared(0, 0), compared(0, 1), compared(1, 1), compared(0, 5))
