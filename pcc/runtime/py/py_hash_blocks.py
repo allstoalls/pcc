@@ -3,7 +3,7 @@
 ``_sha1``, ``_sha2`` (SHA-384 and SHA-512), ``_sha3`` and ``_blake2`` keep
 their buffering, padding and parameters in Python and hand whole blocks to
 this port. A state is an immutable bytes object of little-endian words.
-SHA-256 and MD5 live in py_hash_runtime.
+freestanding_digest has the blocks of MD5, SHA-1 and SHA-2.
 """
 
 __pcc_runtime_port__ = True
@@ -20,40 +20,9 @@ py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
 py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
 pcc_sha256_transform = extern("pcc_sha256_transform", (c_ptr, c_ptr), c_void)
 pcc_md5_transform = extern("pcc_md5_transform", (c_ptr, c_ptr), c_void)
+_sha1_block = extern("pcc_sha1_transform", (c_ptr, c_ptr), c_void)
+_sha512_block = extern("pcc_sha512_transform", (c_ptr, c_ptr), c_void)
 pcc_thread_safepoint = extern("pcc_thread_safepoint", (), c_void)
-
-# FIPS 180-4: the first 64 bits of the fractional parts of the cube roots of
-# the first 80 primes.
-define_global_i64_array(
-    "pcc_sha512_round_constants",
-    0x428a2f98d728ae22, 0x7137449123ef65cd, -0x4a3f043013b2c4d1,
-    -0x164a245a7e762444, 0x3956c25bf348b538, 0x59f111f1b605d019,
-    -0x6dc07d5b50e6b065, -0x54e3a12a25927ee8, -0x27f855675cfcfdbe,
-    0x12835b0145706fbe, 0x243185be4ee4b28c, 0x550c7dc3d5ffb4e2,
-    0x72be5d74f27b896f, -0x7f214e01c4e9694f, -0x6423f958da38edcb,
-    -0x3e640e8b3096d96c, -0x1b64963e610eb52e, -0x1041b879c7b0da1d,
-    0xfc19dc68b8cd5b5, 0x240ca1cc77ac9c65, 0x2de92c6f592b0275,
-    0x4a7484aa6ea6e483, 0x5cb0a9dcbd41fbd4, 0x76f988da831153b5,
-    -0x67c1aead11992055, -0x57ce3992d24bcdf0, -0x4ffcd8376704dec1,
-    -0x40a680384110f11c, -0x391ff40cc257703e, -0x2a586eb86cf558db,
-    0x6ca6351e003826f, 0x142929670a0e6e70, 0x27b70a8546d22ffc,
-    0x2e1b21385c26c926, 0x4d2c6dfc5ac42aed, 0x53380d139d95b3df,
-    0x650a73548baf63de, 0x766a0abb3c77b2a8, -0x7e3d36d1b812511a,
-    -0x6d8dd37aeb7dcac5, -0x5d40175eb30efc9c, -0x57e599b443bdcfff,
-    -0x3db4748f2f07686f, -0x3893ae5cf9ab41d0, -0x2e6d17e62910ade8,
-    -0x2966f9dbaa9a56f0, -0xbf1ca7aa88edfd6, 0x106aa07032bbd1b8,
-    0x19a4c116b8d2d0c8, 0x1e376c085141ab53, 0x2748774cdf8eeb99,
-    0x34b0bcb5e19b48a8, 0x391c0cb3c5c95a63, 0x4ed8aa4ae3418acb,
-    0x5b9cca4f7763e373, 0x682e6ff3d6b2b8a3, 0x748f82ee5defb2fc,
-    0x78a5636f43172f60, -0x7b3787eb5e0f548e, -0x7338fdf7e59bc614,
-    -0x6f410005dc9ce1d8, -0x5baf9314217d4217, -0x41065c084d3986eb,
-    -0x398e870d1c8dacd5, -0x35d8c13115d99e64, -0x2e794738de3f3df9,
-    -0x15258229321f14e2, -0xa82b08011912e88, 0x6f067aa72176fba,
-    0xa637dc5a2c898a6, 0x113f9804bef90dae, 0x1b710b35131c471b,
-    0x28db77f523047d84, 0x32caab7b40c72493, 0x3c9ebe0a15c9bebc,
-    0x431d67c49c100d4c, 0x4cc5d4becb3e42b6, 0x597f299cfc657e2a,
-    0x5fcb6fab3ad6faec, 0x6c44198c4a475817,
-)
 
 # FIPS 202 round constants, then for each step of the rho and pi cycle the
 # destination lane and the rotation.
@@ -119,95 +88,6 @@ def _big_word(data, offset: int, size: int) -> int:
         word = logical_shift_left_i64(word, 8) | (load_i8(data, offset + index) & 255)
         index = index + 1
     return word
-
-
-def _sha1_block(state, block, words) -> None:
-    index: int = 0
-    while index < 16:
-        store_i64(words, index * 8, _big_word(block, index * 4, 4))
-        index = index + 1
-    while index < 80:
-        mixed: int = (load_i64(words, (index - 3) * 8) ^ load_i64(words, (index - 8) * 8)
-                      ^ load_i64(words, (index - 14) * 8) ^ load_i64(words, (index - 16) * 8))
-        store_i64(words, index * 8, _rotr32(mixed, 31))
-        index = index + 1
-    a: int = load_i32(state, 0) & 0xFFFFFFFF
-    b: int = load_i32(state, 4) & 0xFFFFFFFF
-    c: int = load_i32(state, 8) & 0xFFFFFFFF
-    d: int = load_i32(state, 12) & 0xFFFFFFFF
-    e: int = load_i32(state, 16) & 0xFFFFFFFF
-    index = 0
-    while index < 80:
-        f: int = b ^ c ^ d
-        k: int = 0x6ED9EBA1
-        if index < 20:
-            f = (b & c) | ((~b) & d)
-            k = 0x5A827999
-        elif index >= 60:
-            k = 0xCA62C1D6
-        elif index >= 40:
-            f = (b & c) | (b & d) | (c & d)
-            k = 0x8F1BBCDC
-        mixed = (_rotr32(a, 27) + (f & 0xFFFFFFFF) + e + k + load_i64(words, index * 8)) & 0xFFFFFFFF
-        e = d
-        d = c
-        c = _rotr32(b, 2)
-        b = a
-        a = mixed
-        index = index + 1
-    store_i32(state, 0, (load_i32(state, 0) + a) & 0xFFFFFFFF)
-    store_i32(state, 4, (load_i32(state, 4) + b) & 0xFFFFFFFF)
-    store_i32(state, 8, (load_i32(state, 8) + c) & 0xFFFFFFFF)
-    store_i32(state, 12, (load_i32(state, 12) + d) & 0xFFFFFFFF)
-    store_i32(state, 16, (load_i32(state, 16) + e) & 0xFFFFFFFF)
-
-
-def _sha512_block(state, block, words) -> None:
-    constants = global_addr("pcc_sha512_round_constants")
-    index: int = 0
-    while index < 16:
-        store_i64(words, index * 8, _big_word(block, index * 8, 8))
-        index = index + 1
-    while index < 80:
-        near: int = load_i64(words, (index - 15) * 8)
-        last: int = load_i64(words, (index - 2) * 8)
-        low: int = _rotr64(near, 1) ^ _rotr64(near, 8) ^ logical_shift_right_i64(near, 7)
-        high: int = _rotr64(last, 19) ^ _rotr64(last, 61) ^ logical_shift_right_i64(last, 6)
-        store_i64(words, index * 8,
-                  load_i64(words, (index - 16) * 8) + low + load_i64(words, (index - 7) * 8) + high)
-        index = index + 1
-    a: int = load_i64(state, 0)
-    b: int = load_i64(state, 8)
-    c: int = load_i64(state, 16)
-    d: int = load_i64(state, 24)
-    e: int = load_i64(state, 32)
-    f: int = load_i64(state, 40)
-    g: int = load_i64(state, 48)
-    h: int = load_i64(state, 56)
-    index = 0
-    while index < 80:
-        high = _rotr64(e, 14) ^ _rotr64(e, 18) ^ _rotr64(e, 41)
-        first: int = (h + high + ((e & f) ^ ((~e) & g))
-                      + load_i64(constants, index * 8) + load_i64(words, index * 8))
-        low = _rotr64(a, 28) ^ _rotr64(a, 34) ^ _rotr64(a, 39)
-        second: int = low + ((a & b) ^ (a & c) ^ (b & c))
-        h = g
-        g = f
-        f = e
-        e = d + first
-        d = c
-        c = b
-        b = a
-        a = first + second
-        index = index + 1
-    store_i64(state, 0, load_i64(state, 0) + a)
-    store_i64(state, 8, load_i64(state, 8) + b)
-    store_i64(state, 16, load_i64(state, 16) + c)
-    store_i64(state, 24, load_i64(state, 24) + d)
-    store_i64(state, 32, load_i64(state, 32) + e)
-    store_i64(state, 40, load_i64(state, 40) + f)
-    store_i64(state, 48, load_i64(state, 48) + g)
-    store_i64(state, 56, load_i64(state, 56) + h)
 
 
 def _keccak_permute(state, columns) -> None:
@@ -412,9 +292,9 @@ def py_hash_blocks(kind: int, state_object, data_object, detail: int):
     while length - offset >= block_size:
         block = ptr_add(data, offset)
         if kind == 1:
-            _sha1_block(state, block, work)
+            _sha1_block(state, block)
         elif kind == 2:
-            _sha512_block(state, block, work)
+            _sha512_block(state, block)
         elif kind == 3:
             _keccak_block(state, block, block_size, work)
         elif kind == 4:
@@ -447,11 +327,11 @@ def _hmac_link(kind: int, start, value, size: int, state, block, work) -> None:
     store_i8(block, block_size - 2, logical_shift_right_i64(bits, 8) & 255)
     word: int = 4
     if kind == 1:
-        _sha1_block(state, block, work)
+        _sha1_block(state, block)
     elif kind == 6:
         pcc_sha256_transform(state, block)
     else:
-        _sha512_block(state, block, work)
+        _sha512_block(state, block)
         word = 8
     index: int = 0
     while index < size:

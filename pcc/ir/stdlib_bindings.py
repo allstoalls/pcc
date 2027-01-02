@@ -67,6 +67,25 @@ def _providers():
     add("freestanding_text_units", "pcc_utf8_boundary", span + ("i64",), "i64")
     add("freestanding_text_units", "pcc_utf8_advance", span + ("i64", "i64"), "i64")
     add("freestanding_text_units", "pcc_utf8_rune_len", ("i64",), "i64")
+    # A context and a table are memory of the caller, as the modules describe.
+    context = ("mutable_bytes",)
+    add("freestanding_digest", "pcc_digest_size", ("i64",), "i64", "0 for an unknown kind")
+    add("freestanding_digest", "pcc_digest_init", context + ("i64",), "void")
+    add("freestanding_digest", "pcc_digest_update", context + span, "void")
+    add("freestanding_digest", "pcc_digest_final", context + ("mutable_bytes",), "i64")
+    add("freestanding_digest", "pcc_hmac_init", context + ("i64",) + span, "void")
+    add("freestanding_digest", "pcc_hmac_final", context + ("mutable_bytes",), "i64")
+    add("freestanding_http1", "pcc_http_token", span, "i64")
+    add("freestanding_http1", "pcc_http_field_value", span, "i64")
+    add("freestanding_http1", "pcc_http1_fields", span + ("i64",) + writable, "i64", "negative for bad input")
+    for name in ("request", "response"):
+        add("freestanding_http1", "pcc_http1_" + name, span + writable, "i64", "negative for bad input")
+    add("freestanding_http1", "pcc_http1_chunk", span + ("mutable_bytes",), "i64", "negative for bad input")
+    for name in ("encode", "decode"):
+        add("freestanding_uri", "pcc_percent_" + name, ("mutable_bytes",) + span + ("i64",), "i64")
+    add("freestanding_uri", "pcc_path_normalize", ("mutable_bytes",) + span + ("i64", "i64"), "i64")
+    add("freestanding_uri", "pcc_url_parse", ("mutable_bytes", "mutable_bytes") + writable + ("borrowed_bytes",) * 2, "i64",
+        "negative for bad input")
     add("freestanding_text_columns", "pcc_character_columns", ("i64",), "i64")
     add("freestanding_text_columns", "pcc_units_columns", span, "i64")
     for name, args, result in (

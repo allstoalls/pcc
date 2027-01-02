@@ -15,7 +15,7 @@ from pcc.backend.owned_object_emit import emit_owned_object
 from pcc.backend.self_backend_dispatch import emit_self_asm
 from pcc.frontends.python.pipeline import compile_python
 
-RUNTIME = Path(__file__).resolve().parents[2] / "pcc/runtime/py/py_hash_runtime.py"
+RUNTIME = Path(__file__).resolve().parents[2] / "pcc/runtime/py/freestanding_digest.py"
 SOURCE = '''from pcc import i64
 from pcc.extern import c_abi_export, c_ptr
 from pcc.unsafe import sha256_compress_block
@@ -114,13 +114,16 @@ class _Memory:
 
 def test_portable_compression_matches_hashlib_on_every_padding_shape():
     memory = _Memory()
-    wanted = {"_rotr32", "_sha256_transform", "_sha256_init", "_sha256_update", "_sha256_final"}
+    wanted = {"_rotr32", "sha256_transform", "digest_size", "init", "compress", "update", "final"}
     body = [node for node in ast.parse(RUNTIME.read_text()).body
             if (isinstance(node, ast.FunctionDef) and node.name in wanted)
             or (isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)
                 and node.value.func.id == "define_global_i32_array")]
-    assert len(body) == 6
+    assert len(body) == 9
     namespace = {
+        "i64": int, "c_ptr": int, "CONTEXT": 216,
+        "c_abi_export": lambda *names: lambda function: function,
+        "c_abi_typed_export": lambda *names: lambda function: function,
         "define_global_i32_array": memory.table, "global_addr": memory.globals.__getitem__,
         "stack_alloc": memory.alloc, "ptr_add": lambda base, offset: base + offset,
         "memcpy": memory.copy, "memset": memory.fill,
@@ -134,10 +137,10 @@ def test_portable_compression_matches_hashlib_on_every_padding_shape():
     exec(compile(ast.Module(body, []), str(RUNTIME), "exec"), namespace)
     for length in (0, 1, 55, 56, 63, 64, 65, 119, 120, 128, 200):
         payload = bytes((index * 131 + 7) & 255 for index in range(length))
-        source, context, digest = memory.alloc(length), memory.alloc(144), memory.alloc(32)
+        source, context, digest = memory.alloc(length), memory.alloc(216), memory.alloc(32)
         memory.data[source:source + length] = payload
-        namespace["_sha256_init"](context)
-        namespace["_sha256_update"](context, source, length // 3)
-        namespace["_sha256_update"](context, source + length // 3, length - length // 3)
-        namespace["_sha256_final"](context, digest)
+        namespace["init"](context, 4)
+        namespace["update"](context, source, length // 3)
+        namespace["update"](context, source + length // 3, length - length // 3)
+        namespace["final"](context, digest)
         assert bytes(memory.data[digest:digest + 32]) == hashlib.sha256(payload).digest(), length
