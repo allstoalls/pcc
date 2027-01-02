@@ -48,6 +48,7 @@ from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.call_object_lowering import (
     frame_operand_sources,
+    name_keeps_operand,
     restore_frame_operand_modes,
     set_frame_operand_modes,
 )
@@ -1915,9 +1916,14 @@ class CompareMembershipLoweringMixin:
                 lhs = self._emit_value_as_pcc_object_or_bridge(
                     lhs_raw, expr.lhs.ty, "membership.needle",
                 )
+            # A private local holds its object until the search is over.
+            lhs_kept = False
             if lhs is lhs_raw and not self._owned_release_needed(lhs, expr.lhs):
-                lhs = self._gc_retain(lhs, name=self._fresh("membership.lhs.retain"))
-            pcc_live = ((lhs, True),)
+                lhs_kept = name_keeps_operand(self, expr.lhs, (expr.rhs,))
+                if not lhs_kept:
+                    lhs = self._gc_retain(lhs, name=self._fresh("membership.lhs.retain"))
+            if not lhs_kept:
+                pcc_live = ((lhs, True),)
         rhs = expr.rhs
         if not lhs_is_cpy and isinstance(rhs, Call) and rhs.is_set_literal and rhs.args:
             table = self._static_constant_table(getattr(rhs.args[0], "elems", None), "set")
@@ -1931,7 +1937,8 @@ class CompareMembershipLoweringMixin:
                 self._emit_post_call_err_check(
                     getattr(expr, "span", None), pinned_release_on_error=pcc_live,
                 )
-                self._gc_release(lhs)
+                if pcc_live:
+                    self._gc_release(lhs)
                 contains = self.builder.icmp_signed(
                     "!=", status, ir.Constant(status.type, 0), name=self._fresh("in.i1"),
                 )
@@ -1983,7 +1990,8 @@ class CompareMembershipLoweringMixin:
                 self._guard_cpy_value_not_null(
                     lhs_cpy, (rhs_raw,), pinned_pcc_on_error=pcc_live,
                 )
-                self._gc_release(lhs)
+                if pcc_live:
+                    self._gc_release(lhs)
             result = self._emit_cpy_method_call1_value(
                 rhs_raw, "__contains__", lhs_cpy,
                 arg_owned=lhs_owned, receiver_owned=True,
@@ -2000,13 +2008,19 @@ class CompareMembershipLoweringMixin:
                 rhs_raw, container_ty, "membership.container",
                 cpy_owned_on_error=cpy_live, pinned_pcc_on_error=pcc_live,
             )
+            rhs_live = ((rhs, True),)
             if rhs is rhs_raw and not self._owned_release_needed(rhs, expr.rhs):
-                rhs = self._gc_retain(rhs, name=self._fresh("membership.rhs.retain"))
+                if name_keeps_operand(self, expr.rhs, ()):
+                    rhs_live = ()
+                else:
+                    rhs = self._gc_retain(rhs, name=self._fresh("membership.rhs.retain"))
+                    rhs_live = ((rhs, True),)
             if lhs_is_cpy:
                 lhs = self._emit_value_as_pcc_object_or_bridge(
                     lhs, expr.lhs.ty, "membership.cpy.needle",
-                    pinned_pcc_on_error=((rhs, True),),
+                    pinned_pcc_on_error=rhs_live,
                 )
+                pcc_live = ((lhs, True),)
             if isinstance(container_ty, StrType) and isinstance(expr.rhs, StrLit):
                 # The needle's type is not known to be str here: the checked
                 # search reads a str subclass by its value and raises
@@ -2028,10 +2042,10 @@ class CompareMembershipLoweringMixin:
             )
             self._emit_post_call_err_check(
                 getattr(expr, "span", None),
-                pinned_release_on_error=((lhs, True), (rhs, True)),
+                pinned_release_on_error=pcc_live + rhs_live,
             )
-            self._gc_release(rhs)
-            self._gc_release(lhs)
+            for value, _owned in rhs_live + pcc_live:
+                self._gc_release(value)
         contains = self.builder.icmp_signed(
             "!=", status, ir.Constant(status.type, 0), name=self._fresh("in.i1"),
         )
