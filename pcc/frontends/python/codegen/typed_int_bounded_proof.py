@@ -11,12 +11,23 @@ from __future__ import annotations
 import importlib
 import os
 
-from pcc.frontends.python.py_ast import Assign, Attr, AugAssign, BinOp, BoolExpr, Call, ClassDef, Compare, Delete, DictExpr, Expr, ExprStmt, For, FuncDef, If, IfExpr, IntLit, IntType, Lambda, ListExpr, ListType, Module, Name, Raise, Return, Slice, Stmt, Subscript, Try, TupleExpr, UnaryOp, While, With
+from pcc.frontends.python.py_ast import Assign, Attr, AugAssign, BinOp, BoolExpr, Call, ClassDef, Compare, Delete, DictExpr, Expr, ExprStmt, For, FuncDef, If, IfExpr, Import, ImportFrom, IntLit, IntType, Lambda, ListExpr, ListType, Module, Name, Raise, Return, Slice, Stmt, Subscript, Try, TupleExpr, UnaryOp, While, With
 
 
 _I64_MIN = -(1 << 63)
 _I64_MAX = (1 << 63) - 1
 _MAX_PROVEN_ITERATIONS = 10_000_000
+
+# Who reads one of these names or attributes, or imports one of these modules,
+# can call a function of the module without its name being there to see.
+_REACHES_ANY_FUNCTION = (
+    "globals", "locals", "vars", "dir", "eval", "exec", "compile", "__import__", "__builtins__",
+    "modules", "import_module", "currentframe", "_getframe", "_current_frames", "__dict__", "__globals__",
+    "f_globals", "f_locals", "f_builtins", "tb_frame",
+)
+_MODULES_THAT_REACH_ANY_FUNCTION = (
+    "__main__", "builtins", "code", "doctest", "gc", "importlib", "inspect", "pdb", "runpy", "timeit", "trace",
+)
 
 
 def _function_has_bounded_int_signature(
@@ -158,6 +169,23 @@ def _stmt_exprs(stmt: Stmt) -> tuple[Expr, ...]:
     return ()
 
 
+def _name_escapes(name: str, functions: dict[str, FuncDef], escapes: set[str]) -> None:
+    """``name`` is read, or given a value, other than by a direct call or its own ``def``."""
+    if name in functions:
+        escapes.add(name)
+
+
+def _import_escapes(stmt, functions: dict[str, FuncDef], escapes: set[str]) -> None:
+    modules = [stmt.module] if isinstance(stmt, ImportFrom) else [name for name, _alias in stmt.names]
+    for module in modules:
+        if module.split(".")[0] in _MODULES_THAT_REACH_ANY_FUNCTION:
+            escapes.update(functions)
+    for name, alias in stmt.names:
+        if name in _REACHES_ANY_FUNCTION or name in _MODULES_THAT_REACH_ANY_FUNCTION:
+            escapes.update(functions)
+        _name_escapes(alias or name.split(".")[0], functions, escapes)
+
+
 def _collect_expr_function_uses(
     expr: Expr,
     caller: str,
@@ -183,9 +211,12 @@ def _collect_expr_function_uses(
             _collect_expr_function_uses(value, caller, functions, calls, escapes)
         return
     if isinstance(expr, Name):
-        if expr.ident in functions:
-            escapes.add(expr.ident)
+        _name_escapes(expr.ident, functions, escapes)
+        if expr.ident in _REACHES_ANY_FUNCTION:
+            escapes.update(functions)
         return
+    if isinstance(expr, Attr) and expr.name in _REACHES_ANY_FUNCTION:
+        escapes.update(functions)
     if isinstance(expr, Lambda):
         for arg in expr.params:
             if arg.default is not None:
@@ -234,7 +265,10 @@ def _collect_stmt_function_uses(
                         calls,
                         escapes,
                     )
-            if caller != "<module>":
+            # The functions of the map have a stream of their own. One under an
+            # ``if``, or one of two with the same name, is not among them.
+            if functions.get(stmt.name) is not stmt:
+                _name_escapes(stmt.name, functions, escapes)
                 _collect_stmt_function_uses(
                     stmt.body,
                     "<nested>",
@@ -244,6 +278,7 @@ def _collect_stmt_function_uses(
                 )
             continue
         if isinstance(stmt, ClassDef):
+            _name_escapes(stmt.name, functions, escapes)
             for base in stmt.bases:
                 _collect_expr_function_uses(
                     base,
@@ -275,6 +310,9 @@ def _collect_stmt_function_uses(
                 calls,
                 escapes,
             )
+            continue
+        if isinstance(stmt, (Import, ImportFrom)):
+            _import_escapes(stmt, functions, escapes)
             continue
         for expr in _stmt_exprs(stmt):
             _collect_expr_function_uses(
@@ -309,6 +347,8 @@ def _collect_stmt_function_uses(
                 escapes,
             )
             for handler in stmt.handlers:
+                if handler.name is not None:
+                    _name_escapes(handler.name, functions, escapes)
                 if handler.exc_type is not None:
                     _collect_expr_function_uses(
                         handler.exc_type,
@@ -444,15 +484,6 @@ def _expr_interval(
     return None
 
 
-def _expr_mentions_name(expr: Expr, name: str) -> bool:
-    if isinstance(expr, Name):
-        return expr.ident == name
-    for child in _expr_children(expr):
-        if _expr_mentions_name(child, name):
-            return True
-    return False
-
-
 def _flatten_accumulator_delta(expr: Expr, name: str):
     terms: list[Expr] = []
     found = 0
@@ -483,17 +514,14 @@ def _prove_accumulator_update(
     if len(stmt.targets) != 1 or not isinstance(stmt.targets[0], Name):
         return None
     name = stmt.targets[0].ident
-    initial = env.get(name)
+    # The delta's interval is computed once for all turns. The accumulator
+    # changes every turn, so it has no interval here and no term may read it.
+    initial = env.pop(name, None)
     if initial is None:
         return None
     terms = _flatten_accumulator_delta(stmt.value, name)
     if terms is None or not terms:
         return None
-    # The delta's interval is computed once from the accumulator's initial
-    # range, so it may not read the accumulator, which changes every turn.
-    for term in terms:
-        if _expr_mentions_name(term, name):
-            return None
     delta = (0, 0)
     for term in terms:
         part = _expr_interval(term, env, functions, approved, active)
@@ -526,15 +554,19 @@ def _prove_loop_root(
         if value is None:
             return None
         interval, length = value
-        env[arg.name] = interval
+        # A list has the interval of its elements, and only the loop reads it.
         if length >= 0:
             sequences[arg.name] = (interval, length)
+        else:
+            env[arg.name] = interval
 
     loop = None
     returned = None
     for stmt in function.body:
         if isinstance(stmt, Assign):
             if loop is not None or len(stmt.targets) != 1 or not isinstance(stmt.targets[0], Name):
+                return None
+            if stmt.targets[0].ident in sequences:
                 return None
             interval = _expr_interval(stmt.value, env, functions, set(), set())
             if interval is None:
@@ -547,7 +579,7 @@ def _prove_loop_root(
             loop = stmt
             continue
         if isinstance(stmt, Return):
-            if returned is not None or stmt.value is None:
+            if loop is None or returned is not None or stmt.value is None:
                 return None
             returned = stmt.value
             continue
@@ -625,6 +657,10 @@ def _prove_loop_root(
         sequence = sequences.get(loop.iter.ident)
         if sequence is None or len(loop.body) != 1 or not isinstance(loop.body[0], Assign):
             return None
+        # Only a list that is not empty gives the target a value, and the next
+        # turn replaces it: it is no accumulator.
+        if loop.target.ident == returned.ident or loop.target.ident in sequences:
+            return None
         env[loop.target.ident] = sequence[0]
         iterations = sequence[1]
         accumulator_stmt = loop.body[0]
@@ -641,9 +677,7 @@ def _prove_loop_root(
     )
     if update is None or update[1] is None:
         return None
-    accumulator_name, final_interval = update
-    env[accumulator_name] = final_interval
-    if returned.ident != accumulator_name:
+    if returned.ident != update[0]:
         return None
     return approved
 

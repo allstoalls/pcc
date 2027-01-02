@@ -127,3 +127,73 @@ def test_loops_outside_their_entry_interval_keep_arbitrary_precision(
     assert _approved(source) == []
     if python_result is not None:
         assert python_result >= 1 << 63
+
+
+def test_a_list_has_the_interval_of_its_own_elements():
+    # The loop runs over ys, whose sum is no i64, and not over the [1] that
+    # the parameter xs got.
+    assert _approved(
+        """
+        def added(xs: list[int], ys: list[int]) -> int:
+            xs = ys
+            total: int = 0
+            for x in xs:
+                total = total + x
+            return total
+
+        print(added([1], [9000000000000000000, 9000000000000000000]))
+        """
+    ) == []
+
+
+def test_the_target_of_a_loop_has_no_value_before_it():
+    # Python raises UnboundLocalError for an empty list.
+    assert _approved(
+        """
+        def last(xs: list[int]) -> int:
+            for x in xs:
+                x = x + 1
+            return x
+
+        print(last([]))
+        """
+    ) == []
+
+
+_ONLY_TWO = """
+def bench(n: int) -> int:
+    s: int = 0
+    i: int = 0
+    while i < n:
+        s = s + 4000000000000000000
+        i = i + 1
+    return s
+
+print(bench(2))
+"""
+
+
+@pytest.mark.parametrize(
+    "rest",
+    (
+        "if True:\n    def more(k: int) -> int:\n        return bench(k)\n\nprint(more(5))\n",
+        "def more(k: int) -> int:\n    return bench(k)\n\ndef more(k: int) -> int:\n    return bench(k)\n\nprint(more(5))\n",
+        "print(globals()['bench'](5))\n",
+        "print(eval('bench(5)'))\n",
+        "import sys\nprint(sys.modules['__main__'].bench(5))\n",
+        "import sys\nprint(sys._getframe().f_globals['bench'](5))\n",
+        "from sys import modules as all_of_them\nprint(all_of_them['__main__'].bench(5))\n",
+        "import __main__ as here\nprint(here.bench(5))\n",
+        "import timeit\nprint(timeit.timeit('bench(5)', 'from __main__ import bench', number=1))\n",
+        "class bench:\n    pass\n",
+        "from other import bench\n",
+        "try:\n    pass\nexcept ValueError as bench:\n    pass\n",
+    ),
+    ids=(
+        "def_under_if", "two_defs_of_a_caller", "globals", "eval", "sys_modules", "frame", "modules_by_another_name",
+        "main_module", "timeit", "class_of_the_name", "import_of_the_name", "error_of_the_name",
+    ),
+)
+def test_every_call_of_the_function_is_seen(rest):
+    assert _approved(_ONLY_TWO) == ["bench"]
+    assert _approved(_ONLY_TWO + rest) == []
