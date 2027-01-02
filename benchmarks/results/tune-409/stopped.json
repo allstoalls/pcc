@@ -1,0 +1,56 @@
+{
+  "attempts": [],
+  "evidence_sha256": "6e668eed08e28f196a778beb6537a2fe2be88b578cd7c9c3b556ee0d4505842e",
+  "plan": {
+    "answers": {
+      "elapsed_ns_16n": "fd2e15e8aa964e04bdf90af1f6c9afee53fdad321a7df273f07cf3b00cf64803",
+      "elapsed_ns_4n": "db5383519480eeb1ac3d7800eb50df3fe568a34fefab291e5364cee68cf8ce18",
+      "elapsed_ns_n": "9a076e46c7055429649613f3309215a61e42c7916db14dd9307be99d4f944403"
+    },
+    "arms": {
+      "base": {
+        "elapsed_ns_16n": "b93536a322359fa9b5b01b3147d88c4dd8b5f69b8dd939c690d68687756a61bb",
+        "elapsed_ns_4n": "e064754f2024bfd3e7245acb1899a0c332ebd19eda1f15785e2b8834f62d8a44",
+        "elapsed_ns_n": "bda4ed81909127bcd3872a4ded09a66eec2a7f8176065755ec8840a02545b01d"
+      },
+      "control": {
+        "elapsed_ns_16n": "b93536a322359fa9b5b01b3147d88c4dd8b5f69b8dd939c690d68687756a61bb",
+        "elapsed_ns_4n": "e064754f2024bfd3e7245acb1899a0c332ebd19eda1f15785e2b8834f62d8a44",
+        "elapsed_ns_n": "bda4ed81909127bcd3872a4ded09a66eec2a7f8176065755ec8840a02545b01d"
+      },
+      "trial": {
+        "elapsed_ns_16n": "40cb338295bcde9395924ebe7f4398d4eb095de1ae3754535c5232580e5cbbf9",
+        "elapsed_ns_4n": "9f95a8b2e2a0d586230c248e313b6fad3ba4cf4b364204a8928738918d037eea",
+        "elapsed_ns_n": "9eafeb203735c62c6330269d213b48f830a3f475fc70355a80d1bb3da878af2e"
+      }
+    },
+    "case": "expression",
+    "cpus": 12,
+    "driver": [
+      "a2058f7a0f465dfde4caf46dd54f2ab8c456c3efaf135dae563576a30338e489",
+      "ec2e3617c7384260115c984805fcd29fba4eba13150a0dd6c06a91b510295452",
+      "f0c4c310d9ea5d77a1b2bbde3d831f61decf8a720ad98ade0afbc5c71867071d"
+    ],
+    "factor": "generation-10-vs-1",
+    "metrics": [
+      "elapsed_ns_16n",
+      "elapsed_ns_4n",
+      "elapsed_ns_n"
+    ],
+    "pairs": 5,
+    "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+    "python": "3.15.3 (main, Dec 15 2026, 20:33:47) [Clang 23.1.3 ]",
+    "rounds": 65536,
+    "seal": "bd11ea5ab99447f926659ed5bfb3a7802b18b15032a4a22538d67332b440b04d",
+    "target": "arm64-apple-darwin",
+    "workers": 1
+  },
+  "result": {
+    "completed": 0,
+    "eligible": false,
+    "limit_seconds": 150,
+    "reason": "wait_limit",
+    "status": "stopped"
+  },
+  "schema": "pcc.optimization_stopped.v1"
+}

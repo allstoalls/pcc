@@ -80,3 +80,9 @@ recomputes all vetoes from the archived observations. It does not collect
 new measurements. Neither a replay nor a second timing of the same
 endpoint is another blind test. The ordinary compiler defaults remain
 unchanged.
+
+## Recorded run
+
+The [ten rounds and endpoint comparison](../../benchmarks/results/tune-409/README.md)
+include both portable scoring programs, the sealed evidence and the status
+of the separate elapsed-time qualification.
