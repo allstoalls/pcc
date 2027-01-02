@@ -1714,6 +1714,19 @@ def _dict_value_alone(d, key, kind: int, h: int, length: int, result_slot) -> in
     return 1
 
 
+def _dict_has_alone(d, key, kind: int, h: int) -> int:
+    """Whether _dict_value_alone finds ``key``, or -1 when that has to ask
+    elsewhere. Nothing takes the value, so nothing counts it.
+    pcc/proof/dict_presence.py."""
+    insert_slot = stack_alloc(8)
+    ix: int = _dict_probe_fast0(d, key, kind, h, insert_slot, 0)
+    if ix < 0:
+        return 0 if ix == -1 and load_i64(insert_slot, 0) >= 0 else -1
+    if ptr_is_null(load_ptr(load_ptr(d, PYDICTOBJECT_ENTRIES_OFFSET), ix * DICTENTRY_SIZE + DICTENTRY_VALUE_OFFSET)) != 0:
+        return -1
+    return 1
+
+
 @c_abi_export("pcc_dict_place_of_name")
 def pcc_dict_place_of_name(d, key) -> int:
     """The number of the entry of ``d`` whose key is the object ``key``, a
@@ -2155,6 +2168,11 @@ def py_dict_contains(d, key) -> int:
         return py_obj_contains(d, key) if _is_typed_receiver(d) != 0 else 0
     if ptr_is_null(key) != 0:
         return 0
+    kind: int = _dict_fast0_key_kind(key)
+    if kind != 0 and pcc_gc_counts_alone() != 0:
+        has: int = _dict_has_alone(d, key, kind, _dict_fast0_hash(key, kind))
+        if has >= 0:
+            return has
     value = py_dict_get(d, key)
     if ptr_is_null(value) != 0:
         return 0
