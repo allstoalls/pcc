@@ -1,9 +1,13 @@
 """Methods, constructors, functions and variables that code replaces by name."""
 from __future__ import annotations
 
+from pathlib import Path
+import re
+
 import pytest
 
-from pcc.frontends.python.named_attribute_writes import named_attribute_writes
+import pcc
+from pcc.frontends.python.named_attribute_writes import BY_NAME, named_attribute_writes
 from tests.python.cpython_comparison import run_both
 from tests.python.owned_regression_support import explicit_owned_runtime  # noqa: F401
 
@@ -220,3 +224,21 @@ def test_calls_that_name_an_attribute(text, found):
     names = {"Store": "shop.Store", "cart": "shop.cart", "sys": "sys"}
     plain = [write for write in named_attribute_writes(text, "app", names) if write[0][0] != "*"]
     assert found in plain if found else plain == []
+
+
+def test_no_text_of_the_compiler_replaces_a_name_of_the_compiler():
+    """Such a name has no export but its place in the namespace, and Stage1
+    needs the exports of the classes that generate code."""
+    root = Path(pcc.__file__).parent
+    texts = {
+        ".".join(path.relative_to(root.parent).with_suffix("").parts): path.read_text("utf-8")
+        for path in root.rglob("*.py")
+    }
+    replaced = [
+        (module, path[1:], name)
+        for module, text in texts.items()
+        for path, name in named_attribute_writes(text, module, {})
+        if path.startswith(BY_NAME + "pcc.frontends.")
+        and re.search(rf"(?m)^(class|def|async def) {name}\b|^{name}\b.*=", texts.get(path[1:], ""))
+    ]
+    assert replaced == []

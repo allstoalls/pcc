@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace as _replace
 
+from pcc.frontends.python.codegen.host_contract import L1_CODEGEN_HOST_CLASS
 from pcc.frontends.python.py_ast_contract import PY_AST_FIELD_NAME_OVERRIDES
 from pcc.frontends.python.py_ast import (
     RawPointerType,
@@ -1695,9 +1696,7 @@ def _populate_static_native_exports_5(out):
     out["pcc.frontends.python.codegen.host_contract"] = {
         "PROBE_POLICY_STANDALONE": _str_constant_export("standalone"),
         "PROBE_POLICY_CONTEXTUAL_MIXIN": _str_constant_export("contextual-mixin"),
-        "L1_CODEGEN_HOST_CLASS": _str_constant_export(
-            "pcc.frontends.python.codegen.layer1.L1CodeGen"
-        ),
+        "L1_CODEGEN_HOST_CLASS": _str_constant_export(L1_CODEGEN_HOST_CLASS),
         "L1_CODEGEN_HOST_ATTRS": _string_tuple_global_export(),
         "L1_CODEGEN_HOST_METHODS": _string_tuple_global_export(),
         "l1_codegen_lowering_host_contract": _function_export(
